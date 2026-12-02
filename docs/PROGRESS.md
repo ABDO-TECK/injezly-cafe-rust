@@ -1,7 +1,7 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.1.0-alpha.1` (جاري البناء والتحقق على GitHub)
+- **الإصدار الحالي:** `v0.1.0-alpha.1` (Pre-release منشور على GitHub)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
 - **المرحلة المكتملة:** المرحلة 1 — مخطط قاعدة بيانات PostgreSQL (27 جدولاً)، نواة الأمان `cafe-security`، المصادقة (`bcrypt` ← `Argon2id`)، الصلاحيات، وعزل الفروع
@@ -11,7 +11,7 @@
 
 ## سجل المراحل
 
-### المرحلة 1 (`v0.1.0-alpha.1`) — مخطط قاعدة البيانات ونواة الأمان والمصادقة 🔄
+### المرحلة 1 (`v0.1.0-alpha.1`) — مخطط قاعدة البيانات ونواة الأمان والمصادقة ✅
 - **ما تم تنفيذه:**
   - **وحدة الأمان الجديدة (`crates/cafe-security`):**
     - تجزئة كلمات المرور عبر `Argon2id` (`hash_password`) مع التحقق الشفاف والترقية التلقائية لتجزئات Laravel القديمة `$2y$` (`bcrypt`) إلى `Argon2id` عند أول تسجيل دخول (`verify_and_upgrade`).
@@ -25,8 +25,14 @@
     - مسارات تفعيل النظام: `GET /api/v1/system/activation` و`POST /api/v1/system/activation`.
     - حراس الصلاحيات وعزل الفروع والتحقق من التفعيل والساعة الرتيبة في `AuthenticatedUser` مع مسارات الفحص `/api/v1/owner/ping` و`/api/v1/branch/scope-check` ومحدد المعدل `LoginRateLimiter` (حظر لمدة دقيقة بعد 5 محاولات فاشلة).
     - ربط البذور والترحيل والتفعيل التطويري عند بدء التشغيل في `cafe-server` و`cafe-desktop`، وتحديث الواجهة التمهيدية `web/` إلى `v0.1.0-alpha.1`، وكتابة اختبارات التكامل `stage1_integration.rs` ضد PostgreSQL 16.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `46881026901`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)`, `Rust Workspace + PostgreSQL Tests` شاملة `clippy` و`stage1_integration` على PostgreSQL 16 و`cargo fmt`, `Tauri v2 Desktop Check (Windows)`).
+  - `Release Build` Run `46881032571` للوسم `v0.1.0-alpha.1`: نجح ونُشر كـ Pre-release على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.1.0-alpha.1` مع المخرجات التالية:
+    - `Injezly.Cafe_0.1.0-alpha.1_x64-setup.exe` (مثبت Windows Tauri v2)
+    - `cafe-desktop.exe` (الملف التنفيذي لتطبيق سطح المكتب)
+    - `cafe-server.exe` (خادم الشبكة المحلية المستقل)
 - **أين توقفنا:**
-  - تم تنفيذ جميع ملفات المرحلة 1 محلياً والتحقق من بناء `web/`، وجاري دفع التغييرات والوسم `v0.1.0-alpha.1` لتشغيل اختبارات PostgreSQL 16 وبناء Windows Tauri على GitHub.
+  - تم إغلاق المرحلة 1 بالكامل مع تزامن تام بين النسخة المحلية وGitHub (`v0.1.0-alpha.1`).
 - **الخطوة القادمة (`v0.1.0-alpha.2`):**
   - بناء حزمة مكونات التصميم الصناعي المشتركة (`IIDS v1.0`) في `web/` وربط شاشات تسجيل الدخول وتفعيل النظام واختيار الفرع بمسارات API في Rust.
 
