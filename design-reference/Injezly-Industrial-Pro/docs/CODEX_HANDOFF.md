@@ -1,0 +1,14 @@
+# Codex implementation handoff — Injezly Cafe / Industrial Pro
+
+## Prompt to use with Codex
+
+You are implementing the approved Industrial Pro visual identity for Injezly Cafe. Read this entire package, especially `docs/DESIGN_SYSTEM.md`, `tokens/design-tokens.json`, `tokens/tokens.css`, `reference/03-original-cashier.html` and the matching original screenshot. The approved original POS is the visual authority. Other references extend that style and are proposals for role layouts; validate domain behavior against the real code and requirements before implementation.
+
+1. Inspect the repository and report its actual stack, route map, roles, pages, business-state enums, current shared components, existing UI assets and migration status. Do not assume that the Laravel-to-Rust migration has already happened. Identify the files to change and test plan.
+2. Implement a reusable design system, with semantic tokens, local font fallbacks, icon components, AppShell, responsive density modes, accessible controls and role-specific navigation. Do not use default framework styling; match the provided original visually. Keep the selected dark/orange palette, no unsolicited light theme, no invented brand mark, no alternative palette.
+3. Build or refactor one vertical slice first (cashier POS). Use actual API/domain models and route guards, not demo arrays. Capture deterministic screenshots and compare with reference. Preserve working functionality. Then extend owner, manager, waiter, and employee/KDS using shared components and validated business requirements. Complete remaining pages using the same primitives.
+4. Keep business logic out of presentational code. Enforce branch/role isolation on the backend, validate order transitions, ensure authoritative decimal calculations and idempotent payment/print workflow. Treat demo taxes, fictional data, timers, statuses and transitions as placeholders. Do not expose secrets or assume access to a user's local database. Never execute destructive data operations.
+5. Implement LTR and RTL using logical CSS and local resources. Test keyboard/focus, touch controls, contrast, loading/empty/error/offline states and real hardware constraints. Target the supplied 1440×1000 reference; test 1920×1080, 1366×768 and 1024×768.
+6. Run existing tests and suitable frontend/build/type/lint tests in isolated test environments only. Capture visual and functional evidence; report changed files, test results, remaining gaps and decisions that require approval. Do not publish, migrate live data or modify deployment settings without explicit authorization.
+
+Deliverables: shared token map and component library, role route inventory, incremental UI implementation, deterministic screenshots and test results. Do not mechanically copy the reference HTML/JS into production; reimplement with actual React/domain components. Keep `reference/03-original-cashier.html` unchanged as visual baseline.

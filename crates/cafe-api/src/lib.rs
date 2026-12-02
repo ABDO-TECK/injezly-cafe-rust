@@ -1,0 +1,196 @@
+use axum::{
+    extract::State,
+    http::{HeaderValue, StatusCode},
+    routing::get,
+    Json, Router,
+};
+use cafe_domain::{
+    InventoryChangeType, InvoiceStatus, OrderStatus, OrderType, PaymentMethod, ReservationStatus,
+    ServiceChargeType, TableRequestStatus, TableStatus, UserRole,
+};
+use serde::Serialize;
+use sqlx::PgPool;
+use std::path::PathBuf;
+use tower_http::{
+    cors::CorsLayer,
+    services::{ServeDir, ServeFile},
+    set_header::SetResponseHeaderLayer,
+    trace::TraceLayer,
+};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Option<PgPool>,
+    pub version: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct HealthResponse {
+    pub status: &'static str,
+    pub service: &'static str,
+    pub version: &'static str,
+    pub engine: &'static str,
+    pub database: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct EnumsResponse {
+    pub user_roles: Vec<&'static str>,
+    pub order_statuses: Vec<&'static str>,
+    pub order_types: Vec<&'static str>,
+    pub invoice_statuses: Vec<&'static str>,
+    pub payment_methods: Vec<&'static str>,
+    pub service_charge_types: Vec<&'static str>,
+    pub table_statuses: Vec<&'static str>,
+    pub table_request_statuses: Vec<&'static str>,
+    pub reservation_statuses: Vec<&'static str>,
+    pub inventory_change_types: Vec<&'static str>,
+}
+
+async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthResponse>) {
+    let db_status = match &state.db {
+        None => "unconfigured",
+        Some(pool) => match cafe_db::check_health(pool).await {
+            Ok(true) => "connected",
+            _ => "disconnected",
+        },
+    };
+
+    let code = if db_status == "disconnected" {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::OK
+    };
+
+    (
+        code,
+        Json(HealthResponse {
+            status: if code == StatusCode::OK {
+                "ok"
+            } else {
+                "degraded"
+            },
+            service: "injezly-cafe-rust",
+            version: state.version,
+            engine: "postgresql",
+            database: db_status,
+        }),
+    )
+}
+
+async fn meta_enums() -> Json<EnumsResponse> {
+    Json(EnumsResponse {
+        user_roles: UserRole::ALL.iter().map(|v| v.as_str()).collect(),
+        order_statuses: OrderStatus::ALL.iter().map(|v| v.as_str()).collect(),
+        order_types: OrderType::ALL.iter().map(|v| v.as_str()).collect(),
+        invoice_statuses: InvoiceStatus::ALL.iter().map(|v| v.as_str()).collect(),
+        payment_methods: PaymentMethod::ALL.iter().map(|v| v.as_str()).collect(),
+        service_charge_types: ServiceChargeType::ALL.iter().map(|v| v.as_str()).collect(),
+        table_statuses: TableStatus::ALL.iter().map(|v| v.as_str()).collect(),
+        table_request_statuses: TableRequestStatus::ALL.iter().map(|v| v.as_str()).collect(),
+        reservation_statuses: ReservationStatus::ALL.iter().map(|v| v.as_str()).collect(),
+        inventory_change_types: InventoryChangeType::ALL
+            .iter()
+            .map(|v| v.as_str())
+            .collect(),
+    })
+}
+
+pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
+    let api_routes = Router::new()
+        .route("/health", get(health))
+        .route("/meta/enums", get(meta_enums));
+
+    let mut router = Router::new().nest("/api/v1", api_routes).with_state(state);
+
+    if let Some(dir) = static_dir.filter(|p| p.exists()) {
+        let index_file = dir.join("index.html");
+        let service = ServeDir::new(&dir).not_found_service(ServeFile::new(index_file));
+        router = router.fallback_service(service);
+    }
+
+    router
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("SAMEORIGIN"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer-when-downgrade"),
+        ))
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn health_endpoint_reports_unconfigured_when_no_pool() {
+        let app = build_router(
+            AppState {
+                db: None,
+                version: "0.1.0-alpha.0",
+            },
+            None,
+        );
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
+
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["status"], "ok");
+        assert_eq!(json["engine"], "postgresql");
+        assert_eq!(json["database"], "unconfigured");
+    }
+
+    #[tokio::test]
+    async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
+        let app = build_router(
+            AppState {
+                db: None,
+                version: "0.1.0-alpha.0",
+            },
+            None,
+        );
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/meta/enums")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["user_roles"].as_array().unwrap().len(), 5);
+        assert_eq!(json["order_statuses"].as_array().unwrap().len(), 6);
+    }
+}

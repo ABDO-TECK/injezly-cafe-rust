@@ -1,0 +1,238 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--ids-canvas);
+  color: var(--ids-text);
+  font-family: var(--ids-font-arabic);
+  font-size: var(--ids-font-body);
+  line-height: var(--ids-line-body);
+  min-height: 100vh;
+  caret-color: var(--ids-accent);
+  accent-color: var(--ids-accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ids-accent);
+  outline-offset: 2px;
+}
+
+.ids-num {
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  display: inline-block;
+}
+
+.ids-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: var(--ids-rail-width) minmax(0, 1fr);
+}
+
+.ids-rail {
+  background: var(--ids-rail);
+  border-inline-end: 1px solid var(--ids-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-block: var(--ids-space-4);
+  gap: var(--ids-space-3);
+}
+
+.ids-rail-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--ids-radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ids-muted);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background-color var(--ids-motion-fast) ease, color var(--ids-motion-fast) ease;
+}
+
+.ids-rail-btn:hover {
+  background: var(--ids-hover);
+  color: var(--ids-text);
+}
+
+.ids-rail-btn[aria-current="page"] {
+  background: var(--ids-accent-subtle);
+  color: var(--ids-accent);
+  border-color: var(--ids-accent);
+}
+
+.ids-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ids-topbar {
+  min-height: var(--ids-topbar-height);
+  background: var(--ids-rail);
+  border-bottom: 1px solid var(--ids-border);
+  padding-inline: var(--ids-space-7);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ids-space-4);
+  flex-wrap: wrap;
+}
+
+.ids-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--ids-space-3);
+}
+
+.ids-wordmark {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.ids-eyebrow {
+  font-size: 11px;
+  color: var(--ids-muted);
+}
+
+.ids-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ids-space-3);
+}
+
+.ids-btn-secondary {
+  min-height: 40px;
+  padding-inline: var(--ids-space-3);
+  border-radius: var(--ids-radius-control);
+  border: 1px solid var(--ids-border-strong);
+  background: var(--ids-raised);
+  color: var(--ids-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ids-btn-secondary:hover {
+  background: var(--ids-hover);
+}
+
+.ids-btn-primary {
+  min-height: 40px;
+  padding-inline: var(--ids-space-4);
+  border-radius: var(--ids-radius-control);
+  border: none;
+  background: var(--ids-accent);
+  color: var(--ids-on-accent);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ids-btn-primary:hover {
+  background: var(--ids-accent-hover);
+}
+
+.ids-content {
+  padding-block: var(--ids-space-6);
+  padding-inline: var(--ids-space-7);
+  max-width: 1440px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ids-space-5);
+}
+
+.ids-panel {
+  background: var(--ids-panel);
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-card);
+  padding: var(--ids-space-5);
+}
+
+.ids-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ids-space-4);
+}
+
+.ids-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ids-badge-ok {
+  background: var(--ids-success-bg);
+  color: var(--ids-success);
+}
+
+.ids-badge-warn {
+  background: var(--ids-warning-bg);
+  color: var(--ids-warning);
+}
+
+.ids-badge-info {
+  background: var(--ids-info-bg);
+  color: var(--ids-info);
+}
+
+.ids-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ids-table th,
+.ids-table td {
+  padding: 12px 14px;
+  text-align: start;
+  border-bottom: 1px solid var(--ids-border);
+}
+
+.ids-table th {
+  color: var(--ids-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ids-table tr:last-child td {
+  border-bottom: none;
+}
+
+@media (max-width: 900px) {
+  .ids-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

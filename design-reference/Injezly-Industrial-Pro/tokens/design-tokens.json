@@ -1,0 +1,224 @@
+{
+  "meta": {
+    "name": "Injezly Industrial Design System",
+    "version": "1.0.0",
+    "theme": "dark",
+    "source": "reference/03-original-cashier.html",
+    "status": "Approved visual direction; role extensions and production refinements proposed",
+    "units": "px unless specified",
+    "currencyExample": "EGP"
+  },
+  "color": {
+    "canvas": "#101113",
+    "rail": "#151619",
+    "panel": "#181A1E",
+    "raised": "#1E2025",
+    "hover": "#26292E",
+    "border": "#2B2E34",
+    "borderStrong": "#41444C",
+    "text": "#F1F2F4",
+    "muted": "#8E939E",
+    "accent": "#FF783E",
+    "accentHover": "#FF905E",
+    "accentSubtle": "#2C211D",
+    "onAccent": "#171211",
+    "success": "#68C99B",
+    "successBg": "#1E332A",
+    "warning": "#EFBD69",
+    "warningBg": "#332B20",
+    "danger": "#FF8585",
+    "dangerBg": "#352323",
+    "info": "#88B7CA",
+    "infoBg": "#202B32"
+  },
+  "typography": {
+    "family": {
+      "latin": "Inter, Segoe UI, Arial, sans-serif",
+      "arabic": "IBM Plex Sans Arabic, Segoe UI, Tahoma, sans-serif",
+      "mono": "ui-monospace, Consolas, monospace"
+    },
+    "size": {
+      "micro": 10,
+      "caption": 11,
+      "small": 12,
+      "body": 13,
+      "label": 14,
+      "section": 15,
+      "price": 16,
+      "panelTitle": 20,
+      "headline": 29,
+      "total": 31,
+      "kdsHeadline": 34,
+      "kdsItem": 17
+    },
+    "weight": {
+      "regular": 400,
+      "medium": 500,
+      "semibold": 600,
+      "strong": 650,
+      "bold": 700,
+      "display": 750
+    },
+    "lineHeight": {
+      "body": 1.45,
+      "headline": 1.1
+    },
+    "letterSpacing": {
+      "headline": "-0.055em",
+      "brand": "-0.065em",
+      "eyebrow": "0.12em",
+      "numeric": "-0.035em"
+    },
+    "numbers": "tabular-nums"
+  },
+  "spacing": {
+    "base": 4,
+    "scale": [
+      0,
+      4,
+      8,
+      12,
+      16,
+      20,
+      24,
+      28,
+      32,
+      40,
+      48,
+      64
+    ],
+    "referenceExceptions": [
+      5,
+      6,
+      7,
+      9,
+      10,
+      13,
+      15,
+      17,
+      18,
+      22,
+      23,
+      25,
+      26,
+      27,
+      36
+    ]
+  },
+  "radius": {
+    "small": 4,
+    "control": 6,
+    "input": 7,
+    "card": 8,
+    "brand": 9,
+    "dialog": 12,
+    "pill": 999
+  },
+  "stroke": {
+    "border": 1,
+    "icon": 1.65,
+    "focus": 2,
+    "activeNav": 3,
+    "ticketStatus": 4
+  },
+  "layout": {
+    "rail": 76,
+    "topbar": 72,
+    "posCart": 365,
+    "posCartWide": 400,
+    "posCartNarrow": 330,
+    "waiterDetail": 330,
+    "pagePaddingX": 28,
+    "pagePaddingY": 26,
+    "productGap": 10,
+    "panelGap": 14,
+    "breakpoints": {
+      "mobileMax": 760,
+      "managementCompactMax": 1100,
+      "posCompactMax": 1120,
+      "posWideMin": 1500
+    },
+    "designReferenceViewport": [
+      1440,
+      1000
+    ]
+  },
+  "interaction": {
+    "durationMs": 150,
+    "feedbackMs": 200,
+    "desktopControlMin": 40,
+    "touchControlRecommendedMin": 48,
+    "touchPrimary": 52,
+    "posPay": 54,
+    "focusOffset": 3,
+    "reducedMotion": "respect prefers-reduced-motion"
+  },
+  "semantic": {
+    "order": {
+      "new": "info",
+      "preparing": "warning",
+      "ready": "success",
+      "late": "danger",
+      "paid": "success",
+      "cancelled": "danger"
+    },
+    "table": {
+      "available": "success",
+      "occupied": "warning",
+      "reserved": "info",
+      "awaitingPayment": "neutral"
+    },
+    "inventory": {
+      "available": "success",
+      "low": "warning",
+      "out": "danger"
+    }
+  },
+  "component": {
+    "button": {
+      "height": 40,
+      "touchHeight": 52,
+      "radius": 6
+    },
+    "card": {
+      "radius": 8,
+      "border": 1
+    },
+    "productCard": {
+      "minHeight": 135,
+      "padding": 13,
+      "gap": 10
+    },
+    "input": {
+      "height": 46,
+      "radius": 7
+    },
+    "navItem": {
+      "height": 56,
+      "width": 56
+    },
+    "paymentPanel": {
+      "width": 365,
+      "primaryHeight": 54
+    },
+    "ticket": {
+      "statusBorder": 4,
+      "itemSize": 17,
+      "timerSize": 24
+    },
+    "dataTable": {
+      "cellPaddingY": 12,
+      "cellPaddingX": 17,
+      "headerSize": 10
+    },
+    "badge": {
+      "radius": 4,
+      "fontSize": 11
+    }
+  },
+  "assets": {
+    "conceptMark": "assets/concept-mark.svg",
+    "icons": "assets/icons.js",
+    "fonts": "No font binaries included; fallback fonts are used if unavailable."
+  }
+}

@@ -1,0 +1,52 @@
+/* Injezly Industrial Design System v1.0 — semantic CSS variables */
+:root {
+  --ids-canvas: #101113;
+  --ids-rail: #151619;
+  --ids-panel: #181A1E;
+  --ids-raised: #1E2025;
+  --ids-hover: #26292E;
+  --ids-border: #2B2E34;
+  --ids-border-strong: #41444C;
+  --ids-text: #F1F2F4;
+  --ids-muted: #8E939E;
+  --ids-accent: #FF783E;
+  --ids-accent-hover: #FF905E;
+  --ids-accent-subtle: #2C211D;
+  --ids-on-accent: #171211;
+  --ids-success: #68C99B;
+  --ids-success-bg: #1E332A;
+  --ids-warning: #EFBD69;
+  --ids-warning-bg: #332B20;
+  --ids-danger: #FF8585;
+  --ids-danger-bg: #352323;
+  --ids-info: #88B7CA;
+  --ids-info-bg: #202B32;
+  --ids-font-latin: Inter, "Segoe UI", Arial, sans-serif;
+  --ids-font-arabic: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+  --ids-font-mono: ui-monospace, Consolas, monospace;
+  --ids-font-body: 13px;
+  --ids-line-body: 1.45;
+  --ids-space-1: 4px;
+  --ids-space-2: 8px;
+  --ids-space-3: 12px;
+  --ids-space-4: 16px;
+  --ids-space-5: 20px;
+  --ids-space-6: 24px;
+  --ids-space-7: 28px;
+  --ids-space-8: 32px;
+  --ids-radius-control: 6px;
+  --ids-radius-card: 8px;
+  --ids-radius-dialog: 12px;
+  --ids-rail-width: 76px;
+  --ids-topbar-height: 72px;
+  --ids-pos-cart-width: 365px;
+  --ids-touch-target: 48px;
+  --ids-motion-fast: 150ms;
+}
+
+[lang="ar"] {
+  font-family: var(--ids-font-arabic);
+}
+[lang="en"] {
+  font-family: var(--ids-font-latin);
+}
