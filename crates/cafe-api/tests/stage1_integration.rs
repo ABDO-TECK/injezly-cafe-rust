@@ -92,7 +92,7 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
     let login_json = body_json(login_resp).await;
     let admin_token = login_json["token"].as_str().unwrap().to_string();
     assert_eq!(login_json["redirect_path"], "/admin");
-    assert!(login_json["user"]["branch_name"].is_null());
+    assert_eq!(login_json["user"]["branch_name"], "الفرع الرئيسي");
 
     let admin_branches = build_router(state.clone(), None)
         .oneshot(
