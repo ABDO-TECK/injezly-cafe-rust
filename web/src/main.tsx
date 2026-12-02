@@ -8,6 +8,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './styles/pos.css';
 import './styles/ops.css';
+import './styles/manager.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

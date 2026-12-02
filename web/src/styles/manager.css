@@ -1,0 +1,145 @@
+/* Industrial Pro Branch Manager Dashboard, Inventory, Availability & Staff Styles */
+
+.mgr-head-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.mgr-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mgr-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.mgr-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--ids-border);
+}
+
+.mgr-list-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.mgr-list-row:first-child {
+  padding-top: 0;
+}
+
+.mgr-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.mgr-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mgr-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.mgr-cat-card {
+  background: var(--ids-raised);
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-card);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mgr-prod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+
+.mgr-prod-card {
+  background: var(--ids-raised);
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-card);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mgr-prod-card.is-disabled {
+  border-color: rgba(209, 91, 91, 0.35);
+  background: rgba(209, 91, 91, 0.04);
+}
+
+.mgr-prod-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ids-border);
+}
+
+.mgr-variants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mgr-variant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--ids-panel);
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-control);
+}
+
+.mgr-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mgr-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mgr-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+@media (max-width: 1080px) {
+  .mgr-split {
+    grid-template-columns: 1fr;
+  }
+}

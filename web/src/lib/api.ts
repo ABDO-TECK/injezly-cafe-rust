@@ -287,6 +287,119 @@ export interface TableRequestDecision {
   created_table: PosTable | null;
 }
 
+export type InventoryAdjustMode = 'add' | 'remove' | 'set';
+
+export interface ManagerRecentOrder {
+  id: number;
+  daily_order_number: number | null;
+  status: string;
+  order_type: string;
+  table_number: number | null;
+  waiter_name: string | null;
+  amount: string;
+  created_at: string;
+}
+
+export interface BranchOverview {
+  branch_id: number;
+  branch_name: string;
+  currency_code: string;
+  currency_symbol: string;
+  sales_today: string;
+  discounts_today: string;
+  orders_today: number;
+  open_tickets: number;
+  awaiting_kitchen: number;
+  tables_total: number;
+  tables_occupied: number;
+  tables_available: number;
+  tables_reserved: number;
+  pending_table_requests: number;
+  staff_count: number;
+  low_stock_count: number;
+  out_of_stock_count: number;
+  unavailable_items_count: number;
+  recent_orders: ManagerRecentOrder[];
+}
+
+export interface InventoryItem {
+  inventory_id: number | null;
+  variant_id: number;
+  product_id: number;
+  product_name: string;
+  category_name: string | null;
+  size: string;
+  price: string;
+  quantity: number;
+  is_available: boolean;
+  last_updated: string | null;
+}
+
+export interface InventoryHistoryEntry {
+  id: number;
+  inventory_id: number;
+  product_variant_id: number;
+  product_name: string;
+  size: string;
+  type: 'add' | 'remove' | 'order';
+  change_amount: number;
+  old_quantity: number;
+  new_quantity: number;
+  notes: string | null;
+  user_id: number;
+  user_name: string;
+  created_at: string;
+}
+
+export interface BranchCategoryAvailability {
+  id: number;
+  name: string;
+  name_ar: string | null;
+  name_en: string | null;
+  global_available: boolean;
+  is_available: boolean;
+  product_count: number;
+}
+
+export interface BranchVariantAvailability {
+  id: number;
+  product_id: number;
+  size: string;
+  price: string;
+  stock_qty: number | null;
+  is_available: boolean;
+}
+
+export interface BranchProductAvailability {
+  id: number;
+  name: string;
+  category_id: number | null;
+  category_name: string | null;
+  price: string | null;
+  use_variants: boolean;
+  global_available: boolean;
+  is_available: boolean;
+  variants: BranchVariantAvailability[];
+}
+
+export interface BranchAvailabilityCatalog {
+  branch_id: number;
+  categories: BranchCategoryAvailability[];
+  products: BranchProductAvailability[];
+}
+
+export interface StaffMember {
+  id: number;
+  username: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  role: UserRole;
+  branch_id: number | null;
+  active_sessions: number;
+  created_at: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -546,5 +659,118 @@ export const apiClient = {
         approve,
         response_notes: responseNotes,
       }),
+    }),
+  getManagerOverview: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<BranchOverview>(`/api/v1/manager/overview${qs}`);
+  },
+  getManagerInventory: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<InventoryItem[]>(`/api/v1/manager/inventory${qs}`);
+  },
+  getManagerInventoryHistory: (branchId?: number | null, limit = 50) => {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch_id', String(branchId));
+    params.set('limit', String(limit));
+    return apiFetch<InventoryHistoryEntry[]>(`/api/v1/manager/inventory/history?${params.toString()}`);
+  },
+  adjustManagerInventory: (payload: {
+    branch_id?: number | null;
+    variant_id: number;
+    mode: InventoryAdjustMode;
+    amount: number;
+    notes?: string;
+  }) =>
+    apiFetch<InventoryItem>('/api/v1/manager/inventory/adjust', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getManagerAvailability: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<BranchAvailabilityCatalog>(`/api/v1/manager/availability${qs}`);
+  },
+  toggleManagerCategoryAvailability: (
+    categoryId: number,
+    isAvailable: boolean,
+    branchId?: number | null,
+  ) =>
+    apiFetch<{ id: number; branch_id: number; is_available: boolean }>(
+      `/api/v1/manager/availability/categories/${categoryId}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ branch_id: branchId ?? null, is_available: isAvailable }),
+      },
+    ),
+  toggleManagerProductAvailability: (
+    productId: number,
+    isAvailable: boolean,
+    branchId?: number | null,
+  ) =>
+    apiFetch<{ id: number; branch_id: number; is_available: boolean }>(
+      `/api/v1/manager/availability/products/${productId}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ branch_id: branchId ?? null, is_available: isAvailable }),
+      },
+    ),
+  toggleManagerVariantAvailability: (
+    variantId: number,
+    isAvailable: boolean,
+    branchId?: number | null,
+  ) =>
+    apiFetch<{ id: number; branch_id: number; is_available: boolean }>(
+      `/api/v1/manager/availability/variants/${variantId}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ branch_id: branchId ?? null, is_available: isAvailable }),
+      },
+    ),
+  getManagerStaff: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<StaffMember[]>(`/api/v1/manager/staff${qs}`);
+  },
+  createManagerStaff: (payload: {
+    branch_id?: number | null;
+    username: string;
+    password: string;
+    name: string;
+    email?: string;
+    phone?: string;
+    role: 'cashier' | 'waiter' | 'employee';
+  }) =>
+    apiFetch<StaffMember>('/api/v1/manager/staff', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateManagerStaff: (
+    staffId: number,
+    payload: {
+      branch_id?: number | null;
+      name: string;
+      email?: string;
+      phone?: string;
+      role: 'cashier' | 'waiter' | 'employee';
+    },
+  ) =>
+    apiFetch<StaffMember>(`/api/v1/manager/staff/${staffId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resetManagerStaffPassword: (
+    staffId: number,
+    newPassword: string,
+    branchId?: number | null,
+  ) =>
+    apiFetch<{ success: boolean; id: number }>(
+      `/api/v1/manager/staff/${staffId}/reset-password`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ branch_id: branchId ?? null, new_password: newPassword }),
+      },
+    ),
+  deleteManagerStaff: (staffId: number, branchId?: number | null) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/staff/${staffId}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
 };

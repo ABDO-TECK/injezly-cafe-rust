@@ -14,6 +14,7 @@ import {
 import { apiClient, ApiError, type UserRole } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
 import { ComponentKitView } from './ComponentKitView';
 import { KitchenDisplayView } from './KitchenDisplayView';
@@ -32,8 +33,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '1', version: 'v0.1.0-alpha.1', nameAr: 'قاعدة PostgreSQL (27 جدولاً) والمصادقة', nameEn: 'PostgreSQL Schema & Auth', state: 'done' },
   { id: '2', version: 'v0.1.0-alpha.2', nameAr: 'مكونات IIDS الموحدة وتسجيل الدخول', nameEn: 'IIDS Shared Kit & Login', state: 'done' },
   { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'done' },
-  { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'current' },
-  { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'planned' },
+  { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'done' },
+  { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'current' },
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'planned' },
   { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'planned' },
 ];
@@ -43,6 +44,9 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
     case 'owner':
       return [
         { id: 'overview', label: t('الإدارة', 'Overview'), icon: 'store' },
+        { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
+        { id: 'availability', label: t('التوفر', 'Menu'), icon: 'all' },
+        { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
         { id: 'orders', label: t('الفواتير', 'Invoices'), icon: 'orders' },
         { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
@@ -53,6 +57,9 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
     case 'branch_manager':
       return [
         { id: 'overview', label: t('الفرع', 'Branch'), icon: 'store' },
+        { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
+        { id: 'availability', label: t('التوفر', 'Menu'), icon: 'all' },
+        { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
         { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
         { id: 'requests', label: t('الحجوزات', 'Bookings'), icon: 'dine' },
@@ -98,6 +105,14 @@ export function RoleWorkspacePage() {
 
   const activeBranch = branches.find((b) => b.id === selectedBranchId);
   const posBranchId = selectedBranchId ?? user.branch_id ?? branches[0]?.id ?? null;
+  const isBranchManagerView =
+    (user.role === 'branch_manager' &&
+      (activeNav === 'overview' ||
+        activeNav === 'inventory' ||
+        activeNav === 'availability' ||
+        activeNav === 'staff')) ||
+    (user.role === 'owner' &&
+      (activeNav === 'inventory' || activeNav === 'availability' || activeNav === 'staff'));
   const isCashierPosView =
     (user.role === 'cashier' && activeNav !== 'kitchen') ||
     ((user.role === 'owner' || user.role === 'branch_manager') &&
@@ -110,6 +125,7 @@ export function RoleWorkspacePage() {
     (user.role === 'employee' && activeNav === 'overview') ||
     (user.role !== 'employee' && activeNav === 'kitchen');
   const hideOuterHead =
+    isBranchManagerView ||
     (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) ||
     isWaiterFloorView ||
     isKitchenView;
@@ -222,13 +238,24 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.1.0-alpha.4'}
+              {health?.version ?? 'v0.1.0-alpha.5'}
             </Badge>
           </div>
         </div>
       )}
 
-      {isKitchenView ? (
+      {isBranchManagerView ? (
+        <BranchManagerView
+          tab={
+            activeNav === 'inventory' || activeNav === 'availability' || activeNav === 'staff'
+              ? activeNav
+              : 'overview'
+          }
+          branchId={posBranchId}
+          currentUserId={user.id}
+          onNavigateTab={(next) => setActiveNav(next)}
+        />
+      ) : isKitchenView ? (
         <KitchenDisplayView branchId={posBranchId} userRole={user.role} />
       ) : isWaiterFloorView ? (
         <WaiterFloorView
@@ -286,8 +313,8 @@ export function RoleWorkspacePage() {
             />
             <StatCard
               label={t('إصدار المرحلة', 'Stage Build')}
-              value={<span className="ids-num">alpha.4</span>}
-              hint="WebSockets KDS + Floor"
+              value={<span className="ids-num">alpha.5</span>}
+              hint="Branch Manager + Inventory"
               icon="key"
             />
           </div>

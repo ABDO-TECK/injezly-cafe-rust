@@ -180,7 +180,9 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
       ev.event === 'order_status_changed' ||
       ev.event === 'order_paid' ||
       ev.event === 'order_cancelled' ||
-      ev.event === 'table_updated'
+      ev.event === 'table_updated' ||
+      ev.event === 'inventory_updated' ||
+      ev.event === 'availability_updated'
     ) {
       if (tab === 'pos') void loadCatalog();
       if (tab === 'orders') void loadOrdersAndInvoices();

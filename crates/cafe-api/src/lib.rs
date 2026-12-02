@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod error;
+pub mod manager;
 pub mod ops;
 pub mod pos;
 pub mod rate_limit;
@@ -169,7 +170,40 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route(
             "/floor/table-requests/{id}/respond",
             post(ops::post_respond_table_request),
-        );
+        )
+        .route("/manager/overview", get(manager::get_overview))
+        .route("/manager/inventory", get(manager::get_inventory))
+        .route(
+            "/manager/inventory/history",
+            get(manager::get_inventory_history),
+        )
+        .route(
+            "/manager/inventory/adjust",
+            post(manager::post_adjust_inventory),
+        )
+        .route("/manager/availability", get(manager::get_availability))
+        .route(
+            "/manager/availability/categories/{id}",
+            post(manager::post_category_availability),
+        )
+        .route(
+            "/manager/availability/products/{id}",
+            post(manager::post_product_availability),
+        )
+        .route(
+            "/manager/availability/variants/{id}",
+            post(manager::post_variant_availability),
+        )
+        .route(
+            "/manager/staff",
+            get(manager::get_staff).post(manager::post_create_staff),
+        )
+        .route("/manager/staff/{id}/update", post(manager::post_update_staff))
+        .route(
+            "/manager/staff/{id}/reset-password",
+            post(manager::post_reset_staff_password),
+        )
+        .route("/manager/staff/{id}/delete", post(manager::post_delete_staff));
 
     let mut router = Router::new()
         .nest("/api/v1", api_routes)
@@ -212,7 +246,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.4",
+                "0.1.0-alpha.5",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -247,7 +281,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.4",
+                "0.1.0-alpha.5",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
