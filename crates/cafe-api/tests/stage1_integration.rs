@@ -106,7 +106,10 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
         .unwrap();
     assert_eq!(admin_branches.status(), StatusCode::OK);
     let admin_branches_json = body_json(admin_branches).await;
-    assert!(!admin_branches_json["branches"].as_array().unwrap().is_empty());
+    assert!(!admin_branches_json["branches"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 
     let me_resp = build_router(state.clone(), None)
         .oneshot(
