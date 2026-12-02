@@ -85,9 +85,9 @@ impl AuthenticatedUser {
     }
 
     pub fn require_branch_id(&self) -> Result<i64, ApiError> {
-        self.0.branch_id.ok_or_else(|| {
-            ApiError::Forbidden("هذا الحساب غير مرتبط بأي فرع نشط".to_string())
-        })
+        self.0
+            .branch_id
+            .ok_or_else(|| ApiError::Forbidden("هذا الحساب غير مرتبط بأي فرع نشط".to_string()))
     }
 }
 
@@ -101,8 +101,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
 
         let fp = read_hardware_fingerprint();
-        let expected_serial =
-            generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+        let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
         let activated = is_system_activated(
             pool,
             &expected_serial,
@@ -126,9 +125,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
 
         let user = find_session_user(pool, &token_hash)
             .await?
-            .ok_or_else(|| {
-                ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string())
-            })?;
+            .ok_or_else(|| ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string()))?;
 
         Ok(Self(user))
     }
@@ -329,7 +326,9 @@ pub async fn post_activate(
     let expected = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
 
     if !verify_serial_constant_time(&payload.serial_key, &expected) {
-        return Err(ApiError::Unprocessable("مفتاح التفعيل غير صحيح".to_string()));
+        return Err(ApiError::Unprocessable(
+            "مفتاح التفعيل غير صحيح".to_string(),
+        ));
     }
 
     activate_system(pool, &expected, &fp.processor_id, &fp.hdd_id).await?;

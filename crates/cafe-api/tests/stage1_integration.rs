@@ -29,9 +29,7 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
     run_migrations(&pool).await.expect("run migrations");
 
     let admin_hash = hash_password("admin123").expect("hash admin password");
-    let seed1 = seed_defaults(&pool, &admin_hash)
-        .await
-        .expect("first seed");
+    let seed1 = seed_defaults(&pool, &admin_hash).await.expect("first seed");
     let seed2 = seed_defaults(&pool, &admin_hash)
         .await
         .expect("idempotent second seed");
@@ -39,8 +37,7 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
     assert_eq!(seed1.admin_user_id, seed2.admin_user_id);
 
     let fp = read_hardware_fingerprint();
-    let expected_serial =
-        generate_serial(&fp.processor_id, &fp.hdd_id, "INJEZLY_CAFE_2024");
+    let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, "INJEZLY_CAFE_2024");
     system_repo::activate_system(&pool, &expected_serial, &fp.processor_id, &fp.hdd_id)
         .await
         .expect("activate system");
@@ -132,8 +129,7 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
                 .header(CONTENT_TYPE, "application/json")
                 .header("x-forwarded-for", "10.0.0.2")
                 .body(Body::from(
-                    json!({ "username": "cashier_test", "password": "cashierPass#1" })
-                        .to_string(),
+                    json!({ "username": "cashier_test", "password": "cashierPass#1" }).to_string(),
                 ))
                 .unwrap(),
         )
@@ -217,11 +213,13 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
 
     // 4. Monotonic clock rollback detection returns 400
     let future_ts = (Utc::now().timestamp() + 3600).to_string();
-    sqlx::query("UPDATE system_settings SET setting_value = $1 WHERE setting_key = 'last_valid_time'")
-        .bind(&future_ts)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE system_settings SET setting_value = $1 WHERE setting_key = 'last_valid_time'",
+    )
+    .bind(&future_ts)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let clock_err = build_router(state.clone(), None)
         .oneshot(
@@ -266,15 +264,13 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
         .unwrap();
     assert_eq!(after_logout.status(), StatusCode::UNAUTHORIZED);
 
-    assert!(
-        system_repo::is_system_activated(
-            &pool,
-            &expected_serial,
-            &fp.processor_id,
-            &fp.hdd_id,
-            verify_serial_constant_time
-        )
-        .await
-        .unwrap()
-    );
+    assert!(system_repo::is_system_activated(
+        &pool,
+        &expected_serial,
+        &fp.processor_id,
+        &fp.hdd_id,
+        verify_serial_constant_time
+    )
+    .await
+    .unwrap());
 }

@@ -29,11 +29,8 @@ fn spawn_embedded_server(is_production: bool, activation_salt: String, admin_pwd
                             }
                             if !is_production {
                                 let fp = read_hardware_fingerprint();
-                                let expected = generate_serial(
-                                    &fp.processor_id,
-                                    &fp.hdd_id,
-                                    &activation_salt,
-                                );
+                                let expected =
+                                    generate_serial(&fp.processor_id, &fp.hdd_id, &activation_salt);
                                 let _ = cafe_db::system_repo::ensure_dev_activation(
                                     &pool,
                                     &expected,

@@ -45,12 +45,8 @@ impl IntoResponse for ApiError {
                 "system_not_activated",
                 "النظام غير مفعّل. يرجى إدخال مفتاح التفعيل الصحيح.".to_string(),
             ),
-            Self::Unprocessable(msg) => {
-                (StatusCode::UNPROCESSABLE_ENTITY, "validation_error", msg)
-            }
-            Self::TooManyRequests(msg) => {
-                (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", msg)
-            }
+            Self::Unprocessable(msg) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error", msg),
+            Self::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", msg),
             Self::DatabaseUnavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "database_unavailable",
@@ -59,7 +55,14 @@ impl IntoResponse for ApiError {
             Self::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg),
         };
 
-        (status, Json(ErrorBody { error: code, message })).into_response()
+        (
+            status,
+            Json(ErrorBody {
+                error: code,
+                message,
+            }),
+        )
+            .into_response()
     }
 }
 
