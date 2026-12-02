@@ -1,7 +1,12 @@
+pub mod auth;
+pub mod error;
+pub mod rate_limit;
+
+use crate::rate_limit::LoginRateLimiter;
 use axum::{
     extract::State,
     http::{HeaderValue, StatusCode},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use cafe_domain::{
@@ -11,6 +16,7 @@ use cafe_domain::{
 use serde::Serialize;
 use sqlx::PgPool;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tower_http::{
     cors::CorsLayer,
     services::{ServeDir, ServeFile},
@@ -22,6 +28,26 @@ use tower_http::{
 pub struct AppState {
     pub db: Option<PgPool>,
     pub version: &'static str,
+    pub activation_salt: String,
+    pub is_production: bool,
+    pub login_limiter: Arc<LoginRateLimiter>,
+}
+
+impl AppState {
+    pub fn new(
+        db: Option<PgPool>,
+        version: &'static str,
+        activation_salt: String,
+        is_production: bool,
+    ) -> Self {
+        Self {
+            db,
+            version,
+            activation_salt,
+            is_production,
+            login_limiter: Arc::new(LoginRateLimiter::default()),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -99,7 +125,16 @@ async fn meta_enums() -> Json<EnumsResponse> {
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api_routes = Router::new()
         .route("/health", get(health))
-        .route("/meta/enums", get(meta_enums));
+        .route("/meta/enums", get(meta_enums))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .route("/auth/me", get(auth::me))
+        .route(
+            "/system/activation",
+            get(auth::get_activation_status).post(auth::post_activate),
+        )
+        .route("/owner/ping", get(auth::owner_ping))
+        .route("/branch/scope-check", get(auth::branch_scope_check));
 
     let mut router = Router::new().nest("/api/v1", api_routes).with_state(state);
 
@@ -137,10 +172,12 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState {
-                db: None,
-                version: "0.1.0-alpha.0",
-            },
+            AppState::new(
+                None,
+                "0.1.0-alpha.1",
+                "INJEZLY_CAFE_2024".to_string(),
+                false,
+            ),
             None,
         );
 
@@ -170,10 +207,12 @@ mod tests {
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState {
-                db: None,
-                version: "0.1.0-alpha.0",
-            },
+            AppState::new(
+                None,
+                "0.1.0-alpha.1",
+                "INJEZLY_CAFE_2024".to_string(),
+                false,
+            ),
             None,
         );
 

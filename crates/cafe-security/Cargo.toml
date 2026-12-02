@@ -1,0 +1,15 @@
+[package]
+name = "cafe-security"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+argon2.workspace = true
+bcrypt.workspace = true
+hex.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true

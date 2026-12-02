@@ -1,4 +1,9 @@
 use cafe_api::AppState;
+use cafe_security::activation::{
+    generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
+};
+use cafe_security::password::hash_password;
+use cafe_security::production::assert_safe_production_config;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -15,10 +20,51 @@ async fn main() {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
+    let is_production = std::env::var("APP_ENV")
+        .map(|v| v.eq_ignore_ascii_case("production"))
+        .unwrap_or(false);
+    let secret_key = std::env::var("CAFE_SECRET_KEY").unwrap_or_default();
+    let admin_default_password = std::env::var("ADMIN_DEFAULT_PASSWORD").ok();
+    let activation_salt =
+        std::env::var("CAFE_ACTIVATION_SALT").unwrap_or_else(|_| "INJEZLY_CAFE_2024".to_string());
+
+    assert_safe_production_config(
+        is_production,
+        &secret_key,
+        admin_default_password.as_deref(),
+    )
+    .expect("safe production security configuration");
+
     let db = match std::env::var("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => match cafe_db::create_pool(&url).await {
             Ok(pool) => {
                 tracing::info!("connected to PostgreSQL");
+                cafe_db::run_migrations(&pool)
+                    .await
+                    .expect("run PostgreSQL migrations");
+
+                let pwd_plain = admin_default_password
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("admin123");
+                let pwd_hash = hash_password(pwd_plain).expect("hash admin password");
+                cafe_db::seed::seed_defaults(&pool, &pwd_hash)
+                    .await
+                    .expect("seed defaults");
+
+                if !is_production {
+                    let fp = read_hardware_fingerprint();
+                    let expected = generate_serial(&fp.processor_id, &fp.hdd_id, &activation_salt);
+                    let _ = cafe_db::system_repo::ensure_dev_activation(
+                        &pool,
+                        &expected,
+                        &fp.processor_id,
+                        &fp.hdd_id,
+                        verify_serial_constant_time,
+                    )
+                    .await;
+                }
+
                 Some(pool)
             }
             Err(err) => {
@@ -47,10 +93,12 @@ async fn main() {
         .expect("valid APP_HOST:APP_PORT socket address");
 
     let app = cafe_api::build_router(
-        AppState {
+        AppState::new(
             db,
-            version: env!("CARGO_PKG_VERSION"),
-        },
+            env!("CARGO_PKG_VERSION"),
+            activation_salt,
+            is_production,
+        ),
         Some(static_dir),
     );
 

@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 axum.workspace = true
 cafe-api.workspace = true
 cafe-db.workspace = true
+cafe-security.workspace = true
 dotenvy.workspace = true
 tauri = { version = "2", features = [] }
 tokio.workspace = true

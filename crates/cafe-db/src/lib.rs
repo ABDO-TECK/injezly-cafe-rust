@@ -1,3 +1,7 @@
+pub mod auth_repo;
+pub mod seed;
+pub mod system_repo;
+
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use std::time::Duration;
@@ -13,4 +17,8 @@ pub async fn create_pool(database_url: &str) -> Result<PgPool, sqlx::Error> {
 pub async fn check_health(pool: &PgPool) -> Result<bool, sqlx::Error> {
     let row: (i32,) = sqlx::query_as("SELECT 1").fetch_one(pool).await?;
     Ok(row.0 == 1)
+}
+
+pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    sqlx::migrate!("./migrations").run(pool).await
 }

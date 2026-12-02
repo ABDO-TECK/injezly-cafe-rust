@@ -9,8 +9,8 @@ interface HealthPayload {
 }
 
 const ALPHA_STAGES = [
-  { id: '0', version: 'v0.1.0-alpha.0', nameAr: 'التأسيس، Rust Workspace، وCI/CD', nameEn: 'Foundation, Workspace & CI/CD', status: 'active' },
-  { id: '1', version: 'v0.1.0-alpha.1', nameAr: 'قاعدة PostgreSQL (27 جدولاً) والمصادقة', nameEn: 'PostgreSQL Schema & Auth', status: 'pending' },
+  { id: '0', version: 'v0.1.0-alpha.0', nameAr: 'التأسيس، Rust Workspace، وCI/CD', nameEn: 'Foundation, Workspace & CI/CD', status: 'done' },
+  { id: '1', version: 'v0.1.0-alpha.1', nameAr: 'قاعدة PostgreSQL (27 جدولاً) والمصادقة', nameEn: 'PostgreSQL Schema & Auth', status: 'active' },
   { id: '2', version: 'v0.1.0-alpha.2', nameAr: 'مكونات IIDS الموحدة وتسجيل الدخول', nameEn: 'IIDS Shared Kit & Login', status: 'pending' },
   { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', status: 'pending' },
   { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', status: 'pending' },
@@ -86,7 +86,7 @@ export function App() {
           </div>
 
           <div className="ids-actions">
-            <span className="ids-badge ids-badge-warn ids-num">v0.1.0-alpha.0</span>
+            <span className="ids-badge ids-badge-warn ids-num">v0.1.0-alpha.1</span>
             <button
               type="button"
               className="ids-btn-secondary"
@@ -164,15 +164,19 @@ export function App() {
                     <td>{isAr ? stage.nameAr : stage.nameEn}</td>
                     <td>
                       <span
-                        className={`ids-badge ${stage.status === 'active' ? 'ids-badge-ok' : 'ids-badge-warn'}`}
+                        className={`ids-badge ${stage.status === 'pending' ? 'ids-badge-warn' : 'ids-badge-ok'}`}
                       >
-                        {stage.status === 'active'
+                        {stage.status === 'done'
                           ? isAr
-                            ? 'مكتمل (المرحلة الحالية)'
-                            : 'Complete (Current)'
-                          : isAr
-                            ? 'قادم'
-                            : 'Planned'}
+                            ? 'مكتمل'
+                            : 'Complete'
+                          : stage.status === 'active'
+                            ? isAr
+                              ? 'مكتمل (المرحلة الحالية)'
+                              : 'Complete (Current)'
+                            : isAr
+                              ? 'قادم'
+                              : 'Planned'}
                       </span>
                     </td>
                   </tr>
