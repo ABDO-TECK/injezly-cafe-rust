@@ -182,7 +182,16 @@ pub async fn seed_defaults(
             category_ids.push((name, cat_id));
         }
 
-        let products: [(&str, &str, &str, bool, &[(&str, &str, &str)]); 8] = [
+        type SeedVariant = (&'static str, &'static str, &'static str);
+        type SeedProduct = (
+            &'static str,
+            &'static str,
+            &'static str,
+            bool,
+            &'static [SeedVariant],
+        );
+
+        let products: [SeedProduct; 8] = [
             (
                 "Coffee",
                 "إسبريسو دبل",
