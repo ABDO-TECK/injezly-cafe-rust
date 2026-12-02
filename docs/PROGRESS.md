@@ -1,7 +1,7 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.1.0-alpha.3` (جاري البناء والتحقق على GitHub)
+- **الإصدار الحالي:** `v0.1.0-alpha.3` (Pre-release منشور على GitHub)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
 - **المرحلة المكتملة:** المرحلة 3 — الشريحة الرأسية الأولى للكاشير (**Cashier POS**): قائمة الطعام والمتغيرات والمخزون والطلبات والفواتير المرتبطة بـ PostgreSQL
@@ -11,7 +11,7 @@
 
 ## سجل المراحل
 
-### المرحلة 3 (`v0.1.0-alpha.3`) — الشريحة الرأسية الأولى للكاشير والفواتير 🔄
+### المرحلة 3 (`v0.1.0-alpha.3`) — الشريحة الرأسية الأولى للكاشير والفواتير ✅
 - **ما تم تنفيذه:**
   - **البذور التمهيدية للقائمة والطاولات (`crates/cafe-db/src/seed.rs`):**
     - بذر متكرر بأمان (`idempotent`) لـ 6 طاولات بالفرع الرئيسي، و4 فئات (`Coffee`, `Cold Drinks`, `Food`, `Desserts`)، و8 أصناف مع أحجام متعددة (`وسط`/`كبير`) ورصيد مخزون مبدئي `50` لكل متغير.
@@ -23,8 +23,14 @@
   - **مسارات HTTP API والواجهة التفاعلية (`crates/cafe-api/src/pos.rs` و`web/src/pages/CashierPosView.tsx`):**
     - مسارات: `GET /api/v1/pos/catalog`، `GET/POST /api/v1/pos/orders`، `POST /api/v1/pos/orders/{id}/pay`، `POST /api/v1/pos/orders/{id}/cancel`، `POST /api/v1/pos/checkout`، `GET /api/v1/pos/invoices`، `GET /api/v1/pos/invoices/{id}`، و`GET /api/v1/pos/shift-summary`.
     - شاشة الكاشير بتصميم **Industrial Pro** (البحث باختصار `F2`، فلاتر الفئات، بطاقات الأصناف والأحجام، السلة الجانبية، أنواع الطلب صالة/تيك أواي/توصيل، حوار الدفع متعدد الوسائل وحساب الباقي، إيصال الطباعة الحرارية/المتصفح `@media print`، وإدارة الطلبات المفتوحة وملخص الوردية)، مع اختبارات التكامل `stage3_pos_integration.rs`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `46984220434`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)`, `Rust Workspace + PostgreSQL Tests` شاملة `clippy` و`14` اختبار وحدة وتكامل بما فيها `stage3_pos_integration` على PostgreSQL 16 و`cargo fmt`, `Tauri v2 Desktop Check (Windows)`).
+  - `Release Build` Run `46984228388` للوسم `v0.1.0-alpha.3`: نجح ونُشر كـ Pre-release على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.1.0-alpha.3` مع المخرجات التالية:
+    - `Injezly.Cafe_0.1.0-alpha.3_x64-setup.exe` (مثبت Windows Tauri v2)
+    - `cafe-desktop.exe` (الملف التنفيذي لتطبيق سطح المكتب)
+    - `cafe-server.exe` (خادم الشبكة المحلية المستقل)
 - **أين توقفنا:**
-  - تم إكمال جميع ملفات المرحلة 3 واجتياز فحوصات `tsc --noEmit` و`vite build` محلياً، وجاري دفع الكود والوسم `v0.1.0-alpha.3` للتحقق على GitHub Actions وبناء حزمة Windows.
+  - تم إغلاق المرحلة 3 بالكامل مع تزامن تام بين النسخة المحلية وGitHub (`v0.1.0-alpha.3`).
 - **الخطوة القادمة (`v0.1.0-alpha.4`):**
   - بناء شاشات النادل والطاولات والحجوزات وقناة البث اللحظي `WebSockets` لشاشة المطبخ (`KDS`) ومتابعة الحالات بالزمن الحقيقي.
 
