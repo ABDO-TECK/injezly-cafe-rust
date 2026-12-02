@@ -134,7 +134,8 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             get(auth::get_activation_status).post(auth::post_activate),
         )
         .route("/owner/ping", get(auth::owner_ping))
-        .route("/branch/scope-check", get(auth::branch_scope_check));
+        .route("/branch/scope-check", get(auth::branch_scope_check))
+        .route("/branches", get(auth::list_branches));
 
     let mut router = Router::new().nest("/api/v1", api_routes).with_state(state);
 
@@ -174,7 +175,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.1",
+                "0.1.0-alpha.2",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -209,7 +210,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.1",
+                "0.1.0-alpha.2",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

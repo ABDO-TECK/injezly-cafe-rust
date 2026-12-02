@@ -1,0 +1,338 @@
+import { useMemo, useState } from 'react';
+import {
+  Alert,
+  AppShell,
+  Badge,
+  Button,
+  DataTable,
+  StatCard,
+  Surface,
+  useToast,
+  type NavItem,
+  type TableColumn,
+} from '../components/iids';
+import { apiClient, ApiError, type UserRole } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { useI18n } from '../lib/i18n';
+import { ComponentKitView } from './ComponentKitView';
+
+interface StageRow {
+  id: string;
+  version: string;
+  nameAr: string;
+  nameEn: string;
+  state: 'done' | 'current' | 'planned';
+}
+
+const MIGRATION_STAGES: StageRow[] = [
+  { id: '0', version: 'v0.1.0-alpha.0', nameAr: 'التأسيس، Rust Workspace، وCI/CD', nameEn: 'Foundation, Workspace & CI/CD', state: 'done' },
+  { id: '1', version: 'v0.1.0-alpha.1', nameAr: 'قاعدة PostgreSQL (27 جدولاً) والمصادقة', nameEn: 'PostgreSQL Schema & Auth', state: 'done' },
+  { id: '2', version: 'v0.1.0-alpha.2', nameAr: 'مكونات IIDS الموحدة وتسجيل الدخول', nameEn: 'IIDS Shared Kit & Login', state: 'current' },
+  { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'planned' },
+  { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'planned' },
+  { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'planned' },
+  { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'planned' },
+  { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'planned' },
+];
+
+function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
+  switch (role) {
+    case 'owner':
+      return [
+        { id: 'overview', label: t('الإدارة', 'Overview'), icon: 'store' },
+        { id: 'kit', label: t('المكونات', 'IIDS Kit'), icon: 'layers' },
+        { id: 'branches', label: t('الفروع', 'Branches'), icon: 'users' },
+        { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
+      ];
+    case 'branch_manager':
+      return [
+        { id: 'overview', label: t('الفرع', 'Branch'), icon: 'store' },
+        { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'all' },
+        { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
+      ];
+    case 'cashier':
+      return [
+        { id: 'overview', label: t('نقطة البيع', 'POS'), icon: 'pos' },
+        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
+      ];
+    case 'waiter':
+      return [
+        { id: 'overview', label: t('الطاولات', 'Tables'), icon: 'table' },
+        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+      ];
+    case 'employee':
+      return [
+        { id: 'overview', label: t('المطبخ', 'Kitchen'), icon: 'kitchen' },
+        { id: 'orders', label: t('التحضير', 'Queue'), icon: 'orders' },
+      ];
+  }
+}
+
+export function RoleWorkspacePage() {
+  const { user, health, redirectPath, branches, selectedBranchId, setSelectedBranchId, logout } =
+    useAuth();
+  const { lang, isAr, toggleLang, t, roleLabel } = useI18n();
+  const { pushToast } = useToast();
+
+  const [activeNav, setActiveNav] = useState('overview');
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [guardCheckResult, setGuardCheckResult] = useState<string | null>(null);
+  const [guardChecking, setGuardChecking] = useState(false);
+
+  const navItems = useMemo(() => {
+    if (!user) return [];
+    return buildNavForRole(user.role, t);
+  }, [user, lang]);
+
+  if (!user) return null;
+
+  const activeBranch = branches.find((b) => b.id === selectedBranchId);
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  async function runGuardCheck() {
+    if (!user) return;
+    setGuardChecking(true);
+    setGuardCheckResult(null);
+    try {
+      if (user.role === 'owner') {
+        const res = await apiClient.getOwnerPing();
+        setGuardCheckResult(
+          t(`نجح التحقق: الدور ${res.role} مخوّل على مستوى النظام`, `Verified: role ${res.role} authorized`),
+        );
+      } else {
+        const res = await apiClient.getBranchScopeCheck();
+        setGuardCheckResult(
+          t(
+            `نجح التحقق: الحساب مقيد بالفرع رقم ${res.branch_id} (${res.role})`,
+            `Verified: scoped to branch #${res.branch_id} (${res.role})`,
+          ),
+        );
+      }
+      pushToast(t('تم التحقق من صلاحيات الخادم بنجاح', 'Server RBAC check passed'), 'good');
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : t('فشل الفحص', 'Check failed');
+      setGuardCheckResult(msg);
+      pushToast(msg, 'bad');
+    } finally {
+      setGuardChecking(false);
+    }
+  }
+
+  const stageColumns: TableColumn<StageRow>[] = [
+    { key: 'id', header: '#', numeric: true, render: (row) => row.id },
+    { key: 'version', header: t('الإصدار', 'Version'), numeric: true, render: (row) => row.version },
+    {
+      key: 'name',
+      header: t('المرحلة', 'Stage'),
+      render: (row) => (isAr ? row.nameAr : row.nameEn),
+    },
+    {
+      key: 'state',
+      header: t('الحالة', 'Status'),
+      render: (row) => (
+        <Badge tone={row.state === 'planned' ? 'warn' : 'good'}>
+          {row.state === 'done'
+            ? t('مكتمل', 'Complete')
+            : row.state === 'current'
+              ? t('المرحلة الحالية', 'Current Stage')
+              : t('مجدول', 'Planned')}
+        </Badge>
+      ),
+    },
+  ];
+
+  return (
+    <AppShell
+      navItems={navItems}
+      activeNav={activeNav}
+      onSelectNav={setActiveNav}
+      navAriaLabel={t('القائمة الجانبية للدور', 'Role Navigation')}
+      wordmarkSub={t('نظام الكافيه ونقاط البيع · Rust', 'INDUSTRIAL CAFE POS · RUST')}
+      userName={user.name}
+      userRoleLabel={roleLabel(user.role)}
+      branches={branches}
+      selectedBranchId={selectedBranchId}
+      canSwitchBranch={user.role === 'owner'}
+      onSelectBranch={setSelectedBranchId}
+      allBranchesLabel={
+        user.role === 'owner' ? t('جميع الفروع', 'All Branches') : t('فرع غير محدد', 'Unassigned')
+      }
+      connectionStatus={health?.database === 'connected' ? 'online' : 'degraded'}
+      connectionLabel={health?.database === 'connected' ? t('متصل', 'Online') : t('تحذير', 'Degraded')}
+      lang={lang}
+      onToggleLang={toggleLang}
+      onLogout={() => void handleLogout()}
+      logoutLabel={t('خروج', 'Logout')}
+      logoutLoading={loggingOut}
+    >
+      <div className="ids-page-head">
+        <div>
+          <div className="ids-eyebrow">{roleLabel(user.role)}</div>
+          <h1>
+            {activeNav === 'kit'
+              ? t('حزمة مكونات IIDS v1.0 المشتركة', 'IIDS v1.0 Shared Component Kit')
+              : t(`مرحباً، ${user.name}`, `Welcome, ${user.name}`)}
+          </h1>
+          <p>
+            {activeBranch
+              ? t(`نطاق العمل النشط: ${activeBranch.name}`, `Active Branch Scope: ${activeBranch.name}`)
+              : user.role === 'owner'
+                ? t('نطاق العمل النشط: الإدارة العامة لكل الفروع', 'Active Scope: All Branches Overview')
+                : t('لم يتم تعيين فرع لهذا الحساب', 'No branch assigned')}
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Badge tone="accent" mono>
+            {redirectPath ?? '/'}
+          </Badge>
+          <Badge tone="info" mono>
+            {health?.version ?? 'v0.1.0-alpha.2'}
+          </Badge>
+        </div>
+      </div>
+
+      {activeNav === 'kit' && user.role === 'owner' ? (
+        <ComponentKitView />
+      ) : activeNav !== 'overview' ? (
+        <Surface
+          title={navItems.find((n) => n.id === activeNav)?.label}
+          subtitle={t('قيد التنفيذ في المراحل القادمة', 'Scheduled in upcoming Alpha stage')}
+        >
+          <Alert tone="info">
+            {t(
+              'في المرحلة 2 تم بناء الإطار الموحد والمصادقة وعزل الفروع. سيتم ربط شاشات التشغيل الكاملة (POS / الطاولات / المطبخ / المخزون) في المراحل 3 إلى 7 مع قاعدة بيانات PostgreSQL الفعلية.',
+              'Stage 2 delivers the shared IIDS shell, authentication, activation, and branch scoping. Live operational screens (POS, Floor, KDS, Inventory) roll out in Stages 3–7.',
+            )}
+          </Alert>
+        </Surface>
+      ) : (
+        <>
+          <div className="ids-stat-grid">
+            <StatCard
+              label={t('الدور المصرح به', 'Authorized Role')}
+              value={roleLabel(user.role)}
+              hint={user.username}
+              icon="shield"
+              tone="accent"
+            />
+            <StatCard
+              label={t('نطاق الفرع', 'Branch Scope')}
+              value={activeBranch?.name ?? (user.role === 'owner' ? t('كل الفروع', 'All') : '—')}
+              hint={
+                selectedBranchId
+                  ? t(`معرّف الفرع #${selectedBranchId}`, `Branch #${selectedBranchId}`)
+                  : t('صلاحية شاملة', 'Global Owner Scope')
+              }
+              icon="store"
+              tone="info"
+            />
+            <StatCard
+              label={t('قاعدة البيانات', 'Database Engine')}
+              value={health?.engine.toUpperCase() ?? 'POSTGRESQL'}
+              hint={health?.database ?? 'connected'}
+              icon="check"
+              tone="good"
+            />
+            <StatCard
+              label={t('إصدار المرحلة', 'Stage Build')}
+              value={<span className="ids-num">alpha.2</span>}
+              hint="Argon2id + HMAC Hardware"
+              icon="key"
+            />
+          </div>
+
+          <div className="ids-grid-2">
+            <Surface
+              title={t('تفاصيل الجلسة وعزل الصلاحيات', 'Session & RBAC Diagnostics')}
+              subtitle={t('بيانات حقيقية من خادم Axum + PostgreSQL', 'Live data from Axum + PostgreSQL')}
+              action={
+                <Button
+                  variant="primary"
+                  size="compact"
+                  icon="shield"
+                  loading={guardChecking}
+                  onClick={() => void runGuardCheck()}
+                >
+                  {t('فحص الصلاحية على الخادم', 'Verify Guard API')}
+                </Button>
+              }
+            >
+              <div className="ids-kv-list">
+                <div className="ids-kv-row">
+                  <span className="ids-muted">{t('المستخدم', 'Username')}</span>
+                  <span className="ids-mono">{user.username}</span>
+                </div>
+                <div className="ids-kv-row">
+                  <span className="ids-muted">{t('البريد الإلكتروني', 'Email')}</span>
+                  <span className="ids-mono">{user.email}</span>
+                </div>
+                <div className="ids-kv-row">
+                  <span className="ids-muted">{t('الفرع المعين', 'Assigned Branch')}</span>
+                  <span>{user.branch_name ?? t('غير مقيد بفرع (مالك)', 'Unrestricted (Owner)')}</span>
+                </div>
+                <div className="ids-kv-row">
+                  <span className="ids-muted">{t('المسار التلقائي', 'Role Route')}</span>
+                  <span className="ids-mono">{redirectPath}</span>
+                </div>
+              </div>
+
+              {guardCheckResult && (
+                <div style={{ marginTop: 14 }}>
+                  <Alert tone="good">{guardCheckResult}</Alert>
+                </div>
+              )}
+            </Surface>
+
+            <Surface
+              title={t('الفروع المتاحة لهذا الحساب', 'Authorized Branches')}
+              subtitle={t('من مسار GET /api/v1/branches', 'From GET /api/v1/branches')}
+            >
+              {branches.length === 0 ? (
+                <Alert tone="warn">
+                  {t('لا توجد فروع مسجلة أو مرتبطة بهذا الحساب.', 'No branches returned for this account.')}
+                </Alert>
+              ) : (
+                <div className="ids-kv-list">
+                  {branches.map((branch) => (
+                    <div key={branch.id} className="ids-kv-row">
+                      <div>
+                        <strong>{branch.name}</strong>
+                        <div className="ids-muted" style={{ fontSize: 12 }}>
+                          {branch.address}
+                        </div>
+                      </div>
+                      <Badge tone={branch.id === selectedBranchId ? 'accent' : 'neutral'} mono>
+                        #{branch.id}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Surface>
+          </div>
+
+          <Surface
+            title={t('خارطة مراحل التحول إلى Rust', 'Rust Migration Roadmap (Alpha)')}
+            noPadding
+          >
+            <DataTable
+              columns={stageColumns}
+              rows={MIGRATION_STAGES}
+              rowKey={(row) => row.id}
+            />
+          </Surface>
+        </>
+      )}
+    </AppShell>
+  );
+}

@@ -10,6 +10,7 @@ pub struct UserRecord {
     pub password: String,
     pub role: String,
     pub branch_id: Option<i64>,
+    pub branch_name: Option<String>,
     pub name: String,
     pub email: String,
 }
@@ -22,6 +23,15 @@ pub struct AuthUser {
     pub email: String,
     pub role: UserRole,
     pub branch_id: Option<i64>,
+    pub branch_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BranchSummary {
+    pub id: i64,
+    pub name: String,
+    pub address: String,
+    pub phone: Option<String>,
 }
 
 pub fn parse_role(role: &str) -> Option<UserRole> {
@@ -45,6 +55,7 @@ impl UserRecord {
             email: self.email,
             role,
             branch_id: self.branch_id,
+            branch_name: self.branch_name,
         })
     }
 }
@@ -54,9 +65,10 @@ pub async fn find_active_user_by_username(
     username: &str,
 ) -> Result<Option<UserRecord>, sqlx::Error> {
     sqlx::query_as::<_, UserRecord>(
-        "SELECT id, username, password, role, branch_id, name, email
-         FROM users
-         WHERE username = $1 AND deleted_at IS NULL
+        "SELECT u.id, u.username, u.password, u.role, u.branch_id, b.name AS branch_name, u.name, u.email
+         FROM users u
+         LEFT JOIN branches b ON b.id = u.branch_id
+         WHERE u.username = $1 AND u.deleted_at IS NULL
          LIMIT 1",
     )
     .bind(username)
@@ -106,6 +118,7 @@ struct SessionUserRow {
     username: String,
     role: String,
     branch_id: Option<i64>,
+    branch_name: Option<String>,
     name: String,
     email: String,
 }
@@ -115,9 +128,10 @@ pub async fn find_session_user(
     token_hash: &str,
 ) -> Result<Option<AuthUser>, sqlx::Error> {
     let row = sqlx::query_as::<_, SessionUserRow>(
-        "SELECT u.id, u.username, u.role, u.branch_id, u.name, u.email
+        "SELECT u.id, u.username, u.role, u.branch_id, b.name AS branch_name, u.name, u.email
          FROM user_sessions s
          INNER JOIN users u ON u.id = s.user_id
+         LEFT JOIN branches b ON b.id = u.branch_id
          WHERE s.token_hash = $1
            AND s.expires_at > NOW()
            AND u.deleted_at IS NULL
@@ -142,8 +156,32 @@ pub async fn find_session_user(
             email: r.email,
             role,
             branch_id: r.branch_id,
+            branch_name: r.branch_name,
         })
     }))
+}
+
+pub async fn list_branches_for_user(
+    pool: &PgPool,
+    role: UserRole,
+    branch_id: Option<i64>,
+) -> Result<Vec<BranchSummary>, sqlx::Error> {
+    if role == UserRole::Owner {
+        sqlx::query_as::<_, BranchSummary>(
+            "SELECT id, name, address, phone FROM branches ORDER BY id ASC",
+        )
+        .fetch_all(pool)
+        .await
+    } else if let Some(bid) = branch_id {
+        sqlx::query_as::<_, BranchSummary>(
+            "SELECT id, name, address, phone FROM branches WHERE id = $1 ORDER BY id ASC",
+        )
+        .bind(bid)
+        .fetch_all(pool)
+        .await
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 pub async fn delete_session(pool: &PgPool, token_hash: &str) -> Result<(), sqlx::Error> {

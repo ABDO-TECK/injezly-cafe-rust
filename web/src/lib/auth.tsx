@@ -1,0 +1,228 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  apiClient,
+  ApiError,
+  setStoredToken,
+  type ActivationStatusPayload,
+  type AuthUser,
+  type BranchSummary,
+  type HealthPayload,
+} from './api';
+
+export type BootstrapPhase =
+  | 'booting'
+  | 'offline'
+  | 'db_unconfigured'
+  | 'needs_activation'
+  | 'clock_tampered'
+  | 'unauthenticated'
+  | 'authenticated';
+
+interface AuthContextValue {
+  phase: BootstrapPhase;
+  health: HealthPayload | null;
+  activation: ActivationStatusPayload | null;
+  user: AuthUser | null;
+  redirectPath: string | null;
+  branches: BranchSummary[];
+  selectedBranchId: number | null;
+  lastError: string | null;
+  setSelectedBranchId: (id: number | null) => void;
+  refreshBootstrap: () => Promise<void>;
+  activate: (serialKey: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+const SELECTED_BRANCH_KEY = 'injezly_selected_branch';
+
+function syncHistoryPath(targetPath: string) {
+  if (typeof window === 'undefined') return;
+  if (window.location.pathname !== targetPath) {
+    window.history.pushState(null, '', targetPath);
+  }
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [phase, setPhase] = useState<BootstrapPhase>('booting');
+  const [health, setHealth] = useState<HealthPayload | null>(null);
+  const [activation, setActivation] = useState<ActivationStatusPayload | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [redirectPath, setRedirectPath] = useState<string | null>(null);
+  const [branches, setBranches] = useState<BranchSummary[]>([]);
+  const [selectedBranchId, setSelectedBranchIdState] = useState<number | null>(null);
+  const [lastError, setLastError] = useState<string | null>(null);
+
+  const setSelectedBranchId = useCallback((id: number | null) => {
+    setSelectedBranchIdState(id);
+    if (id === null) {
+      window.localStorage.removeItem(SELECTED_BRANCH_KEY);
+    } else {
+      window.localStorage.setItem(SELECTED_BRANCH_KEY, String(id));
+    }
+  }, []);
+
+  const loadBranchesForUser = useCallback(async (authUser: AuthUser) => {
+    try {
+      const data = await apiClient.getBranches();
+      setBranches(data.branches);
+      if (authUser.role === 'owner') {
+        const saved = window.localStorage.getItem(SELECTED_BRANCH_KEY);
+        const parsed = saved ? Number(saved) : null;
+        if (parsed && data.branches.some((b) => b.id === parsed)) {
+          setSelectedBranchIdState(parsed);
+        } else {
+          setSelectedBranchIdState(null);
+        }
+      } else {
+        setSelectedBranchIdState(data.assigned_branch_id ?? authUser.branch_id);
+      }
+    } catch {
+      setBranches([]);
+      setSelectedBranchIdState(authUser.branch_id);
+    }
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    setLastError(null);
+    let nextHealth: HealthPayload;
+    try {
+      nextHealth = await apiClient.getHealth();
+      setHealth(nextHealth);
+    } catch (err) {
+      setHealth(null);
+      setUser(null);
+      setPhase('offline');
+      setLastError(err instanceof ApiError ? err.message : 'Server unreachable');
+      return;
+    }
+
+    if (nextHealth.database !== 'connected') {
+      setUser(null);
+      setPhase('db_unconfigured');
+      return;
+    }
+
+    try {
+      const act = await apiClient.getActivationStatus();
+      setActivation(act);
+      if (!act.activated) {
+        setUser(null);
+        setPhase('needs_activation');
+        syncHistoryPath('/activate');
+        return;
+      }
+    } catch (err) {
+      setPhase('offline');
+      setLastError(err instanceof ApiError ? err.message : 'Activation check failed');
+      return;
+    }
+
+    try {
+      const me = await apiClient.getMe();
+      setUser(me.user);
+      setRedirectPath(me.redirect_path);
+      await loadBranchesForUser(me.user);
+      setPhase('authenticated');
+      syncHistoryPath(me.redirect_path);
+    } catch (err) {
+      setUser(null);
+      setBranches([]);
+      setRedirectPath(null);
+      if (err instanceof ApiError) {
+        if (err.code === 'clock_tampered') {
+          setLastError(err.message);
+          setPhase('clock_tampered');
+          syncHistoryPath('/clock-lock');
+          return;
+        }
+        if (err.code === 'system_not_activated') {
+          setPhase('needs_activation');
+          syncHistoryPath('/activate');
+          return;
+        }
+        if (err.status === 401) {
+          setStoredToken(null);
+          setPhase('unauthenticated');
+          syncHistoryPath('/login');
+          return;
+        }
+        setLastError(err.message);
+      }
+      setPhase('unauthenticated');
+      syncHistoryPath('/login');
+    }
+  }, [loadBranchesForUser]);
+
+  useEffect(() => {
+    void refreshBootstrap();
+  }, [refreshBootstrap]);
+
+  const activate = useCallback(
+    async (serialKey: string) => {
+      const res = await apiClient.postActivate(serialKey.trim());
+      setActivation(res);
+      await refreshBootstrap();
+    },
+    [refreshBootstrap],
+  );
+
+  const login = useCallback(
+    async (username: string, password: string) => {
+      const res = await apiClient.postLogin(username, password);
+      setStoredToken(res.token);
+      setUser(res.user);
+      setRedirectPath(res.redirect_path);
+      await loadBranchesForUser(res.user);
+      setPhase('authenticated');
+      syncHistoryPath(res.redirect_path);
+    },
+    [loadBranchesForUser],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await apiClient.postLogout();
+    } catch {
+      // Ignore network errors on logout and still clear client session
+    } finally {
+      setStoredToken(null);
+      setUser(null);
+      setBranches([]);
+      setRedirectPath(null);
+      setPhase('unauthenticated');
+      syncHistoryPath('/login');
+    }
+  }, []);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        phase,
+        health,
+        activation,
+        user,
+        redirectPath,
+        branches,
+        selectedBranchId,
+        lastError,
+        setSelectedBranchId,
+        refreshBootstrap,
+        activate,
+        login,
+        logout,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within AuthProvider');
+  }
+  return ctx;
+}

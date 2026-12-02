@@ -1,11 +1,20 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { App } from './App';
+import { ToastProvider } from './components/iids';
+import { AuthProvider } from './lib/auth';
+import { I18nProvider } from './lib/i18n';
 import './styles/tokens.css';
 import './styles/base.css';
-import { App } from './App';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <I18nProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </ToastProvider>
+    </I18nProvider>
   </StrictMode>,
 );

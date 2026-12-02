@@ -50,10 +50,22 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.1.0-alpha.1",
+        "0.1.0-alpha.2",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
+
+    // Unauthenticated /branches must fail with 401
+    let unauth_branches = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/branches")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth_branches.status(), StatusCode::UNAUTHORIZED);
 
     // 1. Admin login + /auth/me + /owner/ping
     let login_req = Request::builder()
@@ -80,6 +92,21 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
     let login_json = body_json(login_resp).await;
     let admin_token = login_json["token"].as_str().unwrap().to_string();
     assert_eq!(login_json["redirect_path"], "/admin");
+    assert!(login_json["user"]["branch_name"].is_null());
+
+    let admin_branches = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/branches")
+                .header(AUTHORIZATION, format!("Bearer {admin_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_branches.status(), StatusCode::OK);
+    let admin_branches_json = body_json(admin_branches).await;
+    assert!(!admin_branches_json["branches"].as_array().unwrap().is_empty());
 
     let me_resp = build_router(state.clone(), None)
         .oneshot(
@@ -139,6 +166,23 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
     let cashier_json = body_json(cashier_login).await;
     let cashier_token = cashier_json["token"].as_str().unwrap().to_string();
     assert_eq!(cashier_json["redirect_path"], "/cashier");
+    assert_eq!(cashier_json["user"]["branch_name"], "الفرع الرئيسي");
+
+    let cashier_branches = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/branches")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cashier_branches.status(), StatusCode::OK);
+    let cashier_branches_json = body_json(cashier_branches).await;
+    let cashier_list = cashier_branches_json["branches"].as_array().unwrap();
+    assert_eq!(cashier_list.len(), 1);
+    assert_eq!(cashier_list[0]["id"], seed1.main_branch_id);
 
     let stored_after: String =
         sqlx::query_scalar("SELECT password FROM users WHERE username = 'cashier_test'")

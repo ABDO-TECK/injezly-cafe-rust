@@ -7,8 +7,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::{
-    create_session, delete_session, find_active_user_by_username, find_session_user, log_activity,
-    update_user_password, AuthUser,
+    create_session, delete_session, find_active_user_by_username, find_session_user,
+    list_branches_for_user, log_activity, update_user_password, AuthUser, BranchSummary,
 };
 use cafe_db::system_repo::{
     activate_system, is_system_activated, validate_and_update_monotonic_clock, ClockStatus,
@@ -368,5 +368,23 @@ pub async fn branch_scope_check(
         ok: true,
         branch_id,
         role: auth.0.role,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct BranchesResponse {
+    pub branches: Vec<BranchSummary>,
+    pub assigned_branch_id: Option<i64>,
+}
+
+pub async fn list_branches(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<BranchesResponse>, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branches = list_branches_for_user(pool, auth.0.role, auth.0.branch_id).await?;
+    Ok(Json(BranchesResponse {
+        branches,
+        assigned_branch_id: auth.0.branch_id,
     }))
 }
