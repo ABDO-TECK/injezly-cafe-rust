@@ -34,20 +34,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build standalone LAN server binary
-        run: cargo build --release -p cafe-server
-
-      - name: Build Tauri v2 Windows installers (NSIS / MSI)
-        working-directory: crates/cafe-desktop
-        run: ..\..\web\node_modules\.bin\tauri.cmd build
-
       - name: Determine release channel
         id: channel
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $isPrerelease = if ($tag -match '-') { 'true' } else { 'false' }
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=$isPrerelease"
+          if ($tag -match '-') {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=true"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "bundles=nsis"
+          } else {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=false"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "bundles=nsis,msi"
+          }
+
+      - name: Build standalone LAN server binary
+        run: cargo build --release -p cafe-server
+
+      - name: Build Tauri v2 Windows installers
+        working-directory: crates/cafe-desktop
+        run: ..\..\web\node_modules\.bin\tauri.cmd build --bundles ${{ steps.channel.outputs.bundles }}
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
