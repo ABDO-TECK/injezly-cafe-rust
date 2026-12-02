@@ -7,9 +7,7 @@ use axum::extract::{FromRequestParts, Query, State};
 use axum::http::request::Parts;
 use axum::response::Response;
 use cafe_db::auth_repo::find_session_user;
-use cafe_db::system_repo::{
-    is_system_activated, validate_and_update_monotonic_clock, ClockStatus,
-};
+use cafe_db::system_repo::{is_system_activated, validate_and_update_monotonic_clock, ClockStatus};
 use cafe_security::activation::{
     generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
 };
@@ -49,13 +47,7 @@ impl RealtimeHub {
         tx.subscribe()
     }
 
-    pub async fn publish(
-        &self,
-        branch_id: i64,
-        event: &str,
-        entity_id: i64,
-        status: Option<&str>,
-    ) {
+    pub async fn publish(&self, branch_id: i64, event: &str, entity_id: i64, status: Option<&str>) {
         let tx_opt = {
             let guard = self.channels.read().await;
             guard.get(&branch_id).cloned()
@@ -128,9 +120,7 @@ impl FromRequestParts<AppState> for WsBranchAuth {
         let token_hash = hash_session_token(&raw_token);
         let user = find_session_user(pool, &token_hash)
             .await?
-            .ok_or_else(|| {
-                ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string())
-            })?;
+            .ok_or_else(|| ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string()))?;
 
         let branch_id = resolve_branch_scope_user(&user, query.branch_id)?;
         Ok(Self {

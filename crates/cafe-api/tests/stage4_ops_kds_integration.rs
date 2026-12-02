@@ -287,7 +287,10 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
     let kds_cross = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/kds/queue?branch_id={}", seed.main_branch_id + 999))
+                .uri(format!(
+                    "/api/v1/kds/queue?branch_id={}",
+                    seed.main_branch_id + 999
+                ))
                 .header(AUTHORIZATION, format!("Bearer {kitchen_token}"))
                 .body(Body::empty())
                 .unwrap(),
@@ -322,12 +325,11 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
     assert_eq!(res_create.status(), StatusCode::CREATED);
     let res_id = body_json(res_create).await["id"].as_i64().unwrap();
 
-    let status_reserved: String =
-        sqlx::query_scalar("SELECT status FROM tables WHERE id = $1")
-            .bind(reserve_table_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let status_reserved: String = sqlx::query_scalar("SELECT status FROM tables WHERE id = $1")
+        .bind(reserve_table_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(status_reserved, "reserved");
 
     let res_cancel = build_router(state.clone(), None)
@@ -344,12 +346,11 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
         .unwrap();
     assert_eq!(res_cancel.status(), StatusCode::OK);
 
-    let status_avail: String =
-        sqlx::query_scalar("SELECT status FROM tables WHERE id = $1")
-            .bind(reserve_table_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let status_avail: String = sqlx::query_scalar("SELECT status FROM tables WHERE id = $1")
+        .bind(reserve_table_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(status_avail, "available");
 
     // 5. Table request by waiter (201), waiter respond (403), owner approve (200 creates table)
@@ -361,8 +362,7 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
                 .body(Body::from(
-                    json!({ "capacity": 6, "location": "التراس", "notes": "ضغط صالة" })
-                        .to_string(),
+                    json!({ "capacity": 6, "location": "التراس", "notes": "ضغط صالة" }).to_string(),
                 ))
                 .unwrap(),
         )

@@ -459,7 +459,9 @@ pub async fn create_reservation(
     input: CreateReservationInput,
 ) -> Result<TableReservationRow, PosRepoError> {
     if input.customer_name.trim().is_empty() {
-        return Err(PosRepoError::Validation("اسم العميل مطلوب للحجز".to_string()));
+        return Err(PosRepoError::Validation(
+            "اسم العميل مطلوب للحجز".to_string(),
+        ));
     }
     if input.persons <= 0 {
         return Err(PosRepoError::Validation(
@@ -532,7 +534,9 @@ pub async fn update_reservation_status(
     .ok_or_else(|| PosRepoError::NotFound("الحجز غير موجود في هذا الفرع".to_string()))?;
 
     if locked.status == ReservationStatus::Cancelled.as_str() {
-        return Err(PosRepoError::Conflict("تم إلغاء هذا الحجز مسبقاً".to_string()));
+        return Err(PosRepoError::Conflict(
+            "تم إلغاء هذا الحجز مسبقاً".to_string(),
+        ));
     }
 
     sqlx::query("UPDATE table_reservations SET status = $1, updated_at = NOW() WHERE id = $2")
@@ -666,7 +670,9 @@ pub async fn respond_table_request(
     .ok_or_else(|| PosRepoError::NotFound("طلب الطاولة غير موجود في هذا الفرع".to_string()))?;
 
     if locked.status != "pending" {
-        return Err(PosRepoError::Conflict("تم البت في هذا الطلب مسبقاً".to_string()));
+        return Err(PosRepoError::Conflict(
+            "تم البت في هذا الطلب مسبقاً".to_string(),
+        ));
     }
 
     let new_status = if approve { "approved" } else { "rejected" };
@@ -688,11 +694,12 @@ pub async fn respond_table_request(
             .execute(&mut *tx)
             .await?;
 
-        let next_num: i32 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM tables WHERE branch_id = $1")
-                .bind(branch_id)
-                .fetch_one(&mut *tx)
-                .await?;
+        let next_num: i32 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(number), 0) + 1 FROM tables WHERE branch_id = $1",
+        )
+        .bind(branch_id)
+        .fetch_one(&mut *tx)
+        .await?;
 
         let loc = locked
             .location
