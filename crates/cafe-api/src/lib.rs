@@ -198,12 +198,18 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/manager/staff",
             get(manager::get_staff).post(manager::post_create_staff),
         )
-        .route("/manager/staff/{id}/update", post(manager::post_update_staff))
+        .route(
+            "/manager/staff/{id}/update",
+            post(manager::post_update_staff),
+        )
         .route(
             "/manager/staff/{id}/reset-password",
             post(manager::post_reset_staff_password),
         )
-        .route("/manager/staff/{id}/delete", post(manager::post_delete_staff));
+        .route(
+            "/manager/staff/{id}/delete",
+            post(manager::post_delete_staff),
+        );
 
     let mut router = Router::new()
         .nest("/api/v1", api_routes)

@@ -229,7 +229,10 @@ fn ensure_manageable_staff_role(role: UserRole) -> Result<(), PosRepoError> {
     }
 }
 
-async fn ensure_branch_exists(conn: &mut PgConnection, branch_id: i64) -> Result<String, PosRepoError> {
+async fn ensure_branch_exists(
+    conn: &mut PgConnection,
+    branch_id: i64,
+) -> Result<String, PosRepoError> {
     sqlx::query_scalar::<_, String>("SELECT name FROM branches WHERE id = $1 LIMIT 1")
         .bind(branch_id)
         .fetch_optional(&mut *conn)
@@ -253,8 +256,8 @@ async fn ensure_manageable_staff_exists_conn(
     .fetch_optional(&mut *conn)
     .await?;
 
-    let (name, role) = row
-        .ok_or_else(|| PosRepoError::NotFound("الموظف غير موجود في هذا الفرع".to_string()))?;
+    let (name, role) =
+        row.ok_or_else(|| PosRepoError::NotFound("الموظف غير موجود في هذا الفرع".to_string()))?;
 
     if !matches!(role.as_str(), "cashier" | "waiter" | "employee") {
         return Err(PosRepoError::Validation(
@@ -976,8 +979,7 @@ pub async fn reset_branch_staff_password(
     new_password_hash: &str,
 ) -> Result<String, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let (staff_name, _) =
-        ensure_manageable_staff_exists_conn(&mut tx, branch_id, staff_id).await?;
+    let (staff_name, _) = ensure_manageable_staff_exists_conn(&mut tx, branch_id, staff_id).await?;
 
     sqlx::query("UPDATE users SET password = $1, updated_at = NOW() WHERE id = $2")
         .bind(new_password_hash)
@@ -1007,8 +1009,7 @@ pub async fn delete_branch_staff(
     }
 
     let mut tx = pool.begin().await?;
-    let (staff_name, _) =
-        ensure_manageable_staff_exists_conn(&mut tx, branch_id, staff_id).await?;
+    let (staff_name, _) = ensure_manageable_staff_exists_conn(&mut tx, branch_id, staff_id).await?;
 
     sqlx::query("UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1")
         .bind(staff_id)

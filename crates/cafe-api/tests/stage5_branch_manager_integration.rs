@@ -270,7 +270,10 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .await
         .unwrap();
     assert_eq!(set_resp.status(), StatusCode::OK);
-    assert_eq!(body_json(set_resp).await["quantity"].as_i64(), Some(initial_qty));
+    assert_eq!(
+        body_json(set_resp).await["quantity"].as_i64(),
+        Some(initial_qty)
+    );
 
     let hist_resp = build_router(state.clone(), None)
         .oneshot(
@@ -329,7 +332,9 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/manager/availability/products/{test_prod_id}"))
+                .uri(format!(
+                    "/api/v1/manager/availability/products/{test_prod_id}"
+                ))
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {manager_token}"))
                 .body(Body::from(json!({ "is_available": false }).to_string()))
@@ -381,7 +386,9 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/manager/availability/products/{test_prod_id}"))
+                .uri(format!(
+                    "/api/v1/manager/availability/products/{test_prod_id}"
+                ))
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {manager_token}"))
                 .body(Body::from(json!({ "is_available": true }).to_string()))
@@ -396,7 +403,9 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/manager/availability/variants/{test_var_id}"))
+                .uri(format!(
+                    "/api/v1/manager/availability/variants/{test_var_id}"
+                ))
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {manager_token}"))
                 .body(Body::from(json!({ "is_available": false }).to_string()))
@@ -435,7 +444,9 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/manager/availability/variants/{test_var_id}"))
+                .uri(format!(
+                    "/api/v1/manager/availability/variants/{test_var_id}"
+                ))
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {manager_token}"))
                 .body(Body::from(json!({ "is_available": true }).to_string()))
@@ -450,7 +461,9 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/manager/availability/categories/{test_cat_id}"))
+                .uri(format!(
+                    "/api/v1/manager/availability/categories/{test_cat_id}"
+                ))
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {manager_token}"))
                 .body(Body::from(json!({ "is_available": false }).to_string()))
@@ -480,7 +493,9 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/manager/availability/categories/{test_cat_id}"))
+                .uri(format!(
+                    "/api/v1/manager/availability/categories/{test_cat_id}"
+                ))
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {manager_token}"))
                 .body(Body::from(json!({ "is_available": true }).to_string()))
@@ -560,8 +575,7 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .unwrap();
     assert_eq!(dup_staff.status(), StatusCode::CONFLICT);
 
-    let old_staff_token =
-        login_as(&state, "stage5_new_waiter", "waiterInit#5", "10.0.5.3").await;
+    let old_staff_token = login_as(&state, "stage5_new_waiter", "waiterInit#5", "10.0.5.3").await;
 
     let staff_update = build_router(state.clone(), None)
         .oneshot(
@@ -590,10 +604,14 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/manager/staff/{new_staff_id}/reset-password"))
+                .uri(format!(
+                    "/api/v1/manager/staff/{new_staff_id}/reset-password"
+                ))
                 .header(CONTENT_TYPE, "application/json")
                 .header(AUTHORIZATION, format!("Bearer {manager_token}"))
-                .body(Body::from(json!({ "new_password": "newPass#555" }).to_string()))
+                .body(Body::from(
+                    json!({ "new_password": "newPass#555" }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -612,8 +630,7 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
         .unwrap();
     assert_eq!(old_me.status(), StatusCode::UNAUTHORIZED);
 
-    let new_staff_token =
-        login_as(&state, "stage5_new_waiter", "newPass#555", "10.0.5.4").await;
+    let new_staff_token = login_as(&state, "stage5_new_waiter", "newPass#555", "10.0.5.4").await;
 
     let self_del = build_router(state.clone(), None)
         .oneshot(

@@ -113,7 +113,11 @@ pub async fn post_adjust_inventory(
             branch_id,
             "inventory_updated",
             updated.variant_id,
-            Some(if updated.quantity > 0 { "in_stock" } else { "out_of_stock" }),
+            Some(if updated.quantity > 0 {
+                "in_stock"
+            } else {
+                "out_of_stock"
+            }),
         )
         .await;
 
@@ -163,7 +167,11 @@ async fn finalize_availability_toggle(
             branch_id,
             "availability_updated",
             entity_id,
-            Some(if is_available { "available" } else { "unavailable" }),
+            Some(if is_available {
+                "available"
+            } else {
+                "unavailable"
+            }),
         )
         .await;
 
@@ -183,9 +191,14 @@ pub async fn post_category_availability(
     ensure_manager_or_owner(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let next =
-        set_category_availability(pool, branch_id, category_id, auth.0.id, payload.is_available)
-            .await?;
+    let next = set_category_availability(
+        pool,
+        branch_id,
+        category_id,
+        auth.0.id,
+        payload.is_available,
+    )
+    .await?;
 
     Ok(finalize_availability_toggle(
         &state,
@@ -415,8 +428,7 @@ pub async fn post_delete_staff(
 ) -> Result<Json<StaffActionResponse>, ApiError> {
     ensure_manager_or_owner(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let branch_id =
-        resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
+    let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
 
     let staff_name = db_delete_branch_staff(pool, branch_id, auth.0.id, staff_id).await?;
     let details = format!("حذف الموظف {staff_name}");
