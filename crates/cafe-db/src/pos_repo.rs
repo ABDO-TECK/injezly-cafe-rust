@@ -908,7 +908,9 @@ pub async fn direct_checkout(
     let svc_type = input
         .service_charge_type
         .unwrap_or(ServiceChargeType::Percentage);
-    let svc_rate_or_val = input.service_charge_value.unwrap_or(config.service_fee_rate);
+    let svc_rate_or_val = input
+        .service_charge_value
+        .unwrap_or(config.service_fee_rate);
 
     let calc = calculate_invoice_totals(
         subtotal,
@@ -1081,16 +1083,18 @@ pub async fn pay_existing_order(
     let subtotal = if items.is_empty() {
         order.amount
     } else {
-        items
-            .iter()
-            .fold(Decimal::ZERO, |acc, it| acc + it.price * Decimal::from(it.quantity))
+        items.iter().fold(Decimal::ZERO, |acc, it| {
+            acc + it.price * Decimal::from(it.quantity)
+        })
     };
 
     let config = load_pos_config_conn(&mut tx).await?;
     let svc_type = input
         .service_charge_type
         .unwrap_or(ServiceChargeType::Percentage);
-    let svc_rate_or_val = input.service_charge_value.unwrap_or(config.service_fee_rate);
+    let svc_rate_or_val = input
+        .service_charge_value
+        .unwrap_or(config.service_fee_rate);
 
     let calc = calculate_invoice_totals(
         subtotal,
@@ -1207,12 +1211,11 @@ pub async fn cancel_order(
         )));
     }
 
-    let order_items: Vec<(Option<i64>, i32)> = sqlx::query_as(
-        "SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1",
-    )
-    .bind(order.id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let order_items: Vec<(Option<i64>, i32)> =
+        sqlx::query_as("SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1")
+            .bind(order.id)
+            .fetch_all(&mut *tx)
+            .await?;
 
     for (variant_opt, qty) in order_items {
         if let Some(vid) = variant_opt {
@@ -1296,9 +1299,8 @@ pub async fn list_branch_orders(
     let safe_limit = limit.clamp(1, 100);
 
     let headers = match status_filter {
-        Some("open") => {
-            sqlx::query_as::<_, OrderHeaderRow>(
-                "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+        Some("open") => sqlx::query_as::<_, OrderHeaderRow>(
+            "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
                         o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
                         o.customer_name, o.customer_phone, o.customer_address, o.created_at,
                         inv.id AS invoice_id
@@ -1310,15 +1312,16 @@ pub async fn list_branch_orders(
                    AND o.status IN ('pending', 'preparing', 'ready', 'delivered')
                  ORDER BY o.created_at DESC
                  LIMIT $2",
-            )
-            .bind(branch_id)
-            .bind(safe_limit)
-            .fetch_all(&mut *conn)
-            .await?
-        }
-        Some(status) if !status.trim().is_empty() && status != "all" => {
-            sqlx::query_as::<_, OrderHeaderRow>(
-                "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+        )
+        .bind(branch_id)
+        .bind(safe_limit)
+        .fetch_all(&mut *conn)
+        .await?,
+        Some(status) if !status.trim().is_empty() && status != "all" => sqlx::query_as::<
+            _,
+            OrderHeaderRow,
+        >(
+            "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
                         o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
                         o.customer_name, o.customer_phone, o.customer_address, o.created_at,
                         inv.id AS invoice_id
@@ -1328,16 +1331,14 @@ pub async fn list_branch_orders(
                  WHERE o.branch_id = $1 AND o.deleted_at IS NULL AND o.status = $2
                  ORDER BY o.created_at DESC
                  LIMIT $3",
-            )
-            .bind(branch_id)
-            .bind(status.trim())
-            .bind(safe_limit)
-            .fetch_all(&mut *conn)
-            .await?
-        }
-        _ => {
-            sqlx::query_as::<_, OrderHeaderRow>(
-                "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+        )
+        .bind(branch_id)
+        .bind(status.trim())
+        .bind(safe_limit)
+        .fetch_all(&mut *conn)
+        .await?,
+        _ => sqlx::query_as::<_, OrderHeaderRow>(
+            "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
                         o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
                         o.customer_name, o.customer_phone, o.customer_address, o.created_at,
                         inv.id AS invoice_id
@@ -1347,12 +1348,11 @@ pub async fn list_branch_orders(
                  WHERE o.branch_id = $1 AND o.deleted_at IS NULL
                  ORDER BY o.created_at DESC
                  LIMIT $2",
-            )
-            .bind(branch_id)
-            .bind(safe_limit)
-            .fetch_all(&mut *conn)
-            .await?
-        }
+        )
+        .bind(branch_id)
+        .bind(safe_limit)
+        .fetch_all(&mut *conn)
+        .await?,
     };
 
     let mut out = Vec::with_capacity(headers.len());

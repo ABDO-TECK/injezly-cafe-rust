@@ -21,9 +21,7 @@ fn resolve_branch_scope(
     if auth.0.role == UserRole::Owner {
         requested_branch_id
             .or(auth.0.branch_id)
-            .ok_or_else(|| {
-                ApiError::Unprocessable("يجب تحديد الفرع لهذه العملية".to_string())
-            })
+            .ok_or_else(|| ApiError::Unprocessable("يجب تحديد الفرع لهذه العملية".to_string()))
     } else {
         let assigned = auth.require_branch_id()?;
         if let Some(req) = requested_branch_id {

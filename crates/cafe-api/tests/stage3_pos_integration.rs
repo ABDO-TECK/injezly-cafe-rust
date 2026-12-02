@@ -329,7 +329,10 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
     let cross_branch = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/pos/catalog?branch_id={}", seed.main_branch_id + 999))
+                .uri(format!(
+                    "/api/v1/pos/catalog?branch_id={}",
+                    seed.main_branch_id + 999
+                ))
                 .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
                 .body(Body::empty())
                 .unwrap(),
