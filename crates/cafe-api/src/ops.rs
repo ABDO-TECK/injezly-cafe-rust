@@ -52,25 +52,25 @@ pub async fn post_order_status(
     Json(payload): Json<TransitionOrderStatusRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
     match payload.status {
-        OrderStatus::Preparing | OrderStatus::Ready => {
+        OrderStatus::Preparing | OrderStatus::Ready
             if !matches!(
                 auth.0.role,
                 UserRole::Owner | UserRole::BranchManager | UserRole::Employee
-            ) {
-                return Err(ApiError::Forbidden(
-                    "تحديث التحضير والجاهزية مخصص للمطبخ وإدارة الفرع".to_string(),
-                ));
-            }
+            ) =>
+        {
+            return Err(ApiError::Forbidden(
+                "تحديث التحضير والجاهزية مخصص للمطبخ وإدارة الفرع".to_string(),
+            ));
         }
-        OrderStatus::Delivered => {
+        OrderStatus::Delivered
             if !matches!(
                 auth.0.role,
                 UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter
-            ) {
-                return Err(ApiError::Forbidden(
-                    "تأكيد التسليم غير متاح لهذا الدور".to_string(),
-                ));
-            }
+            ) =>
+        {
+            return Err(ApiError::Forbidden(
+                "تأكيد التسليم غير متاح لهذا الدور".to_string(),
+            ));
         }
         _ => {}
     }
