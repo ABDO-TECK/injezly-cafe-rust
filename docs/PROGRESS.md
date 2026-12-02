@@ -1,7 +1,7 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.1.0-alpha.4` (جاري البناء والتحقق على GitHub)
+- **الإصدار الحالي:** `v0.1.0-alpha.4` (Pre-release منشور على GitHub)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
 - **المرحلة المكتملة:** المرحلة 4 — النادل وإدارة الطاولات والحجوزات وقناة البث اللحظي `WebSockets` لشاشة المطبخ (`KDS`)
@@ -11,19 +11,25 @@
 
 ## سجل المراحل
 
-### المرحلة 4 (`v0.1.0-alpha.4`) — النادل والطاولات والمطبخ اللحظي WebSockets 🔄
+### المرحلة 4 (`v0.1.0-alpha.4`) — النادل والطاولات والمطبخ اللحظي WebSockets ✅
 - **ما تم تنفيذه:**
   - **مستودع العمليات والطاولات والمطبخ (`crates/cafe-db/src/ops_repo.rs`):**
     - بناء استعلام قائمة المطبخ `list_kds_queue` المرتبة بالأقدم أولاً والمجمعة حسب الفئة، وتنفيذ انتقالات حالات الطلب `transition_order_status` عبر آلة الحالات المعتمدة `OrderStatus::can_transition_to`.
     - إدارة صالة الطاولات (`list_floor_tables`, `update_table_status` مع منع تحرير طاولة عليها طلب مفتوح)، وإدارة الحجوزات (`list_reservations`, `create_reservation`, `update_reservation_status`)، وإدارة طلبات إضافة الطاولات وموافقة/رفض المدير مع إنشاء الطاولة ذرياً (`respond_table_request`).
   - **مركز البث اللحظي ومسارات API (`crates/cafe-api/src/realtime.rs` و`crates/cafe-api/src/ops.rs`):**
-    - قناة بث لحظية معزولة لكل فرع (`RealtimeHub`) ومسار `GET /ws/branch` المحمي بالجلسة وتفعيل العتاد وعزل الفروع، مع بث الأحداث التلقائي عند إنشاء/دفع/إلغاء الطلبات وتغيير حالات المطبخ والطاولات والحجوزات.
+    - قناة بث لحظية معزولة لكل فرع (`RealtimeHub`) ومسار `GET /ws/branch` المحمي بالجلسة وتفعيل العتاد وعزل الفروع عبر المستخلص `WsBranchAuth` قبل الترقية، مع بث الأحداث التلقائي عند إنشاء/دفع/إلغاء الطلبات وتغيير حالات المطبخ والطاولات والحجوزات.
     - مسارات: `GET /api/v1/kds/queue`، `POST /api/v1/orders/{id}/status`، `GET/POST /api/v1/floor/tables`، `GET/POST /api/v1/floor/reservations`، و`GET/POST /api/v1/floor/table-requests/{id}/respond` مع اختبارات التكامل `stage4_ops_kds_integration.rs`.
   - **شاشات الصالة والمطبخ اللحظية (`web/src/lib/realtime.ts`, `WaiterFloorView.tsx`, `KitchenDisplayView.tsx`):**
     - خطاف `useBranchRealtime` بإعادة اتصال تلقائية (`Exponential Backoff`) وربطه بشاشات الكاشير والنادل والمطبخ.
     - شاشة المطبخ اللحظية `KitchenDisplayView` (مؤقت ثوانٍ متدرج وتنبيه التأخير، تجميع حسب الفئة، وأزرار لمس `52px` للتحضير والجاهزية والتسليم) وشاشة الصالة والحجوزات وطلبات الطاولات `WaiterFloorView` (إنشاء طلب صالة سريع مباشرة للطاولة).
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `46991725082`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)`, `Rust Workspace + PostgreSQL Tests` شاملة `clippy` و`15` اختبار وحدة وتكامل بما فيها `stage4_ops_kds_integration` على PostgreSQL 16 و`cargo fmt`, `Tauri v2 Desktop Check (Windows)`).
+  - `Release Build` Run `46992212951` للوسم `v0.1.0-alpha.4`: نجح ونُشر كـ Pre-release على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.1.0-alpha.4` مع المخرجات التالية:
+    - `Injezly.Cafe_0.1.0-alpha.4_x64-setup.exe` (مثبت Windows Tauri v2)
+    - `cafe-desktop.exe` (تنفيذي سطح المكتب لنظام Windows)
+    - `cafe-server.exe` (خادم الشبكة المحلية Rust + PostgreSQL)
 - **أين توقفنا:**
-  - تم إكمال جميع ملفات المرحلة 4 واجتياز فحوصات `tsc --noEmit` و`vite build` محلياً، وجاري دفع الكود والوسم `v0.1.0-alpha.4` لتشغيل اختبارات PostgreSQL 16 وبناء حزمة Windows.
+  - اكتملت المرحلة 4 واجتازت جميع الاختبارات وفحوصات البناء على GitHub (`15 passed; 0 failed`)، وتمت مزامنة النسخة المحلية والمستودع الخاص على الوسم `v0.1.0-alpha.4`.
 - **الخطوة القادمة (`v0.1.0-alpha.5`):**
   - تنفيذ لوحة مدير الفرع الكاملة: تعديل كميات المخزون وسجل الحركات (`inventory_history`)، تبديل التوفر على مستوى الفرع (الفئات/المنتجات/الأحجام)، وإدارة موظفي الفرع.
 
