@@ -125,7 +125,12 @@ pub enum PaymentMethod {
 }
 
 impl PaymentMethod {
-    pub const ALL: [Self; 4] = [Self::Cash, Self::CreditCard, Self::BankTransfer, Self::Other];
+    pub const ALL: [Self; 4] = [
+        Self::Cash,
+        Self::CreditCard,
+        Self::BankTransfer,
+        Self::Other,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {

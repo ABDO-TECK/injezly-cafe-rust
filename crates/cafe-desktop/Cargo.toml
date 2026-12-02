@@ -9,6 +9,7 @@ authors.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+axum.workspace = true
 cafe-api.workspace = true
 cafe-db.workspace = true
 dotenvy.workspace = true
