@@ -3,8 +3,8 @@ use crate::error::ApiError;
 use crate::pos::resolve_branch_scope_user;
 use crate::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::extract::{FromRequestParts, Query, State};
+use axum::http::request::Parts;
 use axum::response::Response;
 use cafe_db::auth_repo::find_session_user;
 use cafe_db::system_repo::{
@@ -80,53 +80,76 @@ pub struct WsBranchQuery {
     pub token: Option<String>,
 }
 
+pub struct WsBranchAuth {
+    pub user_id: i64,
+    pub role: String,
+    pub branch_id: i64,
+}
+
+impl FromRequestParts<AppState> for WsBranchAuth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+
+        let fp = read_hardware_fingerprint();
+        let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+        let activated = is_system_activated(
+            pool,
+            &expected_serial,
+            &fp.processor_id,
+            &fp.hdd_id,
+            verify_serial_constant_time,
+        )
+        .await?;
+        if !activated {
+            return Err(ApiError::NotActivated);
+        }
+
+        let clock = validate_and_update_monotonic_clock(pool, Utc::now().timestamp()).await?;
+        if matches!(clock, ClockStatus::RolledBack { .. }) {
+            return Err(ApiError::ClockTampered);
+        }
+
+        let Query(query) = Query::<WsBranchQuery>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiError::Unprocessable("معاملات اتصال WebSocket غير صالحة".to_string()))?;
+
+        let raw_token = query
+            .token
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| extract_token_from_headers(&parts.headers))
+            .ok_or_else(|| ApiError::Unauthorized("يجب تسجيل الدخول أولاً".to_string()))?;
+
+        let token_hash = hash_session_token(&raw_token);
+        let user = find_session_user(pool, &token_hash)
+            .await?
+            .ok_or_else(|| {
+                ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string())
+            })?;
+
+        let branch_id = resolve_branch_scope_user(&user, query.branch_id)?;
+        Ok(Self {
+            user_id: user.id,
+            role: user.role.as_str().to_string(),
+            branch_id,
+        })
+    }
+}
+
 pub async fn ws_branch_handler(
-    ws: WebSocketUpgrade,
     State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<WsBranchQuery>,
-) -> Result<Response, ApiError> {
-    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-
-    let fp = read_hardware_fingerprint();
-    let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
-    let activated = is_system_activated(
-        pool,
-        &expected_serial,
-        &fp.processor_id,
-        &fp.hdd_id,
-        verify_serial_constant_time,
-    )
-    .await?;
-    if !activated {
-        return Err(ApiError::NotActivated);
-    }
-
-    let clock = validate_and_update_monotonic_clock(pool, Utc::now().timestamp()).await?;
-    if matches!(clock, ClockStatus::RolledBack { .. }) {
-        return Err(ApiError::ClockTampered);
-    }
-
-    let raw_token = query
-        .token
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| extract_token_from_headers(&headers))
-        .ok_or_else(|| ApiError::Unauthorized("يجب تسجيل الدخول أولاً".to_string()))?;
-
-    let token_hash = hash_session_token(&raw_token);
-    let user = find_session_user(pool, &token_hash)
-        .await?
-        .ok_or_else(|| ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string()))?;
-
-    let branch_id = resolve_branch_scope_user(&user, query.branch_id)?;
-    let rx = state.realtime.subscribe(branch_id).await;
-    let role_str = user.role.as_str().to_string();
-    let user_id = user.id;
-
-    Ok(ws.on_upgrade(move |socket| async move {
-        handle_branch_socket(socket, rx, branch_id, user_id, role_str).await;
-    }))
+    auth: WsBranchAuth,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let rx = state.realtime.subscribe(auth.branch_id).await;
+    ws.on_upgrade(move |socket| async move {
+        handle_branch_socket(socket, rx, auth.branch_id, auth.user_id, auth.role).await;
+    })
 }
 
 async fn handle_branch_socket(
