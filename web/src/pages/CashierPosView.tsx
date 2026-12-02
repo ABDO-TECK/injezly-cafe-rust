@@ -27,6 +27,7 @@ import {
   type ShiftSummary,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { useBranchRealtime } from '../lib/realtime';
 
 interface CartEntry {
   key: string;
@@ -172,6 +173,20 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
       void loadShiftSummary();
     }
   }, [tab, branchId, loadCatalog, loadOrdersAndInvoices, loadShiftSummary]);
+
+  useBranchRealtime(branchId, (ev) => {
+    if (
+      ev.event === 'order_created' ||
+      ev.event === 'order_status_changed' ||
+      ev.event === 'order_paid' ||
+      ev.event === 'order_cancelled' ||
+      ev.event === 'table_updated'
+    ) {
+      if (tab === 'pos') void loadCatalog();
+      if (tab === 'orders') void loadOrdersAndInvoices();
+      if (tab === 'shift') void loadShiftSummary();
+    }
+  });
 
   useEffect(() => {
     if (tab !== 'pos') return;

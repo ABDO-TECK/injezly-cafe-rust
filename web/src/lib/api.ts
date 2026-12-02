@@ -205,6 +205,88 @@ export interface ShiftSummary {
   cancelled_orders: number;
 }
 
+export type OrderStatus = 'pending' | 'preparing' | 'ready' | 'delivered' | 'completed' | 'cancelled';
+export type TableStatus = 'available' | 'occupied' | 'reserved';
+export type ReservationStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
+
+export interface KdsTicketItem {
+  id: number;
+  order_id: number;
+  product_id: number;
+  product_name: string;
+  category_name: string;
+  variant_size: string | null;
+  quantity: number;
+  notes: string | null;
+  status: string;
+}
+
+export interface KdsTicket {
+  id: number;
+  daily_order_number: number | null;
+  branch_id: number;
+  table_id: number | null;
+  table_number: number | null;
+  order_type: OrderType;
+  status: OrderStatus;
+  notes: string | null;
+  customer_name: string | null;
+  created_at: string;
+  items: KdsTicketItem[];
+}
+
+export interface FloorTableSummary {
+  id: number;
+  number: number;
+  status: TableStatus;
+  location: string | null;
+  capacity: number;
+  active_order_id: number | null;
+  active_order_number: number | null;
+  active_order_status: OrderStatus | null;
+  active_order_amount: string | null;
+  active_items_count: number;
+  next_reservation_id: number | null;
+  next_reservation_customer: string | null;
+  next_reservation_time: string | null;
+}
+
+export interface TableReservation {
+  id: number;
+  table_id: number;
+  table_number: number;
+  branch_id: number;
+  customer_name: string;
+  customer_phone: string | null;
+  reservation_datetime: string;
+  end_datetime: string | null;
+  persons: number;
+  status: ReservationStatus;
+  notes: string | null;
+  created_by: number;
+  created_at: string;
+}
+
+export interface TableRequest {
+  id: number;
+  branch_id: number;
+  waiter_id: number;
+  waiter_name: string;
+  capacity: number;
+  location: string | null;
+  notes: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  manager_id: number | null;
+  response_notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TableRequestDecision {
+  request: TableRequest;
+  created_table: PosTable | null;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -388,4 +470,81 @@ export const apiClient = {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<ShiftSummary>(`/api/v1/pos/shift-summary${qs}`);
   },
+  getKdsQueue: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<KdsTicket[]>(`/api/v1/kds/queue${qs}`);
+  },
+  transitionOrderStatus: (
+    orderId: number,
+    status: OrderStatus,
+    branchId?: number | null,
+    notes?: string,
+  ) =>
+    apiFetch<OrderDetail>(`/api/v1/orders/${orderId}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null, status, notes }),
+    }),
+  getFloorTables: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<FloorTableSummary[]>(`/api/v1/floor/tables${qs}`);
+  },
+  updateTableStatus: (tableId: number, status: TableStatus, branchId?: number | null) =>
+    apiFetch<PosTable>(`/api/v1/floor/tables/${tableId}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null, status }),
+    }),
+  listReservations: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<TableReservation[]>(`/api/v1/floor/reservations${qs}`);
+  },
+  createReservation: (payload: {
+    branch_id?: number | null;
+    table_id: number;
+    customer_name: string;
+    customer_phone?: string;
+    reservation_datetime: string;
+    persons: number;
+    notes?: string;
+  }) =>
+    apiFetch<TableReservation>('/api/v1/floor/reservations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateReservationStatus: (
+    reservationId: number,
+    status: ReservationStatus,
+    branchId?: number | null,
+  ) =>
+    apiFetch<TableReservation>(`/api/v1/floor/reservations/${reservationId}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null, status }),
+    }),
+  listTableRequests: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<TableRequest[]>(`/api/v1/floor/table-requests${qs}`);
+  },
+  createTableRequest: (payload: {
+    branch_id?: number | null;
+    capacity: number;
+    location?: string;
+    notes?: string;
+  }) =>
+    apiFetch<TableRequest>('/api/v1/floor/table-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  respondTableRequest: (
+    requestId: number,
+    approve: boolean,
+    branchId?: number | null,
+    responseNotes?: string,
+  ) =>
+    apiFetch<TableRequestDecision>(`/api/v1/floor/table-requests/${requestId}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({
+        branch_id: branchId ?? null,
+        approve,
+        response_notes: responseNotes,
+      }),
+    }),
 };

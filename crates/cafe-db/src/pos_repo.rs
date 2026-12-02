@@ -286,7 +286,7 @@ struct ResolvedLine {
     notes: Option<String>,
 }
 
-fn parse_order_status(status: &str) -> Option<OrderStatus> {
+pub(crate) fn parse_order_status(status: &str) -> Option<OrderStatus> {
     match status {
         "pending" => Some(OrderStatus::Pending),
         "preparing" => Some(OrderStatus::Preparing),
@@ -735,7 +735,7 @@ async fn refresh_table_status_if_free(
     Ok(())
 }
 
-async fn load_order_detail_conn(
+pub(crate) async fn load_order_detail_conn(
     conn: &mut PgConnection,
     order_id: i64,
 ) -> Result<OrderDetail, PosRepoError> {

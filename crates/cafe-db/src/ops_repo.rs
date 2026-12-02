@@ -1,0 +1,724 @@
+use crate::pos_repo::{
+    load_order_detail_conn, parse_order_status, OrderDetail, PosRepoError, PosTable,
+};
+use cafe_domain::{OrderStatus, ReservationStatus, TableStatus};
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::Serialize;
+use sqlx::{FromRow, PgConnection, PgPool};
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct KdsTicketItem {
+    pub id: i64,
+    pub order_id: i64,
+    pub product_id: i64,
+    pub product_name: String,
+    pub category_name: String,
+    pub variant_size: Option<String>,
+    pub quantity: i32,
+    pub notes: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct KdsOrderHeader {
+    pub id: i64,
+    pub daily_order_number: Option<i32>,
+    pub branch_id: i64,
+    pub table_id: Option<i64>,
+    pub table_number: Option<i32>,
+    pub order_type: String,
+    pub status: String,
+    pub notes: Option<String>,
+    pub customer_name: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KdsTicket {
+    #[serde(flatten)]
+    pub order: KdsOrderHeader,
+    pub items: Vec<KdsTicketItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FloorTableSummary {
+    #[serde(flatten)]
+    pub table: PosTable,
+    pub active_order_id: Option<i64>,
+    pub active_order_number: Option<i32>,
+    pub active_order_status: Option<String>,
+    pub active_order_amount: Option<Decimal>,
+    pub active_items_count: i64,
+    pub next_reservation_id: Option<i64>,
+    pub next_reservation_customer: Option<String>,
+    pub next_reservation_time: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct TableReservationRow {
+    pub id: i64,
+    pub table_id: i64,
+    pub table_number: i32,
+    pub branch_id: i64,
+    pub customer_name: String,
+    pub customer_phone: Option<String>,
+    pub reservation_datetime: DateTime<Utc>,
+    pub end_datetime: Option<DateTime<Utc>>,
+    pub persons: i32,
+    pub status: String,
+    pub notes: Option<String>,
+    pub created_by: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct TableRequestRow {
+    pub id: i64,
+    pub branch_id: i64,
+    pub waiter_id: i64,
+    pub waiter_name: String,
+    pub capacity: i32,
+    pub location: Option<String>,
+    pub notes: Option<String>,
+    pub status: String,
+    pub manager_id: Option<i64>,
+    pub response_notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TableRequestDecision {
+    pub request: TableRequestRow,
+    pub created_table: Option<PosTable>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateReservationInput {
+    pub branch_id: i64,
+    pub table_id: i64,
+    pub customer_name: String,
+    pub customer_phone: Option<String>,
+    pub reservation_datetime: DateTime<Utc>,
+    pub end_datetime: Option<DateTime<Utc>>,
+    pub persons: i32,
+    pub notes: Option<String>,
+    pub created_by: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateTableRequestInput {
+    pub branch_id: i64,
+    pub waiter_id: i64,
+    pub capacity: i32,
+    pub location: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+struct ActiveTableOrderRow {
+    id: i64,
+    daily_order_number: Option<i32>,
+    table_id: i64,
+    status: String,
+    amount: Decimal,
+    items_count: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct UpcomingResRow {
+    id: i64,
+    table_id: i64,
+    customer_name: String,
+    reservation_datetime: DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct LockedOrderStatusRow {
+    id: i64,
+    status: String,
+}
+
+#[derive(Debug, FromRow)]
+struct LockedTableRow {
+    id: i64,
+    status: String,
+}
+
+#[derive(Debug, FromRow)]
+struct LockedReservationRow {
+    id: i64,
+    table_id: i64,
+    status: String,
+}
+
+#[derive(Debug, FromRow)]
+struct LockedTableRequestRow {
+    id: i64,
+    capacity: i32,
+    location: Option<String>,
+    status: String,
+}
+
+pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTicket>, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+
+    let headers = sqlx::query_as::<_, KdsOrderHeader>(
+        "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                o.order_type, o.status, o.notes, o.customer_name, o.created_at
+         FROM orders o
+         LEFT JOIN tables t ON t.id = o.table_id
+         WHERE o.branch_id = $1
+           AND o.deleted_at IS NULL
+           AND o.status IN ('pending', 'preparing', 'ready')
+         ORDER BY o.created_at ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut out = Vec::with_capacity(headers.len());
+    for header in headers {
+        let items = sqlx::query_as::<_, KdsTicketItem>(
+            "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
+                    COALESCE(pc.name_ar, pc.name, p.category, 'عام') AS category_name,
+                    pv.size AS variant_size, oi.quantity, oi.notes, oi.status
+             FROM order_items oi
+             INNER JOIN products p ON p.id = oi.product_id
+             LEFT JOIN product_categories pc ON pc.id = p.category_id
+             LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+             WHERE oi.order_id = $1
+             ORDER BY category_name ASC, oi.id ASC",
+        )
+        .bind(header.id)
+        .fetch_all(&mut *conn)
+        .await?;
+
+        out.push(KdsTicket {
+            order: header,
+            items,
+        });
+    }
+
+    Ok(out)
+}
+
+pub async fn transition_order_status(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    user_id: i64,
+    next_status: OrderStatus,
+    notes: Option<&str>,
+) -> Result<OrderDetail, PosRepoError> {
+    if next_status == OrderStatus::Completed {
+        return Err(PosRepoError::Validation(
+            "استخدم مسار تحصيل الفاتورة لإكمال الطلب".to_string(),
+        ));
+    }
+    if next_status == OrderStatus::Cancelled {
+        return Err(PosRepoError::Validation(
+            "استخدم مسار إلغاء الطلب لاسترجاع المخزون".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, LockedOrderStatusRow>(
+        "SELECT id, status
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    let current = parse_order_status(&locked.status)
+        .ok_or_else(|| PosRepoError::InvalidTransition("حالة الطلب غير معروفة".to_string()))?;
+
+    if !current.can_transition_to(next_status) {
+        return Err(PosRepoError::InvalidTransition(format!(
+            "لا يمكن نقل الطلب من '{}' إلى '{}'",
+            current.as_str(),
+            next_status.as_str()
+        )));
+    }
+
+    let next_str = next_status.as_str();
+    if next_status == OrderStatus::Delivered {
+        sqlx::query(
+            "UPDATE orders
+             SET status = $1, delivered_at = NOW(), updated_at = NOW()
+             WHERE id = $2",
+        )
+        .bind(next_str)
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query("UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2")
+            .bind(next_str)
+            .bind(locked.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    sqlx::query("UPDATE order_items SET status = $1 WHERE order_id = $2")
+        .bind(next_str)
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await?;
+
+    let log_note = notes.unwrap_or(match next_status {
+        OrderStatus::Preparing => "بدأ التحضير في المطبخ",
+        OrderStatus::Ready => "الطلب جاهز للتسليم",
+        OrderStatus::Delivered => "تم تسليم الطلب للعميل",
+        _ => "تحديث حالة الطلب",
+    });
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(locked.id)
+    .bind(user_id)
+    .bind(current.as_str())
+    .bind(next_str)
+    .bind(log_note)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, locked.id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn list_floor_tables(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<Vec<FloorTableSummary>, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+
+    let tables = sqlx::query_as::<_, PosTable>(
+        "SELECT id, number, status, location, capacity
+         FROM tables
+         WHERE branch_id = $1
+         ORDER BY number ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let active_orders = sqlx::query_as::<_, ActiveTableOrderRow>(
+        "SELECT o.id, o.daily_order_number, o.table_id, o.status, o.amount,
+                COALESCE(SUM(oi.quantity), 0)::BIGINT AS items_count
+         FROM orders o
+         LEFT JOIN order_items oi ON oi.order_id = o.id
+         WHERE o.branch_id = $1
+           AND o.table_id IS NOT NULL
+           AND o.deleted_at IS NULL
+           AND o.status IN ('pending', 'preparing', 'ready', 'delivered')
+         GROUP BY o.id
+         ORDER BY o.created_at DESC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let upcoming_res = sqlx::query_as::<_, UpcomingResRow>(
+        "SELECT id, table_id, customer_name, reservation_datetime
+         FROM table_reservations
+         WHERE branch_id = $1 AND status IN ('pending', 'confirmed')
+         ORDER BY reservation_datetime ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut out = Vec::with_capacity(tables.len());
+    for tb in tables {
+        let ord = active_orders.iter().find(|o| o.table_id == tb.id);
+        let res = upcoming_res.iter().find(|r| r.table_id == tb.id);
+
+        out.push(FloorTableSummary {
+            active_order_id: ord.map(|o| o.id),
+            active_order_number: ord.and_then(|o| o.daily_order_number),
+            active_order_status: ord.map(|o| o.status.clone()),
+            active_order_amount: ord.map(|o| o.amount),
+            active_items_count: ord.map(|o| o.items_count).unwrap_or(0),
+            next_reservation_id: res.map(|r| r.id),
+            next_reservation_customer: res.map(|r| r.customer_name.clone()),
+            next_reservation_time: res.map(|r| r.reservation_datetime),
+            table: tb,
+        });
+    }
+
+    Ok(out)
+}
+
+pub async fn update_table_status(
+    pool: &PgPool,
+    branch_id: i64,
+    table_id: i64,
+    next_status: TableStatus,
+) -> Result<PosTable, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, LockedTableRow>(
+        "SELECT id, status
+         FROM tables
+         WHERE id = $1 AND branch_id = $2
+         FOR UPDATE",
+    )
+    .bind(table_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطاولة غير موجودة في هذا الفرع".to_string()))?;
+
+    if next_status == TableStatus::Available {
+        let active_orders: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)
+             FROM orders
+             WHERE table_id = $1
+               AND deleted_at IS NULL
+               AND status IN ('pending', 'preparing', 'ready', 'delivered')",
+        )
+        .bind(locked.id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if active_orders > 0 {
+            return Err(PosRepoError::Conflict(
+                "لا يمكن تحرير الطاولة لوجود طلب نشط غير مدفوع عليها".to_string(),
+            ));
+        }
+    }
+
+    let updated = sqlx::query_as::<_, PosTable>(
+        "UPDATE tables
+         SET status = $1
+         WHERE id = $2
+         RETURNING id, number, status, location, capacity",
+    )
+    .bind(next_status.as_str())
+    .bind(locked.id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(updated)
+}
+
+async fn load_reservation_row_conn(
+    conn: &mut PgConnection,
+    reservation_id: i64,
+) -> Result<TableReservationRow, PosRepoError> {
+    sqlx::query_as::<_, TableReservationRow>(
+        "SELECT r.id, r.table_id, t.number AS table_number, r.branch_id,
+                r.customer_name, r.customer_phone, r.reservation_datetime,
+                r.end_datetime, r.persons, r.status, r.notes, r.created_by, r.created_at
+         FROM table_reservations r
+         INNER JOIN tables t ON t.id = r.table_id
+         WHERE r.id = $1
+         LIMIT 1",
+    )
+    .bind(reservation_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الحجز غير موجود".to_string()))
+}
+
+pub async fn list_reservations(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<Vec<TableReservationRow>, PosRepoError> {
+    let rows = sqlx::query_as::<_, TableReservationRow>(
+        "SELECT r.id, r.table_id, t.number AS table_number, r.branch_id,
+                r.customer_name, r.customer_phone, r.reservation_datetime,
+                r.end_datetime, r.persons, r.status, r.notes, r.created_by, r.created_at
+         FROM table_reservations r
+         INNER JOIN tables t ON t.id = r.table_id
+         WHERE r.branch_id = $1
+         ORDER BY r.reservation_datetime DESC
+         LIMIT 60",
+    )
+    .bind(branch_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows)
+}
+
+pub async fn create_reservation(
+    pool: &PgPool,
+    input: CreateReservationInput,
+) -> Result<TableReservationRow, PosRepoError> {
+    if input.customer_name.trim().is_empty() {
+        return Err(PosRepoError::Validation("اسم العميل مطلوب للحجز".to_string()));
+    }
+    if input.persons <= 0 {
+        return Err(PosRepoError::Validation(
+            "عدد الأشخاص يجب أن يكون أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let table = sqlx::query_as::<_, LockedTableRow>(
+        "SELECT id, status
+         FROM tables
+         WHERE id = $1 AND branch_id = $2
+         FOR UPDATE",
+    )
+    .bind(input.table_id)
+    .bind(input.branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطاولة غير موجودة في هذا الفرع".to_string()))?;
+
+    let res_id: i64 = sqlx::query_scalar(
+        "INSERT INTO table_reservations
+         (table_id, branch_id, customer_name, customer_phone, reservation_datetime, end_datetime, persons, status, notes, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'confirmed', $8, $9)
+         RETURNING id",
+    )
+    .bind(table.id)
+    .bind(input.branch_id)
+    .bind(input.customer_name.trim())
+    .bind(input.customer_phone.as_deref())
+    .bind(input.reservation_datetime)
+    .bind(input.end_datetime)
+    .bind(input.persons)
+    .bind(input.notes.as_deref())
+    .bind(input.created_by)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if table.status == TableStatus::Available.as_str() {
+        sqlx::query("UPDATE tables SET status = 'reserved' WHERE id = $1")
+            .bind(table.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    let row = load_reservation_row_conn(&mut tx, res_id).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn update_reservation_status(
+    pool: &PgPool,
+    branch_id: i64,
+    reservation_id: i64,
+    next_status: ReservationStatus,
+) -> Result<TableReservationRow, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, LockedReservationRow>(
+        "SELECT id, table_id, status
+         FROM table_reservations
+         WHERE id = $1 AND branch_id = $2
+         FOR UPDATE",
+    )
+    .bind(reservation_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الحجز غير موجود في هذا الفرع".to_string()))?;
+
+    if locked.status == ReservationStatus::Cancelled.as_str() {
+        return Err(PosRepoError::Conflict("تم إلغاء هذا الحجز مسبقاً".to_string()));
+    }
+
+    sqlx::query("UPDATE table_reservations SET status = $1, updated_at = NOW() WHERE id = $2")
+        .bind(next_status.as_str())
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await?;
+
+    match next_status {
+        ReservationStatus::Completed => {
+            sqlx::query("UPDATE tables SET status = 'occupied' WHERE id = $1")
+                .bind(locked.table_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        ReservationStatus::Cancelled => {
+            let other_res: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)
+                 FROM table_reservations
+                 WHERE table_id = $1 AND id <> $2 AND status IN ('pending', 'confirmed')",
+            )
+            .bind(locked.table_id)
+            .bind(locked.id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            if other_res == 0 {
+                sqlx::query(
+                    "UPDATE tables SET status = 'available' WHERE id = $1 AND status = 'reserved'",
+                )
+                .bind(locked.table_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        _ => {}
+    }
+
+    let row = load_reservation_row_conn(&mut tx, locked.id).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+async fn load_table_request_row_conn(
+    conn: &mut PgConnection,
+    request_id: i64,
+) -> Result<TableRequestRow, PosRepoError> {
+    sqlx::query_as::<_, TableRequestRow>(
+        "SELECT tr.id, tr.branch_id, tr.waiter_id, u.name AS waiter_name,
+                tr.capacity, tr.location, tr.notes, tr.status, tr.manager_id,
+                tr.response_notes, tr.created_at, tr.updated_at
+         FROM table_requests tr
+         INNER JOIN users u ON u.id = tr.waiter_id
+         WHERE tr.id = $1
+         LIMIT 1",
+    )
+    .bind(request_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("طلب الطاولة غير موجود".to_string()))
+}
+
+pub async fn list_table_requests(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<Vec<TableRequestRow>, PosRepoError> {
+    let rows = sqlx::query_as::<_, TableRequestRow>(
+        "SELECT tr.id, tr.branch_id, tr.waiter_id, u.name AS waiter_name,
+                tr.capacity, tr.location, tr.notes, tr.status, tr.manager_id,
+                tr.response_notes, tr.created_at, tr.updated_at
+         FROM table_requests tr
+         INNER JOIN users u ON u.id = tr.waiter_id
+         WHERE tr.branch_id = $1
+         ORDER BY tr.created_at DESC
+         LIMIT 50",
+    )
+    .bind(branch_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows)
+}
+
+pub async fn create_table_request(
+    pool: &PgPool,
+    input: CreateTableRequestInput,
+) -> Result<TableRequestRow, PosRepoError> {
+    if input.capacity <= 0 {
+        return Err(PosRepoError::Validation(
+            "سعة الطاولة يجب أن تكون أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut conn = pool.acquire().await?;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO table_requests (branch_id, waiter_id, capacity, location, notes, status)
+         VALUES ($1, $2, $3, $4, $5, 'pending')
+         RETURNING id",
+    )
+    .bind(input.branch_id)
+    .bind(input.waiter_id)
+    .bind(input.capacity)
+    .bind(input.location.as_deref())
+    .bind(input.notes.as_deref())
+    .fetch_one(&mut *conn)
+    .await?;
+
+    load_table_request_row_conn(&mut conn, id).await
+}
+
+pub async fn respond_table_request(
+    pool: &PgPool,
+    branch_id: i64,
+    request_id: i64,
+    manager_id: i64,
+    approve: bool,
+    response_notes: Option<&str>,
+) -> Result<TableRequestDecision, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, LockedTableRequestRow>(
+        "SELECT id, capacity, location, status
+         FROM table_requests
+         WHERE id = $1 AND branch_id = $2
+         FOR UPDATE",
+    )
+    .bind(request_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("طلب الطاولة غير موجود في هذا الفرع".to_string()))?;
+
+    if locked.status != "pending" {
+        return Err(PosRepoError::Conflict("تم البت في هذا الطلب مسبقاً".to_string()));
+    }
+
+    let new_status = if approve { "approved" } else { "rejected" };
+    sqlx::query(
+        "UPDATE table_requests
+         SET status = $1, manager_id = $2, response_notes = $3, updated_at = NOW()
+         WHERE id = $4",
+    )
+    .bind(new_status)
+    .bind(manager_id)
+    .bind(response_notes)
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await?;
+
+    let created_table = if approve {
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(branch_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let next_num: i32 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM tables WHERE branch_id = $1")
+                .bind(branch_id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+        let loc = locked
+            .location
+            .unwrap_or_else(|| "الصالة الرئيسية".to_string());
+
+        let tb = sqlx::query_as::<_, PosTable>(
+            "INSERT INTO tables (branch_id, number, status, location, capacity)
+             VALUES ($1, $2, 'available', $3, $4)
+             RETURNING id, number, status, location, capacity",
+        )
+        .bind(branch_id)
+        .bind(next_num)
+        .bind(loc)
+        .bind(locked.capacity)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        Some(tb)
+    } else {
+        None
+    };
+
+    let req_row = load_table_request_row_conn(&mut tx, locked.id).await?;
+    tx.commit().await?;
+    Ok(TableRequestDecision {
+        request: req_row,
+        created_table,
+    })
+}

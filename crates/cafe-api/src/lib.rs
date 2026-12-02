@@ -1,9 +1,12 @@
 pub mod auth;
 pub mod error;
+pub mod ops;
 pub mod pos;
 pub mod rate_limit;
+pub mod realtime;
 
 use crate::rate_limit::LoginRateLimiter;
+use crate::realtime::RealtimeHub;
 use axum::{
     extract::State,
     http::{HeaderValue, StatusCode},
@@ -32,6 +35,7 @@ pub struct AppState {
     pub activation_salt: String,
     pub is_production: bool,
     pub login_limiter: Arc<LoginRateLimiter>,
+    pub realtime: Arc<RealtimeHub>,
 }
 
 impl AppState {
@@ -47,6 +51,7 @@ impl AppState {
             activation_salt,
             is_production,
             login_limiter: Arc::new(LoginRateLimiter::default()),
+            realtime: Arc::new(RealtimeHub::default()),
         }
     }
 }
@@ -144,9 +149,32 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/pos/checkout", post(pos::direct_checkout))
         .route("/pos/invoices", get(pos::list_invoices))
         .route("/pos/invoices/{id}", get(pos::get_invoice))
-        .route("/pos/shift-summary", get(pos::shift_summary));
+        .route("/pos/shift-summary", get(pos::shift_summary))
+        .route("/kds/queue", get(ops::get_kds_queue))
+        .route("/orders/{id}/status", post(ops::post_order_status))
+        .route("/floor/tables", get(ops::get_floor_tables))
+        .route("/floor/tables/{id}/status", post(ops::post_table_status))
+        .route(
+            "/floor/reservations",
+            get(ops::get_reservations).post(ops::post_reservation),
+        )
+        .route(
+            "/floor/reservations/{id}/status",
+            post(ops::post_reservation_status),
+        )
+        .route(
+            "/floor/table-requests",
+            get(ops::get_table_requests).post(ops::post_table_request),
+        )
+        .route(
+            "/floor/table-requests/{id}/respond",
+            post(ops::post_respond_table_request),
+        );
 
-    let mut router = Router::new().nest("/api/v1", api_routes).with_state(state);
+    let mut router = Router::new()
+        .nest("/api/v1", api_routes)
+        .route("/ws/branch", get(realtime::ws_branch_handler))
+        .with_state(state);
 
     if let Some(dir) = static_dir.filter(|p| p.exists()) {
         let index_file = dir.join("index.html");
@@ -184,7 +212,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.3",
+                "0.1.0-alpha.4",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -219,7 +247,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.3",
+                "0.1.0-alpha.4",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

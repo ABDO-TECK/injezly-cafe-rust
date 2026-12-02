@@ -16,6 +16,8 @@ import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { CashierPosView } from './CashierPosView';
 import { ComponentKitView } from './ComponentKitView';
+import { KitchenDisplayView } from './KitchenDisplayView';
+import { WaiterFloorView } from './WaiterFloorView';
 
 interface StageRow {
   id: string;
@@ -29,8 +31,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '0', version: 'v0.1.0-alpha.0', nameAr: 'التأسيس، Rust Workspace، وCI/CD', nameEn: 'Foundation, Workspace & CI/CD', state: 'done' },
   { id: '1', version: 'v0.1.0-alpha.1', nameAr: 'قاعدة PostgreSQL (27 جدولاً) والمصادقة', nameEn: 'PostgreSQL Schema & Auth', state: 'done' },
   { id: '2', version: 'v0.1.0-alpha.2', nameAr: 'مكونات IIDS الموحدة وتسجيل الدخول', nameEn: 'IIDS Shared Kit & Login', state: 'done' },
-  { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'current' },
-  { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'planned' },
+  { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'done' },
+  { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'current' },
   { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'planned' },
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'planned' },
   { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'planned' },
@@ -43,6 +45,8 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'overview', label: t('الإدارة', 'Overview'), icon: 'store' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
         { id: 'orders', label: t('الفواتير', 'Invoices'), icon: 'orders' },
+        { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
+        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
         { id: 'kit', label: t('المكونات', 'IIDS Kit'), icon: 'layers' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
       ];
@@ -50,6 +54,9 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
       return [
         { id: 'overview', label: t('الفرع', 'Branch'), icon: 'store' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
+        { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
+        { id: 'requests', label: t('الحجوزات', 'Bookings'), icon: 'dine' },
+        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
         { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
       ];
@@ -57,18 +64,17 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
       return [
         { id: 'overview', label: t('نقطة البيع', 'POS'), icon: 'pos' },
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
         { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
       ];
     case 'waiter':
       return [
         { id: 'overview', label: t('الطاولات', 'Tables'), icon: 'table' },
-        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'requests', label: t('الحجوزات', 'Requests'), icon: 'dine' },
+        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
       ];
     case 'employee':
-      return [
-        { id: 'overview', label: t('المطبخ', 'Kitchen'), icon: 'kitchen' },
-        { id: 'orders', label: t('التحضير', 'Queue'), icon: 'orders' },
-      ];
+      return [{ id: 'overview', label: t('المطبخ', 'Kitchen'), icon: 'kitchen' }];
   }
 }
 
@@ -93,9 +99,20 @@ export function RoleWorkspacePage() {
   const activeBranch = branches.find((b) => b.id === selectedBranchId);
   const posBranchId = selectedBranchId ?? user.branch_id ?? branches[0]?.id ?? null;
   const isCashierPosView =
-    user.role === 'cashier' ||
+    (user.role === 'cashier' && activeNav !== 'kitchen') ||
     ((user.role === 'owner' || user.role === 'branch_manager') &&
       (activeNav === 'pos' || activeNav === 'orders' || activeNav === 'shift'));
+  const isWaiterFloorView =
+    (user.role === 'waiter' && (activeNav === 'overview' || activeNav === 'requests')) ||
+    ((user.role === 'owner' || user.role === 'branch_manager') &&
+      (activeNav === 'floor' || activeNav === 'requests'));
+  const isKitchenView =
+    (user.role === 'employee' && activeNav === 'overview') ||
+    (user.role !== 'employee' && activeNav === 'kitchen');
+  const hideOuterHead =
+    (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) ||
+    isWaiterFloorView ||
+    isKitchenView;
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -182,7 +199,7 @@ export function RoleWorkspacePage() {
       logoutLabel={t('خروج', 'Logout')}
       logoutLoading={loggingOut}
     >
-      {!(isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) && (
+      {!hideOuterHead && (
         <div className="ids-page-head">
           <div>
             <div className="ids-eyebrow">{roleLabel(user.role)}</div>
@@ -205,13 +222,21 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.1.0-alpha.3'}
+              {health?.version ?? 'v0.1.0-alpha.4'}
             </Badge>
           </div>
         </div>
       )}
 
-      {isCashierPosView ? (
+      {isKitchenView ? (
+        <KitchenDisplayView branchId={posBranchId} userRole={user.role} />
+      ) : isWaiterFloorView ? (
+        <WaiterFloorView
+          tab={activeNav === 'requests' ? 'requests' : 'floor'}
+          branchId={posBranchId}
+          userRole={user.role}
+        />
+      ) : isCashierPosView ? (
         <CashierPosView
           tab={activeNav === 'orders' ? 'orders' : activeNav === 'shift' ? 'shift' : 'pos'}
           branchId={posBranchId}
@@ -226,8 +251,8 @@ export function RoleWorkspacePage() {
         >
           <Alert tone="info">
             {t(
-              'تم تنفيذ الشريحة الرأسية الأولى للكاشير ونقطة البيع في المرحلة 3. ستتوفر لوحات النادل والمطبخ اللحظي والمخزون والتقارير تباعاً في المراحل 4 إلى 7.',
-              'Stage 3 delivers the live Cashier POS vertical slice. Waiter floor, live KDS, inventory management, and owner analytics follow in Stages 4–7.',
+              'تم تنفيذ نقطة بيع الكاشير والصالة والمطبخ اللحظي في المرحلتين 3 و4. ستتوفر إدارة المخزون والموظفين وتقارير المالك والنسخ الاحتياطي تباعاً في المراحل 5 إلى 7.',
+              'Stages 3–4 deliver live Cashier POS, Floor tables/reservations, and real-time WebSocket KDS. Inventory, staff management, owner analytics, and backups follow in Stages 5–7.',
             )}
           </Alert>
         </Surface>
@@ -261,8 +286,8 @@ export function RoleWorkspacePage() {
             />
             <StatCard
               label={t('إصدار المرحلة', 'Stage Build')}
-              value={<span className="ids-num">alpha.3</span>}
-              hint="Argon2id + POS Vertical Slice"
+              value={<span className="ids-num">alpha.4</span>}
+              hint="WebSockets KDS + Floor"
               icon="key"
             />
           </div>

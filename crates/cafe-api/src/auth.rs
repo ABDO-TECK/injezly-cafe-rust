@@ -34,7 +34,7 @@ pub fn role_redirect_path(role: UserRole) -> &'static str {
     }
 }
 
-fn extract_token_from_headers(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn extract_token_from_headers(headers: &HeaderMap) -> Option<String> {
     if let Some(auth) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) {
         if let Some(token) = auth
             .strip_prefix("Bearer ")

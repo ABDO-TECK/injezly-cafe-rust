@@ -14,16 +14,18 @@ use cafe_domain::{OrderType, PaymentMethod, ServiceChargeType, UserRole};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
-fn resolve_branch_scope(
-    auth: &AuthenticatedUser,
+pub(crate) fn resolve_branch_scope_user(
+    user: &cafe_db::auth_repo::AuthUser,
     requested_branch_id: Option<i64>,
 ) -> Result<i64, ApiError> {
-    if auth.0.role == UserRole::Owner {
+    if user.role == UserRole::Owner {
         requested_branch_id
-            .or(auth.0.branch_id)
+            .or(user.branch_id)
             .ok_or_else(|| ApiError::Unprocessable("يجب تحديد الفرع لهذه العملية".to_string()))
     } else {
-        let assigned = auth.require_branch_id()?;
+        let assigned = user
+            .branch_id
+            .ok_or_else(|| ApiError::Forbidden("هذا الحساب غير مرتبط بأي فرع نشط".to_string()))?;
         if let Some(req) = requested_branch_id {
             if req != assigned {
                 return Err(ApiError::Forbidden(
@@ -33,6 +35,13 @@ fn resolve_branch_scope(
         }
         Ok(assigned)
     }
+}
+
+pub(crate) fn resolve_branch_scope(
+    auth: &AuthenticatedUser,
+    requested_branch_id: Option<i64>,
+) -> Result<i64, ApiError> {
+    resolve_branch_scope_user(&auth.0, requested_branch_id)
 }
 
 fn require_pos_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
@@ -168,6 +177,22 @@ pub async fn create_order(
     )
     .await?;
 
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_created",
+            order.order.id,
+            Some(order.order.status.as_str()),
+        )
+        .await;
+    if let Some(tid) = order.order.table_id {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", tid, Some("occupied"))
+            .await;
+    }
+
     Ok((StatusCode::CREATED, Json(order)))
 }
 
@@ -197,6 +222,15 @@ pub async fn pay_order(
     )
     .await?;
 
+    state
+        .realtime
+        .publish(branch_id, "order_paid", order_id, Some("completed"))
+        .await;
+    state
+        .realtime
+        .publish(branch_id, "table_updated", order_id, None)
+        .await;
+
     Ok(Json(receipt))
 }
 
@@ -218,6 +252,18 @@ pub async fn cancel_order(
         payload.reason.as_deref(),
     )
     .await?;
+
+    state
+        .realtime
+        .publish(branch_id, "order_cancelled", order_id, Some("cancelled"))
+        .await;
+    if let Some(tid) = detail.order.table_id {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", tid, None)
+            .await;
+    }
+
     Ok(Json(detail))
 }
 
@@ -250,6 +296,13 @@ pub async fn direct_checkout(
         },
     )
     .await?;
+
+    if let Some(oid) = receipt.invoice.order_id {
+        state
+            .realtime
+            .publish(branch_id, "order_paid", oid, Some("completed"))
+            .await;
+    }
 
     Ok((StatusCode::CREATED, Json(receipt)))
 }

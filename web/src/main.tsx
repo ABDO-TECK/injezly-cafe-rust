@@ -7,6 +7,7 @@ import { I18nProvider } from './lib/i18n';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/pos.css';
+import './styles/ops.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
