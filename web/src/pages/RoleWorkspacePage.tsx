@@ -14,6 +14,7 @@ import {
 import { apiClient, ApiError, type UserRole } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { CashierPosView } from './CashierPosView';
 import { ComponentKitView } from './ComponentKitView';
 
 interface StageRow {
@@ -27,8 +28,8 @@ interface StageRow {
 const MIGRATION_STAGES: StageRow[] = [
   { id: '0', version: 'v0.1.0-alpha.0', nameAr: 'التأسيس، Rust Workspace، وCI/CD', nameEn: 'Foundation, Workspace & CI/CD', state: 'done' },
   { id: '1', version: 'v0.1.0-alpha.1', nameAr: 'قاعدة PostgreSQL (27 جدولاً) والمصادقة', nameEn: 'PostgreSQL Schema & Auth', state: 'done' },
-  { id: '2', version: 'v0.1.0-alpha.2', nameAr: 'مكونات IIDS الموحدة وتسجيل الدخول', nameEn: 'IIDS Shared Kit & Login', state: 'current' },
-  { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'planned' },
+  { id: '2', version: 'v0.1.0-alpha.2', nameAr: 'مكونات IIDS الموحدة وتسجيل الدخول', nameEn: 'IIDS Shared Kit & Login', state: 'done' },
+  { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'current' },
   { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'planned' },
   { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'planned' },
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'planned' },
@@ -40,15 +41,17 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
     case 'owner':
       return [
         { id: 'overview', label: t('الإدارة', 'Overview'), icon: 'store' },
+        { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
+        { id: 'orders', label: t('الفواتير', 'Invoices'), icon: 'orders' },
         { id: 'kit', label: t('المكونات', 'IIDS Kit'), icon: 'layers' },
-        { id: 'branches', label: t('الفروع', 'Branches'), icon: 'users' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
       ];
     case 'branch_manager':
       return [
         { id: 'overview', label: t('الفرع', 'Branch'), icon: 'store' },
-        { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'all' },
-        { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
+        { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
+        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
       ];
     case 'cashier':
       return [
@@ -88,6 +91,11 @@ export function RoleWorkspacePage() {
   if (!user) return null;
 
   const activeBranch = branches.find((b) => b.id === selectedBranchId);
+  const posBranchId = selectedBranchId ?? user.branch_id ?? branches[0]?.id ?? null;
+  const isCashierPosView =
+    user.role === 'cashier' ||
+    ((user.role === 'owner' || user.role === 'branch_manager') &&
+      (activeNav === 'pos' || activeNav === 'orders' || activeNav === 'shift'));
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -174,34 +182,42 @@ export function RoleWorkspacePage() {
       logoutLabel={t('خروج', 'Logout')}
       logoutLoading={loggingOut}
     >
-      <div className="ids-page-head">
-        <div>
-          <div className="ids-eyebrow">{roleLabel(user.role)}</div>
-          <h1>
-            {activeNav === 'kit'
-              ? t('حزمة مكونات IIDS v1.0 المشتركة', 'IIDS v1.0 Shared Component Kit')
-              : t(`مرحباً، ${user.name}`, `Welcome, ${user.name}`)}
-          </h1>
-          <p>
-            {activeBranch
-              ? t(`نطاق العمل النشط: ${activeBranch.name}`, `Active Branch Scope: ${activeBranch.name}`)
-              : user.role === 'owner'
-                ? t('نطاق العمل النشط: الإدارة العامة لكل الفروع', 'Active Scope: All Branches Overview')
-                : t('لم يتم تعيين فرع لهذا الحساب', 'No branch assigned')}
-          </p>
-        </div>
+      {!(isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) && (
+        <div className="ids-page-head">
+          <div>
+            <div className="ids-eyebrow">{roleLabel(user.role)}</div>
+            <h1>
+              {activeNav === 'kit'
+                ? t('حزمة مكونات IIDS v1.0 المشتركة', 'IIDS v1.0 Shared Component Kit')
+                : t(`مرحباً، ${user.name}`, `Welcome, ${user.name}`)}
+            </h1>
+            <p>
+              {activeBranch
+                ? t(`نطاق العمل النشط: ${activeBranch.name}`, `Active Branch Scope: ${activeBranch.name}`)
+                : user.role === 'owner'
+                  ? t('نطاق العمل النشط: الإدارة العامة لكل الفروع', 'Active Scope: All Branches Overview')
+                  : t('لم يتم تعيين فرع لهذا الحساب', 'No branch assigned')}
+            </p>
+          </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Badge tone="accent" mono>
-            {redirectPath ?? '/'}
-          </Badge>
-          <Badge tone="info" mono>
-            {health?.version ?? 'v0.1.0-alpha.2'}
-          </Badge>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Badge tone="accent" mono>
+              {redirectPath ?? '/'}
+            </Badge>
+            <Badge tone="info" mono>
+              {health?.version ?? 'v0.1.0-alpha.3'}
+            </Badge>
+          </div>
         </div>
-      </div>
+      )}
 
-      {activeNav === 'kit' && user.role === 'owner' ? (
+      {isCashierPosView ? (
+        <CashierPosView
+          tab={activeNav === 'orders' ? 'orders' : activeNav === 'shift' ? 'shift' : 'pos'}
+          branchId={posBranchId}
+          operatorName={user.name}
+        />
+      ) : activeNav === 'kit' && user.role === 'owner' ? (
         <ComponentKitView />
       ) : activeNav !== 'overview' ? (
         <Surface
@@ -210,8 +226,8 @@ export function RoleWorkspacePage() {
         >
           <Alert tone="info">
             {t(
-              'في المرحلة 2 تم بناء الإطار الموحد والمصادقة وعزل الفروع. سيتم ربط شاشات التشغيل الكاملة (POS / الطاولات / المطبخ / المخزون) في المراحل 3 إلى 7 مع قاعدة بيانات PostgreSQL الفعلية.',
-              'Stage 2 delivers the shared IIDS shell, authentication, activation, and branch scoping. Live operational screens (POS, Floor, KDS, Inventory) roll out in Stages 3–7.',
+              'تم تنفيذ الشريحة الرأسية الأولى للكاشير ونقطة البيع في المرحلة 3. ستتوفر لوحات النادل والمطبخ اللحظي والمخزون والتقارير تباعاً في المراحل 4 إلى 7.',
+              'Stage 3 delivers the live Cashier POS vertical slice. Waiter floor, live KDS, inventory management, and owner analytics follow in Stages 4–7.',
             )}
           </Alert>
         </Surface>
@@ -245,8 +261,8 @@ export function RoleWorkspacePage() {
             />
             <StatCard
               label={t('إصدار المرحلة', 'Stage Build')}
-              value={<span className="ids-num">alpha.2</span>}
-              hint="Argon2id + HMAC Hardware"
+              value={<span className="ids-num">alpha.3</span>}
+              hint="Argon2id + POS Vertical Slice"
               icon="key"
             />
           </div>

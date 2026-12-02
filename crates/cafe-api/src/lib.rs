@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod error;
+pub mod pos;
 pub mod rate_limit;
 
 use crate::rate_limit::LoginRateLimiter;
@@ -135,7 +136,15 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         )
         .route("/owner/ping", get(auth::owner_ping))
         .route("/branch/scope-check", get(auth::branch_scope_check))
-        .route("/branches", get(auth::list_branches));
+        .route("/branches", get(auth::list_branches))
+        .route("/pos/catalog", get(pos::get_catalog))
+        .route("/pos/orders", get(pos::list_orders).post(pos::create_order))
+        .route("/pos/orders/{id}/pay", post(pos::pay_order))
+        .route("/pos/orders/{id}/cancel", post(pos::cancel_order))
+        .route("/pos/checkout", post(pos::direct_checkout))
+        .route("/pos/invoices", get(pos::list_invoices))
+        .route("/pos/invoices/{id}", get(pos::get_invoice))
+        .route("/pos/shift-summary", get(pos::shift_summary));
 
     let mut router = Router::new().nest("/api/v1", api_routes).with_state(state);
 
@@ -175,7 +184,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.2",
+                "0.1.0-alpha.3",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -210,7 +219,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.2",
+                "0.1.0-alpha.3",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

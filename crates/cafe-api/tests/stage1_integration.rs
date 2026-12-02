@@ -26,6 +26,11 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
     let pool = cafe_db::create_pool(&database_url)
         .await
         .expect("connect to PostgreSQL");
+    let mut _lock_conn = pool.acquire().await.expect("acquire lock connection");
+    sqlx::query("SELECT pg_advisory_lock(9001001)")
+        .execute(&mut *_lock_conn)
+        .await
+        .expect("acquire global integration lock");
     run_migrations(&pool).await.expect("run migrations");
 
     let admin_hash = hash_password("admin123").expect("hash admin password");
@@ -50,7 +55,7 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.1.0-alpha.2",
+        "0.1.0-alpha.3",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

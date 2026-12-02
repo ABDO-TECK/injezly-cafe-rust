@@ -1,0 +1,1361 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  Alert,
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  Icon,
+  Input,
+  StatCard,
+  Surface,
+  useToast,
+  type IconName,
+  type TableColumn,
+} from '../components/iids';
+import {
+  apiClient,
+  ApiError,
+  type InvoiceReceipt,
+  type InvoiceSummary,
+  type OrderDetail,
+  type OrderType,
+  type PaymentMethod,
+  type PosCatalogPayload,
+  type PosProduct,
+  type PosVariant,
+  type ShiftSummary,
+} from '../lib/api';
+import { useI18n } from '../lib/i18n';
+
+interface CartEntry {
+  key: string;
+  productId: number;
+  variantId: number | null;
+  productName: string;
+  variantSize: string;
+  unitPrice: number;
+  stockQty: number | null;
+  quantity: number;
+}
+
+interface CategoryTone {
+  color: string;
+  bg: string;
+  line: string;
+  icon: IconName;
+}
+
+const CATEGORY_TONES: Record<string, CategoryTone> = {
+  Coffee: { color: '#c8a17d', bg: '#2b2420', line: '#40332a', icon: 'coffee' },
+  'Cold Drinks': { color: '#88b7ca', bg: '#202b32', line: '#30424d', icon: 'cold' },
+  Food: { color: '#b8b89a', bg: '#292a24', line: '#3b3d31', icon: 'food' },
+  Desserts: { color: '#c4a0bb', bg: '#2b232c', line: '#403143', icon: 'dessert' },
+};
+
+function moneyFmt(value: number | string): string {
+  const num = typeof value === 'string' ? Number(value) : value;
+  if (!Number.isFinite(num)) return '0.00';
+  return num.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export interface CashierPosViewProps {
+  tab: 'pos' | 'orders' | 'shift';
+  branchId: number | null;
+  operatorName: string;
+}
+
+export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewProps) {
+  const { isAr, t } = useI18n();
+  const { pushToast } = useToast();
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const [catalog, setCatalog] = useState<PosCatalogPayload | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+
+  const [orders, setOrders] = useState<OrderDetail[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceSummary[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+
+  const [shift, setShift] = useState<ShiftSummary | null>(null);
+  const [shiftLoading, setShiftLoading] = useState(false);
+
+  const [search, setSearch] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'all'>('all');
+
+  const [cart, setCart] = useState<CartEntry[]>([]);
+  const [orderType, setOrderType] = useState<OrderType>('dine_in');
+  const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [orderNotes, setOrderNotes] = useState('');
+  const [discountInput, setDiscountInput] = useState('0');
+  const [discountReason, setDiscountReason] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
+  const [payingOrderTarget, setPayingOrderTarget] = useState<OrderDetail | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [cashTendered, setCashTendered] = useState('');
+  const [cancelTarget, setCancelTarget] = useState<OrderDetail | null>(null);
+  const [receipt, setReceipt] = useState<InvoiceReceipt | null>(null);
+
+  const loadCatalog = useCallback(async () => {
+    if (!branchId) return;
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const data = await apiClient.getPosCatalog(branchId);
+      setCatalog(data);
+      setSelectedTableId((prev) => {
+        if (prev && data.tables.some((tb) => tb.id === prev)) return prev;
+        return data.tables.find((tb) => tb.status === 'available')?.id ?? data.tables[0]?.id ?? null;
+      });
+    } catch (err) {
+      setCatalogError(err instanceof ApiError ? err.message : t('تعذر تحميل القائمة', 'Failed to load catalog'));
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, [branchId, t]);
+
+  const loadOrdersAndInvoices = useCallback(async () => {
+    if (!branchId) return;
+    setOrdersLoading(true);
+    try {
+      const [ordList, invList] = await Promise.all([
+        apiClient.listPosOrders(branchId, 'all'),
+        apiClient.listPosInvoices(branchId),
+      ]);
+      setOrders(ordList);
+      setInvoices(invList);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        pushToast(err.message, 'bad');
+      }
+    } finally {
+      setOrdersLoading(false);
+    }
+  }, [branchId, pushToast]);
+
+  const loadShiftSummary = useCallback(async () => {
+    if (!branchId) return;
+    setShiftLoading(true);
+    try {
+      const summary = await apiClient.getPosShiftSummary(branchId);
+      setShift(summary);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        pushToast(err.message, 'bad');
+      }
+    } finally {
+      setShiftLoading(false);
+    }
+  }, [branchId, pushToast]);
+
+  useEffect(() => {
+    if (!branchId) return;
+    if (tab === 'pos') {
+      void loadCatalog();
+    } else if (tab === 'orders') {
+      void loadOrdersAndInvoices();
+    } else if (tab === 'shift') {
+      void loadShiftSummary();
+    }
+  }, [tab, branchId, loadCatalog, loadOrdersAndInvoices, loadShiftSummary]);
+
+  useEffect(() => {
+    if (tab !== 'pos') return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tab]);
+
+  const filteredProducts = useMemo(() => {
+    if (!catalog) return [];
+    const q = search.trim().toLowerCase();
+    return catalog.products.filter((prod) => {
+      if (selectedCategoryId !== 'all' && prod.category_id !== selectedCategoryId) {
+        return false;
+      }
+      if (!q) return true;
+      return `${prod.name} ${prod.description ?? ''} ${prod.category ?? ''} #${prod.id}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [catalog, selectedCategoryId, search]);
+
+  function addVariantToCart(product: PosProduct, variant: PosVariant | null) {
+    if (variant && !variant.is_available) {
+      pushToast(t('هذا الحجم غير متاح حالياً', 'Variant unavailable'), 'warn');
+      return;
+    }
+
+    const key = `${product.id}:${variant ? variant.id : 'base'}`;
+    const unitPrice = Number(variant ? variant.price : product.base_price);
+    const stockQty = variant ? variant.stock_qty : null;
+    const sizeLabel = variant ? variant.size : t('قياسي', 'Standard');
+
+    setCart((prev) => {
+      const existing = prev.find((item) => item.key === key);
+      if (existing) {
+        if (stockQty !== null && existing.quantity + 1 > stockQty) {
+          pushToast(
+            t(`الحد الأقصى بالمخزون هو ${stockQty}`, `Max stock reached (${stockQty})`),
+            'warn',
+          );
+          return prev;
+        }
+        return prev.map((item) =>
+          item.key === key ? { ...item, quantity: item.quantity + 1 } : item,
+        );
+      }
+
+      if (stockQty !== null && stockQty <= 0) {
+        pushToast(t('نفذت الكمية من المخزون', 'Out of stock'), 'warn');
+        return prev;
+      }
+
+      return [
+        ...prev,
+        {
+          key,
+          productId: product.id,
+          variantId: variant ? variant.id : null,
+          productName: product.name,
+          variantSize: sizeLabel,
+          unitPrice,
+          stockQty,
+          quantity: 1,
+        },
+      ];
+    });
+  }
+
+  function updateCartQty(key: string, delta: number) {
+    setCart((prev) =>
+      prev
+        .map((item) => {
+          if (item.key !== key) return item;
+          const next = item.quantity + delta;
+          if (next <= 0) return null;
+          if (item.stockQty !== null && next > item.stockQty) {
+            pushToast(
+              t(`المتاح في المخزون: ${item.stockQty}`, `Available stock: ${item.stockQty}`),
+              'warn',
+            );
+            return item;
+          }
+          return { ...item, quantity: next };
+        })
+        .filter((x): x is CartEntry => x !== null),
+    );
+  }
+
+  const totals = useMemo(() => {
+    const subtotal = round2(cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0));
+    const parsedDiscount = Math.max(0, Number(discountInput) || 0);
+    const discount = Math.min(subtotal, round2(parsedDiscount));
+    const taxable = round2(subtotal - discount);
+    const taxRate = Number(catalog?.config.tax_rate ?? 0);
+    const serviceRate = Number(catalog?.config.service_fee_rate ?? 0);
+    const taxAmount = round2((taxable * taxRate) / 100);
+    const serviceCharge = round2((taxable * serviceRate) / 100);
+    const finalTotal = round2(taxable + taxAmount + serviceCharge);
+    const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+    return {
+      subtotal,
+      discount,
+      taxRate,
+      taxAmount,
+      serviceRate,
+      serviceCharge,
+      finalTotal,
+      itemCount,
+    };
+  }, [cart, discountInput, catalog]);
+
+  const paymentDueTotal = useMemo(() => {
+    if (!payingOrderTarget) return totals.finalTotal;
+    const sub = round2(Number(payingOrderTarget.amount) || 0);
+    const discount = Math.min(sub, round2(Math.max(0, Number(discountInput) || 0)));
+    const taxable = round2(sub - discount);
+    const taxRate = Number(catalog?.config.tax_rate ?? 0);
+    const serviceRate = Number(catalog?.config.service_fee_rate ?? 0);
+    return round2(taxable + round2((taxable * taxRate) / 100) + round2((taxable * serviceRate) / 100));
+  }, [payingOrderTarget, totals.finalTotal, discountInput, catalog]);
+
+  const changeAmount = useMemo(() => {
+    const tendered = Number(cashTendered);
+    if (!Number.isFinite(tendered) || tendered <= 0) return 0;
+    return round2(tendered - paymentDueTotal);
+  }, [cashTendered, paymentDueTotal]);
+
+  function resetCartState() {
+    setCart([]);
+    setDiscountInput('0');
+    setDiscountReason('');
+    setOrderNotes('');
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerAddress('');
+  }
+
+  function openCheckoutDialog() {
+    setPayingOrderTarget(null);
+    setPaymentMethod('cash');
+    setCashTendered(totals.finalTotal.toFixed(2));
+    setPaymentDialogOpen(true);
+  }
+
+  function openPayOrderDialog(order: OrderDetail) {
+    setPayingOrderTarget(order);
+    setPaymentMethod('cash');
+    setDiscountInput('0');
+    setDiscountReason('');
+    setCashTendered(order.amount);
+    setPaymentDialogOpen(true);
+  }
+
+  async function handleConfirmPayment() {
+    if (!branchId) return;
+    setSubmitting(true);
+    try {
+      let issued: InvoiceReceipt;
+      if (payingOrderTarget) {
+        issued = await apiClient.payPosOrder(payingOrderTarget.id, {
+          branch_id: branchId,
+          payment_method: paymentMethod,
+          discount: round2(Math.max(0, Number(discountInput) || 0)).toFixed(2),
+          discount_reason: discountReason.trim() || undefined,
+        });
+        pushToast(
+          t(`تم سداد الطلب وإصدار الفاتورة #${issued.id}`, `Paid order — Invoice #${issued.id}`),
+          'good',
+        );
+        await loadOrdersAndInvoices();
+      } else {
+        issued = await apiClient.directPosCheckout({
+          branch_id: branchId,
+          order_type: orderType,
+          table_id: orderType === 'dine_in' ? selectedTableId : null,
+          customer_name: customerName.trim() || undefined,
+          customer_phone: customerPhone.trim() || undefined,
+          customer_address: customerAddress.trim() || undefined,
+          payment_method: paymentMethod,
+          discount: totals.discount.toFixed(2),
+          discount_reason: discountReason.trim() || undefined,
+          notes: orderNotes.trim() || undefined,
+          items: cart.map((entry) => ({
+            product_id: entry.productId,
+            variant_id: entry.variantId,
+            quantity: entry.quantity,
+          })),
+        });
+        pushToast(t(`تم إصدار الفاتورة #${issued.id}`, `Issued Invoice #${issued.id}`), 'good');
+        resetCartState();
+        await loadCatalog();
+      }
+      setPaymentDialogOpen(false);
+      setPayingOrderTarget(null);
+      setReceipt(issued);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل تحصيل الفاتورة', 'Payment failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSendToKitchen() {
+    if (!branchId || cart.length === 0) return;
+    setSubmitting(true);
+    try {
+      const created = await apiClient.createPosOrder({
+        branch_id: branchId,
+        order_type: orderType,
+        table_id: orderType === 'dine_in' ? selectedTableId : null,
+        customer_name: customerName.trim() || undefined,
+        customer_phone: customerPhone.trim() || undefined,
+        customer_address: customerAddress.trim() || undefined,
+        notes: orderNotes.trim() || undefined,
+        items: cart.map((entry) => ({
+          product_id: entry.productId,
+          variant_id: entry.variantId,
+          quantity: entry.quantity,
+        })),
+      });
+      pushToast(
+        t(
+          `تم إرسال الطلب اليومي #${created.daily_order_number ?? created.id} للمطبخ`,
+          `Sent Order #${created.daily_order_number ?? created.id} to kitchen`,
+        ),
+        'good',
+      );
+      resetCartState();
+      await loadCatalog();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل إرسال الطلب', 'Failed to send order'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCancelOrder() {
+    if (!cancelTarget || !branchId) return;
+    setSubmitting(true);
+    try {
+      await apiClient.cancelPosOrder(cancelTarget.id, branchId, t('إلغاء من الكاشير', 'Cancelled at POS'));
+      pushToast(t('تم إلغاء الطلب واسترجاع المخزون', 'Order cancelled and stock restored'), 'good');
+      setCancelTarget(null);
+      await loadOrdersAndInvoices();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر إلغاء الطلب', 'Cancel failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function openReceiptById(invoiceId: number) {
+    if (!branchId) return;
+    try {
+      const data = await apiClient.getPosInvoice(invoiceId, branchId);
+      setReceipt(data);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تحميل الفاتورة', 'Failed to load receipt'), 'bad');
+    }
+  }
+
+  if (!branchId) {
+    return (
+      <Alert tone="warn" title={t('تحديد الفرع مطلوب', 'Branch Selection Required')}>
+        {t(
+          'اختر فرعاً محدداً من القائمة العلوية لتشغيل نقطة البيع والاطلاع على طلبات وفواتير ذلك الفرع.',
+          'Select a specific branch from the top bar to operate POS and view branch orders/invoices.',
+        )}
+      </Alert>
+    );
+  }
+
+  const currencySymbol = catalog?.config.currency_symbol ?? 'ج.م';
+
+  const openOrders = orders.filter((o) => o.status !== 'completed' && o.status !== 'cancelled');
+
+  const invoiceColumns: TableColumn<InvoiceSummary>[] = [
+    {
+      key: 'id',
+      header: t('الفاتورة', 'Invoice'),
+      numeric: true,
+      render: (row) => `#${row.id}`,
+    },
+    {
+      key: 'order',
+      header: t('الطلب', 'Order'),
+      numeric: true,
+      render: (row) => (row.daily_order_number ? `#${row.daily_order_number}` : '—'),
+    },
+    {
+      key: 'method',
+      header: t('طريقة الدفع', 'Method'),
+      render: (row) => (
+        <Badge tone="info">
+          {row.payment_method === 'cash'
+            ? t('نقدي', 'Cash')
+            : row.payment_method === 'credit_card'
+              ? t('بطاقة', 'Card')
+              : row.payment_method === 'bank_transfer'
+                ? t('تحويل', 'Transfer')
+                : t('أخرى', 'Other')}
+        </Badge>
+      ),
+    },
+    {
+      key: 'final_amount',
+      header: t('الصافي', 'Final'),
+      numeric: true,
+      render: (row) => `${moneyFmt(row.final_amount)} ${currencySymbol}`,
+    },
+    {
+      key: 'cashier',
+      header: t('الكاشير', 'Cashier'),
+      render: (row) => row.cashier_name,
+    },
+    {
+      key: 'actions',
+      header: t('الإيصال', 'Receipt'),
+      render: (row) => (
+        <Button
+          variant="secondary"
+          size="compact"
+          icon="orders"
+          onClick={() => void openReceiptById(row.id)}
+        >
+          {t('عرض', 'View')}
+        </Button>
+      ),
+    },
+  ];
+
+  const orderColumns: TableColumn<OrderDetail>[] = [
+    {
+      key: 'id',
+      header: t('رقم الطلب', 'Order #'),
+      numeric: true,
+      render: (row) => `#${row.daily_order_number ?? row.id}`,
+    },
+    {
+      key: 'type',
+      header: t('النوع', 'Type'),
+      render: (row) =>
+        row.order_type === 'dine_in'
+          ? t(`صالة · طاولة ${row.table_number ?? '—'}`, `Dine-in · T${row.table_number ?? '—'}`)
+          : row.order_type === 'delivery'
+            ? t('توصيل', 'Delivery')
+            : t('تيك أواي', 'Takeaway'),
+    },
+    {
+      key: 'items',
+      header: t('الأصناف', 'Items'),
+      render: (row) => row.items.map((it) => `${it.quantity}× ${it.product_name}`).join(' · '),
+    },
+    {
+      key: 'amount',
+      header: t('المبلغ', 'Subtotal'),
+      numeric: true,
+      render: (row) => `${moneyFmt(row.amount)} ${currencySymbol}`,
+    },
+    {
+      key: 'status',
+      header: t('الحالة', 'Status'),
+      render: (row) => <Badge tone="warn">{row.status}</Badge>,
+    },
+    {
+      key: 'actions',
+      header: t('إجراء', 'Actions'),
+      render: (row) => (
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Button variant="primary" size="compact" icon="cash" onClick={() => openPayOrderDialog(row)}>
+            {t('تحصيل', 'Pay')}
+          </Button>
+          <Button variant="danger" size="compact" icon="trash" onClick={() => setCancelTarget(row)}>
+            {t('إلغاء', 'Cancel')}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      {tab === 'pos' && (
+        <div className="pos-shell-split">
+          <section className="pos-catalog">
+            <div className="pos-head">
+              <div>
+                <div className="ids-eyebrow">{t('نقطة البيع / الكاشير', 'POS TERMINAL / CASHIER')}</div>
+                <h1>
+                  {t('طلب جديد', 'New order')}
+                  <span className="pos-dot">.</span>
+                </h1>
+                <p>
+                  {t(
+                    'اختر الأصناف والأحجام لبناء الطلب أو التحصيل الفوري.',
+                    'Select items and variants to build a ticket or charge directly.',
+                  )}
+                </p>
+              </div>
+              <Button variant="secondary" size="compact" icon="refresh" onClick={() => void loadCatalog()}>
+                {t('تحديث القائمة', 'Refresh Menu')}
+              </Button>
+            </div>
+
+            {catalogError && (
+              <Alert
+                tone="bad"
+                action={
+                  <Button variant="secondary" size="compact" onClick={() => void loadCatalog()}>
+                    {t('إعادة المحاولة', 'Retry')}
+                  </Button>
+                }
+              >
+                {catalogError}
+              </Alert>
+            )}
+
+            <div className="pos-search">
+              <Icon name="search" size={18} />
+              <input
+                ref={searchRef}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('ابحث عن صنف أو فئة...', 'Search menu items or categories...')}
+                autoComplete="off"
+              />
+              <kbd>F2</kbd>
+            </div>
+
+            <div className="pos-categories" role="tablist" aria-label={t('فئات القائمة', 'Menu Categories')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedCategoryId === 'all'}
+                className={`pos-cat-btn ${selectedCategoryId === 'all' ? 'is-active' : ''}`}
+                onClick={() => setSelectedCategoryId('all')}
+              >
+                <Icon name="all" size={16} />
+                <span>{t('كل الأصناف', 'All Products')}</span>
+              </button>
+
+              {catalog?.categories.map((cat) => {
+                const tone = CATEGORY_TONES[cat.name];
+                const label = isAr ? cat.name_ar || cat.name : cat.name_en || cat.name;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedCategoryId === cat.id}
+                    className={`pos-cat-btn ${selectedCategoryId === cat.id ? 'is-active' : ''}`}
+                    onClick={() => setSelectedCategoryId(cat.id)}
+                  >
+                    <Icon name={tone?.icon ?? 'coffee'} size={16} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pos-section-head">
+              <h2>
+                {selectedCategoryId === 'all'
+                  ? t('جميع الأصناف المتاحة', 'All Available Items')
+                  : (() => {
+                      const cat = catalog?.categories.find((c) => c.id === selectedCategoryId);
+                      return isAr ? cat?.name_ar || cat?.name : cat?.name_en || cat?.name;
+                    })()}
+              </h2>
+              <span className="ids-muted ids-num" style={{ fontSize: 12 }}>
+                {filteredProducts.length} {t('صنف', 'items')}
+              </span>
+            </div>
+
+            {catalogLoading && !catalog ? (
+              <Surface>
+                <div style={{ display: 'grid', gap: 10 }}>
+                  <div className="ids-skeleton-row" />
+                  <div className="ids-skeleton-row" style={{ width: '80%' }} />
+                </div>
+              </Surface>
+            ) : filteredProducts.length === 0 ? (
+              <Surface>
+                <div className="ids-table-state">
+                  <Icon name="search" size={24} />
+                  <div>{t('لا توجد أصناف مطابقة للبحث.', 'No matching menu items found.')}</div>
+                  {search && (
+                    <Button variant="secondary" size="compact" onClick={() => setSearch('')}>
+                      {t('مسح البحث', 'Clear search')}
+                    </Button>
+                  )}
+                </div>
+              </Surface>
+            ) : (
+              <div className="pos-products">
+                {filteredProducts.map((product) => {
+                  const tone = CATEGORY_TONES[product.category ?? 'Coffee'] ?? CATEGORY_TONES.Coffee;
+                  const qtyInCart = cart
+                    .filter((item) => item.productId === product.id)
+                    .reduce((sum, item) => sum + item.quantity, 0);
+                  const singleVariant =
+                    !product.use_variants && product.variants.length <= 1
+                      ? product.variants[0] ?? null
+                      : null;
+                  const outOfStock =
+                    singleVariant !== null &&
+                    singleVariant.stock_qty !== null &&
+                    singleVariant.stock_qty <= 0;
+
+                  const toneStyle = {
+                    '--tone': tone.color,
+                    '--tone-bg': tone.bg,
+                    '--tone-line': tone.line,
+                  } as CSSProperties;
+
+                  return (
+                    <article
+                      key={product.id}
+                      className={`pos-product ${qtyInCart > 0 ? 'is-incart' : ''} ${outOfStock ? 'is-out' : ''}`}
+                      style={toneStyle}
+                    >
+                      <div className="pos-product-top">
+                        <span className="pos-product-icon">
+                          <Icon name={tone.icon} size={20} />
+                        </span>
+                        {qtyInCart > 0 ? (
+                          <span className="pos-product-stock ids-num">
+                            {qtyInCart} {t('في الطلب', 'in cart')}
+                          </span>
+                        ) : (
+                          <span className="ids-mono ids-muted" style={{ fontSize: 10.5 }}>
+                            #{product.id}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="pos-product-name">{product.name}</div>
+                      <div className="pos-product-desc">{product.description ?? '—'}</div>
+
+                      {product.use_variants || product.variants.length > 1 ? (
+                        <div className="pos-variants-row">
+                          {product.variants.map((variant) => {
+                            const empty = variant.stock_qty !== null && variant.stock_qty <= 0;
+                            return (
+                              <button
+                                key={variant.id}
+                                type="button"
+                                className="pos-variant-btn"
+                                disabled={!variant.is_available || empty}
+                                onClick={() => addVariantToCart(product, variant)}
+                              >
+                                <span>{variant.size}</span>
+                                <span className="ids-num">{moneyFmt(variant.price)}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="pos-product-bottom">
+                          <div className="pos-price ids-num">
+                            {moneyFmt(product.base_price)}
+                            <small>{currencySymbol}</small>
+                          </div>
+                          <button
+                            type="button"
+                            className="pos-add-btn"
+                            disabled={outOfStock}
+                            aria-label={t(`إضافة ${product.name}`, `Add ${product.name}`)}
+                            onClick={() => addVariantToCart(product, singleVariant)}
+                          >
+                            <Icon name="plus" size={16} />
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <aside className="pos-cart" aria-label={t('سلة الطلب الحالي', 'Current Order Cart')}>
+            <div className="pos-cart-head">
+              <div className="pos-cart-title">
+                <div>
+                  <div className="ids-eyebrow">{t('الفاتورة النشطة', 'CURRENT TICKET')}</div>
+                  <h2>
+                    {t('الطلب', 'Order')} · <span className="ids-num">{totals.itemCount}</span>
+                  </h2>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  icon="trash"
+                  disabled={cart.length === 0 || submitting}
+                  aria-label={t('إفراغ السلة', 'Clear cart')}
+                  onClick={() => setClearConfirmOpen(true)}
+                >
+                  {t('إفراغ', 'Clear')}
+                </Button>
+              </div>
+
+              <div className="ids-muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+                {operatorName}
+              </div>
+
+              <div className="pos-order-types">
+                {(
+                  [
+                    ['dine_in', 'dine', t('صالة', 'Dine-in')],
+                    ['takeaway', 'bag', t('تيك أواي', 'Takeaway')],
+                    ['delivery', 'delivery', t('توصيل', 'Delivery')],
+                  ] as const
+                ).map(([type, iconName, label]) => (
+                  <button
+                    key={type}
+                    type="button"
+                    className={`pos-type-btn ${orderType === type ? 'is-active' : ''}`}
+                    onClick={() => setOrderType(type)}
+                  >
+                    <Icon name={iconName} size={14} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="pos-cart-context">
+                {orderType === 'dine_in' && (
+                  <div className="ids-field">
+                    <label className="ids-label" htmlFor="pos-table-select">
+                      <span>{t('الطاولة', 'Table')}</span>
+                    </label>
+                    <select
+                      id="pos-table-select"
+                      className="ids-select-el"
+                      value={selectedTableId ?? ''}
+                      onChange={(e) =>
+                        setSelectedTableId(e.target.value ? Number(e.target.value) : null)
+                      }
+                    >
+                      <option value="">{t('بدون طاولة محددة', 'No specific table')}</option>
+                      {catalog?.tables.map((tb) => (
+                        <option key={tb.id} value={tb.id}>
+                          {t(`طاولة ${tb.number}`, `Table ${tb.number}`)} ({tb.capacity}{' '}
+                          {t('مقاعد', 'seats')}) —{' '}
+                          {tb.status === 'available'
+                            ? t('متاحة', 'Available')
+                            : tb.status === 'occupied'
+                              ? t('مشغولة', 'Occupied')
+                              : t('محجوزة', 'Reserved')}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {orderType === 'delivery' && (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <Input
+                      label={t('اسم العميل', 'Customer Name')}
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder={t('اسم العميل للتوصيل', 'Customer full name')}
+                    />
+                    <Input
+                      label={t('رقم الهاتف', 'Phone')}
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      dir="ltr"
+                      placeholder="010..."
+                    />
+                    <Input
+                      label={t('العنوان', 'Delivery Address')}
+                      value={customerAddress}
+                      onChange={(e) => setCustomerAddress(e.target.value)}
+                      placeholder={t('العنوان بالتفصيل', 'Street & building')}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="pos-cart-items">
+              {cart.length === 0 ? (
+                <div className="pos-cart-empty">
+                  <Icon name="bag" size={30} />
+                  <div>{t('السلة فارغة. اختر صنفاً للبدء.', 'Ticket is empty. Pick an item to begin.')}</div>
+                </div>
+              ) : (
+                cart.map((entry) => (
+                  <div key={entry.key} className="pos-cart-item">
+                    <div>
+                      <div style={{ fontWeight: 700 }}>{entry.productName}</div>
+                      <div className="ids-muted" style={{ fontSize: 11.5 }}>
+                        {entry.variantSize} · <span className="ids-num">{moneyFmt(entry.unitPrice)}</span>{' '}
+                        {currencySymbol}
+                      </div>
+                      <div className="pos-qty-bar">
+                        <button
+                          type="button"
+                          className="pos-qty-btn"
+                          aria-label={t('إنقاص الكمية', 'Decrease quantity')}
+                          onClick={() => updateCartQty(entry.key, -1)}
+                        >
+                          <Icon name="minus" size={14} />
+                        </button>
+                        <span className="ids-num" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>
+                          {entry.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          className="pos-qty-btn"
+                          aria-label={t('زيادة الكمية', 'Increase quantity')}
+                          onClick={() => updateCartQty(entry.key, 1)}
+                        >
+                          <Icon name="plus" size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', alignContent: 'space-between', textAlign: 'end' }}>
+                      <strong className="ids-num">
+                        {moneyFmt(entry.unitPrice * entry.quantity)}
+                      </strong>
+                      <button
+                        type="button"
+                        className="pos-remove-link"
+                        onClick={() => updateCartQty(entry.key, -entry.quantity)}
+                      >
+                        {t('حذف', 'Remove')}
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="pos-cart-bottom">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+                <Input
+                  label={t('خصم', 'Discount')}
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  dir="ltr"
+                  mono
+                />
+                <Input
+                  label={t('ملاحظات الطلب', 'Notes')}
+                  value={orderNotes}
+                  onChange={(e) => setOrderNotes(e.target.value)}
+                  placeholder={t('بدون سكر...', 'No sugar...')}
+                />
+              </div>
+
+              <div className="pos-summary-line">
+                <span>{t('المجموع الفرعي', 'Subtotal')}</span>
+                <strong className="ids-num">
+                  {moneyFmt(totals.subtotal)} {currencySymbol}
+                </strong>
+              </div>
+              {totals.discount > 0 && (
+                <div className="pos-summary-line">
+                  <span>{t('الخصم', 'Discount')}</span>
+                  <strong className="ids-num" style={{ color: 'var(--ids-warning)' }}>
+                    -{moneyFmt(totals.discount)} {currencySymbol}
+                  </strong>
+                </div>
+              )}
+              <div className="pos-summary-line">
+                <span>
+                  {t('الضريبة', 'Tax')} (<span className="ids-num">{totals.taxRate}%</span>)
+                </span>
+                <strong className="ids-num">
+                  {moneyFmt(totals.taxAmount)} {currencySymbol}
+                </strong>
+              </div>
+              {totals.serviceCharge > 0 && (
+                <div className="pos-summary-line">
+                  <span>
+                    {t('رسوم الخدمة', 'Service')} (<span className="ids-num">{totals.serviceRate}%</span>)
+                  </span>
+                  <strong className="ids-num">
+                    {moneyFmt(totals.serviceCharge)} {currencySymbol}
+                  </strong>
+                </div>
+              )}
+
+              <div className="pos-total-row">
+                <span style={{ fontWeight: 700 }}>{t('الإجمالي المستحق', 'Total Due')}</span>
+                <span className="pos-total-amount ids-num">
+                  {moneyFmt(totals.finalTotal)}{' '}
+                  <small style={{ fontSize: 12, color: 'var(--ids-muted)' }}>{currencySymbol}</small>
+                </span>
+              </div>
+
+              <Button
+                variant="primary"
+                size="touch"
+                icon="cash"
+                fullWidth
+                disabled={cart.length === 0 || submitting}
+                onClick={openCheckoutDialog}
+              >
+                {t('تحصيل الدفع', 'Charge Payment')} · {moneyFmt(totals.finalTotal)}
+              </Button>
+
+              <div className="pos-secondary-actions">
+                <Button
+                  variant="secondary"
+                  icon="send"
+                  loading={submitting}
+                  disabled={cart.length === 0}
+                  onClick={() => void handleSendToKitchen()}
+                >
+                  {t('إرسال للمطبخ', 'Send Kitchen')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon="orders"
+                  disabled={submitting}
+                  onClick={() => void loadCatalog()}
+                >
+                  {t('تحديث الرصيد', 'Sync Stock')}
+                </Button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {tab === 'orders' && (
+        <div style={{ display: 'grid', gap: 18 }}>
+          <Surface
+            title={t('الطلبات المفتوحة بالفرع', 'Open Branch Orders')}
+            subtitle={t('يمكن تحصيلها أو إلغاؤها مع استرجاع المخزون تلقائياً', 'Collect payment or cancel with automatic stock restoration')}
+            noPadding
+            action={
+              <Button
+                variant="secondary"
+                size="compact"
+                icon="refresh"
+                onClick={() => void loadOrdersAndInvoices()}
+              >
+                {t('تحديث', 'Refresh')}
+              </Button>
+            }
+          >
+            <DataTable
+              columns={orderColumns}
+              rows={openOrders}
+              rowKey={(row) => String(row.id)}
+              loading={ordersLoading}
+              emptyTitle={t('لا توجد طلبات مفتوحة حالياً.', 'No open orders right now.')}
+            />
+          </Surface>
+
+          <Surface
+            title={t('سجل الفواتير المكتملة', 'Recent Invoices')}
+            subtitle={t('بيانات محفوظة في PostgreSQL', 'Persisted in PostgreSQL')}
+            noPadding
+          >
+            <DataTable
+              columns={invoiceColumns}
+              rows={invoices}
+              rowKey={(row) => String(row.id)}
+              loading={ordersLoading}
+              emptyTitle={t('لم تُصدر فواتير بعد لهذا الفرع.', 'No invoices issued yet for this branch.')}
+            />
+          </Surface>
+        </div>
+      )}
+
+      {tab === 'shift' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2>{t('ملخص الوردية اليومية للفرع', 'Branch Daily Shift Summary')}</h2>
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="refresh"
+              loading={shiftLoading}
+              onClick={() => void loadShiftSummary()}
+            >
+              {t('تحديث الأرقام', 'Refresh')}
+            </Button>
+          </div>
+
+          <div className="ids-stat-grid">
+            <StatCard
+              label={t('إجمالي مبيعات اليوم', 'Today Total Sales')}
+              value={
+                <span className="ids-num">
+                  {moneyFmt(shift?.total_sales ?? 0)} {currencySymbol}
+                </span>
+              }
+              icon="cash"
+              tone="accent"
+            />
+            <StatCard
+              label={t('الفواتير المكتملة', 'Completed Invoices')}
+              value={<span className="ids-num">{shift?.completed_invoices ?? 0}</span>}
+              icon="check"
+              tone="good"
+            />
+            <StatCard
+              label={t('مبيعات النقدي / البطاقة', 'Cash / Card Split')}
+              value={
+                <span className="ids-num" style={{ fontSize: 18 }}>
+                  {moneyFmt(shift?.cash_sales ?? 0)} / {moneyFmt(shift?.card_sales ?? 0)}
+                </span>
+              }
+              icon="card"
+              tone="info"
+            />
+            <StatCard
+              label={t('طلبات مفتوحة / ملغاة', 'Open / Cancelled')}
+              value={
+                <span className="ids-num">
+                  {shift?.open_orders ?? 0} / {shift?.cancelled_orders ?? 0}
+                </span>
+              }
+              icon="orders"
+              tone="warn"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Payment Dialog */}
+      <Dialog
+        open={paymentDialogOpen}
+        onClose={() => !submitting && setPaymentDialogOpen(false)}
+        title={
+          payingOrderTarget
+            ? t(
+                `تحصيل الطلب #${payingOrderTarget.daily_order_number ?? payingOrderTarget.id}`,
+                `Collect Order #${payingOrderTarget.daily_order_number ?? payingOrderTarget.id}`,
+              )
+            : t('تحصيل قيمة الفاتورة', 'Take Payment')
+        }
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => setPaymentDialogOpen(false)}
+            >
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              size="touch"
+              icon="check"
+              loading={submitting}
+              onClick={() => void handleConfirmPayment()}
+            >
+              {t('تأكيد وإصدار الفاتورة', 'Confirm Payment')}
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 14 }}>
+          <div style={{ fontSize: 30, fontWeight: 750 }} className="ids-num">
+            {moneyFmt(paymentDueTotal)} <small style={{ fontSize: 14 }}>{currencySymbol}</small>
+          </div>
+
+          <div className="pos-methods-grid">
+            {(
+              [
+                ['cash', 'cash', t('نقدي', 'Cash')],
+                ['credit_card', 'card', t('بطاقة بنكية', 'Credit Card')],
+                ['bank_transfer', 'arrow', t('تحويل بنكي', 'Bank Transfer')],
+                ['other', 'layers', t('أخرى', 'Other')],
+              ] as const
+            ).map(([method, iconName, label]) => (
+              <button
+                key={method}
+                type="button"
+                className={`pos-method-btn ${paymentMethod === method ? 'is-active' : ''}`}
+                onClick={() => setPaymentMethod(method)}
+              >
+                <Icon name={iconName} size={18} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {payingOrderTarget && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <Input
+                label={t('خصم إضافي', 'Discount')}
+                type="number"
+                min="0"
+                step="0.5"
+                value={discountInput}
+                onChange={(e) => setDiscountInput(e.target.value)}
+                dir="ltr"
+                mono
+              />
+              <Input
+                label={t('سبب الخصم', 'Discount Reason')}
+                value={discountReason}
+                onChange={(e) => setDiscountReason(e.target.value)}
+              />
+            </div>
+          )}
+
+          {paymentMethod === 'cash' && (
+            <div style={{ display: 'grid', gap: 8 }}>
+              <Input
+                label={t('المبلغ المدفوع نقداً', 'Cash Tendered')}
+                type="number"
+                step="0.5"
+                value={cashTendered}
+                onChange={(e) => setCashTendered(e.target.value)}
+                dir="ltr"
+                mono
+              />
+              <div className="ids-kv-row">
+                <span className="ids-muted">{t('الباقي للعميل', 'Change Due')}</span>
+                <strong
+                  className="ids-num"
+                  style={{
+                    color: changeAmount < 0 ? 'var(--ids-danger)' : 'var(--ids-success)',
+                  }}
+                >
+                  {moneyFmt(changeAmount)} {currencySymbol}
+                </strong>
+              </div>
+            </div>
+          )}
+        </div>
+      </Dialog>
+
+      {/* Clear Cart Confirm Dialog */}
+      <Dialog
+        open={clearConfirmOpen}
+        onClose={() => setClearConfirmOpen(false)}
+        title={t('تأكيد إفراغ السلة', 'Clear Current Ticket')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setClearConfirmOpen(false)}>
+              {t('تراجع', 'Keep')}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                resetCartState();
+                setClearConfirmOpen(false);
+              }}
+            >
+              {t('نعم، أفرغ السلة', 'Yes, Clear')}
+            </Button>
+          </>
+        }
+      >
+        <p className="ids-muted">
+          {t('سيتم مسح جميع الأصناف المحددة من السلة الحالية.', 'All selected items will be removed from the current cart.')}
+        </p>
+      </Dialog>
+
+      {/* Cancel Order Confirm Dialog */}
+      <Dialog
+        open={Boolean(cancelTarget)}
+        onClose={() => !submitting && setCancelTarget(null)}
+        title={t('تأكيد إلغاء الطلب', 'Cancel Open Order')}
+        footer={
+          <>
+            <Button variant="secondary" disabled={submitting} onClick={() => setCancelTarget(null)}>
+              {t('تراجع', 'Keep Order')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={submitting}
+              onClick={() => void handleCancelOrder()}
+            >
+              {t('تأكيد الإلغاء واسترجاع المخزون', 'Cancel & Restore Stock')}
+            </Button>
+          </>
+        }
+      >
+        <p className="ids-muted">
+          {t(
+            'سيتم إلغاء الطلب وإرجاع كميات الأصناف المخصومة إلى مخزون الفرع وتحرير الطاولة المرتبطة.',
+            'This will cancel the order, restore deducted inventory back to branch stock, and free any occupied table.',
+          )}
+        </p>
+      </Dialog>
+
+      {/* Receipt Preview & Print Dialog */}
+      <Dialog
+        open={Boolean(receipt)}
+        onClose={() => setReceipt(null)}
+        title={receipt ? t(`فاتورة #${receipt.id}`, `Receipt #${receipt.id}`) : ''}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setReceipt(null)}>
+              {t('إغلاق', 'Close')}
+            </Button>
+            <Button variant="primary" icon="orders" onClick={() => window.print()}>
+              {t('طباعة الإيصال', 'Print Receipt')}
+            </Button>
+          </>
+        }
+      >
+        {receipt && (
+          <div className="pos-receipt-sheet">
+            <div style={{ textAlign: 'center', borderBottom: '1px dashed var(--ids-border-strong)', paddingBottom: 10 }}>
+              <strong style={{ fontSize: 16 }}>{receipt.cafe_name}</strong>
+              <div className="ids-muted" style={{ fontSize: 12 }}>
+                {receipt.branch_name} · {receipt.cashier_name}
+              </div>
+              <div className="ids-num ids-muted" style={{ fontSize: 11 }}>
+                #{receipt.id} · {new Date(receipt.created_at).toLocaleString()}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: 6 }}>
+              {receipt.items.map((item) => (
+                <div key={item.id} className="ids-kv-row">
+                  <span>
+                    <strong className="ids-num">{item.quantity}×</strong> {item.product_name}
+                  </span>
+                  <span className="ids-num">
+                    {moneyFmt(item.total)} {receipt.currency_symbol}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ borderTop: '1px dashed var(--ids-border-strong)', paddingTop: 10, display: 'grid', gap: 6 }}>
+              <div className="ids-kv-row">
+                <span className="ids-muted">{t('المجموع الفرعي', 'Subtotal')}</span>
+                <span className="ids-num">
+                  {moneyFmt(receipt.amount)} {receipt.currency_symbol}
+                </span>
+              </div>
+              {Number(receipt.discount) > 0 && (
+                <div className="ids-kv-row">
+                  <span className="ids-muted">{t('الخصم', 'Discount')}</span>
+                  <span className="ids-num">
+                    -{moneyFmt(receipt.discount)} {receipt.currency_symbol}
+                  </span>
+                </div>
+              )}
+              {Number(receipt.tax_amount) > 0 && (
+                <div className="ids-kv-row">
+                  <span className="ids-muted">{t('الضريبة', 'Tax')}</span>
+                  <span className="ids-num">
+                    {moneyFmt(receipt.tax_amount)} {receipt.currency_symbol}
+                  </span>
+                </div>
+              )}
+              {Number(receipt.service_charge) > 0 && (
+                <div className="ids-kv-row">
+                  <span className="ids-muted">{t('رسوم الخدمة', 'Service Charge')}</span>
+                  <span className="ids-num">
+                    {moneyFmt(receipt.service_charge)} {receipt.currency_symbol}
+                  </span>
+                </div>
+              )}
+              <div className="ids-kv-row" style={{ fontSize: 16, fontWeight: 750 }}>
+                <span>{t('الإجمالي النهائي', 'Final Total')}</span>
+                <span className="ids-num">
+                  {moneyFmt(receipt.final_amount)} {receipt.currency_symbol}
+                </span>
+              </div>
+            </div>
+
+            <div style={{ textAlign: 'center', fontSize: 12 }} className="ids-muted">
+              {receipt.receipt_footer}
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </>
+  );
+}

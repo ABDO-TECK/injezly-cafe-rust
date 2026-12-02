@@ -1,0 +1,1467 @@
+use cafe_domain::{
+    calculate_invoice_totals, MoneyError, OrderStatus, OrderType, PaymentMethod, ServiceChargeType,
+};
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgConnection, PgPool};
+use std::str::FromStr;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum PosRepoError {
+    #[error("{0}")]
+    Validation(String),
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("المخزون غير كافٍ للصنف '{product_name}' (المتاح: {available}، المطلوب: {requested})")]
+    InsufficientStock {
+        product_name: String,
+        available: i32,
+        requested: i32,
+    },
+    #[error("{0}")]
+    InvalidTransition(String),
+    #[error("database error: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+impl From<MoneyError> for PosRepoError {
+    fn from(err: MoneyError) -> Self {
+        match err {
+            MoneyError::InvalidDiscount => {
+                Self::Validation("قيمة الخصم غير صالحة أو تتجاوز إجمالي الطلب".to_string())
+            }
+            MoneyError::NegativeSubtotal => {
+                Self::Validation("إجمالي الطلب لا يمكن أن يكون سالباً".to_string())
+            }
+            MoneyError::NegativeTaxRate => {
+                Self::Validation("نسبة الضريبة لا يمكن أن تكون سالبة".to_string())
+            }
+            MoneyError::NegativeServiceCharge => {
+                Self::Validation("قيمة رسوم الخدمة لا يمكن أن تكون سالبة".to_string())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PosConfig {
+    pub tax_rate: Decimal,
+    pub service_fee_rate: Decimal,
+    pub cafe_name: String,
+    pub receipt_footer: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PosCategory {
+    pub id: i64,
+    pub name: String,
+    pub name_ar: Option<String>,
+    pub name_en: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PosVariant {
+    pub id: i64,
+    pub product_id: i64,
+    pub size: String,
+    pub price: Decimal,
+    pub stock_qty: Option<i32>,
+    pub is_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PosProduct {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub category_id: Option<i64>,
+    pub base_price: Decimal,
+    pub use_variants: bool,
+    pub variants: Vec<PosVariant>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PosTable {
+    pub id: i64,
+    pub number: i32,
+    pub status: String,
+    pub location: Option<String>,
+    pub capacity: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PosCatalog {
+    pub branch_id: i64,
+    pub config: PosConfig,
+    pub categories: Vec<PosCategory>,
+    pub products: Vec<PosProduct>,
+    pub tables: Vec<PosTable>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OrderItemInput {
+    pub product_id: i64,
+    pub variant_id: Option<i64>,
+    pub quantity: i32,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateOrderInput {
+    pub branch_id: i64,
+    pub user_id: i64,
+    pub order_type: OrderType,
+    pub table_id: Option<i64>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub customer_address: Option<String>,
+    pub notes: Option<String>,
+    pub items: Vec<OrderItemInput>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PayOrderInput {
+    pub branch_id: i64,
+    pub order_id: i64,
+    pub cashier_id: i64,
+    pub payment_method: PaymentMethod,
+    pub discount: Decimal,
+    pub discount_reason: Option<String>,
+    pub service_charge_type: Option<ServiceChargeType>,
+    pub service_charge_value: Option<Decimal>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DirectCheckoutInput {
+    pub branch_id: i64,
+    pub cashier_id: i64,
+    pub order_type: OrderType,
+    pub table_id: Option<i64>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub customer_address: Option<String>,
+    pub payment_method: PaymentMethod,
+    pub discount: Decimal,
+    pub discount_reason: Option<String>,
+    pub service_charge_type: Option<ServiceChargeType>,
+    pub service_charge_value: Option<Decimal>,
+    pub notes: Option<String>,
+    pub items: Vec<OrderItemInput>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OrderItemDetail {
+    pub id: i64,
+    pub order_id: i64,
+    pub product_id: i64,
+    pub product_name: String,
+    pub product_variant_id: Option<i64>,
+    pub variant_size: Option<String>,
+    pub quantity: i32,
+    pub price: Decimal,
+    pub notes: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OrderHeaderRow {
+    pub id: i64,
+    pub daily_order_number: Option<i32>,
+    pub branch_id: i64,
+    pub table_id: Option<i64>,
+    pub table_number: Option<i32>,
+    pub waiter_id: i64,
+    pub cashier_id: Option<i64>,
+    pub status: String,
+    pub order_type: String,
+    pub amount: Decimal,
+    pub notes: Option<String>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub customer_address: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub invoice_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OrderDetail {
+    #[serde(flatten)]
+    pub order: OrderHeaderRow,
+    pub items: Vec<OrderItemDetail>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct InvoiceSummary {
+    pub id: i64,
+    pub branch_id: i64,
+    pub order_id: Option<i64>,
+    pub daily_order_number: Option<i32>,
+    pub cashier_id: i64,
+    pub cashier_name: String,
+    pub amount: Decimal,
+    pub discount: Decimal,
+    pub tax_rate: Decimal,
+    pub tax_amount: Decimal,
+    pub final_amount: Decimal,
+    pub payment_method: String,
+    pub service_charge: Decimal,
+    pub service_charge_type: String,
+    pub service_charge_rate: Decimal,
+    pub status: String,
+    pub discount_reason: Option<String>,
+    pub notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct InvoiceItemRow {
+    pub id: i64,
+    pub invoice_id: i64,
+    pub product_name: String,
+    pub quantity: i32,
+    pub price: Decimal,
+    pub total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InvoiceReceipt {
+    #[serde(flatten)]
+    pub invoice: InvoiceSummary,
+    pub items: Vec<InvoiceItemRow>,
+    pub cafe_name: String,
+    pub receipt_footer: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub branch_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ShiftSummary {
+    pub branch_id: i64,
+    pub completed_invoices: i64,
+    pub total_sales: Decimal,
+    pub cash_sales: Decimal,
+    pub card_sales: Decimal,
+    pub other_sales: Decimal,
+    pub open_orders: i64,
+    pub cancelled_orders: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct ProductRow {
+    id: i64,
+    name: String,
+    description: Option<String>,
+    category: Option<String>,
+    category_id: Option<i64>,
+    price: Option<Decimal>,
+    use_variants: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct VariantRow {
+    id: i64,
+    product_id: i64,
+    size: String,
+    price: Decimal,
+    stock_qty: Option<i32>,
+    is_available: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct ResolvedLine {
+    product_id: i64,
+    variant_id: Option<i64>,
+    display_name: String,
+    unit_price: Decimal,
+    quantity: i32,
+    notes: Option<String>,
+}
+
+fn parse_order_status(status: &str) -> Option<OrderStatus> {
+    match status {
+        "pending" => Some(OrderStatus::Pending),
+        "preparing" => Some(OrderStatus::Preparing),
+        "ready" => Some(OrderStatus::Ready),
+        "delivered" => Some(OrderStatus::Delivered),
+        "completed" => Some(OrderStatus::Completed),
+        "cancelled" => Some(OrderStatus::Cancelled),
+        _ => None,
+    }
+}
+
+fn parse_decimal_setting(raw: Option<String>, default: Decimal) -> Decimal {
+    raw.and_then(|s| Decimal::from_str(s.trim()).ok())
+        .filter(|d| *d >= Decimal::ZERO)
+        .unwrap_or(default)
+}
+
+async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosRepoError> {
+    let settings_rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT setting_key, setting_value
+         FROM system_settings
+         WHERE setting_key IN ('tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer')",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut tax_rate = Decimal::ZERO;
+    let mut service_fee_rate = Decimal::ZERO;
+    let mut cafe_name = "injezly cafe".to_string();
+    let mut receipt_footer = "شكراً لزيارتكم".to_string();
+
+    for (key, val) in settings_rows {
+        match key.as_str() {
+            "tax_rate" => tax_rate = parse_decimal_setting(val, Decimal::ZERO),
+            "service_fee_rate" => service_fee_rate = parse_decimal_setting(val, Decimal::ZERO),
+            "cafe_name" => {
+                if let Some(v) = val.filter(|s| !s.trim().is_empty()) {
+                    cafe_name = v;
+                }
+            }
+            "receipt_footer" => {
+                if let Some(v) = val.filter(|s| !s.trim().is_empty()) {
+                    receipt_footer = v;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let currency: Option<(String, String)> = sqlx::query_as(
+        "SELECT code, symbol
+         FROM currencies
+         ORDER BY is_default DESC, id ASC
+         LIMIT 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let (currency_code, currency_symbol) =
+        currency.unwrap_or_else(|| ("EGP".to_string(), "ج.م".to_string()));
+
+    Ok(PosConfig {
+        tax_rate,
+        service_fee_rate,
+        cafe_name,
+        receipt_footer,
+        currency_code,
+        currency_symbol,
+    })
+}
+
+pub async fn get_pos_config(pool: &PgPool) -> Result<PosConfig, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    load_pos_config_conn(&mut conn).await
+}
+
+pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalog, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    let config = load_pos_config_conn(&mut conn).await?;
+
+    let categories = sqlx::query_as::<_, PosCategory>(
+        "SELECT c.id, c.name, c.name_ar, c.name_en
+         FROM product_categories c
+         LEFT JOIN category_branch_availability cba
+           ON cba.category_id = c.id AND cba.branch_id = $1
+         WHERE c.availability = TRUE
+           AND COALESCE(cba.is_available, TRUE) = TRUE
+           AND (
+             NOT EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id)
+             OR EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id AND cb.branch_id = $1)
+           )
+         ORDER BY c.id ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let product_rows = sqlx::query_as::<_, ProductRow>(
+        "SELECT p.id, p.name, p.description, p.category, p.category_id, p.price, p.use_variants
+         FROM products p
+         LEFT JOIN product_branch_availability pba
+           ON pba.product_id = p.id AND pba.branch_id = $1
+         LEFT JOIN category_branch_availability cba
+           ON cba.category_id = p.category_id AND cba.branch_id = $1
+         WHERE p.availability = TRUE
+           AND COALESCE(pba.is_available, TRUE) = TRUE
+           AND COALESCE(cba.is_available, TRUE) = TRUE
+           AND (
+             NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+             OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $1)
+           )
+         ORDER BY p.id ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let variant_rows = sqlx::query_as::<_, VariantRow>(
+        "SELECT pv.id, pv.product_id, pv.size, pv.price,
+                inv.quantity AS stock_qty,
+                COALESCE(pvba.is_available, TRUE) AS is_available
+         FROM product_variants pv
+         LEFT JOIN inventory inv
+           ON inv.product_variant_id = pv.id AND inv.branch_id = $1
+         LEFT JOIN product_variant_branch_availability pvba
+           ON pvba.product_variant_id = pv.id AND pvba.branch_id = $1
+         ORDER BY pv.id ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut products = Vec::with_capacity(product_rows.len());
+    for p in product_rows {
+        let variants: Vec<PosVariant> = variant_rows
+            .iter()
+            .filter(|v| v.product_id == p.id)
+            .map(|v| PosVariant {
+                id: v.id,
+                product_id: v.product_id,
+                size: v.size.clone(),
+                price: v.price,
+                stock_qty: v.stock_qty,
+                is_available: v.is_available,
+            })
+            .collect();
+
+        let base_price = variants
+            .first()
+            .map(|v| v.price)
+            .or(p.price)
+            .unwrap_or(Decimal::ZERO);
+
+        products.push(PosProduct {
+            id: p.id,
+            name: p.name,
+            description: p.description,
+            category: p.category,
+            category_id: p.category_id,
+            base_price,
+            use_variants: p.use_variants,
+            variants,
+        });
+    }
+
+    let tables = sqlx::query_as::<_, PosTable>(
+        "SELECT id, number, status, location, capacity
+         FROM tables
+         WHERE branch_id = $1
+         ORDER BY number ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(PosCatalog {
+        branch_id,
+        config,
+        categories,
+        products,
+        tables,
+    })
+}
+
+#[derive(Debug, FromRow)]
+struct ProductLookupRow {
+    id: i64,
+    name: String,
+    price: Option<Decimal>,
+    is_available: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct VariantLookupRow {
+    id: i64,
+    size: String,
+    price: Decimal,
+    is_available: bool,
+}
+
+async fn resolve_and_deduct_items(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    user_id: i64,
+    items: &[OrderItemInput],
+) -> Result<(Vec<ResolvedLine>, Decimal), PosRepoError> {
+    if items.is_empty() {
+        return Err(PosRepoError::Validation(
+            "يجب إضافة صنف واحد على الأقل إلى الطلب".to_string(),
+        ));
+    }
+
+    let mut resolved = Vec::with_capacity(items.len());
+    let mut subtotal = Decimal::ZERO;
+
+    for item in items {
+        if item.quantity <= 0 {
+            return Err(PosRepoError::Validation(
+                "كمية كل صنف يجب أن تكون أكبر من صفر".to_string(),
+            ));
+        }
+
+        let prod = sqlx::query_as::<_, ProductLookupRow>(
+            "SELECT p.id, p.name, p.price,
+                    (p.availability
+                     AND COALESCE(pba.is_available, TRUE)
+                     AND COALESCE(cba.is_available, TRUE)) AS is_available
+             FROM products p
+             LEFT JOIN product_branch_availability pba
+               ON pba.product_id = p.id AND pba.branch_id = $2
+             LEFT JOIN category_branch_availability cba
+               ON cba.category_id = p.category_id AND cba.branch_id = $2
+             WHERE p.id = $1
+               AND (
+                 NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+                 OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $2)
+               )
+             LIMIT 1",
+        )
+        .bind(item.product_id)
+        .bind(branch_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| PosRepoError::NotFound("الصنف غير موجود في هذا الفرع".to_string()))?;
+
+        if !prod.is_available {
+            return Err(PosRepoError::Validation(format!(
+                "الصنف '{}' غير متاح حالياً في هذا الفرع",
+                prod.name
+            )));
+        }
+
+        let variant = if let Some(vid) = item.variant_id {
+            let v = sqlx::query_as::<_, VariantLookupRow>(
+                "SELECT pv.id, pv.size, pv.price, COALESCE(pvba.is_available, TRUE) AS is_available
+                 FROM product_variants pv
+                 LEFT JOIN product_variant_branch_availability pvba
+                   ON pvba.product_variant_id = pv.id AND pvba.branch_id = $3
+                 WHERE pv.id = $1 AND pv.product_id = $2
+                 LIMIT 1",
+            )
+            .bind(vid)
+            .bind(prod.id)
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| PosRepoError::NotFound("حجم الصنف غير موجود".to_string()))?;
+            Some(v)
+        } else {
+            sqlx::query_as::<_, VariantLookupRow>(
+                "SELECT pv.id, pv.size, pv.price, COALESCE(pvba.is_available, TRUE) AS is_available
+                 FROM product_variants pv
+                 LEFT JOIN product_variant_branch_availability pvba
+                   ON pvba.product_variant_id = pv.id AND pvba.branch_id = $2
+                 WHERE pv.product_id = $1
+                 ORDER BY pv.id ASC
+                 LIMIT 1",
+            )
+            .bind(prod.id)
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        };
+
+        let (variant_id, unit_price, display_name) = match variant {
+            Some(v) => {
+                if !v.is_available {
+                    return Err(PosRepoError::Validation(format!(
+                        "الحجم '{}' للصنف '{}' غير متاح حالياً",
+                        v.size, prod.name
+                    )));
+                }
+                let name = if v.size == "قياسي" {
+                    prod.name.clone()
+                } else {
+                    format!("{} ({})", prod.name, v.size)
+                };
+                (Some(v.id), v.price, name)
+            }
+            None => {
+                let price = prod.price.ok_or_else(|| {
+                    PosRepoError::Validation(format!("لا يوجد سعر محدد للصنف '{}'", prod.name))
+                })?;
+                (None, price, prod.name.clone())
+            }
+        };
+
+        if let Some(vid) = variant_id {
+            let inv_row: Option<(i64, i32)> = sqlx::query_as(
+                "SELECT id, quantity
+                 FROM inventory
+                 WHERE branch_id = $1 AND product_variant_id = $2
+                 FOR UPDATE",
+            )
+            .bind(branch_id)
+            .bind(vid)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if let Some((inv_id, old_qty)) = inv_row {
+                if old_qty < item.quantity {
+                    return Err(PosRepoError::InsufficientStock {
+                        product_name: display_name,
+                        available: old_qty,
+                        requested: item.quantity,
+                    });
+                }
+                let new_qty = old_qty - item.quantity;
+                sqlx::query(
+                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
+                )
+                .bind(new_qty)
+                .bind(inv_id)
+                .execute(&mut *tx)
+                .await?;
+
+                sqlx::query(
+                    "INSERT INTO inventory_history
+                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, 'order', 'خصم تلقائي عند الطلب من الكاشير')",
+                )
+                .bind(inv_id)
+                .bind(vid)
+                .bind(branch_id)
+                .bind(user_id)
+                .bind(-item.quantity)
+                .bind(old_qty)
+                .bind(new_qty)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
+        let line_total = unit_price * Decimal::from(item.quantity);
+        subtotal += line_total;
+
+        resolved.push(ResolvedLine {
+            product_id: prod.id,
+            variant_id,
+            display_name,
+            unit_price,
+            quantity: item.quantity,
+            notes: item.notes.clone().filter(|s| !s.trim().is_empty()),
+        });
+    }
+
+    Ok((resolved, subtotal))
+}
+
+async fn validate_branch_table(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    order_type: OrderType,
+    table_id: Option<i64>,
+) -> Result<Option<i64>, PosRepoError> {
+    if order_type != OrderType::DineIn {
+        return Ok(None);
+    }
+
+    let Some(tid) = table_id else {
+        return Ok(None);
+    };
+
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE")
+            .bind(tid)
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+    if exists.is_none() {
+        return Err(PosRepoError::NotFound(
+            "الطاولة المحددة غير موجودة في هذا الفرع".to_string(),
+        ));
+    }
+
+    Ok(Some(tid))
+}
+
+async fn next_daily_order_number(
+    tx: &mut PgConnection,
+    branch_id: i64,
+) -> Result<i32, PosRepoError> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let next_num: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(daily_order_number), 0) + 1
+         FROM orders
+         WHERE branch_id = $1 AND order_date = CURRENT_DATE",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    Ok(next_num)
+}
+
+async fn refresh_table_status_if_free(
+    tx: &mut PgConnection,
+    table_id: i64,
+    exclude_order_id: i64,
+) -> Result<(), PosRepoError> {
+    let active_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM orders
+         WHERE table_id = $1
+           AND id <> $2
+           AND deleted_at IS NULL
+           AND status IN ('pending', 'preparing', 'ready', 'delivered')",
+    )
+    .bind(table_id)
+    .bind(exclude_order_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if active_count == 0 {
+        sqlx::query("UPDATE tables SET status = 'available' WHERE id = $1 AND status = 'occupied'")
+            .bind(table_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    Ok(())
+}
+
+async fn load_order_detail_conn(
+    conn: &mut PgConnection,
+    order_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let header = sqlx::query_as::<_, OrderHeaderRow>(
+        "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
+                o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                inv.id AS invoice_id
+         FROM orders o
+         LEFT JOIN tables t ON t.id = o.table_id
+         LEFT JOIN invoices inv ON inv.order_id = o.id AND inv.deleted_at IS NULL
+         WHERE o.id = $1 AND o.deleted_at IS NULL
+         LIMIT 1",
+    )
+    .bind(order_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود".to_string()))?;
+
+    let items = sqlx::query_as::<_, OrderItemDetail>(
+        "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
+                oi.product_variant_id, pv.size AS variant_size,
+                oi.quantity, oi.price, oi.notes, oi.status
+         FROM order_items oi
+         INNER JOIN products p ON p.id = oi.product_id
+         LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+         WHERE oi.order_id = $1
+         ORDER BY oi.id ASC",
+    )
+    .bind(order_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(OrderDetail {
+        order: header,
+        items,
+    })
+}
+
+async fn load_invoice_receipt_conn(
+    conn: &mut PgConnection,
+    branch_id: i64,
+    invoice_id: i64,
+) -> Result<InvoiceReceipt, PosRepoError> {
+    let summary = sqlx::query_as::<_, InvoiceSummary>(
+        "SELECT i.id, i.branch_id, i.order_id, o.daily_order_number,
+                i.cashier_id, u.name AS cashier_name,
+                i.amount, i.discount, i.tax_rate, i.tax_amount, i.final_amount,
+                i.payment_method, i.service_charge, i.service_charge_type, i.service_charge_rate,
+                i.status, i.discount_reason, i.notes, i.created_at
+         FROM invoices i
+         INNER JOIN users u ON u.id = i.cashier_id
+         LEFT JOIN orders o ON o.id = i.order_id
+         WHERE i.id = $1 AND i.branch_id = $2 AND i.deleted_at IS NULL
+         LIMIT 1",
+    )
+    .bind(invoice_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الفاتورة غير موجودة في هذا الفرع".to_string()))?;
+
+    let items = sqlx::query_as::<_, InvoiceItemRow>(
+        "SELECT id, invoice_id, product_name, quantity, price, total
+         FROM invoice_items
+         WHERE invoice_id = $1
+         ORDER BY id ASC",
+    )
+    .bind(invoice_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let config = load_pos_config_conn(&mut *conn).await?;
+    let branch_name: String = sqlx::query_scalar("SELECT name FROM branches WHERE id = $1")
+        .bind(branch_id)
+        .fetch_one(&mut *conn)
+        .await?;
+
+    Ok(InvoiceReceipt {
+        invoice: summary,
+        items,
+        cafe_name: config.cafe_name,
+        receipt_footer: config.receipt_footer,
+        currency_code: config.currency_code,
+        currency_symbol: config.currency_symbol,
+        branch_name,
+    })
+}
+
+pub async fn create_pos_order(
+    pool: &PgPool,
+    input: CreateOrderInput,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let table_id =
+        validate_branch_table(&mut tx, input.branch_id, input.order_type, input.table_id).await?;
+    let (lines, subtotal) =
+        resolve_and_deduct_items(&mut tx, input.branch_id, input.user_id, &input.items).await?;
+    let daily_num = next_daily_order_number(&mut tx, input.branch_id).await?;
+
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders
+         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, amount, notes, order_type, customer_name, customer_phone, customer_address)
+         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, 'pending', $5, $6, $7, $8, $9, $10)
+         RETURNING id",
+    )
+    .bind(daily_num)
+    .bind(table_id)
+    .bind(input.user_id)
+    .bind(input.branch_id)
+    .bind(subtotal)
+    .bind(input.notes.as_deref())
+    .bind(input.order_type.as_str())
+    .bind(input.customer_name.as_deref())
+    .bind(input.customer_phone.as_deref())
+    .bind(input.customer_address.as_deref())
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for line in &lines {
+        sqlx::query(
+            "INSERT INTO order_items
+             (order_id, product_id, product_variant_id, quantity, price, notes, status)
+             VALUES ($1, $2, $3, $4, $5, $6, 'pending')",
+        )
+        .bind(order_id)
+        .bind(line.product_id)
+        .bind(line.variant_id)
+        .bind(line.quantity)
+        .bind(line.unit_price)
+        .bind(line.notes.as_deref())
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, NULL, 'pending', 'تم إنشاء طلب جديد من الكاشير')",
+    )
+    .bind(order_id)
+    .bind(input.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    if let Some(tid) = table_id {
+        sqlx::query("UPDATE tables SET status = 'occupied' WHERE id = $1")
+            .bind(tid)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    let detail = load_order_detail_conn(&mut tx, order_id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn direct_checkout(
+    pool: &PgPool,
+    input: DirectCheckoutInput,
+) -> Result<InvoiceReceipt, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let config = load_pos_config_conn(&mut tx).await?;
+
+    let table_id =
+        validate_branch_table(&mut tx, input.branch_id, input.order_type, input.table_id).await?;
+    let (lines, subtotal) =
+        resolve_and_deduct_items(&mut tx, input.branch_id, input.cashier_id, &input.items).await?;
+
+    let svc_type = input
+        .service_charge_type
+        .unwrap_or(ServiceChargeType::Percentage);
+    let svc_rate_or_val = input.service_charge_value.unwrap_or(config.service_fee_rate);
+
+    let calc = calculate_invoice_totals(
+        subtotal,
+        input.discount,
+        config.tax_rate,
+        svc_type,
+        svc_rate_or_val,
+    )?;
+
+    let daily_num = next_daily_order_number(&mut tx, input.branch_id).await?;
+
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders
+         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, amount, notes, order_type, customer_name, customer_phone, customer_address, completed_at)
+         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, 'completed', $5, $6, $7, $8, $9, $10, NOW())
+         RETURNING id",
+    )
+    .bind(daily_num)
+    .bind(table_id)
+    .bind(input.cashier_id)
+    .bind(input.branch_id)
+    .bind(calc.subtotal)
+    .bind(input.notes.as_deref())
+    .bind(input.order_type.as_str())
+    .bind(input.customer_name.as_deref())
+    .bind(input.customer_phone.as_deref())
+    .bind(input.customer_address.as_deref())
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for line in &lines {
+        sqlx::query(
+            "INSERT INTO order_items
+             (order_id, product_id, product_variant_id, quantity, price, notes, status)
+             VALUES ($1, $2, $3, $4, $5, $6, 'completed')",
+        )
+        .bind(order_id)
+        .bind(line.product_id)
+        .bind(line.variant_id)
+        .bind(line.quantity)
+        .bind(line.unit_price)
+        .bind(line.notes.as_deref())
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let invoice_id: i64 = sqlx::query_scalar(
+        "INSERT INTO invoices
+         (branch_id, order_id, cashier_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'completed', $13, $14)
+         RETURNING id",
+    )
+    .bind(input.branch_id)
+    .bind(order_id)
+    .bind(input.cashier_id)
+    .bind(calc.subtotal)
+    .bind(calc.discount)
+    .bind(config.tax_rate)
+    .bind(calc.tax_amount)
+    .bind(calc.final_amount)
+    .bind(input.payment_method.as_str())
+    .bind(calc.service_charge_amount)
+    .bind(svc_type.as_str())
+    .bind(svc_rate_or_val)
+    .bind(input.discount_reason.as_deref())
+    .bind(input.notes.as_deref())
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for line in &lines {
+        let line_total = line.unit_price * Decimal::from(line.quantity);
+        sqlx::query(
+            "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(invoice_id)
+        .bind(&line.display_name)
+        .bind(line.quantity)
+        .bind(line.unit_price)
+        .bind(line_total)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, NULL, 'completed', 'دفع فوري من نقطة البيع')",
+    )
+    .bind(order_id)
+    .bind(input.cashier_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO activity_log (user_id, action, details)
+         VALUES ($1, 'إصدار فاتورة', $2)",
+    )
+    .bind(input.cashier_id)
+    .bind(format!(
+        "فاتورة #{invoice_id} بمبلغ {}",
+        calc.final_amount.round_dp(2)
+    ))
+    .execute(&mut *tx)
+    .await?;
+
+    let receipt = load_invoice_receipt_conn(&mut tx, input.branch_id, invoice_id).await?;
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+#[derive(Debug, FromRow)]
+struct LockedOrderRow {
+    id: i64,
+    table_id: Option<i64>,
+    status: String,
+    amount: Decimal,
+}
+
+pub async fn pay_existing_order(
+    pool: &PgPool,
+    input: PayOrderInput,
+) -> Result<InvoiceReceipt, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let order = sqlx::query_as::<_, LockedOrderRow>(
+        "SELECT id, table_id, status, amount
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(input.order_id)
+    .bind(input.branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    if order.status == OrderStatus::Cancelled.as_str() {
+        return Err(PosRepoError::InvalidTransition(
+            "لا يمكن تحصيل فاتورة لطلب ملغي".to_string(),
+        ));
+    }
+
+    let existing_invoice: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM invoices WHERE order_id = $1 AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(order.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if existing_invoice.is_some() || order.status == OrderStatus::Completed.as_str() {
+        return Err(PosRepoError::Conflict(
+            "تم سداد هذا الطلب وإصدار فاتورته مسبقاً".to_string(),
+        ));
+    }
+
+    let items = sqlx::query_as::<_, OrderItemDetail>(
+        "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
+                oi.product_variant_id, pv.size AS variant_size,
+                oi.quantity, oi.price, oi.notes, oi.status
+         FROM order_items oi
+         INNER JOIN products p ON p.id = oi.product_id
+         LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+         WHERE oi.order_id = $1
+         ORDER BY oi.id ASC",
+    )
+    .bind(order.id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let subtotal = if items.is_empty() {
+        order.amount
+    } else {
+        items
+            .iter()
+            .fold(Decimal::ZERO, |acc, it| acc + it.price * Decimal::from(it.quantity))
+    };
+
+    let config = load_pos_config_conn(&mut tx).await?;
+    let svc_type = input
+        .service_charge_type
+        .unwrap_or(ServiceChargeType::Percentage);
+    let svc_rate_or_val = input.service_charge_value.unwrap_or(config.service_fee_rate);
+
+    let calc = calculate_invoice_totals(
+        subtotal,
+        input.discount,
+        config.tax_rate,
+        svc_type,
+        svc_rate_or_val,
+    )?;
+
+    let invoice_id: i64 = sqlx::query_scalar(
+        "INSERT INTO invoices
+         (branch_id, order_id, cashier_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'completed', $13, $14)
+         RETURNING id",
+    )
+    .bind(input.branch_id)
+    .bind(order.id)
+    .bind(input.cashier_id)
+    .bind(calc.subtotal)
+    .bind(calc.discount)
+    .bind(config.tax_rate)
+    .bind(calc.tax_amount)
+    .bind(calc.final_amount)
+    .bind(input.payment_method.as_str())
+    .bind(calc.service_charge_amount)
+    .bind(svc_type.as_str())
+    .bind(svc_rate_or_val)
+    .bind(input.discount_reason.as_deref())
+    .bind(input.notes.as_deref())
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for it in &items {
+        let name = match &it.variant_size {
+            Some(sz) if sz != "قياسي" => format!("{} ({})", it.product_name, sz),
+            _ => it.product_name.clone(),
+        };
+        let line_total = it.price * Decimal::from(it.quantity);
+        sqlx::query(
+            "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(invoice_id)
+        .bind(name)
+        .bind(it.quantity)
+        .bind(it.price)
+        .bind(line_total)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query(
+        "UPDATE orders
+         SET status = 'completed', cashier_id = $1, completed_at = NOW(), updated_at = NOW()
+         WHERE id = $2",
+    )
+    .bind(input.cashier_id)
+    .bind(order.id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE order_items SET status = 'completed' WHERE order_id = $1")
+        .bind(order.id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, 'completed', 'تم تحصيل الفاتورة وإغلاق الطلب')",
+    )
+    .bind(order.id)
+    .bind(input.cashier_id)
+    .bind(&order.status)
+    .execute(&mut *tx)
+    .await?;
+
+    if let Some(tid) = order.table_id {
+        refresh_table_status_if_free(&mut tx, tid, order.id).await?;
+    }
+
+    let receipt = load_invoice_receipt_conn(&mut tx, input.branch_id, invoice_id).await?;
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+pub async fn cancel_order(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    user_id: i64,
+    reason: Option<&str>,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let order = sqlx::query_as::<_, LockedOrderRow>(
+        "SELECT id, table_id, status, amount
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    let current = parse_order_status(&order.status)
+        .ok_or_else(|| PosRepoError::InvalidTransition("حالة الطلب غير معروفة".to_string()))?;
+
+    if !current.can_transition_to(OrderStatus::Cancelled) {
+        return Err(PosRepoError::InvalidTransition(format!(
+            "لا يمكن إلغاء طلب في حالة '{}'",
+            order.status
+        )));
+    }
+
+    let order_items: Vec<(Option<i64>, i32)> = sqlx::query_as(
+        "SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1",
+    )
+    .bind(order.id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for (variant_opt, qty) in order_items {
+        if let Some(vid) = variant_opt {
+            let inv: Option<(i64, i32)> = sqlx::query_as(
+                "SELECT id, quantity
+                 FROM inventory
+                 WHERE branch_id = $1 AND product_variant_id = $2
+                 FOR UPDATE",
+            )
+            .bind(branch_id)
+            .bind(vid)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if let Some((inv_id, old_qty)) = inv {
+                let new_qty = old_qty + qty;
+                sqlx::query(
+                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
+                )
+                .bind(new_qty)
+                .bind(inv_id)
+                .execute(&mut *tx)
+                .await?;
+
+                sqlx::query(
+                    "INSERT INTO inventory_history
+                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, 'add', $8)",
+                )
+                .bind(inv_id)
+                .bind(vid)
+                .bind(branch_id)
+                .bind(user_id)
+                .bind(qty)
+                .bind(old_qty)
+                .bind(new_qty)
+                .bind(format!("استرجاع مخزون لإلغاء الطلب #{order_id}"))
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+
+    sqlx::query("UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1")
+        .bind(order.id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("UPDATE order_items SET status = 'cancelled' WHERE order_id = $1")
+        .bind(order.id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, 'cancelled', $4)",
+    )
+    .bind(order.id)
+    .bind(user_id)
+    .bind(&order.status)
+    .bind(reason.unwrap_or("إلغاء الطلب من الكاشير"))
+    .execute(&mut *tx)
+    .await?;
+
+    if let Some(tid) = order.table_id {
+        refresh_table_status_if_free(&mut tx, tid, order.id).await?;
+    }
+
+    let detail = load_order_detail_conn(&mut tx, order.id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn list_branch_orders(
+    pool: &PgPool,
+    branch_id: i64,
+    status_filter: Option<&str>,
+    limit: i64,
+) -> Result<Vec<OrderDetail>, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    let safe_limit = limit.clamp(1, 100);
+
+    let headers = match status_filter {
+        Some("open") => {
+            sqlx::query_as::<_, OrderHeaderRow>(
+                "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                        o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
+                        o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                        inv.id AS invoice_id
+                 FROM orders o
+                 LEFT JOIN tables t ON t.id = o.table_id
+                 LEFT JOIN invoices inv ON inv.order_id = o.id AND inv.deleted_at IS NULL
+                 WHERE o.branch_id = $1
+                   AND o.deleted_at IS NULL
+                   AND o.status IN ('pending', 'preparing', 'ready', 'delivered')
+                 ORDER BY o.created_at DESC
+                 LIMIT $2",
+            )
+            .bind(branch_id)
+            .bind(safe_limit)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+        Some(status) if !status.trim().is_empty() && status != "all" => {
+            sqlx::query_as::<_, OrderHeaderRow>(
+                "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                        o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
+                        o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                        inv.id AS invoice_id
+                 FROM orders o
+                 LEFT JOIN tables t ON t.id = o.table_id
+                 LEFT JOIN invoices inv ON inv.order_id = o.id AND inv.deleted_at IS NULL
+                 WHERE o.branch_id = $1 AND o.deleted_at IS NULL AND o.status = $2
+                 ORDER BY o.created_at DESC
+                 LIMIT $3",
+            )
+            .bind(branch_id)
+            .bind(status.trim())
+            .bind(safe_limit)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+        _ => {
+            sqlx::query_as::<_, OrderHeaderRow>(
+                "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                        o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
+                        o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                        inv.id AS invoice_id
+                 FROM orders o
+                 LEFT JOIN tables t ON t.id = o.table_id
+                 LEFT JOIN invoices inv ON inv.order_id = o.id AND inv.deleted_at IS NULL
+                 WHERE o.branch_id = $1 AND o.deleted_at IS NULL
+                 ORDER BY o.created_at DESC
+                 LIMIT $2",
+            )
+            .bind(branch_id)
+            .bind(safe_limit)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+    };
+
+    let mut out = Vec::with_capacity(headers.len());
+    for h in headers {
+        let items = sqlx::query_as::<_, OrderItemDetail>(
+            "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
+                    oi.product_variant_id, pv.size AS variant_size,
+                    oi.quantity, oi.price, oi.notes, oi.status
+             FROM order_items oi
+             INNER JOIN products p ON p.id = oi.product_id
+             LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+             WHERE oi.order_id = $1
+             ORDER BY oi.id ASC",
+        )
+        .bind(h.id)
+        .fetch_all(&mut *conn)
+        .await?;
+
+        out.push(OrderDetail { order: h, items });
+    }
+
+    Ok(out)
+}
+
+pub async fn list_branch_invoices(
+    pool: &PgPool,
+    branch_id: i64,
+    limit: i64,
+) -> Result<Vec<InvoiceSummary>, PosRepoError> {
+    let safe_limit = limit.clamp(1, 100);
+    let rows = sqlx::query_as::<_, InvoiceSummary>(
+        "SELECT i.id, i.branch_id, i.order_id, o.daily_order_number,
+                i.cashier_id, u.name AS cashier_name,
+                i.amount, i.discount, i.tax_rate, i.tax_amount, i.final_amount,
+                i.payment_method, i.service_charge, i.service_charge_type, i.service_charge_rate,
+                i.status, i.discount_reason, i.notes, i.created_at
+         FROM invoices i
+         INNER JOIN users u ON u.id = i.cashier_id
+         LEFT JOIN orders o ON o.id = i.order_id
+         WHERE i.branch_id = $1 AND i.deleted_at IS NULL
+         ORDER BY i.created_at DESC
+         LIMIT $2",
+    )
+    .bind(branch_id)
+    .bind(safe_limit)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows)
+}
+
+pub async fn get_invoice_receipt(
+    pool: &PgPool,
+    branch_id: i64,
+    invoice_id: i64,
+) -> Result<InvoiceReceipt, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    load_invoice_receipt_conn(&mut conn, branch_id, invoice_id).await
+}
+
+#[derive(Debug, FromRow)]
+struct ShiftAggRow {
+    completed_invoices: i64,
+    total_sales: Decimal,
+    cash_sales: Decimal,
+    card_sales: Decimal,
+    other_sales: Decimal,
+}
+
+pub async fn get_shift_summary(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<ShiftSummary, PosRepoError> {
+    let agg = sqlx::query_as::<_, ShiftAggRow>(
+        "SELECT
+            COUNT(*)::BIGINT AS completed_invoices,
+            COALESCE(SUM(final_amount), 0.00) AS total_sales,
+            COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN final_amount ELSE 0.00 END), 0.00) AS cash_sales,
+            COALESCE(SUM(CASE WHEN payment_method = 'credit_card' THEN final_amount ELSE 0.00 END), 0.00) AS card_sales,
+            COALESCE(SUM(CASE WHEN payment_method NOT IN ('cash', 'credit_card') THEN final_amount ELSE 0.00 END), 0.00) AS other_sales
+         FROM invoices
+         WHERE branch_id = $1
+           AND status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at::DATE = CURRENT_DATE",
+    )
+    .bind(branch_id)
+    .fetch_one(pool)
+    .await?;
+
+    let (open_orders, cancelled_orders): (i64, i64) = sqlx::query_as(
+        "SELECT
+            COUNT(*) FILTER (WHERE status IN ('pending', 'preparing', 'ready', 'delivered'))::BIGINT,
+            COUNT(*) FILTER (WHERE status = 'cancelled' AND created_at::DATE = CURRENT_DATE)::BIGINT
+         FROM orders
+         WHERE branch_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(branch_id)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(ShiftSummary {
+        branch_id,
+        completed_invoices: agg.completed_invoices,
+        total_sales: agg.total_sales,
+        cash_sales: agg.cash_sales,
+        card_sales: agg.card_sales,
+        other_sales: agg.other_sales,
+        open_orders,
+        cancelled_orders,
+    })
+}

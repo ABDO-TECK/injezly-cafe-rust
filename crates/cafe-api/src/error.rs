@@ -1,6 +1,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use cafe_db::pos_repo::PosRepoError;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -12,6 +13,10 @@ pub enum ApiError {
     Unauthorized(String),
     #[error("forbidden: {0}")]
     Forbidden(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
     #[error("system is not activated")]
     NotActivated,
     #[error("validation error: {0}")]
@@ -40,6 +45,8 @@ impl IntoResponse for ApiError {
             ),
             Self::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, "unauthorized", msg),
             Self::Forbidden(msg) => (StatusCode::FORBIDDEN, "forbidden", msg),
+            Self::NotFound(msg) => (StatusCode::NOT_FOUND, "not_found", msg),
+            Self::Conflict(msg) => (StatusCode::CONFLICT, "conflict", msg),
             Self::NotActivated => (
                 StatusCode::FORBIDDEN,
                 "system_not_activated",
@@ -70,5 +77,21 @@ impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
         tracing::error!("database error: {err}");
         Self::Internal("خطأ في قاعدة البيانات".to_string())
+    }
+}
+
+impl From<PosRepoError> for ApiError {
+    fn from(err: PosRepoError) -> Self {
+        match err {
+            PosRepoError::Validation(msg) | PosRepoError::InvalidTransition(msg) => {
+                Self::Unprocessable(msg)
+            }
+            stock @ PosRepoError::InsufficientStock { .. } => {
+                Self::Unprocessable(stock.to_string())
+            }
+            PosRepoError::NotFound(msg) => Self::NotFound(msg),
+            PosRepoError::Conflict(msg) => Self::Conflict(msg),
+            PosRepoError::Database(e) => Self::from(e),
+        }
     }
 }

@@ -6,6 +6,7 @@ import { AuthProvider } from './lib/auth';
 import { I18nProvider } from './lib/i18n';
 import './styles/tokens.css';
 import './styles/base.css';
+import './styles/pos.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

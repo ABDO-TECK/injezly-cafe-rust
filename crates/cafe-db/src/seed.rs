@@ -114,6 +114,196 @@ pub async fn seed_defaults(
         .execute(&mut *tx)
         .await?;
 
+    let existing_tables: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tables WHERE branch_id = $1")
+            .bind(branch_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+    if existing_tables == 0 {
+        let tables = [
+            (1_i32, 2_i32),
+            (2_i32, 4_i32),
+            (3_i32, 4_i32),
+            (4_i32, 4_i32),
+            (5_i32, 6_i32),
+            (6_i32, 2_i32),
+        ];
+        for (number, capacity) in tables {
+            sqlx::query(
+                "INSERT INTO tables (branch_id, number, status, location, capacity)
+                 VALUES ($1, $2, 'available', 'الصالة الرئيسية', $3)
+                 ON CONFLICT (branch_id, number) DO NOTHING",
+            )
+            .bind(branch_id)
+            .bind(number)
+            .bind(capacity)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    let existing_categories: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM product_categories")
+        .fetch_one(&mut *tx)
+        .await?;
+
+    if existing_categories == 0 {
+        let categories = [
+            ("Coffee", "قهوة ساخنة", "Coffee"),
+            ("Cold Drinks", "مشروبات باردة", "Cold Drinks"),
+            ("Food", "مخبوزات وساندويتشات", "Food"),
+            ("Desserts", "حلويات", "Desserts"),
+        ];
+
+        let mut category_ids: Vec<(&str, i64)> = Vec::new();
+        for (name, name_ar, name_en) in categories {
+            let cat_id: i64 = sqlx::query_scalar(
+                "INSERT INTO product_categories (branch_id, name_en, name_ar, name, availability)
+                 VALUES ($1, $2, $3, $4, TRUE)
+                 RETURNING id",
+            )
+            .bind(branch_id)
+            .bind(name_en)
+            .bind(name_ar)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO category_branches (category_id, branch_id)
+                 VALUES ($1, $2)
+                 ON CONFLICT (category_id, branch_id) DO NOTHING",
+            )
+            .bind(cat_id)
+            .bind(branch_id)
+            .execute(&mut *tx)
+            .await?;
+
+            category_ids.push((name, cat_id));
+        }
+
+        let products: [(&str, &str, &str, bool, &[(&str, &str, &str)]); 8] = [
+            (
+                "Coffee",
+                "إسبريسو دبل",
+                "قهوة إسبريسو مركزة محمصة حديثاً",
+                false,
+                &[("قياسي", "55.00", "18.00")],
+            ),
+            (
+                "Coffee",
+                "كابتشينو",
+                "إسبريسو مع رغوة حليب مخملية",
+                true,
+                &[("وسط", "75.00", "24.00"), ("كبير", "95.00", "30.00")],
+            ),
+            (
+                "Coffee",
+                "فلات وايت",
+                "دبل ريستريتو مع حليب مبخر ناعم",
+                false,
+                &[("قياسي", "90.00", "28.00")],
+            ),
+            (
+                "Cold Drinks",
+                "آيس سبانيش لاتيه",
+                "إسبريسو بارد مع حليب مكثف وثلج",
+                true,
+                &[("وسط", "105.00", "34.00"), ("كبير", "125.00", "40.00")],
+            ),
+            (
+                "Cold Drinks",
+                "كولد برو",
+                "قهوة مقطرة على البارد مع مكعبات الثلج",
+                false,
+                &[("قياسي", "95.00", "30.00")],
+            ),
+            (
+                "Food",
+                "كرواسون زبدة",
+                "كرواسون فرنسي طازج مخبوز بالزبدة",
+                false,
+                &[("قياسي", "65.00", "22.00")],
+            ),
+            (
+                "Food",
+                "بانيني دجاج مشوي",
+                "ساندويتش دجاج مشوي مع جبن موتزاريلا",
+                false,
+                &[("قياسي", "145.00", "55.00")],
+            ),
+            (
+                "Desserts",
+                "تشيز كيك سان سيباستيان",
+                "كيكة الجبن الباسكية المخبوزة",
+                false,
+                &[("قياسي", "135.00", "48.00")],
+            ),
+        ];
+
+        for (cat_key, name, desc, use_variants, variants) in products {
+            let cat_id = category_ids
+                .iter()
+                .find(|(k, _)| *k == cat_key)
+                .map(|(_, id)| *id)
+                .expect("seeded category id");
+            let base_price = Decimal::from_str(variants[0].1).expect("valid decimal price");
+            let base_cost = Decimal::from_str(variants[0].2).expect("valid decimal cost");
+
+            let prod_id: i64 = sqlx::query_scalar(
+                "INSERT INTO products (name, description, category, category_id, price, cost_price, use_variants, availability)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+                 RETURNING id",
+            )
+            .bind(name)
+            .bind(desc)
+            .bind(cat_key)
+            .bind(cat_id)
+            .bind(base_price)
+            .bind(base_cost)
+            .bind(use_variants)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO product_branches (product_id, branch_id)
+                 VALUES ($1, $2)
+                 ON CONFLICT (product_id, branch_id) DO NOTHING",
+            )
+            .bind(prod_id)
+            .bind(branch_id)
+            .execute(&mut *tx)
+            .await?;
+
+            for (size, price_str, cost_str) in variants {
+                let price = Decimal::from_str(price_str).expect("valid variant price");
+                let cost = Decimal::from_str(cost_str).expect("valid variant cost");
+
+                let variant_id: i64 = sqlx::query_scalar(
+                    "INSERT INTO product_variants (product_id, size, price, cost_price)
+                     VALUES ($1, $2, $3, $4)
+                     RETURNING id",
+                )
+                .bind(prod_id)
+                .bind(*size)
+                .bind(price)
+                .bind(cost)
+                .fetch_one(&mut *tx)
+                .await?;
+
+                sqlx::query(
+                    "INSERT INTO inventory (product_variant_id, branch_id, quantity)
+                     VALUES ($1, $2, 50)
+                     ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+                )
+                .bind(variant_id)
+                .bind(branch_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+
     tx.commit().await?;
 
     Ok(SeedSummary {
