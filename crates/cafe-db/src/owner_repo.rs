@@ -2145,7 +2145,10 @@ pub async fn list_activity_logs(
     .map_err(Into::into)
 }
 
-async fn query_table_json(conn: &mut PgConnection, table: &str) -> Result<serde_json::Value, PosRepoError> {
+async fn query_table_json(
+    conn: &mut PgConnection,
+    table: &str,
+) -> Result<serde_json::Value, PosRepoError> {
     let sql = format!("SELECT COALESCE(json_agg(t), '[]'::json)::TEXT FROM {table} t");
     let raw: String = sqlx::query_scalar(&sql).fetch_one(&mut *conn).await?;
     serde_json::from_str(&raw)
