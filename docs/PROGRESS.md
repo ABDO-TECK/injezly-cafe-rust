@@ -1,7 +1,7 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.1.0-alpha.5` (جاري البناء والتحقق على GitHub)
+- **الإصدار الحالي:** `v0.1.0-alpha.5` (Pre-release منشور على GitHub)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
 - **المرحلة المكتملة:** المرحلة 5 — لوحة مدير الفرع، إدارة المخزون وسجل الحركات، وتوفر الأصناف، وإدارة موظفي الفرع
@@ -11,7 +11,7 @@
 
 ## سجل المراحل
 
-### المرحلة 5 (`v0.1.0-alpha.5`) — لوحة مدير الفرع والمخزون والموظفون 🔄
+### المرحلة 5 (`v0.1.0-alpha.5`) — لوحة مدير الفرع والمخزون والموظفون ✅
 - **ما تم تنفيذه:**
   - **مستودع مدير الفرع في PostgreSQL (`crates/cafe-db/src/manager_repo.rs`):**
     - ملخص لوحة الفرع (`get_branch_overview`) بمبيعات اليوم، التذاكر المفتوحة، إشغال الطاولات، تنبيهات نفاد/انخفاض المخزون، الأصناف الموقوفة، وأحدث 8 طلبات.
@@ -22,8 +22,14 @@
     - إضافة 13 مساراً تحت `/api/v1/manager/*` محمية بدور `owner | branch_manager` وعزل الفرع مع تسجيل `activity_log` وبث أحداث `inventory_updated` و`availability_updated` و`staff_updated` لحظياً عبر WebSocket.
   - **واجهة Industrial Pro لمدير الفرع (`web/src/pages/BranchManagerView.tsx` و`web/src/styles/manager.css`):**
     - شاشات النظرة العامة، المخزون وسجل الحركات، توفر الفئات والمنتجات والأحجام، وإدارة الموظفين، مع تزامن لحظي عبر `useBranchRealtime` في كل من شاشة المدير والكاشير.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `46997421340`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)`, `Rust Workspace + PostgreSQL Tests` شاملة `clippy` و`16` اختبار وحدة وتكامل بما فيها `stage5_branch_manager_integration` على PostgreSQL 16 و`cargo fmt`, `Tauri v2 Desktop Check (Windows)`).
+  - `Release Build` Run `46997813290` للوسم `v0.1.0-alpha.5`: نجح ونُشر كـ Pre-release على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.1.0-alpha.5` مع المخرجات التالية:
+    - `Injezly.Cafe_0.1.0-alpha.5_x64-setup.exe` (مثبت Windows Tauri v2)
+    - `cafe-desktop.exe` (تنفيذي سطح المكتب لنظام Windows)
+    - `cafe-server.exe` (خادم الشبكة المحلية Rust + PostgreSQL)
 - **أين توقفنا:**
-  - تم إكمال جميع ملفات المرحلة 5 واجتياز `tsc --noEmit` و`vite build` محلياً، وجاري دفع الكود إلى `main` لتشغيل فحوصات واختبارات PostgreSQL 16 على GitHub قبل نشر الوسم `v0.1.0-alpha.5`.
+  - اكتملت المرحلة 5 واجتازت جميع الاختبارات وفحوصات البناء على GitHub (`16 passed; 0 failed`)، وتمت مزامنة النسخة المحلية والمستودع الخاص على الوسم `v0.1.0-alpha.5`.
 - **الخطوة القادمة (`v0.1.0-alpha.6`):**
   - تنفيذ لوحة المالك الشاملة: إدارة الفروع، القوائم المركزية، التقارير والتحليلات المالية، العملات والضرائب والإعدادات العامة، والنسخ الاحتياطي المشفر والمحمي ببصمة SHA-256.
 
