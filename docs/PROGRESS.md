@@ -1,7 +1,7 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.1.0-alpha.6` (جاري البناء والتحقق على GitHub)
+- **الإصدار الحالي:** `v0.1.0-alpha.6` (Pre-release منشور على GitHub)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
 - **المرحلة المكتملة:** المرحلة 6 — لوحة المالك العامة، إدارة الفروع والقائمة المركزية، التقارير المالية وتصدير CSV، الإعدادات والعملات، والنسخ الاحتياطي المشفر
@@ -11,7 +11,7 @@
 
 ## سجل المراحل
 
-### المرحلة 6 (`v0.1.0-alpha.6`) — لوحة المالك، التقارير المالية، والنسخ الاحتياطي المشفر 🔄
+### المرحلة 6 (`v0.1.0-alpha.6`) — لوحة المالك، التقارير المالية، والنسخ الاحتياطي المشفر ✅
 - **ما تم تنفيذه:**
   - **وحدة تشفير النسخ الاحتياطي (`crates/cafe-security/src/backup.rs`):**
     - تشفير لقطات النسخ الاحتياطي بـ `AES-256-GCM` مع رقم عشوائي (`Nonce` 12-byte) لكل ملف وترويسة `INJZBK01`، مع التحقق في الزمن الثابت من بصمة `SHA-256` (`verify_sha256_constant_time`).
@@ -24,8 +24,14 @@
     - إضافة 29 مساراً تحت `/api/v1/owner/*` محمية بدور `UserRole::Owner` شاملة تصدير `CSV` (بترميز `UTF-8 BOM`) وإنشاء وفحص وتنزيل وحذف النسخ المشفرة `.injzbk`.
   - **واجهة Industrial Pro للوحة المالك (`web/src/pages/OwnerWorkspaceView.tsx` و`web/src/styles/owner.css`):**
     - شاشات النظرة العامة (المخطط المزدوج 7 أيام وأشرطة أداء الفروع)، الفروع، القائمة المركزية، التقارير، المستخدمين، والإعدادات/العملات/خزنة النسخ المشفر وسجل النشاط.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `47180556334`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)`, `Rust Workspace + PostgreSQL Tests` شاملة `clippy` و`20` اختبار وحدة وتكامل `20 passed; 0 failed` بما فيها `stage6_owner_reports_backups_integration` و`cafe-security::backup` على PostgreSQL 16 و`cargo fmt`, `Tauri v2 Desktop Check (Windows)`).
+  - `Release Build (Alpha / Beta / Stable)` Run `47181193813` للوسم `v0.1.0-alpha.6`: نجح (`11m39s`) ونُشر كـ Pre-release على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.1.0-alpha.6` مع المخرجات التالية:
+    - `Injezly.Cafe_0.1.0-alpha.6_x64-setup.exe` (مثبت Windows Tauri v2)
+    - `cafe-desktop.exe` (تنفيذي سطح المكتب لنظام Windows)
+    - `cafe-server.exe` (خادم الشبكة المحلية Rust + PostgreSQL)
 - **أين توقفنا:**
-  - تم إكمال جميع ملفات المرحلة 6 واجتياز `tsc --noEmit` و`vite build` محلياً، وجاري دفع الكود إلى `main` للتحقق من اختبارات Rust وPostgreSQL 16 و`clippy` و`rustfmt` قبل نشر الوسم `v0.1.0-alpha.6`.
+  - اكتملت المرحلة 6 واجتازت جميع الاختبارات وفحوصات البناء على GitHub (`20 passed; 0 failed`)، وتمت مزامنة النسخة المحلية والمستودع الخاص على الوسم `v0.1.0-alpha.6`.
 - **الخطوة القادمة (`v0.1.0-alpha.7`):**
   - تنفيذ الطباعة الحرارية الأصلية `ESC/POS` لإيصالات الكاشير وتذاكر المطبخ وإعدادات الطابعات وتغليف `Tauri v2` الكامل للانتقال إلى مرحلة `beta`.
 
