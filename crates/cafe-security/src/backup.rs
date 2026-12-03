@@ -115,7 +115,10 @@ mod tests {
     fn sha256_constant_time_verification_works() {
         let data = b"injezly-backup-integrity";
         let hex_digest = sha256_hex(data);
-        assert!(verify_sha256_constant_time(data, &hex_digest.to_uppercase()));
+        assert!(verify_sha256_constant_time(
+            data,
+            &hex_digest.to_uppercase()
+        ));
         assert!(!verify_sha256_constant_time(b"tampered", &hex_digest));
     }
 }

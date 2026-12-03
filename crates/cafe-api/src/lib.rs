@@ -228,8 +228,14 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/owner/branches",
             get(owner::get_branches).post(owner::post_create_branch),
         )
-        .route("/owner/branches/{id}/update", post(owner::post_update_branch))
-        .route("/owner/branches/{id}/delete", post(owner::post_delete_branch))
+        .route(
+            "/owner/branches/{id}/update",
+            post(owner::post_update_branch),
+        )
+        .route(
+            "/owner/branches/{id}/delete",
+            post(owner::post_delete_branch),
+        )
         .route("/owner/catalog", get(owner::get_catalog))
         .route("/owner/categories", post(owner::post_create_category))
         .route(
@@ -241,8 +247,14 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(owner::post_delete_category),
         )
         .route("/owner/products", post(owner::post_create_product))
-        .route("/owner/products/{id}/update", post(owner::post_update_product))
-        .route("/owner/products/{id}/delete", post(owner::post_delete_product))
+        .route(
+            "/owner/products/{id}/update",
+            post(owner::post_update_product),
+        )
+        .route(
+            "/owner/products/{id}/delete",
+            post(owner::post_delete_product),
+        )
         .route(
             "/owner/users",
             get(owner::get_users).post(owner::post_create_user),
@@ -276,12 +288,18 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/owner/backups",
             get(owner::get_backups).post(owner::post_create_backup),
         )
-        .route("/owner/backups/{id}/verify", post(owner::post_verify_backup))
+        .route(
+            "/owner/backups/{id}/verify",
+            post(owner::post_verify_backup),
+        )
         .route(
             "/owner/backups/{id}/download",
             get(owner::get_download_backup),
         )
-        .route("/owner/backups/{id}/delete", post(owner::post_delete_backup));
+        .route(
+            "/owner/backups/{id}/delete",
+            post(owner::post_delete_backup),
+        );
 
     let mut router = Router::new()
         .nest("/api/v1", api_routes)

@@ -52,7 +52,9 @@ fn safe_backup_path(dir: &StdPath, filename: &str) -> Result<PathBuf, ApiError> 
         || filename.contains('/')
         || filename.contains('\\')
     {
-        return Err(ApiError::Unprocessable("اسم ملف النسخة غير صالح".to_string()));
+        return Err(ApiError::Unprocessable(
+            "اسم ملف النسخة غير صالح".to_string(),
+        ));
     }
     Ok(dir.join(filename))
 }
@@ -598,7 +600,14 @@ pub async fn post_settings(
         "المقهى: {} | ضريبة: {}% | خدمة: {}%",
         updated.cafe_name, updated.tax_rate, updated.service_fee_rate
     );
-    let _ = log_activity(pool, auth.0.id, "تحديث الإعدادات العامة", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحديث الإعدادات العامة",
+        Some(&details),
+        None,
+    )
+    .await;
     Ok(Json(updated))
 }
 
@@ -700,7 +709,9 @@ pub async fn get_activity_log(
 ) -> Result<Json<Vec<ActivityLogRow>>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    Ok(Json(list_activity_logs(pool, query.limit.unwrap_or(50)).await?))
+    Ok(Json(
+        list_activity_logs(pool, query.limit.unwrap_or(50)).await?,
+    ))
 }
 
 pub async fn get_backups(

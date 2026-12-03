@@ -1,7 +1,5 @@
 use axum::body::Body;
-use axum::http::{
-    header::AUTHORIZATION, header::CONTENT_TYPE, Request, StatusCode,
-};
+use axum::http::{header::AUTHORIZATION, header::CONTENT_TYPE, Request, StatusCode};
 use cafe_api::{build_router, AppState};
 use cafe_db::{run_migrations, seed::seed_defaults, system_repo};
 use cafe_security::activation::{generate_serial, read_hardware_fingerprint};
@@ -13,7 +11,12 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 async fn body_bytes(resp: axum::response::Response) -> Vec<u8> {
-    resp.into_body().collect().await.unwrap().to_bytes().to_vec()
+    resp.into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec()
 }
 
 async fn body_json(resp: axum::response::Response) -> Value {

@@ -366,7 +366,9 @@ FROM users u
 LEFT JOIN branches b ON b.id = u.branch_id
 WHERE u.deleted_at IS NULL";
 
-async fn load_default_currency_conn(conn: &mut PgConnection) -> Result<(String, String), PosRepoError> {
+async fn load_default_currency_conn(
+    conn: &mut PgConnection,
+) -> Result<(String, String), PosRepoError> {
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT code, symbol
          FROM currencies
@@ -393,11 +395,10 @@ async fn validate_branch_ids_conn(
         return Ok(unique);
     }
 
-    let found_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM branches WHERE id = ANY($1)")
-            .bind(&unique)
-            .fetch_one(&mut *conn)
-            .await?;
+    let found_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM branches WHERE id = ANY($1)")
+        .bind(&unique)
+        .fetch_one(&mut *conn)
+        .await?;
 
     if found_count != unique.len() as i64 {
         return Err(PosRepoError::NotFound(
@@ -412,12 +413,11 @@ async fn validate_manager_opt_conn(
     manager_id: Option<i64>,
 ) -> Result<(), PosRepoError> {
     if let Some(mid) = manager_id {
-        let exists: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
-        )
-        .bind(mid)
-        .fetch_optional(&mut *conn)
-        .await?;
+        let exists: Option<i64> =
+            sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1")
+                .bind(mid)
+                .fetch_optional(&mut *conn)
+                .await?;
         if exists.is_none() {
             return Err(PosRepoError::NotFound(
                 "حساب المدير المحدد غير موجود".to_string(),
@@ -702,14 +702,16 @@ pub async fn update_branch(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    sqlx::query("UPDATE branches SET name = $1, address = $2, phone = $3, manager_id = $4 WHERE id = $5")
-        .bind(name)
-        .bind(address)
-        .bind(phone)
-        .bind(input.manager_id)
-        .bind(branch_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE branches SET name = $1, address = $2, phone = $3, manager_id = $4 WHERE id = $5",
+    )
+    .bind(name)
+    .bind(address)
+    .bind(phone)
+    .bind(input.manager_id)
+    .bind(branch_id)
+    .execute(&mut *tx)
+    .await?;
 
     let row = load_owner_branch_conn(&mut tx, branch_id).await?;
     tx.commit().await?;
@@ -775,10 +777,11 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
     .fetch_all(&mut *conn)
     .await?;
 
-    let cat_branches: Vec<(i64, i64)> =
-        sqlx::query_as("SELECT category_id, branch_id FROM category_branches ORDER BY branch_id ASC")
-            .fetch_all(&mut *conn)
-            .await?;
+    let cat_branches: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT category_id, branch_id FROM category_branches ORDER BY branch_id ASC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
 
     let categories = cats_raw
         .into_iter()
@@ -1001,7 +1004,9 @@ pub async fn update_category(
     if let Err(err) = res {
         if let sqlx::Error::Database(db_err) = &err {
             if db_err.code().as_deref() == Some("23505") {
-                return Err(PosRepoError::Conflict("اسم الفئة مستخدم بالفعل".to_string()));
+                return Err(PosRepoError::Conflict(
+                    "اسم الفئة مستخدم بالفعل".to_string(),
+                ));
             }
         }
         return Err(PosRepoError::Database(err));
@@ -1447,7 +1452,9 @@ pub async fn create_owner_user(
     }
     let name = input.name.trim();
     if name.is_empty() {
-        return Err(PosRepoError::Validation("اسم المستخدم الكامل مطلوب".to_string()));
+        return Err(PosRepoError::Validation(
+            "اسم المستخدم الكامل مطلوب".to_string(),
+        ));
     }
 
     let mut tx = pool.begin().await?;
@@ -1508,7 +1515,9 @@ pub async fn update_owner_user(
 ) -> Result<OwnerUserRow, PosRepoError> {
     let name = input.name.trim();
     if name.is_empty() {
-        return Err(PosRepoError::Validation("اسم المستخدم الكامل مطلوب".to_string()));
+        return Err(PosRepoError::Validation(
+            "اسم المستخدم الكامل مطلوب".to_string(),
+        ));
     }
 
     let mut tx = pool.begin().await?;
@@ -1950,11 +1959,21 @@ pub async fn update_owner_settings(
         ("time_format", payload.time_format.clone()),
         (
             "show_kitchen_buttons",
-            if payload.show_kitchen_buttons { "1" } else { "0" }.to_string(),
+            if payload.show_kitchen_buttons {
+                "1"
+            } else {
+                "0"
+            }
+            .to_string(),
         ),
         (
             "show_financial_details",
-            if payload.show_financial_details { "1" } else { "0" }.to_string(),
+            if payload.show_financial_details {
+                "1"
+            } else {
+                "0"
+            }
+            .to_string(),
         ),
     ];
 
@@ -2026,7 +2045,9 @@ pub async fn upsert_currency(
             Ok(Some(id)) => id,
             Ok(None) => return Err(PosRepoError::NotFound("العملة غير موجودة".to_string())),
             Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
-                return Err(PosRepoError::Conflict("كود العملة مستخدم بالفعل".to_string()));
+                return Err(PosRepoError::Conflict(
+                    "كود العملة مستخدم بالفعل".to_string(),
+                ));
             }
             Err(err) => return Err(PosRepoError::Database(err)),
         }
@@ -2046,7 +2067,9 @@ pub async fn upsert_currency(
         match res {
             Ok(id) => id,
             Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
-                return Err(PosRepoError::Conflict("كود العملة موجود بالفعل".to_string()));
+                return Err(PosRepoError::Conflict(
+                    "كود العملة موجود بالفعل".to_string(),
+                ));
             }
             Err(err) => return Err(PosRepoError::Database(err)),
         }
@@ -2070,11 +2093,10 @@ pub async fn set_default_currency(
     currency_id: i64,
 ) -> Result<CurrencyRow, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let exists: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM currencies WHERE id = $1 LIMIT 1")
-            .bind(currency_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM currencies WHERE id = $1 LIMIT 1")
+        .bind(currency_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     if exists.is_none() {
         return Err(PosRepoError::NotFound("العملة غير موجودة".to_string()));
     }
@@ -2251,11 +2273,10 @@ pub async fn get_backup_record(
 }
 
 pub async fn delete_backup_record(pool: &PgPool, backup_id: i64) -> Result<String, PosRepoError> {
-    let filename: Option<String> = sqlx::query_scalar(
-        "DELETE FROM backup_records WHERE id = $1 RETURNING filename",
-    )
-    .bind(backup_id)
-    .fetch_optional(pool)
-    .await?;
+    let filename: Option<String> =
+        sqlx::query_scalar("DELETE FROM backup_records WHERE id = $1 RETURNING filename")
+            .bind(backup_id)
+            .fetch_optional(pool)
+            .await?;
     filename.ok_or_else(|| PosRepoError::NotFound("سجل النسخة الاحتياطية غير موجود".to_string()))
 }
