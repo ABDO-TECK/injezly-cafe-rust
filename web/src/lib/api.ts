@@ -400,6 +400,222 @@ export interface StaffMember {
   created_at: string;
 }
 
+export interface DailySalesPoint {
+  date: string;
+  current_sales: string;
+  previous_sales: string;
+  orders_count: number;
+}
+
+export interface BranchPerformanceRow {
+  branch_id: number;
+  branch_name: string;
+  sales_today: string;
+  sales_30d: string;
+  orders_count: number;
+  share_percent: string;
+}
+
+export interface OwnerRecentOrder {
+  id: number;
+  daily_order_number: number | null;
+  branch_id: number;
+  branch_name: string;
+  order_type: string;
+  status: string;
+  amount: string;
+  created_at: string;
+}
+
+export interface OwnerOverview {
+  branch_id: number | null;
+  currency_code: string;
+  currency_symbol: string;
+  net_sales_today: string;
+  net_sales_30d: string;
+  paid_orders_today: number;
+  paid_orders_30d: number;
+  average_ticket: string;
+  active_branches: number;
+  total_users: number;
+  total_products: number;
+  total_categories: number;
+  sales_last_7_days: DailySalesPoint[];
+  branch_performance: BranchPerformanceRow[];
+  recent_orders: OwnerRecentOrder[];
+}
+
+export interface OwnerBranch {
+  id: number;
+  name: string;
+  address: string;
+  phone: string | null;
+  manager_id: number | null;
+  manager_name: string | null;
+  users_count: number;
+  tables_count: number;
+  orders_count: number;
+  sales_today: string;
+  created_at: string;
+}
+
+export interface OwnerCategory {
+  id: number;
+  name: string;
+  name_ar: string | null;
+  name_en: string | null;
+  description: string | null;
+  availability: boolean;
+  branch_ids: number[];
+  product_count: number;
+}
+
+export interface OwnerVariant {
+  id: number;
+  product_id: number;
+  size: string;
+  price: string;
+  cost_price: string | null;
+}
+
+export interface OwnerProduct {
+  id: number;
+  name: string;
+  description: string | null;
+  category_id: number | null;
+  category_name: string | null;
+  price: string;
+  cost_price: string | null;
+  use_variants: boolean;
+  availability: boolean;
+  branch_ids: number[];
+  variants: OwnerVariant[];
+}
+
+export interface OwnerCatalog {
+  categories: OwnerCategory[];
+  products: OwnerProduct[];
+}
+
+export interface OwnerUser {
+  id: number;
+  username: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  role: UserRole;
+  branch_id: number | null;
+  branch_name: string | null;
+  active_sessions: number;
+  created_at: string;
+}
+
+export interface PaymentBreakdownRow {
+  payment_method: string;
+  invoices_count: number;
+  total_amount: string;
+}
+
+export interface FinancialDailyRow {
+  date: string;
+  invoices_count: number;
+  net_sales: string;
+  discounts: string;
+  tax_amount: string;
+}
+
+export interface TopProductReportRow {
+  product_name: string;
+  units_sold: number;
+  revenue: string;
+}
+
+export interface StaffReportRow {
+  user_id: number;
+  user_name: string;
+  role: string;
+  invoices_count: number;
+  total_sales: string;
+}
+
+export interface FinancialReport {
+  start_date: string;
+  end_date: string;
+  branch_id: number | null;
+  currency_code: string;
+  currency_symbol: string;
+  gross_sales: string;
+  total_discounts: string;
+  total_tax: string;
+  total_service_charge: string;
+  net_sales: string;
+  estimated_cost: string;
+  estimated_profit: string;
+  profit_margin_pct: string;
+  invoices_count: number;
+  cancelled_orders_count: number;
+  average_invoice: string;
+  payment_breakdown: PaymentBreakdownRow[];
+  daily_series: FinancialDailyRow[];
+  branch_breakdown: BranchPerformanceRow[];
+  top_products: TopProductReportRow[];
+  staff_performance: StaffReportRow[];
+}
+
+export interface SystemSettingsPayload {
+  cafe_name: string;
+  tax_rate: string;
+  service_fee_rate: string;
+  receipt_footer: string;
+  cafe_logo: string;
+  qr_code_url: string;
+  timezone: string;
+  time_format: string;
+  show_kitchen_buttons: boolean;
+  show_financial_details: boolean;
+}
+
+export interface CurrencyRecord {
+  id: number;
+  name: string;
+  code: string;
+  symbol: string;
+  exchange_rate: string;
+  is_default: boolean;
+  created_at: string;
+}
+
+export interface ActivityLogRecord {
+  id: number;
+  user_id: number;
+  user_name: string;
+  user_role: string;
+  action: string;
+  details: string | null;
+  ip_address: string | null;
+  created_at: string;
+}
+
+export interface BackupRecord {
+  id: number;
+  filename: string;
+  size_bytes: number;
+  checksum_sha256: string;
+  created_by: number | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+export interface BackupVerifyResult {
+  id: number;
+  filename: string;
+  exists_on_disk: boolean;
+  checksum_match: boolean;
+  decrypt_ok: boolean;
+  valid: boolean;
+  message: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -490,6 +706,39 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   return (await response.json()) as T;
+}
+
+async function apiDownloadBlob(path: string, fallbackName: string): Promise<void> {
+  const baseUrl = getApiBaseUrl();
+  const headers = new Headers();
+  const token = getStoredToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'network_error', 'تعذر الاتصال بخادم Rust المحلي.');
+  }
+
+  if (!response.ok) {
+    throw new ApiError(response.status, 'download_error', `HTTP ${response.status}`);
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fallbackName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export const apiClient = {
@@ -772,5 +1021,207 @@ export const apiClient = {
     apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/staff/${staffId}/delete`, {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
+  getOwnerOverview: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<OwnerOverview>(`/api/v1/owner/overview${qs}`);
+  },
+  getOwnerBranches: () => apiFetch<OwnerBranch[]>('/api/v1/owner/branches'),
+  createOwnerBranch: (payload: {
+    name: string;
+    address: string;
+    phone?: string;
+    manager_id?: number | null;
+  }) =>
+    apiFetch<OwnerBranch>('/api/v1/owner/branches', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOwnerBranch: (
+    branchId: number,
+    payload: { name: string; address: string; phone?: string; manager_id?: number | null },
+  ) =>
+    apiFetch<OwnerBranch>(`/api/v1/owner/branches/${branchId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteOwnerBranch: (branchId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/branches/${branchId}/delete`, {
+      method: 'POST',
+    }),
+  getOwnerCatalog: () => apiFetch<OwnerCatalog>('/api/v1/owner/catalog'),
+  createOwnerCategory: (payload: {
+    name: string;
+    name_ar?: string;
+    name_en?: string;
+    description?: string;
+    availability: boolean;
+    branch_ids: number[];
+  }) =>
+    apiFetch<OwnerCategory>('/api/v1/owner/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOwnerCategory: (
+    categoryId: number,
+    payload: {
+      name: string;
+      name_ar?: string;
+      name_en?: string;
+      description?: string;
+      availability: boolean;
+      branch_ids: number[];
+    },
+  ) =>
+    apiFetch<OwnerCategory>(`/api/v1/owner/categories/${categoryId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteOwnerCategory: (categoryId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/categories/${categoryId}/delete`, {
+      method: 'POST',
+    }),
+  createOwnerProduct: (payload: {
+    name: string;
+    description?: string;
+    category_id?: number | null;
+    price: string;
+    cost_price?: string | null;
+    use_variants: boolean;
+    availability: boolean;
+    branch_ids: number[];
+    variants: Array<{ id?: number | null; size: string; price: string; cost_price?: string | null }>;
+  }) =>
+    apiFetch<OwnerProduct>('/api/v1/owner/products', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOwnerProduct: (
+    productId: number,
+    payload: {
+      name: string;
+      description?: string;
+      category_id?: number | null;
+      price: string;
+      cost_price?: string | null;
+      use_variants: boolean;
+      availability: boolean;
+      branch_ids: number[];
+      variants: Array<{ id?: number | null; size: string; price: string; cost_price?: string | null }>;
+    },
+  ) =>
+    apiFetch<OwnerProduct>(`/api/v1/owner/products/${productId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteOwnerProduct: (productId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/products/${productId}/delete`, {
+      method: 'POST',
+    }),
+  getOwnerUsers: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<OwnerUser[]>(`/api/v1/owner/users${qs}`);
+  },
+  createOwnerUser: (payload: {
+    username: string;
+    password: string;
+    name: string;
+    email?: string;
+    phone?: string;
+    role: UserRole;
+    branch_id?: number | null;
+  }) =>
+    apiFetch<OwnerUser>('/api/v1/owner/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOwnerUser: (
+    userId: number,
+    payload: {
+      name: string;
+      email?: string;
+      phone?: string;
+      role: UserRole;
+      branch_id?: number | null;
+    },
+  ) =>
+    apiFetch<OwnerUser>(`/api/v1/owner/users/${userId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resetOwnerUserPassword: (userId: number, newPassword: string) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/users/${userId}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ new_password: newPassword }),
+    }),
+  deleteOwnerUser: (userId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/users/${userId}/delete`, {
+      method: 'POST',
+    }),
+  getOwnerFinancialReport: (params: {
+    startDate: string;
+    endDate: string;
+    branchId?: number | null;
+  }) => {
+    const qs = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+    });
+    if (params.branchId) qs.set('branch_id', String(params.branchId));
+    return apiFetch<FinancialReport>(`/api/v1/owner/reports/financial?${qs.toString()}`);
+  },
+  downloadOwnerReportCsv: (params: {
+    startDate: string;
+    endDate: string;
+    branchId?: number | null;
+  }) => {
+    const qs = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+    });
+    if (params.branchId) qs.set('branch_id', String(params.branchId));
+    return apiDownloadBlob(
+      `/api/v1/owner/reports/export.csv?${qs.toString()}`,
+      `injezly-report-${params.startDate}-${params.endDate}.csv`,
+    );
+  },
+  getOwnerSettings: () => apiFetch<SystemSettingsPayload>('/api/v1/owner/settings'),
+  updateOwnerSettings: (payload: SystemSettingsPayload) =>
+    apiFetch<SystemSettingsPayload>('/api/v1/owner/settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getOwnerCurrencies: () => apiFetch<CurrencyRecord[]>('/api/v1/owner/currencies'),
+  upsertOwnerCurrency: (payload: {
+    id?: number | null;
+    name: string;
+    code: string;
+    symbol: string;
+    exchange_rate: string;
+  }) =>
+    apiFetch<CurrencyRecord>('/api/v1/owner/currencies', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  setDefaultOwnerCurrency: (currencyId: number) =>
+    apiFetch<CurrencyRecord>(`/api/v1/owner/currencies/${currencyId}/default`, {
+      method: 'POST',
+    }),
+  deleteOwnerCurrency: (currencyId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/currencies/${currencyId}/delete`, {
+      method: 'POST',
+    }),
+  getOwnerActivityLog: (limit = 50) =>
+    apiFetch<ActivityLogRecord[]>(`/api/v1/owner/activity-log?limit=${limit}`),
+  getOwnerBackups: () => apiFetch<BackupRecord[]>('/api/v1/owner/backups'),
+  createOwnerBackup: () =>
+    apiFetch<BackupRecord>('/api/v1/owner/backups', { method: 'POST' }),
+  verifyOwnerBackup: (backupId: number) =>
+    apiFetch<BackupVerifyResult>(`/api/v1/owner/backups/${backupId}/verify`, { method: 'POST' }),
+  downloadOwnerBackup: (backupId: number, filename: string) =>
+    apiDownloadBlob(`/api/v1/owner/backups/${backupId}/download`, filename),
+  deleteOwnerBackup: (backupId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/backups/${backupId}/delete`, {
+      method: 'POST',
     }),
 };

@@ -1,0 +1,2258 @@
+use crate::pos_repo::PosRepoError;
+use cafe_domain::UserRole;
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{FromRow, PgConnection, PgPool};
+use std::collections::HashSet;
+use std::str::FromStr;
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct DailySalesPoint {
+    pub date: NaiveDate,
+    pub current_sales: Decimal,
+    pub previous_sales: Decimal,
+    pub orders_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BranchPerformanceRow {
+    pub branch_id: i64,
+    pub branch_name: String,
+    pub sales_today: Decimal,
+    pub sales_30d: Decimal,
+    pub orders_count: i64,
+    pub share_percent: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OwnerRecentOrderRow {
+    pub id: i64,
+    pub daily_order_number: Option<i32>,
+    pub branch_id: i64,
+    pub branch_name: String,
+    pub order_type: String,
+    pub status: String,
+    pub amount: Decimal,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OwnerOverview {
+    pub branch_id: Option<i64>,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub net_sales_today: Decimal,
+    pub net_sales_30d: Decimal,
+    pub paid_orders_today: i64,
+    pub paid_orders_30d: i64,
+    pub average_ticket: Decimal,
+    pub active_branches: i64,
+    pub total_users: i64,
+    pub total_products: i64,
+    pub total_categories: i64,
+    pub sales_last_7_days: Vec<DailySalesPoint>,
+    pub branch_performance: Vec<BranchPerformanceRow>,
+    pub recent_orders: Vec<OwnerRecentOrderRow>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OwnerBranchRow {
+    pub id: i64,
+    pub name: String,
+    pub address: String,
+    pub phone: Option<String>,
+    pub manager_id: Option<i64>,
+    pub manager_name: Option<String>,
+    pub users_count: i64,
+    pub tables_count: i64,
+    pub orders_count: i64,
+    pub sales_today: Decimal,
+    pub created_at: DateTime<Utc>,
+}
+
+pub struct BranchUpsertInput {
+    pub name: String,
+    pub address: String,
+    pub phone: Option<String>,
+    pub manager_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OwnerCategoryRow {
+    pub id: i64,
+    pub name: String,
+    pub name_ar: Option<String>,
+    pub name_en: Option<String>,
+    pub description: Option<String>,
+    pub availability: bool,
+    pub branch_ids: Vec<i64>,
+    pub product_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OwnerVariantRow {
+    pub id: i64,
+    pub product_id: i64,
+    pub size: String,
+    pub price: Decimal,
+    pub cost_price: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OwnerProductRow {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub category_id: Option<i64>,
+    pub category_name: Option<String>,
+    pub price: Decimal,
+    pub cost_price: Option<Decimal>,
+    pub use_variants: bool,
+    pub availability: bool,
+    pub branch_ids: Vec<i64>,
+    pub variants: Vec<OwnerVariantRow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OwnerCatalog {
+    pub categories: Vec<OwnerCategoryRow>,
+    pub products: Vec<OwnerProductRow>,
+}
+
+pub struct CategoryUpsertInput {
+    pub name: String,
+    pub name_ar: Option<String>,
+    pub name_en: Option<String>,
+    pub description: Option<String>,
+    pub availability: bool,
+    pub branch_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProductVariantInput {
+    pub id: Option<i64>,
+    pub size: String,
+    pub price: Decimal,
+    pub cost_price: Option<Decimal>,
+}
+
+pub struct ProductUpsertInput {
+    pub name: String,
+    pub description: Option<String>,
+    pub category_id: Option<i64>,
+    pub price: Decimal,
+    pub cost_price: Option<Decimal>,
+    pub use_variants: bool,
+    pub availability: bool,
+    pub branch_ids: Vec<i64>,
+    pub variants: Vec<ProductVariantInput>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OwnerUserRow {
+    pub id: i64,
+    pub username: String,
+    pub name: String,
+    pub email: String,
+    pub phone: Option<String>,
+    pub role: String,
+    pub branch_id: Option<i64>,
+    pub branch_name: Option<String>,
+    pub active_sessions: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+pub struct OwnerUserCreateInput {
+    pub username: String,
+    pub password_hash: String,
+    pub name: String,
+    pub email: String,
+    pub phone: Option<String>,
+    pub role: UserRole,
+    pub branch_id: Option<i64>,
+}
+
+pub struct OwnerUserUpdateInput {
+    pub user_id: i64,
+    pub name: String,
+    pub email: String,
+    pub phone: Option<String>,
+    pub role: UserRole,
+    pub branch_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PaymentBreakdownRow {
+    pub payment_method: String,
+    pub invoices_count: i64,
+    pub total_amount: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct FinancialDailyRow {
+    pub date: NaiveDate,
+    pub invoices_count: i64,
+    pub net_sales: Decimal,
+    pub discounts: Decimal,
+    pub tax_amount: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct TopProductReportRow {
+    pub product_name: String,
+    pub units_sold: i64,
+    pub revenue: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct StaffReportRow {
+    pub user_id: i64,
+    pub user_name: String,
+    pub role: String,
+    pub invoices_count: i64,
+    pub total_sales: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FinancialReport {
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+    pub branch_id: Option<i64>,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub gross_sales: Decimal,
+    pub total_discounts: Decimal,
+    pub total_tax: Decimal,
+    pub total_service_charge: Decimal,
+    pub net_sales: Decimal,
+    pub estimated_cost: Decimal,
+    pub estimated_profit: Decimal,
+    pub profit_margin_pct: Decimal,
+    pub invoices_count: i64,
+    pub cancelled_orders_count: i64,
+    pub average_invoice: Decimal,
+    pub payment_breakdown: Vec<PaymentBreakdownRow>,
+    pub daily_series: Vec<FinancialDailyRow>,
+    pub branch_breakdown: Vec<BranchPerformanceRow>,
+    pub top_products: Vec<TopProductReportRow>,
+    pub staff_performance: Vec<StaffReportRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemSettingsPayload {
+    pub cafe_name: String,
+    pub tax_rate: String,
+    pub service_fee_rate: String,
+    pub receipt_footer: String,
+    pub cafe_logo: String,
+    pub qr_code_url: String,
+    pub timezone: String,
+    pub time_format: String,
+    pub show_kitchen_buttons: bool,
+    pub show_financial_details: bool,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct CurrencyRow {
+    pub id: i64,
+    pub name: String,
+    pub code: String,
+    pub symbol: String,
+    pub exchange_rate: Decimal,
+    pub is_default: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+pub struct CurrencyUpsertInput {
+    pub id: Option<i64>,
+    pub name: String,
+    pub code: String,
+    pub symbol: String,
+    pub exchange_rate: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ActivityLogRow {
+    pub id: i64,
+    pub user_id: i64,
+    pub user_name: String,
+    pub user_role: String,
+    pub action: String,
+    pub details: Option<String>,
+    pub ip_address: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BackupRecordRow {
+    pub id: i64,
+    pub filename: String,
+    pub size_bytes: i64,
+    pub checksum_sha256: String,
+    pub created_by: Option<i64>,
+    pub created_by_name: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct OwnerCatDbRow {
+    id: i64,
+    name: String,
+    name_ar: Option<String>,
+    name_en: Option<String>,
+    description: Option<String>,
+    availability: bool,
+    product_count: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct OwnerProdDbRow {
+    id: i64,
+    name: String,
+    description: Option<String>,
+    category_id: Option<i64>,
+    category_name: Option<String>,
+    price: Option<Decimal>,
+    cost_price: Option<Decimal>,
+    use_variants: bool,
+    availability: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct BranchPerfRawRow {
+    branch_id: i64,
+    branch_name: String,
+    sales_today: Decimal,
+    sales_30d: Decimal,
+    orders_count: i64,
+}
+
+const OWNER_BRANCHES_SQL: &str = "
+SELECT b.id,
+       b.name,
+       b.address,
+       b.phone,
+       b.manager_id,
+       mgr.name AS manager_name,
+       (SELECT COUNT(*) FROM users u WHERE u.branch_id = b.id AND u.deleted_at IS NULL) AS users_count,
+       (SELECT COUNT(*) FROM tables t WHERE t.branch_id = b.id) AS tables_count,
+       (SELECT COUNT(*) FROM orders o WHERE o.branch_id = b.id AND o.deleted_at IS NULL) AS orders_count,
+       (SELECT COALESCE(SUM(i.final_amount), 0::NUMERIC)
+        FROM invoices i
+        WHERE i.branch_id = b.id
+          AND i.status = 'completed'
+          AND i.deleted_at IS NULL
+          AND i.created_at >= DATE_TRUNC('day', NOW())) AS sales_today,
+       b.created_at
+FROM branches b
+LEFT JOIN users mgr ON mgr.id = b.manager_id AND mgr.deleted_at IS NULL";
+
+const OWNER_USERS_SQL: &str = "
+SELECT u.id,
+       u.username,
+       u.name,
+       u.email,
+       u.phone,
+       u.role,
+       u.branch_id,
+       b.name AS branch_name,
+       (SELECT COUNT(*)
+        FROM user_sessions s
+        WHERE s.user_id = u.id AND s.expires_at > NOW()) AS active_sessions,
+       u.created_at
+FROM users u
+LEFT JOIN branches b ON b.id = u.branch_id
+WHERE u.deleted_at IS NULL";
+
+async fn load_default_currency_conn(conn: &mut PgConnection) -> Result<(String, String), PosRepoError> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT code, symbol
+         FROM currencies
+         ORDER BY is_default DESC, id ASC
+         LIMIT 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.unwrap_or_else(|| ("EGP".to_string(), "ج.م".to_string())))
+}
+
+async fn validate_branch_ids_conn(
+    conn: &mut PgConnection,
+    branch_ids: &[i64],
+) -> Result<Vec<i64>, PosRepoError> {
+    let mut unique = Vec::new();
+    let mut seen = HashSet::new();
+    for &bid in branch_ids {
+        if seen.insert(bid) {
+            unique.push(bid);
+        }
+    }
+    if unique.is_empty() {
+        return Ok(unique);
+    }
+
+    let found_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM branches WHERE id = ANY($1)")
+            .bind(&unique)
+            .fetch_one(&mut *conn)
+            .await?;
+
+    if found_count != unique.len() as i64 {
+        return Err(PosRepoError::NotFound(
+            "أحد الفروع المحددة غير موجود".to_string(),
+        ));
+    }
+    Ok(unique)
+}
+
+async fn validate_manager_opt_conn(
+    conn: &mut PgConnection,
+    manager_id: Option<i64>,
+) -> Result<(), PosRepoError> {
+    if let Some(mid) = manager_id {
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+        )
+        .bind(mid)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if exists.is_none() {
+            return Err(PosRepoError::NotFound(
+                "حساب المدير المحدد غير موجود".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn load_owner_branch_conn(
+    conn: &mut PgConnection,
+    branch_id: i64,
+) -> Result<OwnerBranchRow, PosRepoError> {
+    let sql = format!("{OWNER_BRANCHES_SQL} WHERE b.id = $1 LIMIT 1");
+    sqlx::query_as::<_, OwnerBranchRow>(&sql)
+        .bind(branch_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| PosRepoError::NotFound("الفرع غير موجود".to_string()))
+}
+
+async fn load_owner_user_conn(
+    conn: &mut PgConnection,
+    user_id: i64,
+) -> Result<OwnerUserRow, PosRepoError> {
+    let sql = format!("{OWNER_USERS_SQL} AND u.id = $1 LIMIT 1");
+    sqlx::query_as::<_, OwnerUserRow>(&sql)
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| PosRepoError::NotFound("المستخدم غير موجود".to_string()))
+}
+
+fn attach_share_percent(rows: Vec<BranchPerfRawRow>) -> Vec<BranchPerformanceRow> {
+    let total: Decimal = rows.iter().map(|r| r.sales_30d).sum();
+    let hundred = Decimal::from(100);
+    rows.into_iter()
+        .map(|r| {
+            let share = if total > Decimal::ZERO {
+                ((r.sales_30d * hundred) / total).round_dp(1)
+            } else {
+                Decimal::ZERO
+            };
+            BranchPerformanceRow {
+                branch_id: r.branch_id,
+                branch_name: r.branch_name,
+                sales_today: r.sales_today,
+                sales_30d: r.sales_30d,
+                orders_count: r.orders_count,
+                share_percent: share,
+            }
+        })
+        .collect()
+}
+
+pub async fn get_owner_overview(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+) -> Result<OwnerOverview, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    let (currency_code, currency_symbol) = load_default_currency_conn(&mut conn).await?;
+
+    let (net_sales_today, paid_orders_today): (Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(final_amount), 0::NUMERIC),
+                COUNT(*)
+         FROM invoices
+         WHERE status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= DATE_TRUNC('day', NOW())
+           AND ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let (net_sales_30d, paid_orders_30d): (Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(final_amount), 0::NUMERIC),
+                COUNT(*)
+         FROM invoices
+         WHERE status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= DATE_TRUNC('day', NOW()) - INTERVAL '29 days'
+           AND ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let average_ticket = if paid_orders_30d > 0 {
+        (net_sales_30d / Decimal::from(paid_orders_30d)).round_dp(2)
+    } else {
+        Decimal::ZERO
+    };
+
+    let active_branches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM branches")
+        .fetch_one(&mut *conn)
+        .await?;
+    let total_users: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let total_products: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM products")
+        .fetch_one(&mut *conn)
+        .await?;
+    let total_categories: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM product_categories")
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let sales_last_7_days = sqlx::query_as::<_, DailySalesPoint>(
+        "SELECT d::DATE AS date,
+                COALESCE((
+                  SELECT SUM(i.final_amount)
+                  FROM invoices i
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= d
+                    AND i.created_at < d + INTERVAL '1 day'
+                    AND ($1::BIGINT IS NULL OR i.branch_id = $1)
+                ), 0::NUMERIC) AS current_sales,
+                COALESCE((
+                  SELECT SUM(i.final_amount)
+                  FROM invoices i
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= d - INTERVAL '7 days'
+                    AND i.created_at < d - INTERVAL '6 days'
+                    AND ($1::BIGINT IS NULL OR i.branch_id = $1)
+                ), 0::NUMERIC) AS previous_sales,
+                COALESCE((
+                  SELECT COUNT(*)
+                  FROM invoices i
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= d
+                    AND i.created_at < d + INTERVAL '1 day'
+                    AND ($1::BIGINT IS NULL OR i.branch_id = $1)
+                ), 0) AS orders_count
+         FROM generate_series(
+           DATE_TRUNC('day', NOW()) - INTERVAL '6 days',
+           DATE_TRUNC('day', NOW()),
+           INTERVAL '1 day'
+         ) AS d
+         ORDER BY d ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let perf_raw = sqlx::query_as::<_, BranchPerfRawRow>(
+        "SELECT b.id AS branch_id,
+                b.name AS branch_name,
+                COALESCE(SUM(i.final_amount) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= DATE_TRUNC('day', NOW())
+                ), 0::NUMERIC) AS sales_today,
+                COALESCE(SUM(i.final_amount) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= DATE_TRUNC('day', NOW()) - INTERVAL '29 days'
+                ), 0::NUMERIC) AS sales_30d,
+                COUNT(i.id) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= DATE_TRUNC('day', NOW()) - INTERVAL '29 days'
+                ) AS orders_count
+         FROM branches b
+         LEFT JOIN invoices i ON i.branch_id = b.id
+         WHERE ($1::BIGINT IS NULL OR b.id = $1)
+         GROUP BY b.id, b.name
+         ORDER BY sales_30d DESC, b.id ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let recent_orders = sqlx::query_as::<_, OwnerRecentOrderRow>(
+        "SELECT o.id,
+                o.daily_order_number,
+                o.branch_id,
+                b.name AS branch_name,
+                o.order_type,
+                o.status,
+                o.amount,
+                o.created_at
+         FROM orders o
+         JOIN branches b ON b.id = o.branch_id
+         WHERE o.deleted_at IS NULL
+           AND ($1::BIGINT IS NULL OR o.branch_id = $1)
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT 10",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(OwnerOverview {
+        branch_id,
+        currency_code,
+        currency_symbol,
+        net_sales_today,
+        net_sales_30d,
+        paid_orders_today,
+        paid_orders_30d,
+        average_ticket,
+        active_branches,
+        total_users,
+        total_products,
+        total_categories,
+        sales_last_7_days,
+        branch_performance: attach_share_percent(perf_raw),
+        recent_orders,
+    })
+}
+
+pub async fn list_owner_branches(pool: &PgPool) -> Result<Vec<OwnerBranchRow>, PosRepoError> {
+    let sql = format!("{OWNER_BRANCHES_SQL} ORDER BY b.id ASC");
+    sqlx::query_as::<_, OwnerBranchRow>(&sql)
+        .fetch_all(pool)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn create_branch(
+    pool: &PgPool,
+    input: BranchUpsertInput,
+) -> Result<OwnerBranchRow, PosRepoError> {
+    let name = input.name.trim();
+    let address = input.address.trim();
+    if name.is_empty() || address.is_empty() {
+        return Err(PosRepoError::Validation(
+            "اسم الفرع والعنوان مطلوبان".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    validate_manager_opt_conn(&mut tx, input.manager_id).await?;
+    let phone = input
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let branch_id: i64 = sqlx::query_scalar(
+        "INSERT INTO branches (name, address, phone, manager_id)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(address)
+    .bind(phone)
+    .bind(input.manager_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let row = load_owner_branch_conn(&mut tx, branch_id).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn update_branch(
+    pool: &PgPool,
+    branch_id: i64,
+    input: BranchUpsertInput,
+) -> Result<OwnerBranchRow, PosRepoError> {
+    let name = input.name.trim();
+    let address = input.address.trim();
+    if name.is_empty() || address.is_empty() {
+        return Err(PosRepoError::Validation(
+            "اسم الفرع والعنوان مطلوبان".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let _ = load_owner_branch_conn(&mut tx, branch_id).await?;
+    validate_manager_opt_conn(&mut tx, input.manager_id).await?;
+    let phone = input
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    sqlx::query("UPDATE branches SET name = $1, address = $2, phone = $3, manager_id = $4 WHERE id = $5")
+        .bind(name)
+        .bind(address)
+        .bind(phone)
+        .bind(input.manager_id)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let row = load_owner_branch_conn(&mut tx, branch_id).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn delete_branch(pool: &PgPool, branch_id: i64) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let branch = load_owner_branch_conn(&mut tx, branch_id).await?;
+
+    let total_branches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM branches")
+        .fetch_one(&mut *tx)
+        .await?;
+    if total_branches <= 1 {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حذف الفرع الوحيد في النظام".to_string(),
+        ));
+    }
+
+    let has_activity: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1 FROM orders WHERE branch_id = $1
+           UNION ALL
+           SELECT 1 FROM invoices WHERE branch_id = $1
+           UNION ALL
+           SELECT 1 FROM tables WHERE branch_id = $1
+         )",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_activity {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حذف فرع يحتوي على طلبات أو فواتير أو طاولات".to_string(),
+        ));
+    }
+
+    sqlx::query("DELETE FROM branches WHERE id = $1")
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(branch.name)
+}
+
+pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+
+    let cats_raw = sqlx::query_as::<_, OwnerCatDbRow>(
+        "SELECT c.id,
+                c.name,
+                c.name_ar,
+                c.name_en,
+                c.description,
+                c.availability,
+                COUNT(p.id) AS product_count
+         FROM product_categories c
+         LEFT JOIN products p ON p.category_id = c.id
+         GROUP BY c.id, c.name, c.name_ar, c.name_en, c.description, c.availability
+         ORDER BY c.id ASC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let cat_branches: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT category_id, branch_id FROM category_branches ORDER BY branch_id ASC")
+            .fetch_all(&mut *conn)
+            .await?;
+
+    let categories = cats_raw
+        .into_iter()
+        .map(|c| OwnerCategoryRow {
+            id: c.id,
+            name: c.name,
+            name_ar: c.name_ar,
+            name_en: c.name_en,
+            description: c.description,
+            availability: c.availability,
+            branch_ids: cat_branches
+                .iter()
+                .filter(|(cid, _)| *cid == c.id)
+                .map(|(_, bid)| *bid)
+                .collect(),
+            product_count: c.product_count,
+        })
+        .collect();
+
+    let prods_raw = sqlx::query_as::<_, OwnerProdDbRow>(
+        "SELECT p.id,
+                p.name,
+                p.description,
+                p.category_id,
+                pc.name AS category_name,
+                p.price,
+                p.cost_price,
+                p.use_variants,
+                p.availability
+         FROM products p
+         LEFT JOIN product_categories pc ON pc.id = p.category_id
+         ORDER BY p.id ASC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let prod_branches: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT product_id, branch_id FROM product_branches ORDER BY branch_id ASC")
+            .fetch_all(&mut *conn)
+            .await?;
+
+    let variants = sqlx::query_as::<_, OwnerVariantRow>(
+        "SELECT id, product_id, size, price, cost_price
+         FROM product_variants
+         ORDER BY price ASC, id ASC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let products = prods_raw
+        .into_iter()
+        .map(|p| {
+            let p_variants: Vec<OwnerVariantRow> = variants
+                .iter()
+                .filter(|v| v.product_id == p.id)
+                .cloned()
+                .collect();
+            let base_price = p
+                .price
+                .or_else(|| p_variants.first().map(|v| v.price))
+                .unwrap_or(Decimal::ZERO);
+            OwnerProductRow {
+                id: p.id,
+                name: p.name,
+                description: p.description,
+                category_id: p.category_id,
+                category_name: p.category_name,
+                price: base_price,
+                cost_price: p.cost_price,
+                use_variants: p.use_variants,
+                availability: p.availability,
+                branch_ids: prod_branches
+                    .iter()
+                    .filter(|(pid, _)| *pid == p.id)
+                    .map(|(_, bid)| *bid)
+                    .collect(),
+                variants: p_variants,
+            }
+        })
+        .collect();
+
+    Ok(OwnerCatalog {
+        categories,
+        products,
+    })
+}
+
+async fn sync_category_branches_conn(
+    conn: &mut PgConnection,
+    category_id: i64,
+    branch_ids: &[i64],
+) -> Result<(), PosRepoError> {
+    let valid_ids = validate_branch_ids_conn(conn, branch_ids).await?;
+    sqlx::query("DELETE FROM category_branches WHERE category_id = $1")
+        .bind(category_id)
+        .execute(&mut *conn)
+        .await?;
+    for bid in valid_ids {
+        sqlx::query(
+            "INSERT INTO category_branches (category_id, branch_id)
+             VALUES ($1, $2)
+             ON CONFLICT (category_id, branch_id) DO NOTHING",
+        )
+        .bind(category_id)
+        .bind(bid)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn create_category(
+    pool: &PgPool,
+    input: CategoryUpsertInput,
+) -> Result<OwnerCategoryRow, PosRepoError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الفئة مطلوب".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+    let name_ar = input
+        .name_ar
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name_en = input
+        .name_en
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let res = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO product_categories (name, name_ar, name_en, description, availability)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(name_ar)
+    .bind(name_en)
+    .bind(desc)
+    .bind(input.availability)
+    .fetch_one(&mut *tx)
+    .await;
+
+    let cat_id = match res {
+        Ok(id) => id,
+        Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
+            return Err(PosRepoError::Conflict("اسم الفئة موجود بالفعل".to_string()));
+        }
+        Err(err) => return Err(PosRepoError::Database(err)),
+    };
+
+    sync_category_branches_conn(&mut tx, cat_id, &input.branch_ids).await?;
+    tx.commit().await?;
+
+    let catalog = list_owner_catalog(pool).await?;
+    catalog
+        .categories
+        .into_iter()
+        .find(|c| c.id == cat_id)
+        .ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة".to_string()))
+}
+
+pub async fn update_category(
+    pool: &PgPool,
+    category_id: i64,
+    input: CategoryUpsertInput,
+) -> Result<OwnerCategoryRow, PosRepoError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الفئة مطلوب".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM product_categories WHERE id = $1 LIMIT 1")
+            .bind(category_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if exists.is_none() {
+        return Err(PosRepoError::NotFound("الفئة غير موجودة".to_string()));
+    }
+
+    let name_ar = input
+        .name_ar
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name_en = input
+        .name_en
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let res = sqlx::query(
+        "UPDATE product_categories
+         SET name = $1, name_ar = $2, name_en = $3, description = $4, availability = $5, updated_at = NOW()
+         WHERE id = $6",
+    )
+    .bind(name)
+    .bind(name_ar)
+    .bind(name_en)
+    .bind(desc)
+    .bind(input.availability)
+    .bind(category_id)
+    .execute(&mut *tx)
+    .await;
+
+    if let Err(err) = res {
+        if let sqlx::Error::Database(db_err) = &err {
+            if db_err.code().as_deref() == Some("23505") {
+                return Err(PosRepoError::Conflict("اسم الفئة مستخدم بالفعل".to_string()));
+            }
+        }
+        return Err(PosRepoError::Database(err));
+    }
+
+    sqlx::query("UPDATE products SET category = $1 WHERE category_id = $2")
+        .bind(name)
+        .bind(category_id)
+        .execute(&mut *tx)
+        .await?;
+
+    sync_category_branches_conn(&mut tx, category_id, &input.branch_ids).await?;
+    tx.commit().await?;
+
+    let catalog = list_owner_catalog(pool).await?;
+    catalog
+        .categories
+        .into_iter()
+        .find(|c| c.id == category_id)
+        .ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة".to_string()))
+}
+
+pub async fn delete_category(pool: &PgPool, category_id: i64) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM product_categories WHERE id = $1 LIMIT 1")
+            .bind(category_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let cat_name = name.ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة".to_string()))?;
+
+    let linked_products: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM products WHERE category_id = $1")
+            .bind(category_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if linked_products > 0 {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حذف فئة تحتوي على أصناف مرتبطة".to_string(),
+        ));
+    }
+
+    sqlx::query("DELETE FROM product_categories WHERE id = $1")
+        .bind(category_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(cat_name)
+}
+
+fn normalize_product_variants(
+    input: &ProductUpsertInput,
+) -> Result<(Vec<ProductVariantInput>, bool, Decimal, Option<Decimal>), PosRepoError> {
+    let mut variants = if input.variants.is_empty() {
+        vec![ProductVariantInput {
+            id: None,
+            size: "قياسي".to_string(),
+            price: input.price,
+            cost_price: input.cost_price,
+        }]
+    } else {
+        input.variants.clone()
+    };
+
+    let mut seen_sizes = HashSet::new();
+    for v in &mut variants {
+        let trimmed = v.size.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(PosRepoError::Validation(
+                "اسم الحجم مطلوب لكل متغير".to_string(),
+            ));
+        }
+        if v.price < Decimal::ZERO {
+            return Err(PosRepoError::Validation(
+                "سعر البيع لا يمكن أن يكون سالباً".to_string(),
+            ));
+        }
+        if v.cost_price.is_some_and(|c| c < Decimal::ZERO) {
+            return Err(PosRepoError::Validation(
+                "سعر التكلفة لا يمكن أن يكون سالباً".to_string(),
+            ));
+        }
+        if !seen_sizes.insert(trimmed.to_lowercase()) {
+            return Err(PosRepoError::Validation(
+                "لا يمكن تكرار اسم الحجم داخل نفس الصنف".to_string(),
+            ));
+        }
+        v.size = trimmed;
+    }
+
+    let base_price = if input.price >= Decimal::ZERO {
+        variants.first().map(|v| v.price).unwrap_or(input.price)
+    } else {
+        return Err(PosRepoError::Validation(
+            "سعر الصنف لا يمكن أن يكون سالباً".to_string(),
+        ));
+    };
+    let base_cost = variants
+        .first()
+        .and_then(|v| v.cost_price)
+        .or(input.cost_price);
+    let use_variants = input.use_variants || variants.len() > 1;
+    Ok((variants, use_variants, base_price, base_cost))
+}
+
+async fn sync_product_branches_and_inventory_conn(
+    conn: &mut PgConnection,
+    product_id: i64,
+    branch_ids: &[i64],
+    variant_ids: &[i64],
+) -> Result<(), PosRepoError> {
+    let valid_ids = validate_branch_ids_conn(conn, branch_ids).await?;
+    sqlx::query("DELETE FROM product_branches WHERE product_id = $1")
+        .bind(product_id)
+        .execute(&mut *conn)
+        .await?;
+
+    for bid in &valid_ids {
+        sqlx::query(
+            "INSERT INTO product_branches (product_id, branch_id)
+             VALUES ($1, $2)
+             ON CONFLICT (product_id, branch_id) DO NOTHING",
+        )
+        .bind(product_id)
+        .bind(bid)
+        .execute(&mut *conn)
+        .await?;
+    }
+
+    let target_branches = if valid_ids.is_empty() {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM branches")
+            .fetch_all(&mut *conn)
+            .await?
+    } else {
+        valid_ids
+    };
+
+    for bid in target_branches {
+        for vid in variant_ids {
+            sqlx::query(
+                "INSERT INTO inventory (product_variant_id, branch_id, quantity)
+                 VALUES ($1, $2, 0)
+                 ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+            )
+            .bind(vid)
+            .bind(bid)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+
+    Ok(())
+}
+
+async fn resolve_category_name_conn(
+    conn: &mut PgConnection,
+    category_id: Option<i64>,
+) -> Result<Option<String>, PosRepoError> {
+    if let Some(cid) = category_id {
+        let name: Option<String> =
+            sqlx::query_scalar("SELECT name FROM product_categories WHERE id = $1 LIMIT 1")
+                .bind(cid)
+                .fetch_optional(&mut *conn)
+                .await?;
+        let resolved =
+            name.ok_or_else(|| PosRepoError::NotFound("الفئة المحددة غير موجودة".to_string()))?;
+        Ok(Some(resolved))
+    } else {
+        Ok(None)
+    }
+}
+
+pub async fn create_product(
+    pool: &PgPool,
+    input: ProductUpsertInput,
+) -> Result<OwnerProductRow, PosRepoError> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
+    }
+
+    let (variants, use_variants, base_price, base_cost) = normalize_product_variants(&input)?;
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut tx = pool.begin().await?;
+    let category_name = resolve_category_name_conn(&mut tx, input.category_id).await?;
+
+    let prod_id: i64 = sqlx::query_scalar(
+        "INSERT INTO products
+         (name, description, category, category_id, price, cost_price, use_variants, availability)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id",
+    )
+    .bind(&name)
+    .bind(desc)
+    .bind(category_name.as_deref())
+    .bind(input.category_id)
+    .bind(base_price)
+    .bind(base_cost)
+    .bind(use_variants)
+    .bind(input.availability)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let mut variant_ids = Vec::with_capacity(variants.len());
+    for v in variants {
+        let vid: i64 = sqlx::query_scalar(
+            "INSERT INTO product_variants (product_id, size, price, cost_price)
+             VALUES ($1, $2, $3, $4)
+             RETURNING id",
+        )
+        .bind(prod_id)
+        .bind(&v.size)
+        .bind(v.price)
+        .bind(v.cost_price)
+        .fetch_one(&mut *tx)
+        .await?;
+        variant_ids.push(vid);
+    }
+
+    sync_product_branches_and_inventory_conn(&mut tx, prod_id, &input.branch_ids, &variant_ids)
+        .await?;
+    tx.commit().await?;
+
+    let catalog = list_owner_catalog(pool).await?;
+    catalog
+        .products
+        .into_iter()
+        .find(|p| p.id == prod_id)
+        .ok_or_else(|| PosRepoError::NotFound("الصنف غير موجود".to_string()))
+}
+
+pub async fn update_product(
+    pool: &PgPool,
+    product_id: i64,
+    input: ProductUpsertInput,
+) -> Result<OwnerProductRow, PosRepoError> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
+    }
+
+    let (variants, use_variants, base_price, base_cost) = normalize_product_variants(&input)?;
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut tx = pool.begin().await?;
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM products WHERE id = $1 LIMIT 1")
+        .bind(product_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(PosRepoError::NotFound("الصنف غير موجود".to_string()));
+    }
+
+    let category_name = resolve_category_name_conn(&mut tx, input.category_id).await?;
+
+    sqlx::query(
+        "UPDATE products
+         SET name = $1,
+             description = $2,
+             category = $3,
+             category_id = $4,
+             price = $5,
+             cost_price = $6,
+             use_variants = $7,
+             availability = $8,
+             version = version + 1,
+             updated_at = NOW()
+         WHERE id = $9",
+    )
+    .bind(&name)
+    .bind(desc)
+    .bind(category_name.as_deref())
+    .bind(input.category_id)
+    .bind(base_price)
+    .bind(base_cost)
+    .bind(use_variants)
+    .bind(input.availability)
+    .bind(product_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let mut kept_variant_ids = Vec::with_capacity(variants.len());
+    for v in variants {
+        let vid: i64 = if let Some(existing_vid) = v.id {
+            let updated: Option<i64> = sqlx::query_scalar(
+                "UPDATE product_variants
+                 SET size = $1, price = $2, cost_price = $3, updated_at = NOW()
+                 WHERE id = $4 AND product_id = $5
+                 RETURNING id",
+            )
+            .bind(&v.size)
+            .bind(v.price)
+            .bind(v.cost_price)
+            .bind(existing_vid)
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            updated.ok_or_else(|| {
+                PosRepoError::NotFound("أحد أحجام الصنف المحددة غير موجود".to_string())
+            })?
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO product_variants (product_id, size, price, cost_price)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (product_id, size)
+                 DO UPDATE SET price = EXCLUDED.price,
+                               cost_price = EXCLUDED.cost_price,
+                               updated_at = NOW()
+                 RETURNING id",
+            )
+            .bind(product_id)
+            .bind(&v.size)
+            .bind(v.price)
+            .bind(v.cost_price)
+            .fetch_one(&mut *tx)
+            .await?
+        };
+        kept_variant_ids.push(vid);
+    }
+
+    sqlx::query(
+        "DELETE FROM product_variants
+         WHERE product_id = $1 AND NOT (id = ANY($2))",
+    )
+    .bind(product_id)
+    .bind(&kept_variant_ids)
+    .execute(&mut *tx)
+    .await?;
+
+    sync_product_branches_and_inventory_conn(
+        &mut tx,
+        product_id,
+        &input.branch_ids,
+        &kept_variant_ids,
+    )
+    .await?;
+    tx.commit().await?;
+
+    let catalog = list_owner_catalog(pool).await?;
+    catalog
+        .products
+        .into_iter()
+        .find(|p| p.id == product_id)
+        .ok_or_else(|| PosRepoError::NotFound("الصنف غير موجود".to_string()))
+}
+
+pub async fn delete_product(pool: &PgPool, product_id: i64) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM products WHERE id = $1 LIMIT 1")
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let prod_name = name.ok_or_else(|| PosRepoError::NotFound("الصنف غير موجود".to_string()))?;
+
+    let has_orders: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM order_items WHERE product_id = $1)")
+            .bind(product_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if has_orders {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حذف صنف مرتبط بطلبات سابقة؛ يمكنك إيقاف توفره بدلاً من ذلك".to_string(),
+        ));
+    }
+
+    sqlx::query("DELETE FROM products WHERE id = $1")
+        .bind(product_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(prod_name)
+}
+
+pub async fn list_owner_users(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+) -> Result<Vec<OwnerUserRow>, PosRepoError> {
+    let sql = format!(
+        "{OWNER_USERS_SQL}
+         AND ($1::BIGINT IS NULL OR u.branch_id = $1)
+         ORDER BY CASE u.role
+                    WHEN 'owner' THEN 1
+                    WHEN 'branch_manager' THEN 2
+                    WHEN 'cashier' THEN 3
+                    WHEN 'waiter' THEN 4
+                    WHEN 'employee' THEN 5
+                    ELSE 6
+                  END,
+                  u.name ASC,
+                  u.id ASC"
+    );
+
+    sqlx::query_as::<_, OwnerUserRow>(&sql)
+        .bind(branch_id)
+        .fetch_all(pool)
+        .await
+        .map_err(Into::into)
+}
+
+async fn validate_user_branch_assignment_conn(
+    conn: &mut PgConnection,
+    role: UserRole,
+    branch_id: Option<i64>,
+) -> Result<(), PosRepoError> {
+    if role != UserRole::Owner && branch_id.is_none() {
+        return Err(PosRepoError::Validation(
+            "يجب تحديد الفرع لجميع الأدوار ما عدا المالك".to_string(),
+        ));
+    }
+    if let Some(bid) = branch_id {
+        let exists: Option<i64> =
+            sqlx::query_scalar("SELECT id FROM branches WHERE id = $1 LIMIT 1")
+                .bind(bid)
+                .fetch_optional(&mut *conn)
+                .await?;
+        if exists.is_none() {
+            return Err(PosRepoError::NotFound("الفرع المحدد غير موجود".to_string()));
+        }
+    }
+    Ok(())
+}
+
+pub async fn create_owner_user(
+    pool: &PgPool,
+    input: OwnerUserCreateInput,
+) -> Result<OwnerUserRow, PosRepoError> {
+    let username = input.username.trim();
+    if username.len() < 3 {
+        return Err(PosRepoError::Validation(
+            "اسم المستخدم يجب أن يكون 3 أحرف على الأقل".to_string(),
+        ));
+    }
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم المستخدم الكامل مطلوب".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+    validate_user_branch_assignment_conn(&mut tx, input.role, input.branch_id).await?;
+
+    let dup: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE username = $1 AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(username)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if dup.is_some() {
+        return Err(PosRepoError::Conflict(
+            "اسم المستخدم مستخدم بالفعل".to_string(),
+        ));
+    }
+
+    let email = input.email.trim();
+    let phone = input
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let res = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO users (username, password, role, branch_id, name, email, phone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id",
+    )
+    .bind(username)
+    .bind(&input.password_hash)
+    .bind(input.role.as_str())
+    .bind(input.branch_id)
+    .bind(name)
+    .bind(email)
+    .bind(phone)
+    .fetch_one(&mut *tx)
+    .await;
+
+    let user_id = match res {
+        Ok(id) => id,
+        Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
+            return Err(PosRepoError::Conflict(
+                "اسم المستخدم مستخدم بالفعل".to_string(),
+            ));
+        }
+        Err(err) => return Err(PosRepoError::Database(err)),
+    };
+
+    let row = load_owner_user_conn(&mut tx, user_id).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn update_owner_user(
+    pool: &PgPool,
+    input: OwnerUserUpdateInput,
+) -> Result<OwnerUserRow, PosRepoError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم المستخدم الكامل مطلوب".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+    let existing = load_owner_user_conn(&mut tx, input.user_id).await?;
+    validate_user_branch_assignment_conn(&mut tx, input.role, input.branch_id).await?;
+
+    if existing.role == "owner" && input.role != UserRole::Owner {
+        let other_owners: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM users WHERE role = 'owner' AND deleted_at IS NULL AND id <> $1",
+        )
+        .bind(input.user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if other_owners == 0 {
+            return Err(PosRepoError::Conflict(
+                "لا يمكن تغيير دور آخر حساب مالك نشط".to_string(),
+            ));
+        }
+    }
+
+    let email = input.email.trim();
+    let phone = input
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    sqlx::query(
+        "UPDATE users
+         SET name = $1, email = $2, phone = $3, role = $4, branch_id = $5, updated_at = NOW()
+         WHERE id = $6",
+    )
+    .bind(name)
+    .bind(email)
+    .bind(phone)
+    .bind(input.role.as_str())
+    .bind(input.branch_id)
+    .bind(input.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let row = load_owner_user_conn(&mut tx, input.user_id).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn reset_owner_user_password(
+    pool: &PgPool,
+    user_id: i64,
+    new_password_hash: &str,
+) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let existing = load_owner_user_conn(&mut tx, user_id).await?;
+
+    sqlx::query("UPDATE users SET password = $1, updated_at = NOW() WHERE id = $2")
+        .bind(new_password_hash)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("DELETE FROM user_sessions WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(existing.name)
+}
+
+pub async fn delete_owner_user(
+    pool: &PgPool,
+    actor_id: i64,
+    user_id: i64,
+) -> Result<String, PosRepoError> {
+    if actor_id == user_id {
+        return Err(PosRepoError::Validation(
+            "لا يمكنك حذف حسابك الشخصي".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let existing = load_owner_user_conn(&mut tx, user_id).await?;
+
+    if existing.role == "owner" {
+        let other_owners: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM users WHERE role = 'owner' AND deleted_at IS NULL AND id <> $1",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if other_owners == 0 {
+            return Err(PosRepoError::Conflict(
+                "لا يمكن حذف آخر حساب مالك نشط".to_string(),
+            ));
+        }
+    }
+
+    sqlx::query("UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("DELETE FROM user_sessions WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(existing.name)
+}
+
+pub async fn get_financial_report(
+    pool: &PgPool,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+    branch_id: Option<i64>,
+) -> Result<FinancialReport, PosRepoError> {
+    if start_date > end_date {
+        return Err(PosRepoError::Validation(
+            "تاريخ البداية يجب أن يكون أقدم من أو مساوياً لتاريخ النهاية".to_string(),
+        ));
+    }
+
+    let start_dt = start_date
+        .and_hms_opt(0, 0, 0)
+        .expect("valid start midnight")
+        .and_utc();
+    let end_exclusive = (end_date + Duration::days(1))
+        .and_hms_opt(0, 0, 0)
+        .expect("valid end midnight")
+        .and_utc();
+
+    let mut conn = pool.acquire().await?;
+    let (currency_code, currency_symbol) = load_default_currency_conn(&mut conn).await?;
+
+    let (gross_sales, total_discounts, total_tax, total_service_charge, net_sales, invoices_count): (
+        Decimal,
+        Decimal,
+        Decimal,
+        Decimal,
+        Decimal,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT COALESCE(SUM(amount), 0::NUMERIC),
+                COALESCE(SUM(discount), 0::NUMERIC),
+                COALESCE(SUM(tax_amount), 0::NUMERIC),
+                COALESCE(SUM(service_charge), 0::NUMERIC),
+                COALESCE(SUM(final_amount), 0::NUMERIC),
+                COUNT(*)
+         FROM invoices
+         WHERE status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let order_items_cost: Decimal = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(oi.quantity::NUMERIC * COALESCE(pv.cost_price, p.cost_price, 0::NUMERIC)), 0::NUMERIC)
+         FROM invoices i
+         JOIN order_items oi ON oi.order_id = i.order_id
+         LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+         LEFT JOIN products p ON p.id = oi.product_id
+         WHERE i.status = 'completed'
+           AND i.deleted_at IS NULL
+           AND i.created_at >= $1
+           AND i.created_at < $2
+           AND ($3::BIGINT IS NULL OR i.branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let manual_cost: Decimal = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(mic.total_cost), 0::NUMERIC)
+         FROM manual_invoice_costs mic
+         JOIN invoices i ON i.id = mic.invoice_id
+         WHERE i.status = 'completed'
+           AND i.deleted_at IS NULL
+           AND i.created_at >= $1
+           AND i.created_at < $2
+           AND ($3::BIGINT IS NULL OR i.branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let cancelled_orders_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM orders
+         WHERE status = 'cancelled'
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let estimated_cost = (order_items_cost + manual_cost).round_dp(2);
+    let estimated_profit = (net_sales - estimated_cost).round_dp(2);
+    let profit_margin_pct = if net_sales > Decimal::ZERO {
+        ((estimated_profit * Decimal::from(100)) / net_sales).round_dp(1)
+    } else {
+        Decimal::ZERO
+    };
+    let average_invoice = if invoices_count > 0 {
+        (net_sales / Decimal::from(invoices_count)).round_dp(2)
+    } else {
+        Decimal::ZERO
+    };
+
+    let payment_breakdown = sqlx::query_as::<_, PaymentBreakdownRow>(
+        "SELECT payment_method,
+                COUNT(*) AS invoices_count,
+                COALESCE(SUM(final_amount), 0::NUMERIC) AS total_amount
+         FROM invoices
+         WHERE status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)
+         GROUP BY payment_method
+         ORDER BY total_amount DESC",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let daily_series = sqlx::query_as::<_, FinancialDailyRow>(
+        "SELECT (created_at AT TIME ZONE 'UTC')::DATE AS date,
+                COUNT(*) AS invoices_count,
+                COALESCE(SUM(final_amount), 0::NUMERIC) AS net_sales,
+                COALESCE(SUM(discount), 0::NUMERIC) AS discounts,
+                COALESCE(SUM(tax_amount), 0::NUMERIC) AS tax_amount
+         FROM invoices
+         WHERE status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)
+         GROUP BY (created_at AT TIME ZONE 'UTC')::DATE
+         ORDER BY date ASC",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let branch_perf_raw = sqlx::query_as::<_, BranchPerfRawRow>(
+        "SELECT b.id AS branch_id,
+                b.name AS branch_name,
+                COALESCE(SUM(i.final_amount) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= DATE_TRUNC('day', NOW())
+                ), 0::NUMERIC) AS sales_today,
+                COALESCE(SUM(i.final_amount) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= $1
+                    AND i.created_at < $2
+                ), 0::NUMERIC) AS sales_30d,
+                COUNT(i.id) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= $1
+                    AND i.created_at < $2
+                ) AS orders_count
+         FROM branches b
+         LEFT JOIN invoices i ON i.branch_id = b.id
+         WHERE ($3::BIGINT IS NULL OR b.id = $3)
+         GROUP BY b.id, b.name
+         ORDER BY sales_30d DESC, b.id ASC",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let top_products = sqlx::query_as::<_, TopProductReportRow>(
+        "SELECT ii.product_name,
+                COALESCE(SUM(ii.quantity), 0)::BIGINT AS units_sold,
+                COALESCE(SUM(ii.total), 0::NUMERIC) AS revenue
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id
+         WHERE i.status = 'completed'
+           AND i.deleted_at IS NULL
+           AND i.created_at >= $1
+           AND i.created_at < $2
+           AND ($3::BIGINT IS NULL OR i.branch_id = $3)
+         GROUP BY ii.product_name
+         ORDER BY revenue DESC, units_sold DESC
+         LIMIT 15",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let staff_performance = sqlx::query_as::<_, StaffReportRow>(
+        "SELECT u.id AS user_id,
+                u.name AS user_name,
+                u.role,
+                COUNT(i.id) AS invoices_count,
+                COALESCE(SUM(i.final_amount), 0::NUMERIC) AS total_sales
+         FROM invoices i
+         JOIN users u ON u.id = i.cashier_id
+         WHERE i.status = 'completed'
+           AND i.deleted_at IS NULL
+           AND i.created_at >= $1
+           AND i.created_at < $2
+           AND ($3::BIGINT IS NULL OR i.branch_id = $3)
+         GROUP BY u.id, u.name, u.role
+         ORDER BY total_sales DESC
+         LIMIT 15",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(FinancialReport {
+        start_date,
+        end_date,
+        branch_id,
+        currency_code,
+        currency_symbol,
+        gross_sales,
+        total_discounts,
+        total_tax,
+        total_service_charge,
+        net_sales,
+        estimated_cost,
+        estimated_profit,
+        profit_margin_pct,
+        invoices_count,
+        cancelled_orders_count,
+        average_invoice,
+        payment_breakdown,
+        daily_series,
+        branch_breakdown: attach_share_percent(branch_perf_raw),
+        top_products,
+        staff_performance,
+    })
+}
+
+pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, PosRepoError> {
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT setting_key, setting_value FROM system_settings")
+            .fetch_all(pool)
+            .await?;
+
+    let mut payload = SystemSettingsPayload {
+        cafe_name: "injezly cafe".to_string(),
+        tax_rate: "0".to_string(),
+        service_fee_rate: "0".to_string(),
+        receipt_footer: "شكراً لزيارتكم".to_string(),
+        cafe_logo: String::new(),
+        qr_code_url: String::new(),
+        timezone: "Africa/Cairo".to_string(),
+        time_format: "12".to_string(),
+        show_kitchen_buttons: true,
+        show_financial_details: true,
+    };
+
+    for (k, v) in rows {
+        let val = v.unwrap_or_default();
+        match k.as_str() {
+            "cafe_name" if !val.is_empty() => payload.cafe_name = val,
+            "tax_rate" if !val.is_empty() => payload.tax_rate = val,
+            "service_fee_rate" if !val.is_empty() => payload.service_fee_rate = val,
+            "receipt_footer" => payload.receipt_footer = val,
+            "cafe_logo" => payload.cafe_logo = val,
+            "qr_code_url" => payload.qr_code_url = val,
+            "timezone" if !val.is_empty() => payload.timezone = val,
+            "time_format" if !val.is_empty() => payload.time_format = val,
+            "show_kitchen_buttons" => payload.show_kitchen_buttons = val == "1" || val == "true",
+            "show_financial_details" => {
+                payload.show_financial_details = val == "1" || val == "true";
+            }
+            _ => {}
+        }
+    }
+
+    Ok(payload)
+}
+
+pub async fn update_owner_settings(
+    pool: &PgPool,
+    payload: SystemSettingsPayload,
+) -> Result<SystemSettingsPayload, PosRepoError> {
+    let cafe_name = payload.cafe_name.trim();
+    if cafe_name.is_empty() {
+        return Err(PosRepoError::Validation("اسم المقهى مطلوب".to_string()));
+    }
+    let tax = Decimal::from_str(payload.tax_rate.trim())
+        .map_err(|_| PosRepoError::Validation("نسبة الضريبة غير صالحة".to_string()))?;
+    let service = Decimal::from_str(payload.service_fee_rate.trim())
+        .map_err(|_| PosRepoError::Validation("نسبة الخدمة غير صالحة".to_string()))?;
+    let hundred = Decimal::from(100);
+    if tax < Decimal::ZERO || tax > hundred || service < Decimal::ZERO || service > hundred {
+        return Err(PosRepoError::Validation(
+            "نسبة الضريبة والخدمة يجب أن تكون بين 0 و 100".to_string(),
+        ));
+    }
+    if payload.time_format != "12" && payload.time_format != "24" {
+        return Err(PosRepoError::Validation(
+            "تنسيق الوقت يجب أن يكون 12 أو 24".to_string(),
+        ));
+    }
+
+    let entries = [
+        ("cafe_name", cafe_name.to_string()),
+        ("tax_rate", tax.normalize().to_string()),
+        ("service_fee_rate", service.normalize().to_string()),
+        ("receipt_footer", payload.receipt_footer.trim().to_string()),
+        ("cafe_logo", payload.cafe_logo.trim().to_string()),
+        ("qr_code_url", payload.qr_code_url.trim().to_string()),
+        ("timezone", payload.timezone.trim().to_string()),
+        ("time_format", payload.time_format.clone()),
+        (
+            "show_kitchen_buttons",
+            if payload.show_kitchen_buttons { "1" } else { "0" }.to_string(),
+        ),
+        (
+            "show_financial_details",
+            if payload.show_financial_details { "1" } else { "0" }.to_string(),
+        ),
+    ];
+
+    let mut tx = pool.begin().await?;
+    for (key, value) in entries {
+        sqlx::query(
+            "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (setting_key)
+             DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    get_owner_settings(pool).await
+}
+
+pub async fn list_currencies(pool: &PgPool) -> Result<Vec<CurrencyRow>, PosRepoError> {
+    sqlx::query_as::<_, CurrencyRow>(
+        "SELECT id, name, code, symbol, exchange_rate, is_default, created_at
+         FROM currencies
+         ORDER BY is_default DESC, id ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(Into::into)
+}
+
+pub async fn upsert_currency(
+    pool: &PgPool,
+    input: CurrencyUpsertInput,
+) -> Result<CurrencyRow, PosRepoError> {
+    let name = input.name.trim();
+    let code = input.code.trim().to_ascii_uppercase();
+    let symbol = input.symbol.trim();
+
+    if name.is_empty() || symbol.is_empty() || code.len() < 2 || code.len() > 10 {
+        return Err(PosRepoError::Validation(
+            "بيانات العملة غير مكتملة أو الرمز غير صالح".to_string(),
+        ));
+    }
+    if input.exchange_rate <= Decimal::ZERO {
+        return Err(PosRepoError::Validation(
+            "سعر الصرف يجب أن يكون أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let currency_id: i64 = if let Some(cid) = input.id {
+        let res = sqlx::query_scalar::<_, i64>(
+            "UPDATE currencies
+             SET name = $1, code = $2, symbol = $3, exchange_rate = $4, updated_at = NOW()
+             WHERE id = $5
+             RETURNING id",
+        )
+        .bind(name)
+        .bind(&code)
+        .bind(symbol)
+        .bind(input.exchange_rate)
+        .bind(cid)
+        .fetch_optional(&mut *tx)
+        .await;
+
+        match res {
+            Ok(Some(id)) => id,
+            Ok(None) => return Err(PosRepoError::NotFound("العملة غير موجودة".to_string())),
+            Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
+                return Err(PosRepoError::Conflict("كود العملة مستخدم بالفعل".to_string()));
+            }
+            Err(err) => return Err(PosRepoError::Database(err)),
+        }
+    } else {
+        let res = sqlx::query_scalar::<_, i64>(
+            "INSERT INTO currencies (name, code, symbol, exchange_rate, is_default)
+             VALUES ($1, $2, $3, $4, FALSE)
+             RETURNING id",
+        )
+        .bind(name)
+        .bind(&code)
+        .bind(symbol)
+        .bind(input.exchange_rate)
+        .fetch_one(&mut *tx)
+        .await;
+
+        match res {
+            Ok(id) => id,
+            Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
+                return Err(PosRepoError::Conflict("كود العملة موجود بالفعل".to_string()));
+            }
+            Err(err) => return Err(PosRepoError::Database(err)),
+        }
+    };
+
+    let row = sqlx::query_as::<_, CurrencyRow>(
+        "SELECT id, name, code, symbol, exchange_rate, is_default, created_at
+         FROM currencies
+         WHERE id = $1",
+    )
+    .bind(currency_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn set_default_currency(
+    pool: &PgPool,
+    currency_id: i64,
+) -> Result<CurrencyRow, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM currencies WHERE id = $1 LIMIT 1")
+            .bind(currency_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if exists.is_none() {
+        return Err(PosRepoError::NotFound("العملة غير موجودة".to_string()));
+    }
+
+    sqlx::query("UPDATE currencies SET is_default = FALSE WHERE is_default = TRUE")
+        .execute(&mut *tx)
+        .await?;
+    let row = sqlx::query_as::<_, CurrencyRow>(
+        "UPDATE currencies
+         SET is_default = TRUE, updated_at = NOW()
+         WHERE id = $1
+         RETURNING id, name, code, symbol, exchange_rate, is_default, created_at",
+    )
+    .bind(currency_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn delete_currency(pool: &PgPool, currency_id: i64) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT code, is_default FROM currencies WHERE id = $1 LIMIT 1")
+            .bind(currency_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (code, is_default) =
+        row.ok_or_else(|| PosRepoError::NotFound("العملة غير موجودة".to_string()))?;
+
+    if is_default {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حذف العملة الافتراضية".to_string(),
+        ));
+    }
+
+    sqlx::query("DELETE FROM currencies WHERE id = $1")
+        .bind(currency_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(code)
+}
+
+pub async fn list_activity_logs(
+    pool: &PgPool,
+    limit: i64,
+) -> Result<Vec<ActivityLogRow>, PosRepoError> {
+    let clamped = limit.clamp(1, 200);
+    sqlx::query_as::<_, ActivityLogRow>(
+        "SELECT al.id,
+                al.user_id,
+                COALESCE(u.name, 'النظام') AS user_name,
+                COALESCE(u.role, 'owner') AS user_role,
+                al.action,
+                al.details,
+                al.ip_address,
+                al.created_at
+         FROM activity_log al
+         LEFT JOIN users u ON u.id = al.user_id
+         ORDER BY al.created_at DESC, al.id DESC
+         LIMIT $1",
+    )
+    .bind(clamped)
+    .fetch_all(pool)
+    .await
+    .map_err(Into::into)
+}
+
+async fn query_table_json(conn: &mut PgConnection, table: &str) -> Result<serde_json::Value, PosRepoError> {
+    let sql = format!("SELECT COALESCE(json_agg(t), '[]'::json)::TEXT FROM {table} t");
+    let raw: String = sqlx::query_scalar(&sql).fetch_one(&mut *conn).await?;
+    serde_json::from_str(&raw)
+        .map_err(|e| PosRepoError::Validation(format!("خطأ تسلسل جدول {table}: {e}")))
+}
+
+pub async fn build_logical_snapshot_json(pool: &PgPool) -> Result<serde_json::Value, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    let tables = [
+        "branches",
+        "system_settings",
+        "currencies",
+        "product_categories",
+        "products",
+        "product_variants",
+        "category_branches",
+        "product_branches",
+        "inventory",
+        "tables",
+        "orders",
+        "order_items",
+        "invoices",
+        "invoice_items",
+    ];
+
+    let mut data_map = serde_json::Map::new();
+    for t in tables {
+        let rows_json = query_table_json(&mut conn, t).await?;
+        data_map.insert(t.to_string(), rows_json);
+    }
+
+    Ok(json!({
+        "format": "injezly-cafe-backup-v1",
+        "created_at": Utc::now(),
+        "tables": data_map,
+    }))
+}
+
+pub async fn list_backup_records(pool: &PgPool) -> Result<Vec<BackupRecordRow>, PosRepoError> {
+    sqlx::query_as::<_, BackupRecordRow>(
+        "SELECT br.id,
+                br.filename,
+                br.size_bytes,
+                br.checksum_sha256,
+                br.created_by,
+                u.name AS created_by_name,
+                br.created_at
+         FROM backup_records br
+         LEFT JOIN users u ON u.id = br.created_by
+         ORDER BY br.created_at DESC, br.id DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(Into::into)
+}
+
+pub async fn insert_backup_record(
+    pool: &PgPool,
+    filename: &str,
+    size_bytes: i64,
+    checksum_sha256: &str,
+    created_by: i64,
+) -> Result<BackupRecordRow, PosRepoError> {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO backup_records (filename, size_bytes, checksum_sha256, created_by)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id",
+    )
+    .bind(filename)
+    .bind(size_bytes)
+    .bind(checksum_sha256)
+    .bind(created_by)
+    .fetch_one(pool)
+    .await?;
+
+    get_backup_record(pool, id).await
+}
+
+pub async fn get_backup_record(
+    pool: &PgPool,
+    backup_id: i64,
+) -> Result<BackupRecordRow, PosRepoError> {
+    sqlx::query_as::<_, BackupRecordRow>(
+        "SELECT br.id,
+                br.filename,
+                br.size_bytes,
+                br.checksum_sha256,
+                br.created_by,
+                u.name AS created_by_name,
+                br.created_at
+         FROM backup_records br
+         LEFT JOIN users u ON u.id = br.created_by
+         WHERE br.id = $1
+         LIMIT 1",
+    )
+    .bind(backup_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("سجل النسخة الاحتياطية غير موجود".to_string()))
+}
+
+pub async fn delete_backup_record(pool: &PgPool, backup_id: i64) -> Result<String, PosRepoError> {
+    let filename: Option<String> = sqlx::query_scalar(
+        "DELETE FROM backup_records WHERE id = $1 RETURNING filename",
+    )
+    .bind(backup_id)
+    .fetch_optional(pool)
+    .await?;
+    filename.ok_or_else(|| PosRepoError::NotFound("سجل النسخة الاحتياطية غير موجود".to_string()))
+}

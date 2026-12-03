@@ -1,4 +1,5 @@
 pub mod activation;
+pub mod backup;
 pub mod password;
 pub mod production;
 pub mod tokens;
@@ -11,4 +12,6 @@ pub enum SecurityError {
     PasswordHash(String),
     #[error("insecure production configuration: {0}")]
     InsecureProductionConfig(String),
+    #[error("backup encryption/verification failed: {0}")]
+    BackupCrypto(String),
 }

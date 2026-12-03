@@ -18,6 +18,7 @@ import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
 import { ComponentKitView } from './ComponentKitView';
 import { KitchenDisplayView } from './KitchenDisplayView';
+import { OwnerWorkspaceView } from './OwnerWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
 
 interface StageRow {
@@ -34,8 +35,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '2', version: 'v0.1.0-alpha.2', nameAr: 'مكونات IIDS الموحدة وتسجيل الدخول', nameEn: 'IIDS Shared Kit & Login', state: 'done' },
   { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'done' },
   { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'done' },
-  { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'current' },
-  { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'planned' },
+  { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'done' },
+  { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'current' },
   { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'planned' },
 ];
 
@@ -44,15 +45,16 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
     case 'owner':
       return [
         { id: 'overview', label: t('الإدارة', 'Overview'), icon: 'store' },
+        { id: 'branches', label: t('الفروع', 'Branches'), icon: 'globe' },
+        { id: 'catalog', label: t('القائمة', 'Catalog'), icon: 'coffee' },
+        { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
+        { id: 'users', label: t('المستخدمون', 'Users'), icon: 'users' },
+        { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
         { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
-        { id: 'availability', label: t('التوفر', 'Menu'), icon: 'all' },
-        { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
-        { id: 'orders', label: t('الفواتير', 'Invoices'), icon: 'orders' },
         { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
         { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
         { id: 'kit', label: t('المكونات', 'IIDS Kit'), icon: 'layers' },
-        { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
       ];
     case 'branch_manager':
       return [
@@ -86,8 +88,16 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
 }
 
 export function RoleWorkspacePage() {
-  const { user, health, redirectPath, branches, selectedBranchId, setSelectedBranchId, logout } =
-    useAuth();
+  const {
+    user,
+    health,
+    redirectPath,
+    branches,
+    selectedBranchId,
+    setSelectedBranchId,
+    refreshBootstrap,
+    logout,
+  } = useAuth();
   const { lang, isAr, toggleLang, t, roleLabel } = useI18n();
   const { pushToast } = useToast();
 
@@ -105,6 +115,14 @@ export function RoleWorkspacePage() {
 
   const activeBranch = branches.find((b) => b.id === selectedBranchId);
   const posBranchId = selectedBranchId ?? user.branch_id ?? branches[0]?.id ?? null;
+  const isOwnerWorkspaceView =
+    user.role === 'owner' &&
+    (activeNav === 'overview' ||
+      activeNav === 'branches' ||
+      activeNav === 'catalog' ||
+      activeNav === 'reports' ||
+      activeNav === 'users' ||
+      activeNav === 'settings');
   const isBranchManagerView =
     (user.role === 'branch_manager' &&
       (activeNav === 'overview' ||
@@ -125,6 +143,7 @@ export function RoleWorkspacePage() {
     (user.role === 'employee' && activeNav === 'overview') ||
     (user.role !== 'employee' && activeNav === 'kitchen');
   const hideOuterHead =
+    isOwnerWorkspaceView ||
     isBranchManagerView ||
     (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) ||
     isWaiterFloorView ||
@@ -238,13 +257,28 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.1.0-alpha.5'}
+              {health?.version ?? 'v0.1.0-alpha.6'}
             </Badge>
           </div>
         </div>
       )}
 
-      {isBranchManagerView ? (
+      {isOwnerWorkspaceView ? (
+        <OwnerWorkspaceView
+          tab={
+            activeNav === 'branches' ||
+            activeNav === 'catalog' ||
+            activeNav === 'reports' ||
+            activeNav === 'users' ||
+            activeNav === 'settings'
+              ? activeNav
+              : 'overview'
+          }
+          selectedBranchId={selectedBranchId}
+          currentUserId={user.id}
+          onBranchesUpdated={() => void refreshBootstrap()}
+        />
+      ) : isBranchManagerView ? (
         <BranchManagerView
           tab={
             activeNav === 'inventory' || activeNav === 'availability' || activeNav === 'staff'
@@ -313,8 +347,8 @@ export function RoleWorkspacePage() {
             />
             <StatCard
               label={t('إصدار المرحلة', 'Stage Build')}
-              value={<span className="ids-num">alpha.5</span>}
-              hint="Branch Manager + Inventory"
+              value={<span className="ids-num">alpha.6</span>}
+              hint="Owner, Reports & Encrypted Backups"
               icon="key"
             />
           </div>

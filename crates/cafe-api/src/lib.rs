@@ -2,6 +2,7 @@ pub mod auth;
 pub mod error;
 pub mod manager;
 pub mod ops;
+pub mod owner;
 pub mod pos;
 pub mod rate_limit;
 pub mod realtime;
@@ -37,6 +38,7 @@ pub struct AppState {
     pub is_production: bool,
     pub login_limiter: Arc<LoginRateLimiter>,
     pub realtime: Arc<RealtimeHub>,
+    pub backup_dir: PathBuf,
 }
 
 impl AppState {
@@ -46,6 +48,11 @@ impl AppState {
         activation_salt: String,
         is_production: bool,
     ) -> Self {
+        let backup_dir = std::env::var("CAFE_BACKUP_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("injezly_cafe_backups"));
         Self {
             db,
             version,
@@ -53,7 +60,13 @@ impl AppState {
             is_production,
             login_limiter: Arc::new(LoginRateLimiter::default()),
             realtime: Arc::new(RealtimeHub::default()),
+            backup_dir,
         }
+    }
+
+    pub fn with_backup_dir(mut self, dir: PathBuf) -> Self {
+        self.backup_dir = dir;
+        self
     }
 }
 
@@ -209,7 +222,66 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route(
             "/manager/staff/{id}/delete",
             post(manager::post_delete_staff),
-        );
+        )
+        .route("/owner/overview", get(owner::get_overview))
+        .route(
+            "/owner/branches",
+            get(owner::get_branches).post(owner::post_create_branch),
+        )
+        .route("/owner/branches/{id}/update", post(owner::post_update_branch))
+        .route("/owner/branches/{id}/delete", post(owner::post_delete_branch))
+        .route("/owner/catalog", get(owner::get_catalog))
+        .route("/owner/categories", post(owner::post_create_category))
+        .route(
+            "/owner/categories/{id}/update",
+            post(owner::post_update_category),
+        )
+        .route(
+            "/owner/categories/{id}/delete",
+            post(owner::post_delete_category),
+        )
+        .route("/owner/products", post(owner::post_create_product))
+        .route("/owner/products/{id}/update", post(owner::post_update_product))
+        .route("/owner/products/{id}/delete", post(owner::post_delete_product))
+        .route(
+            "/owner/users",
+            get(owner::get_users).post(owner::post_create_user),
+        )
+        .route("/owner/users/{id}/update", post(owner::post_update_user))
+        .route(
+            "/owner/users/{id}/reset-password",
+            post(owner::post_reset_user_password),
+        )
+        .route("/owner/users/{id}/delete", post(owner::post_delete_user))
+        .route("/owner/reports/financial", get(owner::get_report_financial))
+        .route("/owner/reports/export.csv", get(owner::get_report_csv))
+        .route(
+            "/owner/settings",
+            get(owner::get_settings).post(owner::post_settings),
+        )
+        .route(
+            "/owner/currencies",
+            get(owner::get_currencies).post(owner::post_upsert_currency),
+        )
+        .route(
+            "/owner/currencies/{id}/default",
+            post(owner::post_set_default_currency),
+        )
+        .route(
+            "/owner/currencies/{id}/delete",
+            post(owner::post_delete_currency),
+        )
+        .route("/owner/activity-log", get(owner::get_activity_log))
+        .route(
+            "/owner/backups",
+            get(owner::get_backups).post(owner::post_create_backup),
+        )
+        .route("/owner/backups/{id}/verify", post(owner::post_verify_backup))
+        .route(
+            "/owner/backups/{id}/download",
+            get(owner::get_download_backup),
+        )
+        .route("/owner/backups/{id}/delete", post(owner::post_delete_backup));
 
     let mut router = Router::new()
         .nest("/api/v1", api_routes)
@@ -252,7 +324,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.5",
+                "0.1.0-alpha.6",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -287,7 +359,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.5",
+                "0.1.0-alpha.6",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

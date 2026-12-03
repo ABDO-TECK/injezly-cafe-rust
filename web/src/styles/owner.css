@@ -1,0 +1,208 @@
+/* Industrial Pro Owner Dashboard, Charts, Reports & Backup Center Styles */
+
+.own-head-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.own-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.own-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.own-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.own-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.own-bars {
+  height: 210px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+  padding: 12px 10px 6px;
+  border-bottom: 1px solid var(--ids-border);
+  background: var(--ids-raised);
+  border-radius: var(--ids-radius-control);
+}
+
+.own-bar-col {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+.own-bar-pair {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  min-height: 0;
+}
+
+.own-bar {
+  width: 14px;
+  min-height: 4px;
+  border-radius: 3px 3px 0 0;
+  background: var(--ids-accent);
+  transition: height var(--ids-motion-fast) ease;
+}
+
+.own-bar.is-prev {
+  background: #42464f;
+}
+
+.own-bar-label {
+  font-size: 11px;
+  color: var(--ids-muted);
+  white-space: nowrap;
+}
+
+.own-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--ids-muted);
+}
+
+.own-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.own-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.own-branch-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ids-border);
+}
+
+.own-branch-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.own-branch-row:first-child {
+  padding-top: 0;
+}
+
+.own-progress {
+  height: 7px;
+  background: var(--ids-raised);
+  border: 1px solid var(--ids-border);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.own-progress > i {
+  display: block;
+  height: 100%;
+  background: var(--ids-accent);
+  border-radius: 999px;
+}
+
+.own-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--ids-panel);
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-card);
+}
+
+.own-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.own-form-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.own-branch-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.own-branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--ids-raised);
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-control);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.own-variant-editor {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.own-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 1120px) {
+  .own-split,
+  .own-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .own-form-2,
+  .own-variant-editor {
+    grid-template-columns: 1fr;
+  }
+}

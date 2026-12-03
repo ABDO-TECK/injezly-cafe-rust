@@ -12,4 +12,5 @@ hex.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 subtle.workspace = true
+aes-gcm.workspace = true
 thiserror.workspace = true

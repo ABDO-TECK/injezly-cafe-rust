@@ -1,6 +1,7 @@
 pub mod auth_repo;
 pub mod manager_repo;
 pub mod ops_repo;
+pub mod owner_repo;
 pub mod pos_repo;
 pub mod seed;
 pub mod system_repo;
