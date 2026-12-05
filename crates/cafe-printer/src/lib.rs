@@ -1,0 +1,181 @@
+pub mod escpos;
+pub mod templates;
+pub mod transport;
+
+pub use escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
+pub use templates::{
+    build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
+    build_test_slip_escpos, KitchenTicketDocument, KitchenTicketLineItem, PrinterProfile,
+    ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
+};
+pub use transport::{
+    detect_lan_ipv4_addresses, discover_system_printers, dispatch_escpos, DispatchOutcome,
+    PrinterConnectionType, PrinterError,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn escpos_builder_emits_init_align_bold_qr_drawer_and_cut() {
+        let mut b = EscPosBuilder::new();
+        b.init()
+            .codepage(0)
+            .align(Align::Center)
+            .bold(true)
+            .line("INJEZLY CAFE")
+            .qr_code("https://injezly.example/inv/1", 5)
+            .open_cash_drawer()
+            .cut_partial();
+
+        let (bytes, preview) = b.into_parts();
+        assert!(bytes.starts_with(&[0x1B, 0x40]));
+        assert!(bytes.windows(2).any(|w| w == [0x1B, 0x70]));
+        assert!(bytes.windows(4).any(|w| w == [0x1D, 0x56, 0x42, 0x00]));
+        assert!(bytes.windows(3).any(|w| w == [0x1D, 0x28, 0x6B]));
+        assert!(preview.contains("INJEZLY CAFE"));
+        assert!(preview.contains("[QR: https://injezly.example/inv/1]"));
+    }
+
+    #[test]
+    fn receipt_template_renders_80mm_and_58mm_with_preview() {
+        let doc = ReceiptDocument {
+            invoice_id: 42,
+            daily_order_number: Some(7),
+            cafe_name: "Injezly Industrial".to_string(),
+            branch_name: "Main Branch".to_string(),
+            cashier_name: "Omar".to_string(),
+            payment_method: "cash".to_string(),
+            created_at_display: "12:30".to_string(),
+            subtotal: dec!(100.00),
+            discount: dec!(10.00),
+            tax_rate: dec!(14.00),
+            tax_amount: dec!(12.60),
+            service_charge: dec!(0.00),
+            final_amount: dec!(102.60),
+            currency_symbol: "EGP".to_string(),
+            receipt_footer: "Thank you!".to_string(),
+            qr_code_url: String::new(),
+            items: vec![ReceiptLineItem {
+                product_name: "Flat White".to_string(),
+                quantity: 2,
+                unit_price: dec!(50.00),
+                line_total: dec!(100.00),
+            }],
+        };
+
+        let profile80 = PrinterProfile {
+            name: "POS-80".to_string(),
+            paper_width_mm: 80,
+            auto_cut: true,
+            open_cash_drawer: true,
+            codepage: 0,
+            copies: 1,
+        };
+        let r80 = build_receipt_escpos(&doc, &profile80, None);
+        assert!(r80.preview_text.contains("Flat White"));
+        assert!(r80.preview_text.contains("102.60 EGP"));
+        assert!(r80.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
+
+        let mut profile58 = profile80;
+        profile58.paper_width_mm = 58;
+        profile58.open_cash_drawer = false;
+        let r58 = build_receipt_escpos(&doc, &profile58, None);
+        assert!(r58.preview_text.contains("--------------------------------"));
+        assert!(!r58.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
+    }
+
+    #[test]
+    fn kitchen_ticket_template_groups_categories_without_drawer_kick() {
+        let doc = KitchenTicketDocument {
+            order_id: 99,
+            daily_order_number: Some(15),
+            branch_name: "Main Branch".to_string(),
+            order_type: "dine_in".to_string(),
+            table_number: Some(4),
+            customer_name: None,
+            notes: Some("Serve together".to_string()),
+            created_at_display: "12:35".to_string(),
+            items: vec![
+                KitchenTicketLineItem {
+                    category_name: "Coffee".to_string(),
+                    product_name: "Espresso".to_string(),
+                    variant_size: Some("Double".to_string()),
+                    quantity: 2,
+                    notes: Some("Extra hot".to_string()),
+                },
+                KitchenTicketLineItem {
+                    category_name: "Food".to_string(),
+                    product_name: "Croissant".to_string(),
+                    variant_size: None,
+                    quantity: 1,
+                    notes: None,
+                },
+            ],
+        };
+        let profile = PrinterProfile {
+            name: "Kitchen-80".to_string(),
+            paper_width_mm: 80,
+            auto_cut: true,
+            open_cash_drawer: true,
+            codepage: 0,
+            copies: 1,
+        };
+        let rendered = build_kitchen_ticket_escpos(&doc, &profile);
+        assert!(rendered.preview_text.contains("KITCHEN #15"));
+        assert!(rendered.preview_text.contains("[Coffee]"));
+        assert!(rendered.preview_text.contains("[Food]"));
+        assert!(rendered.preview_text.contains("Extra hot"));
+        assert!(!rendered.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
+    }
+
+    #[tokio::test]
+    async fn tcp_transport_dispatches_exact_bytes_to_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            socket.read_to_end(&mut buf).await.unwrap();
+            buf
+        });
+
+        let payload = b"\x1B\x40HELLO_PRINTER\n\x1DV\x42\x00";
+        let outcome = dispatch_escpos(PrinterConnectionType::NetworkTcp, &addr, payload, 1)
+            .await
+            .unwrap();
+        assert!(outcome.dispatched_hardware);
+        assert_eq!(outcome.bytes_sent, payload.len());
+
+        let received = server.await.unwrap();
+        assert_eq!(received, payload);
+    }
+
+    #[tokio::test]
+    async fn raw_device_transport_writes_exact_bytes_and_copies() {
+        let temp_path =
+            std::env::temp_dir().join(format!("injezly_raw_printer_{}.bin", std::process::id()));
+        tokio::fs::write(&temp_path, &[]).await.unwrap();
+
+        let payload = b"\x1B\x40TEST\n";
+        let outcome = dispatch_escpos(
+            PrinterConnectionType::RawDevice,
+            &temp_path.to_string_lossy(),
+            payload,
+            2,
+        )
+        .await
+        .unwrap();
+        assert!(outcome.dispatched_hardware);
+        assert_eq!(outcome.bytes_sent, payload.len() * 2);
+
+        let disk = tokio::fs::read(&temp_path).await.unwrap();
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        assert_eq!(disk, b"\x1B\x40TEST\n\x1B\x40TEST\n");
+    }
+}

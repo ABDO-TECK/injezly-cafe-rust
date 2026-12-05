@@ -19,6 +19,7 @@ import { CashierPosView } from './CashierPosView';
 import { ComponentKitView } from './ComponentKitView';
 import { KitchenDisplayView } from './KitchenDisplayView';
 import { OwnerWorkspaceView } from './OwnerWorkspaceView';
+import { PrintersWorkspaceView } from './PrintersWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
 
 interface StageRow {
@@ -36,8 +37,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '3', version: 'v0.1.0-alpha.3', nameAr: 'الشريحة الأولى: الكاشير والفواتير', nameEn: 'Cashier POS Vertical Slice', state: 'done' },
   { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'done' },
   { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'done' },
-  { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'current' },
-  { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'planned' },
+  { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'done' },
+  { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -50,6 +51,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
         { id: 'users', label: t('المستخدمون', 'Users'), icon: 'users' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
+        { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
         { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
@@ -62,6 +64,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
         { id: 'availability', label: t('التوفر', 'Menu'), icon: 'all' },
         { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
+        { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
         { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
         { id: 'requests', label: t('الحجوزات', 'Bookings'), icon: 'dine' },
@@ -142,12 +145,15 @@ export function RoleWorkspacePage() {
   const isKitchenView =
     (user.role === 'employee' && activeNav === 'overview') ||
     (user.role !== 'employee' && activeNav === 'kitchen');
+  const isPrintersView =
+    (user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'printers';
   const hideOuterHead =
     isOwnerWorkspaceView ||
     isBranchManagerView ||
     (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) ||
     isWaiterFloorView ||
-    isKitchenView;
+    isKitchenView ||
+    isPrintersView;
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -257,7 +263,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.1.0-alpha.6'}
+              {health?.version ?? 'v0.1.0-alpha.7'}
             </Badge>
           </div>
         </div>
@@ -289,6 +295,8 @@ export function RoleWorkspacePage() {
           currentUserId={user.id}
           onNavigateTab={(next) => setActiveNav(next)}
         />
+      ) : isPrintersView ? (
+        <PrintersWorkspaceView branchId={posBranchId} userRole={user.role} />
       ) : isKitchenView ? (
         <KitchenDisplayView branchId={posBranchId} userRole={user.role} />
       ) : isWaiterFloorView ? (
@@ -347,8 +355,8 @@ export function RoleWorkspacePage() {
             />
             <StatCard
               label={t('إصدار المرحلة', 'Stage Build')}
-              value={<span className="ids-num">alpha.6</span>}
-              hint="Owner, Reports & Encrypted Backups"
+              value={<span className="ids-num">alpha.7</span>}
+              hint="Native ESC/POS & Tauri v2 Master Node"
               icon="key"
             />
           </div>

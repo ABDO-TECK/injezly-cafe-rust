@@ -1,16 +1,123 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use cafe_api::AppState;
+use cafe_printer::{detect_lan_ipv4_addresses, dispatch_escpos, PrinterConnectionType};
 use cafe_security::activation::{
     generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
 };
 use cafe_security::password::hash_password;
 use cafe_security::production::assert_safe_production_config;
+use serde::Serialize;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::str::FromStr;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-fn spawn_embedded_server(is_production: bool, activation_salt: String, admin_pwd: Option<String>) {
+#[derive(Clone, Serialize)]
+struct DesktopNodeInfo {
+    version: &'static str,
+    mode: &'static str,
+    platform: &'static str,
+    bind_host: String,
+    bind_port: u16,
+    lan_urls: Vec<String>,
+    data_dir: String,
+    backup_dir: String,
+}
+
+#[derive(Clone)]
+struct DesktopRuntimeState {
+    bind_host: String,
+    bind_port: u16,
+    data_dir: PathBuf,
+    backup_dir: PathBuf,
+}
+
+#[tauri::command]
+fn desktop_node_info(state: tauri::State<'_, DesktopRuntimeState>) -> DesktopNodeInfo {
+    let mut lan_urls: Vec<String> = detect_lan_ipv4_addresses()
+        .into_iter()
+        .map(|ip| format!("http://{ip}:{}", state.bind_port))
+        .collect();
+    let local_url = format!("http://127.0.0.1:{}", state.bind_port);
+    if !lan_urls.contains(&local_url) {
+        lan_urls.push(local_url);
+    }
+
+    DesktopNodeInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        mode: "desktop-master",
+        platform: std::env::consts::OS,
+        bind_host: state.bind_host.clone(),
+        bind_port: state.bind_port,
+        lan_urls,
+        data_dir: state.data_dir.to_string_lossy().to_string(),
+        backup_dir: state.backup_dir.to_string_lossy().to_string(),
+    }
+}
+
+#[tauri::command]
+fn list_system_printers() -> Vec<String> {
+    cafe_printer::discover_system_printers()
+}
+
+#[tauri::command]
+async fn dispatch_raw_escpos_bytes(
+    connection_type: String,
+    target: String,
+    bytes: Vec<u8>,
+    copies: Option<u8>,
+) -> Result<usize, String> {
+    let conn = PrinterConnectionType::from_str(&connection_type).map_err(|e| e.to_string())?;
+    let outcome = dispatch_escpos(conn, &target, &bytes, copies.unwrap_or(1))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(outcome.bytes_sent)
+}
+
+fn resolve_app_data_dir() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            return PathBuf::from(local).join("InjezlyCafe");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home).join(".injezly_cafe");
+        }
+    }
+    std::env::temp_dir().join("InjezlyCafe")
+}
+
+fn resolve_static_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("STATIC_DIR") {
+        let p = PathBuf::from(dir);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let candidate = parent.join("web/dist");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    let workspace_dist = PathBuf::from("web/dist");
+    if workspace_dist.exists() {
+        Some(workspace_dist)
+    } else {
+        None
+    }
+}
+
+fn spawn_embedded_server(
+    is_production: bool,
+    activation_salt: String,
+    admin_pwd: Option<String>,
+    runtime: DesktopRuntimeState,
+) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("create Tokio runtime");
         rt.block_on(async {
@@ -51,25 +158,20 @@ fn spawn_embedded_server(is_production: bool, activation_salt: String, admin_pwd
                 _ => None,
             };
 
-            let host = std::env::var("APP_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
-            let port: u16 = std::env::var("APP_PORT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8080);
-
-            let addr: SocketAddr = format!("{host}:{port}")
+            let addr: SocketAddr = format!("{}:{}", runtime.bind_host, runtime.bind_port)
                 .parse()
                 .expect("valid embedded server address");
 
-            let app = cafe_api::build_router(
-                AppState::new(
-                    db,
-                    env!("CARGO_PKG_VERSION"),
-                    activation_salt,
-                    is_production,
-                ),
-                Some(PathBuf::from("web/dist")),
-            );
+            let app_state = AppState::new(
+                db,
+                env!("CARGO_PKG_VERSION"),
+                activation_salt,
+                is_production,
+            )
+            .with_backup_dir(runtime.backup_dir.clone())
+            .with_node_meta("desktop-master", runtime.bind_host.clone(), runtime.bind_port);
+
+            let app = cafe_api::build_router(app_state, resolve_static_dir());
 
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
@@ -89,10 +191,20 @@ fn spawn_embedded_server(is_production: bool, activation_salt: String, admin_pwd
 fn main() {
     dotenvy::dotenv().ok();
 
+    let data_dir = resolve_app_data_dir();
+    let backup_dir = std::env::var("CAFE_BACKUP_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.join("backups"));
+    let _ = std::fs::create_dir_all(&data_dir);
+    let _ = std::fs::create_dir_all(&backup_dir);
+    let _ = dotenvy::from_path(data_dir.join(".env"));
+
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,cafe_api=debug,cafe_db=info".into()),
+                .unwrap_or_else(|_| "info,cafe_api=debug,cafe_db=info,cafe_printer=info".into()),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -112,9 +224,33 @@ fn main() {
     )
     .expect("safe production security configuration");
 
-    spawn_embedded_server(is_production, activation_salt, admin_default_password);
+    let host = std::env::var("APP_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let port: u16 = std::env::var("APP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8080);
+
+    let runtime = DesktopRuntimeState {
+        bind_host: host,
+        bind_port: port,
+        data_dir,
+        backup_dir,
+    };
+
+    spawn_embedded_server(
+        is_production,
+        activation_salt,
+        admin_default_password,
+        runtime.clone(),
+    );
 
     tauri::Builder::default()
+        .manage(runtime)
+        .invoke_handler(tauri::generate_handler![
+            desktop_node_info,
+            list_system_printers,
+            dispatch_raw_escpos_bytes
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Injezly Cafe desktop application");
 }

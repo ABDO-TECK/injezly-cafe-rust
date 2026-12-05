@@ -37,6 +37,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'pending' | 'preparing' | 'ready'>('all');
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [printingId, setPrintingId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadQueue = useCallback(async () => {
@@ -95,6 +96,27 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
       pushToast(err instanceof ApiError ? err.message : t('تعذر تحديث الحالة', 'Update failed'), 'bad');
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function handlePrintTicket(ticket: KdsTicket) {
+    if (!branchId) return;
+    setPrintingId(ticket.id);
+    try {
+      const res = await apiClient.printKitchenTicket(ticket.id, { branch_id: branchId });
+      pushToast(
+        res.dispatched_hardware
+          ? t(`طُبعت تذكرة المطبخ (${res.printer_name})`, `Kitchen ticket printed (${res.printer_name})`)
+          : t(`تمت معاينة تذكرة المطبخ (${res.printer_name})`, `Kitchen ticket previewed (${res.printer_name})`),
+        'good',
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر طباعة تذكرة المطبخ', 'Kitchen print failed'),
+        'bad',
+      );
+    } finally {
+      setPrintingId(null);
     }
   }
 
@@ -242,12 +264,21 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                       {typeLabel}
                     </div>
                   </div>
-                  <div style={{ textAlign: 'end' }}>
+                  <div style={{ textAlign: 'end', display: 'grid', gap: 4, justifyItems: 'end' }}>
                     <div className="ops-ticket-time ids-num">{elapsed.label}</div>
                     <div style={{ fontSize: 11.5, color: ticketColor, fontWeight: 600 }}>
                       {statusText}
                       {isLate ? t(' · متأخر', ' · Late') : ''}
                     </div>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      icon="printer"
+                      loading={printingId === ticket.id}
+                      onClick={() => void handlePrintTicket(ticket)}
+                    >
+                      {t('طباعة', 'Print')}
+                    </Button>
                   </div>
                 </header>
 

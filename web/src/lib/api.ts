@@ -1224,4 +1224,139 @@ export const apiClient = {
     apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/backups/${backupId}/delete`, {
       method: 'POST',
     }),
+  getNodeInfo: () => apiFetch<NodeInfoPayload>('/api/v1/system/node-info'),
+  getPrinters: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<PrinterRecord[]>(`/api/v1/printers${qs}`);
+  },
+  discoverSystemPrinters: () => apiFetch<SystemPrintersPayload>('/api/v1/printers/system'),
+  createPrinter: (payload: PrinterUpsertPayload) =>
+    apiFetch<PrinterRecord>('/api/v1/printers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePrinter: (printerId: number, payload: PrinterUpsertPayload) =>
+    apiFetch<PrinterRecord>(`/api/v1/printers/${printerId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deletePrinter: (printerId: number, branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<{ ok: boolean; deleted: string }>(`/api/v1/printers/${printerId}/delete${qs}`, {
+      method: 'POST',
+    });
+  },
+  getPrintJobs: (branchId?: number | null, limit = 50) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (branchId) qs.set('branch_id', String(branchId));
+    return apiFetch<PrintJobRecord[]>(`/api/v1/printers/jobs?${qs.toString()}`);
+  },
+  testPrinter: (printerId: number, payload: PrintActionPayload = {}) =>
+    apiFetch<PrintDispatchPayload>(`/api/v1/printers/${printerId}/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  printInvoiceReceipt: (invoiceId: number, payload: PrintActionPayload = {}) =>
+    apiFetch<PrintDispatchPayload>(`/api/v1/print/receipt/${invoiceId}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  printKitchenTicket: (orderId: number, payload: PrintActionPayload = {}) =>
+    apiFetch<PrintDispatchPayload>(`/api/v1/print/kitchen/${orderId}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  openCashDrawer: (payload: PrintActionPayload = {}) =>
+    apiFetch<PrintDispatchPayload>('/api/v1/print/cash-drawer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
+
+export type PrinterRole = 'receipt' | 'kitchen' | 'bar' | 'both';
+export type PrinterConnectionType =
+  | 'network_tcp'
+  | 'windows_spooler'
+  | 'raw_device'
+  | 'preview_only';
+
+export interface NodeInfoPayload {
+  version: string;
+  node_mode: string;
+  platform: string;
+  bind_host: string;
+  bind_port: number;
+  lan_urls: string[];
+  backup_dir: string;
+  uptime_seconds: number;
+}
+
+export interface SystemPrintersPayload {
+  platform: string;
+  printers: string[];
+}
+
+export interface PrinterRecord {
+  id: number;
+  branch_id: number;
+  name: string;
+  role: PrinterRole;
+  connection_type: PrinterConnectionType;
+  target: string;
+  paper_width_mm: number;
+  copies: number;
+  auto_cut: boolean;
+  open_cash_drawer: boolean;
+  auto_print: boolean;
+  is_default: boolean;
+  is_active: boolean;
+  codepage: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PrinterUpsertPayload {
+  branch_id?: number | null;
+  name: string;
+  role: PrinterRole;
+  connection_type: PrinterConnectionType;
+  target: string;
+  paper_width_mm: number;
+  copies: number;
+  auto_cut: boolean;
+  open_cash_drawer: boolean;
+  auto_print: boolean;
+  is_default: boolean;
+  is_active: boolean;
+  codepage: number;
+}
+
+export interface PrintJobRecord {
+  id: number;
+  branch_id: number;
+  printer_id: number | null;
+  printer_name: string;
+  job_type: 'receipt' | 'kitchen_ticket' | 'test_slip' | 'drawer_kick';
+  reference_id: number | null;
+  status: 'sent' | 'previewed' | 'failed';
+  bytes_count: number;
+  error_message: string | null;
+  created_by: number | null;
+  created_at: string;
+}
+
+export interface PrintDispatchPayload {
+  job: PrintJobRecord;
+  printer_name: string;
+  connection_type: string;
+  dispatched_hardware: boolean;
+  bytes_count: number;
+  escpos_hex_prefix: string;
+  preview_text: string;
+}
+
+export interface PrintActionPayload {
+  branch_id?: number | null;
+  printer_id?: number | null;
+  open_drawer?: boolean;
+}

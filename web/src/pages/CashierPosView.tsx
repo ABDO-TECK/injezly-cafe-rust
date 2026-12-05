@@ -110,6 +110,8 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
   const [cashTendered, setCashTendered] = useState('');
   const [cancelTarget, setCancelTarget] = useState<OrderDetail | null>(null);
   const [receipt, setReceipt] = useState<InvoiceReceipt | null>(null);
+  const [thermalBusy, setThermalBusy] = useState(false);
+  const [drawerBusy, setDrawerBusy] = useState(false);
 
   const loadCatalog = useCallback(async () => {
     if (!branchId) return;
@@ -594,9 +596,34 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
                   )}
                 </p>
               </div>
-              <Button variant="secondary" size="compact" icon="refresh" onClick={() => void loadCatalog()}>
-                {t('تحديث القائمة', 'Refresh Menu')}
-              </Button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="key"
+                  loading={drawerBusy}
+                  onClick={async () => {
+                    if (!branchId) return;
+                    setDrawerBusy(true);
+                    try {
+                      await apiClient.openCashDrawer({ branch_id: branchId });
+                      pushToast(t('تم فتح درج النقدية', 'Cash drawer opened'), 'good');
+                    } catch (err) {
+                      pushToast(
+                        err instanceof ApiError ? err.message : t('تعذر فتح الدرج', 'Failed to open drawer'),
+                        'bad',
+                      );
+                    } finally {
+                      setDrawerBusy(false);
+                    }
+                  }}
+                >
+                  {t('فتح الدرج', 'Open Drawer')}
+                </Button>
+                <Button variant="secondary" size="compact" icon="refresh" onClick={() => void loadCatalog()}>
+                  {t('تحديث القائمة', 'Refresh Menu')}
+                </Button>
+              </div>
             </div>
 
             {catalogError && (
@@ -1297,8 +1324,37 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
             <Button variant="secondary" onClick={() => setReceipt(null)}>
               {t('إغلاق', 'Close')}
             </Button>
-            <Button variant="primary" icon="orders" onClick={() => window.print()}>
-              {t('طباعة الإيصال', 'Print Receipt')}
+            <Button variant="secondary" icon="orders" onClick={() => window.print()}>
+              {t('طباعة المتصفح', 'Browser Print')}
+            </Button>
+            <Button
+              variant="primary"
+              icon="printer"
+              loading={thermalBusy}
+              onClick={async () => {
+                if (!receipt || !branchId) return;
+                setThermalBusy(true);
+                try {
+                  const res = await apiClient.printInvoiceReceipt(receipt.id, {
+                    branch_id: branchId,
+                  });
+                  pushToast(
+                    res.dispatched_hardware
+                      ? t(`تمت الطباعة الحرارية (${res.printer_name})`, `Thermal slip sent (${res.printer_name})`)
+                      : t(`تم تجهيز معاينة الطابعة (${res.printer_name})`, `Prepared preview (${res.printer_name})`),
+                    'good',
+                  );
+                } catch (err) {
+                  pushToast(
+                    err instanceof ApiError ? err.message : t('تعذر الإرسال للطابعة الحرارية', 'Thermal print failed'),
+                    'bad',
+                  );
+                } finally {
+                  setThermalBusy(false);
+                }
+              }}
+            >
+              {t('طباعة حرارية ESC/POS', 'Thermal Print')}
             </Button>
           </>
         }

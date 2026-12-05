@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/cafe-domain",
     "crates/cafe-security",
+    "crates/cafe-printer",
     "crates/cafe-db",
     "crates/cafe-api",
     "crates/cafe-server",
@@ -10,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 edition = "2021"
 license = "UNLICENSED"
 authors = ["ABDO-TECK"]
@@ -40,5 +41,6 @@ aes-gcm = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 cafe-domain = { path = "crates/cafe-domain" }
 cafe-security = { path = "crates/cafe-security" }
+cafe-printer = { path = "crates/cafe-printer" }
 cafe-db = { path = "crates/cafe-db" }
 cafe-api = { path = "crates/cafe-api" }

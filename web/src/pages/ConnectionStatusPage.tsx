@@ -138,7 +138,7 @@ export function ConnectionStatusPage() {
 
           <footer className="ids-auth-footer">
             <span>Injezly Cafe · Industrial Pro v1.0</span>
-            <span className="ids-num">v0.1.0-alpha.6</span>
+            <span className="ids-num">v0.1.0-alpha.7</span>
           </footer>
         </section>
       </main>

@@ -1,15 +1,35 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.1.0-alpha.6` (Pre-release منشور على GitHub)
+- **الإصدار الحالي:** `v0.1.0-alpha.7` (جاري البناء والتحقق على GitHub)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة المكتملة:** المرحلة 6 — لوحة المالك العامة، إدارة الفروع والقائمة المركزية، التقارير المالية وتصدير CSV، الإعدادات والعملات، والنسخ الاحتياطي المشفر
-- **الخطوة القادمة:** المرحلة 7 (`v0.1.0-alpha.7`) — الطباعة الحرارية الأصلية `ESC/POS`، تغليف سطح المكتب `Tauri v2` النهائي، وبدء اختبار `beta`
+- **المرحلة المكتملة:** المرحلة 7 — محرك الطباعة الحرارية الأصلي `cafe-printer` (`ESC/POS`)، تغليف سطح المكتب `Tauri v2 Master Node`، وإغلاق مرحلة Alpha
+- **الخطوة القادمة:** المرحلة 8 (`v0.2.0-beta.1`) — بدء مرحلة `Beta` واختبارات التحمل والتزامن والاعتمادية الشاملة
 
 ---
 
 ## سجل المراحل
+
+### المرحلة 7 (`v0.1.0-alpha.7`) — محرك الطباعة الحرارية ESC/POS وتغليف Tauri v2 Master Node 🔄
+- **ما تم تنفيذه:**
+  - **وحدة الطباعة الحرارية الأصلية (`crates/cafe-printer`):**
+    - منشئ أوامر `ESC/POS` (`escpos.rs`) لعرضي ورق `80mm` (48 عموداً) و`58mm` (32 عموداً)، مع المحاذاة والخط العريض والحجم المضاعف ورموز `QR Code` (`GS ( k`) والقص الجزئي (`GS V`) ونبضة فتح درج النقدية (`ESC p`).
+    - قوالب إيصالات الفواتير وتذاكر المطبخ المجمعة حسب الفئة وإيصالات المعايرة (`templates.rs`).
+    - طبقة النقل الأصلية (`transport.rs`) لدعم طابعات الشبكة `TCP/9100`، وطابعات ويندوز `Windows Print Spooler (winspool.drv RAW)` بدون `QZ Tray`، ومنافذ الأجهزة الخام `RawDevice`، ووضع المعاينة `PreviewOnly` مع اكتشاف طابعات النظام وعناوين `LAN IPv4`.
+  - **مخطط ومستودع الطابعات (`0002_printers_and_print_jobs.sql` و`crates/cafe-db/src/printer_repo.rs`):**
+    - جدول `printers` (إعدادات طابعة لكل فرع ودور وبروتوكول) وجدول `print_jobs` (سجل تدقيق المهام وحالة الإرسال والأخطاء)، مع الدالة `get_kds_ticket_by_order_id` في `ops_repo.rs`.
+  - **مسارات API وتغليف Tauri v2 (`crates/cafe-api/src/printing.rs` و`crates/cafe-desktop`):**
+    - إضافة 11 مساراً تحت `/api/v1`: `/system/node-info` و`/printers/*` و`/print/receipt/{invoice_id}` و`/print/kitchen/{order_id}` و`/print/cash-drawer` محمية بصلاحيات الأدوار وعزل الفروع وبث WebSocket (`printers_updated` و`print_job_created`).
+    - ترقية `cafe-desktop` بمجلد البيانات الدائم (`%LOCALAPPDATA%\InjezlyCafe\backups`) وإعدادات `NSIS` وأوامر `Tauri IPC` (`desktop_node_info`, `list_system_printers`, `dispatch_raw_escpos_bytes`).
+  - **واجهة Industrial Pro للطباعة وإعدادات الطابعات (`web/src/pages/PrintersWorkspaceView.tsx` و`CashierPosView.tsx` و`KitchenDisplayView.tsx`):**
+    - شاشة الطابعات وتشخيص العقدة الرئيسية، واكتشاف طابعات النظام، ومعاينة الإيصالات الحرارية، ودمج أزرار **الطباعة الحرارية ESC/POS** و**فتح الدرج** في الكاشير والمطبخ.
+  - **اختبارات التكامل (`crates/cafe-api/tests/stage7_printer_escpos_integration.rs`):**
+    - محاكي طابعة `TCP` للتحقق من بايتات `ESC/POS` الفعلية للفواتير، والاختبار، وفتح الدرج، وتذاكر المطبخ، وعزل الفروع على PostgreSQL 16.
+- **أين توقفنا:**
+  - تم إكمال جميع ملفات المرحلة 7 واجتياز `tsc --noEmit` و`vite build` محلياً (`65 modules transformed`)، وجاري رفع التعديلات إلى `main` للتحقق من `CI` وبناء وتدشين الإصدار `v0.1.0-alpha.7`.
+- **الخطوة القادمة (`v0.2.0-beta.1`):**
+  - إغلاق مرحلة `Alpha` بالكامل والانتقال إلى المرحلة 8 (`Beta Phase`): اختبارات التحمل والتزامن والأمان وتوافق الشاشات وتجربة التشغيل الشاملة.
 
 ### المرحلة 6 (`v0.1.0-alpha.6`) — لوحة المالك، التقارير المالية، والنسخ الاحتياطي المشفر ✅
 - **ما تم تنفيذه:**

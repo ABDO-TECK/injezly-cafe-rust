@@ -37,7 +37,8 @@ export type IconName =
   | 'copy'
   | 'eye'
   | 'eyeOff'
-  | 'layers';
+  | 'layers'
+  | 'printer';
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   pos: (
@@ -214,6 +215,13 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="m12 2 9 5-9 5-9-5z" />
       <path d="m3 12 9 5 9-5M3 17l9 5 9-5" />
+    </>
+  ),
+  printer: (
+    <>
+      <path d="M6 9V3h12v6" />
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <rect x="6" y="14" width="12" height="8" rx="1" />
     </>
   ),
 };

@@ -204,6 +204,48 @@ pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTick
     Ok(out)
 }
 
+pub async fn get_kds_ticket_by_order_id(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+) -> Result<KdsTicket, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+
+    let header = sqlx::query_as::<_, KdsOrderHeader>(
+        "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                o.order_type, o.status, o.notes, o.customer_name, o.created_at
+         FROM orders o
+         LEFT JOIN tables t ON t.id = o.table_id
+         WHERE o.id = $1 AND o.branch_id = $2 AND o.deleted_at IS NULL
+         LIMIT 1",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    let items = sqlx::query_as::<_, KdsTicketItem>(
+        "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
+                COALESCE(pc.name_ar, pc.name, p.category, 'عام') AS category_name,
+                pv.size AS variant_size, oi.quantity, oi.notes, oi.status
+         FROM order_items oi
+         INNER JOIN products p ON p.id = oi.product_id
+         LEFT JOIN product_categories pc ON pc.id = p.category_id
+         LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
+         WHERE oi.order_id = $1
+         ORDER BY category_name ASC, oi.id ASC",
+    )
+    .bind(header.id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(KdsTicket {
+        order: header,
+        items,
+    })
+}
+
 pub async fn transition_order_status(
     pool: &PgPool,
     branch_id: i64,

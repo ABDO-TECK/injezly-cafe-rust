@@ -96,7 +96,7 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.1.0-alpha.6",
+        "0.1.0-alpha.7",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

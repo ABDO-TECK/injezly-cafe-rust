@@ -4,6 +4,7 @@ pub mod manager;
 pub mod ops;
 pub mod owner;
 pub mod pos;
+pub mod printing;
 pub mod rate_limit;
 pub mod realtime;
 
@@ -39,6 +40,10 @@ pub struct AppState {
     pub login_limiter: Arc<LoginRateLimiter>,
     pub realtime: Arc<RealtimeHub>,
     pub backup_dir: PathBuf,
+    pub node_mode: &'static str,
+    pub bind_host: String,
+    pub bind_port: u16,
+    pub started_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl AppState {
@@ -61,11 +66,22 @@ impl AppState {
             login_limiter: Arc::new(LoginRateLimiter::default()),
             realtime: Arc::new(RealtimeHub::default()),
             backup_dir,
+            node_mode: "lan-server",
+            bind_host: "0.0.0.0".to_string(),
+            bind_port: 8080,
+            started_at: chrono::Utc::now(),
         }
     }
 
     pub fn with_backup_dir(mut self, dir: PathBuf) -> Self {
         self.backup_dir = dir;
+        self
+    }
+
+    pub fn with_node_meta(mut self, mode: &'static str, host: String, port: u16) -> Self {
+        self.node_mode = mode;
+        self.bind_host = host;
+        self.bind_port = port;
         self
     }
 }
@@ -299,7 +315,26 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route(
             "/owner/backups/{id}/delete",
             post(owner::post_delete_backup),
-        );
+        )
+        .route("/system/node-info", get(printing::get_node_info))
+        .route(
+            "/printers",
+            get(printing::get_printers).post(printing::post_create_printer),
+        )
+        .route("/printers/system", get(printing::get_system_printers))
+        .route("/printers/jobs", get(printing::get_print_jobs))
+        .route("/printers/{id}/update", post(printing::post_update_printer))
+        .route("/printers/{id}/delete", post(printing::post_delete_printer))
+        .route("/printers/{id}/test", post(printing::post_test_printer))
+        .route(
+            "/print/receipt/{invoice_id}",
+            post(printing::post_print_receipt),
+        )
+        .route(
+            "/print/kitchen/{order_id}",
+            post(printing::post_print_kitchen),
+        )
+        .route("/print/cash-drawer", post(printing::post_open_cash_drawer));
 
     let mut router = Router::new()
         .nest("/api/v1", api_routes)
@@ -342,7 +377,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.6",
+                "0.1.0-alpha.7",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -377,7 +412,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.6",
+                "0.1.0-alpha.7",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

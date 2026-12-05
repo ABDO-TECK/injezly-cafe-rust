@@ -98,7 +98,8 @@ async fn main() {
             env!("CARGO_PKG_VERSION"),
             activation_salt,
             is_production,
-        ),
+        )
+        .with_node_meta("lan-server", host.clone(), port),
         Some(static_dir),
     );
 
