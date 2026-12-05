@@ -177,23 +177,34 @@ async fn resolve_target_printer(
     Ok(printer)
 }
 
+struct DispatchJobSpec<'a> {
+    branch_id: i64,
+    user_id: i64,
+    printer: &'a PrinterRow,
+    job_type: &'a str,
+    reference_id: Option<i64>,
+    rendered: RenderedPrintJob,
+}
+
 async fn dispatch_and_log(
     state: &AppState,
     pool: &sqlx::PgPool,
-    branch_id: i64,
-    user_id: i64,
-    printer: &PrinterRow,
-    job_type: &str,
-    reference_id: Option<i64>,
-    rendered: RenderedPrintJob,
+    spec: DispatchJobSpec<'_>,
 ) -> Result<PrintDispatchResponse, ApiError> {
-    let conn_type = PrinterConnectionType::from_str(&printer.connection_type)
+    let conn_type = PrinterConnectionType::from_str(&spec.printer.connection_type)
         .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
-    let copies = u8::try_from(printer.copies.clamp(1, 5)).unwrap_or(1);
-    let prefix_len = rendered.escpos_bytes.len().min(32);
-    let hex_prefix = hex::encode(&rendered.escpos_bytes[..prefix_len]);
+    let copies = u8::try_from(spec.printer.copies.clamp(1, 5)).unwrap_or(1);
+    let prefix_len = spec.rendered.escpos_bytes.len().min(32);
+    let hex_prefix = hex::encode(&spec.rendered.escpos_bytes[..prefix_len]);
 
-    match dispatch_escpos(conn_type, &printer.target, &rendered.escpos_bytes, copies).await {
+    match dispatch_escpos(
+        conn_type,
+        &spec.printer.target,
+        &spec.rendered.escpos_bytes,
+        copies,
+    )
+    .await
+    {
         Ok(outcome) => {
             let status = if outcome.dispatched_hardware {
                 "sent"
@@ -203,32 +214,32 @@ async fn dispatch_and_log(
             let job = record_print_job(
                 pool,
                 RecordPrintJobInput {
-                    branch_id,
-                    printer_id: Some(printer.id),
-                    printer_name: printer.name.clone(),
-                    job_type: job_type.to_string(),
-                    reference_id,
+                    branch_id: spec.branch_id,
+                    printer_id: Some(spec.printer.id),
+                    printer_name: spec.printer.name.clone(),
+                    job_type: spec.job_type.to_string(),
+                    reference_id: spec.reference_id,
                     status: status.to_string(),
                     bytes_count: i32::try_from(outcome.bytes_sent).unwrap_or(i32::MAX),
                     error_message: None,
-                    created_by: Some(user_id),
+                    created_by: Some(spec.user_id),
                 },
             )
             .await?;
 
             state
                 .realtime
-                .publish(branch_id, "print_job_created", job.id, Some(status))
+                .publish(spec.branch_id, "print_job_created", job.id, Some(status))
                 .await;
 
             Ok(PrintDispatchResponse {
                 job,
-                printer_name: printer.name.clone(),
-                connection_type: printer.connection_type.clone(),
+                printer_name: spec.printer.name.clone(),
+                connection_type: spec.printer.connection_type.clone(),
                 dispatched_hardware: outcome.dispatched_hardware,
                 bytes_count: outcome.bytes_sent,
                 escpos_hex_prefix: hex_prefix,
-                preview_text: rendered.preview_text,
+                preview_text: spec.rendered.preview_text,
             })
         }
         Err(err) => {
@@ -236,22 +247,22 @@ async fn dispatch_and_log(
             let job = record_print_job(
                 pool,
                 RecordPrintJobInput {
-                    branch_id,
-                    printer_id: Some(printer.id),
-                    printer_name: printer.name.clone(),
-                    job_type: job_type.to_string(),
-                    reference_id,
+                    branch_id: spec.branch_id,
+                    printer_id: Some(spec.printer.id),
+                    printer_name: spec.printer.name.clone(),
+                    job_type: spec.job_type.to_string(),
+                    reference_id: spec.reference_id,
                     status: "failed".to_string(),
-                    bytes_count: i32::try_from(rendered.escpos_bytes.len()).unwrap_or(0),
+                    bytes_count: i32::try_from(spec.rendered.escpos_bytes.len()).unwrap_or(0),
                     error_message: Some(err_msg.clone()),
-                    created_by: Some(user_id),
+                    created_by: Some(spec.user_id),
                 },
             )
             .await?;
 
             state
                 .realtime
-                .publish(branch_id, "print_job_created", job.id, Some("failed"))
+                .publish(spec.branch_id, "print_job_created", job.id, Some("failed"))
                 .await;
 
             Err(ApiError::Unprocessable(err_msg))
@@ -422,12 +433,14 @@ pub async fn post_test_printer(
     let res = dispatch_and_log(
         &state,
         pool,
-        branch_id,
-        auth.0.id,
-        &printer,
-        "test_slip",
-        Some(printer.id),
-        rendered,
+        DispatchJobSpec {
+            branch_id,
+            user_id: auth.0.id,
+            printer: &printer,
+            job_type: "test_slip",
+            reference_id: Some(printer.id),
+            rendered,
+        },
     )
     .await?;
     Ok(Json(res))
@@ -488,12 +501,14 @@ pub async fn post_print_receipt(
     let res = dispatch_and_log(
         &state,
         pool,
-        branch_id,
-        auth.0.id,
-        &printer,
-        "receipt",
-        Some(invoice_id),
-        rendered,
+        DispatchJobSpec {
+            branch_id,
+            user_id: auth.0.id,
+            printer: &printer,
+            job_type: "receipt",
+            reference_id: Some(invoice_id),
+            rendered,
+        },
     )
     .await?;
 
@@ -547,12 +562,14 @@ pub async fn post_print_kitchen(
     let res = dispatch_and_log(
         &state,
         pool,
-        branch_id,
-        auth.0.id,
-        &printer,
-        "kitchen_ticket",
-        Some(order_id),
-        rendered,
+        DispatchJobSpec {
+            branch_id,
+            user_id: auth.0.id,
+            printer: &printer,
+            job_type: "kitchen_ticket",
+            reference_id: Some(order_id),
+            rendered,
+        },
     )
     .await?;
 
@@ -581,12 +598,14 @@ pub async fn post_open_cash_drawer(
     let res = dispatch_and_log(
         &state,
         pool,
-        branch_id,
-        auth.0.id,
-        &printer,
-        "drawer_kick",
-        None,
-        rendered,
+        DispatchJobSpec {
+            branch_id,
+            user_id: auth.0.id,
+            printer: &printer,
+            job_type: "drawer_kick",
+            reference_id: None,
+            rendered,
+        },
     )
     .await?;
 
