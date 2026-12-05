@@ -210,10 +210,7 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> Option<(String, ManagedP
                 tracing::info!("created database '{EMBEDDED_PG_DB}' on bundled PostgreSQL");
             }
             Ok(out) => {
-                tracing::error!(
-                    "createdb failed: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
+                tracing::error!("createdb failed: {}", String::from_utf8_lossy(&out.stderr));
                 return None;
             }
             Err(err) => {

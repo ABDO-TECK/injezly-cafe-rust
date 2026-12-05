@@ -387,10 +387,12 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
     .await
     .unwrap();
 
-    sqlx::query("UPDATE system_settings SET setting_value = '14.50' WHERE setting_key = 'tax_rate'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE system_settings SET setting_value = '14.50' WHERE setting_key = 'tax_rate'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query(
         "UPDATE system_settings SET setting_value = '12.25' WHERE setting_key = 'service_fee_rate'",
     )
@@ -510,7 +512,9 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/owner/users/{temp_staff_id}/reset-password"))
+                .uri(format!(
+                    "/api/v1/owner/users/{temp_staff_id}/reset-password"
+                ))
                 .header(AUTHORIZATION, format!("Bearer {owner_token}"))
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
