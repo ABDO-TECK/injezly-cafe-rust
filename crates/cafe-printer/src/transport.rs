@@ -203,10 +203,7 @@ mod win_spooler {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub async fn dispatch(
-        target: &str,
-        payload: Vec<u8>,
-    ) -> Result<DispatchOutcome, PrinterError> {
+    pub async fn dispatch(target: &str, payload: Vec<u8>) -> Result<DispatchOutcome, PrinterError> {
         let printer_name = target.trim().to_string();
         if printer_name.is_empty() {
             return Err(PrinterError::InvalidTarget(
@@ -221,9 +218,7 @@ mod win_spooler {
             let datatype = to_wide_null("RAW");
 
             let mut handle: *mut c_void = std::ptr::null_mut();
-            let opened = unsafe {
-                OpenPrinterW(wide_name.as_ptr(), &mut handle, std::ptr::null())
-            };
+            let opened = unsafe { OpenPrinterW(wide_name.as_ptr(), &mut handle, std::ptr::null()) };
             if opened == 0 || handle.is_null() {
                 return Err(PrinterError::Io(format!(
                     "تعذر فتح طابعة ويندوز '{printer_name}': {}",

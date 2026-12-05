@@ -85,7 +85,9 @@ mod tests {
         profile58.paper_width_mm = 58;
         profile58.open_cash_drawer = false;
         let r58 = build_receipt_escpos(&doc, &profile58, None);
-        assert!(r58.preview_text.contains("--------------------------------"));
+        assert!(r58
+            .preview_text
+            .contains("--------------------------------"));
         assert!(!r58.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
     }
 

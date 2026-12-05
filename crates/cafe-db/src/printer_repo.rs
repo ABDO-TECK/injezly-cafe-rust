@@ -70,14 +70,9 @@ pub struct RecordPrintJobInput {
 fn validate_printer_input(input: &UpsertPrinterInput) -> Result<String, PosRepoError> {
     let name = input.name.trim().to_string();
     if name.is_empty() {
-        return Err(PosRepoError::Validation(
-            "اسم الطابعة مطلوب".to_string(),
-        ));
+        return Err(PosRepoError::Validation("اسم الطابعة مطلوب".to_string()));
     }
-    if !matches!(
-        input.role.trim(),
-        "receipt" | "kitchen" | "bar" | "both"
-    ) {
+    if !matches!(input.role.trim(), "receipt" | "kitchen" | "bar" | "both") {
         return Err(PosRepoError::Validation(
             "دور الطابعة يجب أن يكون receipt أو kitchen أو bar أو both".to_string(),
         ));
@@ -86,9 +81,7 @@ fn validate_printer_input(input: &UpsertPrinterInput) -> Result<String, PosRepoE
         input.connection_type.trim(),
         "network_tcp" | "windows_spooler" | "raw_device" | "preview_only"
     ) {
-        return Err(PosRepoError::Validation(
-            "نوع الاتصال غير مدعوم".to_string(),
-        ));
+        return Err(PosRepoError::Validation("نوع الاتصال غير مدعوم".to_string()));
     }
     if input.connection_type.trim() != "preview_only" && input.target.trim().is_empty() {
         return Err(PosRepoError::Validation(
@@ -252,13 +245,12 @@ pub async fn update_branch_printer(
 
     let mut tx = pool.begin().await?;
 
-    let exists: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM printers WHERE id = $1 AND branch_id = $2 LIMIT 1",
-    )
-    .bind(printer_id)
-    .bind(branch_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM printers WHERE id = $1 AND branch_id = $2 LIMIT 1")
+            .bind(printer_id)
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     if exists.is_none() {
         return Err(PosRepoError::NotFound(
@@ -335,13 +327,12 @@ pub async fn delete_branch_printer(
     branch_id: i64,
     printer_id: i64,
 ) -> Result<String, PosRepoError> {
-    let deleted_name: Option<String> = sqlx::query_scalar(
-        "DELETE FROM printers WHERE id = $1 AND branch_id = $2 RETURNING name",
-    )
-    .bind(printer_id)
-    .bind(branch_id)
-    .fetch_optional(pool)
-    .await?;
+    let deleted_name: Option<String> =
+        sqlx::query_scalar("DELETE FROM printers WHERE id = $1 AND branch_id = $2 RETURNING name")
+            .bind(printer_id)
+            .bind(branch_id)
+            .fetch_optional(pool)
+            .await?;
 
     deleted_name
         .ok_or_else(|| PosRepoError::NotFound("الطابعة غير موجودة في هذا الفرع".to_string()))

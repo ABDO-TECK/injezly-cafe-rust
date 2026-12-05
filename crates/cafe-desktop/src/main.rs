@@ -169,7 +169,11 @@ fn spawn_embedded_server(
                 is_production,
             )
             .with_backup_dir(runtime.backup_dir.clone())
-            .with_node_meta("desktop-master", runtime.bind_host.clone(), runtime.bind_port);
+            .with_node_meta(
+                "desktop-master",
+                runtime.bind_host.clone(),
+                runtime.bind_port,
+            );
 
             let app = cafe_api::build_router(app_state, resolve_static_dir());
 

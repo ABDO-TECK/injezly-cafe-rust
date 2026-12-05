@@ -336,7 +336,12 @@ pub async fn post_create_printer(
     let _ = log_activity(pool, auth.0.id, "إضافة طابعة حرارية", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "printers_updated", created.id, Some(&created.role))
+        .publish(
+            branch_id,
+            "printers_updated",
+            created.id,
+            Some(&created.role),
+        )
         .await;
 
     Ok((StatusCode::CREATED, Json(created)))
@@ -360,7 +365,12 @@ pub async fn post_update_printer(
     let _ = log_activity(pool, auth.0.id, "تحديث طابعة حرارية", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "printers_updated", updated.id, Some(&updated.role))
+        .publish(
+            branch_id,
+            "printers_updated",
+            updated.id,
+            Some(&updated.role),
+        )
         .await;
 
     Ok(Json(updated))
@@ -474,7 +484,11 @@ pub async fn post_print_receipt(
         branch_name: receipt.branch_name,
         cashier_name: receipt.invoice.cashier_name,
         payment_method: receipt.invoice.payment_method,
-        created_at_display: receipt.invoice.created_at.format("%Y-%m-%d %H:%M").to_string(),
+        created_at_display: receipt
+            .invoice
+            .created_at
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
         subtotal: receipt.invoice.amount,
         discount: receipt.invoice.discount,
         tax_rate: receipt.invoice.tax_rate,

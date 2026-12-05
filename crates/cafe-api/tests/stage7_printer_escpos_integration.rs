@@ -273,7 +273,10 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
     let b2_list_forbidden = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/printers?branch_id={}", seed.main_branch_id))
+                .uri(format!(
+                    "/api/v1/printers?branch_id={}",
+                    seed.main_branch_id
+                ))
                 .header(AUTHORIZATION, format!("Bearer {b2_mgr_token}"))
                 .body(Body::empty())
                 .unwrap(),

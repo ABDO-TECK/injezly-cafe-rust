@@ -164,7 +164,9 @@ pub fn build_receipt_escpos(
     }
 
     if !doc.receipt_footer.trim().is_empty() {
-        b.empty_line().align(Align::Center).line(&doc.receipt_footer);
+        b.empty_line()
+            .align(Align::Center)
+            .line(&doc.receipt_footer);
     }
 
     b.feed(3);
@@ -241,7 +243,10 @@ pub fn build_kitchen_ticket_escpos(
                 .unwrap_or_default();
             b.size(TextSize::DoubleHeight)
                 .bold(true)
-                .line(&format!("{}x {}{}", item.quantity, item.product_name, variant))
+                .line(&format!(
+                    "{}x {}{}",
+                    item.quantity, item.product_name, variant
+                ))
                 .size(TextSize::Normal)
                 .bold(false);
             if let Some(note) = item.notes.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -295,7 +300,11 @@ pub fn build_test_slip_escpos(
     b.align(Align::Left);
     b.left_right("Printer:", &profile.name, cols);
     b.left_right("Transport:", connection_label, cols);
-    b.left_right("Roll Width:", &format!("{}mm ({cols} cols)", profile.paper_width_mm), cols);
+    b.left_right(
+        "Roll Width:",
+        &format!("{}mm ({cols} cols)", profile.paper_width_mm),
+        cols,
+    );
     b.left_right("Copies:", &profile.copies.to_string(), cols);
     b.left_right("Time:", timestamp_display, cols);
     b.separator('-', cols);

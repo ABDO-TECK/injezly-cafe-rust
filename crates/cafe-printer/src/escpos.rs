@@ -149,8 +149,7 @@ impl EscPosBuilder {
 
     /// Triggers standard RJ11 cash drawer pulse on pin 2 (`ESC p 0 25 250`).
     pub fn open_cash_drawer(&mut self) -> &mut Self {
-        self.buf
-            .extend_from_slice(&[0x1B, 0x70, 0x00, 0x19, 0xFA]);
+        self.buf.extend_from_slice(&[0x1B, 0x70, 0x00, 0x19, 0xFA]);
         self.preview.push_str("[CASH DRAWER KICK]\n");
         self
     }
