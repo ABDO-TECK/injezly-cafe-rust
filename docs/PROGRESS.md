@@ -1,15 +1,34 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.2.0-beta.2` (Pre-release منشور على GitHub — إصدار التثبيت الشامل المستقل لـ Windows)
+- **الإصدار الحالي:** `v0.2.0-beta.3` (Pre-release منشور على GitHub — إصدار التثبيت الشامل مع فحص المنافذ الآمن والإغلاق النظيف والإزالة الكاملة)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة المكتملة:** المرحلة 8 (`v0.2.0-beta.2`) — إصلاح تشغيل PostgreSQL 16 على الأجهزة الجديدة بالكامل، وتضمين `VC++ 2015–2022 Redistributable (x64)` و`WebView2` وتصريح الجدار الناري في مُثبّت Inno Setup الشامل
+- **المرحلة المكتملة:** المرحلة 8 (`v0.2.0-beta.3`) — تجنب منافذ Windows المحجوزة (`49152–65535`) باختيار ديناميكي للمنفذ، وإغلاق الخادم وPostgreSQL بالكامل عند إغلاق النافذة (`X`)، ومسح جميع الملفات والبيانات عند إلغاء التثبيت
 - **الخطوة القادمة:** المرحلة 9 (`v0.2.0-beta.x`) — استلام الملاحظات الميدانية وإضافة الميزات الجديدة المطلوبة واختبارها قبل الإصدار المستقر `v1.0.0`
 
 ---
 
 ## سجل المراحل
+
+### المرحلة 8 — تحديث التثبيت الشامل والإغلاق النظيف (`v0.2.0-beta.3`) ✅
+- **المشكلة المرصودة في `v0.2.0-beta.2`:**
+  - نجح تثبيت `vc_redist.x64.exe` وتهيئة العنقود داخل `C:\ProgramData\InjezlyCafe`، لكن PostgreSQL فشل على بعض أجهزة Windows 10/11 بسبب وقوع المنفذ الافتراضي `54329` ضمن نطاق المنافذ المحجوزة لـ Hyper-V / WinNAT (`49152–65535`) مما يسبب `could not create listen socket for "127.0.0.1" / FATAL: could not create any TCP/IP sockets`.
+- **ما تم إصلاحه في `v0.2.0-beta.3`:**
+  - **منافذ آمنة وفحص ديناميكي قبل التشغيل (`crates/cafe-desktop/src/embedded_pg.rs` و`init-db.ps1`):**
+    - نقل المنفذ الافتراضي إلى `15432` خارج نطاق الحجز (`49152–65535`) مع فحص `TcpListener::bind` لقائمة منافذ آمنة (`15432..15435, 25432, 25433, 35432`) وتحديث ملف `.env` تلقائياً بالمنفذ الفعلي (متوافق أيضاً مع الترقية من `beta.2`).
+  - **الإغلاق التام عند الضغط على زر `X` (`crates/cafe-desktop/src/main.rs` و`embedded_pg.rs`):**
+    - ربط حدث `WindowEvent::CloseRequested` و`RunEvent::Exit` بدالة إغلاق موحدة تُوقف خادم Axum الفعلي على المنفذ `8080` (`with_graceful_shutdown`) وتُوقف PostgreSQL عبر `pg_ctl -m fast -w -t 10 stop` مع إنهاء شجرة PID بـ `taskkill /F /T` عند الحاجة ثم إنهاء العملية بالكامل (`std::process::exit(0)`).
+  - **إلغاء تثبيت شامل ونظيف (`installer/injezly-cafe.iss` و`stop-db.ps1`):**
+    - إيقاف جميع عمليات التطبيق و`postgres.exe` المدمج قبل الإزالة، وحذف قاعدة جدار الحماية (`[UninstallRun]`)، ومسح مجلد التثبيت وجميع مجلدات البيانات والسجلات والنسخ الاحتياطية وذاكرة `WebView2` (`{commonappdata}\InjezlyCafe`, `{localappdata}\InjezlyCafe`, `{localappdata}\com.injezly.cafe`, `C:\InjezlyCafeData`, `{app}`) via `[UninstallDelete]`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `47580755922`: نجحت جميع الوظائف الثلاث (`Frontend` في 13ث، `Tauri v2 Desktop Check (Windows)` في 1د36ث، `Rust Workspace + PostgreSQL Tests` في 2د11ث شاملة `clippy` والاختبارات و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `47581002045` للوسم `v0.2.0-beta.3`: نجح (`23m41s`) مع اجتياز اختبار الدخان الكامل (`PG16 scram-sha-256 + migrations + /api/v1/health database=connected + version=0.2.0-beta.3` على منفذ الاختبار `15539`، حجم الحزمة قبل الضغط `97.61 MB` منها `65.18 MB` لـ PostgreSQL 16)، ونُشر على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.3` مع المخرجات التالية:
+    - `Injezly-Cafe-0.2.0-beta.3-Windows-x64-Setup.exe` (**46.95 MB**)
+    - `SHA256SUMS.txt`
+- **أين توقفنا:**
+  - اكتمل إصلاح منفذ PostgreSQL والإغلاق النظيف وإلغاء التثبيت الشامل ونشر `v0.2.0-beta.3` مع تطابق تام بين المجلد المحلي و`origin/main`.
+
 
 ### المرحلة 8 — تحديث التثبيت الشامل (`v0.2.0-beta.2`) ✅
 - **المشكلة المرصودة في `v0.2.0-beta.1` على جهاز جديد:**
