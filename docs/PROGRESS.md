@@ -1,7 +1,7 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.2.0-beta.1` (جاري البناء والتحقق على GitHub — افتتاح مرحلة Beta)
+- **الإصدار الحالي:** `v0.2.0-beta.1` (Pre-release منشور على GitHub — افتتاح مرحلة Beta)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
 - **المرحلة المكتملة:** المرحلة 8 — اختبارات الاعتمادية والتزامن، إصلاح `Tauri CORS`، دمج PostgreSQL 16 التلقائي، ومُثبّت Inno Setup الشامل
@@ -11,7 +11,7 @@
 
 ## سجل المراحل
 
-### المرحلة 8 (`v0.2.0-beta.1`) — تثبيت Beta، PostgreSQL المدمج، ومُثبّت Inno Setup الشامل 🔄
+### المرحلة 8 (`v0.2.0-beta.1`) — تثبيت Beta، PostgreSQL المدمج، ومُثبّت Inno Setup الشامل ✅
 - **ما تم تنفيذه:**
   - **إصلاح اتصال سطح المكتب `cafe-desktop.exe` (`CORS` + إعادة المحاولة عند الإقلاع):**
     - تحديث طبقة `CorsLayer` في [lib.rs](file:///c:/xampp/htdocs/injezly_cafe_rust/crates/cafe-api/src/lib.rs) لتمرير الأصل الفعلي للطلب (`AllowOrigin::mirror_request()`) مع `allow_credentials(true)` لحل رفض WebView2 لـ `http://tauri.localhost` مع `credentials: 'include'`.
@@ -23,8 +23,13 @@
     - اختبارات تكامل شاملة للتحقق من `CORS` لـ `tauri.localhost`، ومنع ازدواج الدفع المتزامن، ومنع تجاوز المخزون بالتزامن، ودقة الضرائب والرسوم العشرية، وعزل الفروع، وإبطال الجلسات الفوري.
   - **حزمة التثبيت الشاملة والصغيرة (`installer/` و`.github/workflows/release.yml`):**
     - بناء مُثبّت `Inno Setup 6` بضغط `LZMA2/ultra64` يُثبّت ملفات التطبيق بشكل طبيعي مع حزمة PostgreSQL 16 المُرَشَّقة، ومكتبات `MSVC Runtime`، وفحص/تثبيت `WebView2` تلقائياً، واختبار دخان حي لقاعدة البيانات داخل خط البناء.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `47569373295`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)`, `Rust Workspace + PostgreSQL Tests` شاملة `clippy` و`28` اختبار وحدة وتكامل `28 passed; 0 failed` بما فيها `stage8_beta_hardening_integration` و`cors_mirrors_tauri_origin_with_credentials` على PostgreSQL 16 و`cargo fmt`, `Tauri v2 Desktop Check (Windows)`).
+  - `Release Build (Alpha / Beta / Stable)` Run `47569636693` للوسم `v0.2.0-beta.1`: نجح (`17m17s`) مع اجتياز اختبار الدخان الحي لحزمة PostgreSQL 16 المُرَشَّقة (`64.53 MB`، الحزمة الكاملة قبل الضغط `96.25 MB`)، ونُشر كـ Pre-release على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.1` مع المخرجات التالية:
+    - `Injezly-Cafe-0.2.0-beta.1-Windows-x64-Setup.exe` (**24.16 MB** — مُثبّت Inno Setup 6 شامل بضغط `LZMA2/ultra64`)
+    - `SHA256SUMS.txt` (بصمة التحقق `SHA-256`)
 - **أين توقفنا:**
-  - تم إكمال جميع تعديلات المرحلة 8 واجتياز `tsc --noEmit` و`vite build` محلياً، وجاري دفع الكود إلى `main` للتحقق من `CI` وإصدار `v0.2.0-beta.1`.
+  - اكتملت المرحلة 8 وبات متاحاً للمرة الأولى مُثبّت واحد صغير الحجم (`24.16 MB`) يثبّت ملفات التطبيق بشكل طبيعي مع قاعدة PostgreSQL 16 ومكتبات MSVC وفحص WebView2، مع تطابق تام بين النسخة المحلية والمستودع الخاص على الوسم `v0.2.0-beta.1`.
 - **الخطوة القادمة (`v0.2.0-beta.x`):**
   - بدء المرحلة 9 لاختبار الإصدار التجريبي وإضافة أي تحسينات أو ميزات جديدة مطلوبة قبل الإصدار النهائي `v1.0.0`.
 
