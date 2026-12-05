@@ -1,5 +1,5 @@
 param(
-    [int]$Port = 54329,
+    [int]$Port = 15432,
     [switch]$StopAfterInit
 )
 
@@ -31,6 +31,48 @@ function Resolve-WritableDataRoot {
     throw "No writable ASCII data directory available."
 }
 
+function Find-BindablePort([int]$Preferred) {
+    $candidates = @($Preferred, 15432, 15433, 15434, 15435, 25432, 25433, 35432) | Select-Object -Unique
+    foreach ($p in $candidates) {
+        try {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $p)
+            $listener.Start()
+            $listener.Stop()
+            return $p
+        } catch {
+            continue
+        }
+    }
+    return $Preferred
+}
+
+function Update-EnvDatabaseUrl([string]$EnvPath, [int]$ActivePort) {
+    $dbUrl = "postgres://postgres:injezly_local@127.0.0.1:$ActivePort/injezly_cafe"
+    if (Test-Path $EnvPath) {
+        $lines = Get-Content $EnvPath
+        $replaced = $false
+        $updated = foreach ($line in $lines) {
+            if ($line -match '^\s*DATABASE_URL=') {
+                $replaced = $true
+                "DATABASE_URL=$dbUrl"
+            } else {
+                $line
+            }
+        }
+        if (-not $replaced) {
+            $updated = @("DATABASE_URL=$dbUrl") + $updated
+        }
+        Set-Content -Path $EnvPath -Value $updated -Encoding UTF8
+    } else {
+        @"
+DATABASE_URL=$dbUrl
+APP_ENV=development
+APP_HOST=0.0.0.0
+APP_PORT=8080
+"@ | Set-Content -Path $EnvPath -Encoding UTF8
+    }
+}
+
 $dataBase = Resolve-WritableDataRoot
 $dataDir = Join-Path $dataBase "pgdata"
 $logFile = Join-Path $dataBase "pg.log"
@@ -53,6 +95,7 @@ $env:LC_ALL = "C"
 $env:PGCLIENTENCODING = "UTF8"
 
 $startedHere = $false
+$activePort = $Port
 
 try {
     if (-not (Test-Path (Join-Path $dataDir "PG_VERSION"))) {
@@ -71,10 +114,19 @@ try {
         }
     }
 
-    & (Join-Path $pgBin "pg_isready.exe") -h 127.0.0.1 -p $Port -U postgres -q
+    $pidFile = Join-Path $dataDir "postmaster.pid"
+    if (Test-Path $pidFile) {
+        $pidLines = Get-Content $pidFile -ErrorAction SilentlyContinue
+        if ($pidLines -and $pidLines.Count -ge 4 -and ($pidLines[3].Trim() -match '^\d+$')) {
+            $activePort = [int]$pidLines[3].Trim()
+        }
+    }
+
+    & (Join-Path $pgBin "pg_isready.exe") -h 127.0.0.1 -p $activePort -U postgres -q
     if ($LASTEXITCODE -ne 0) {
-        Write-SetupLog "Starting PostgreSQL 16 via pg_ctl.exe on 127.0.0.1:$Port..."
-        & (Join-Path $pgBin "pg_ctl.exe") -D $dataDir -l $logFile -o "-h 127.0.0.1 -p $Port" -w -t 25 start *>> $setupLog
+        $activePort = Find-BindablePort -Preferred $Port
+        Write-SetupLog "Starting PostgreSQL 16 via pg_ctl.exe on 127.0.0.1:$activePort..."
+        & (Join-Path $pgBin "pg_ctl.exe") -D $dataDir -l $logFile -o "-h 127.0.0.1 -p $activePort" -w -t 25 start *>> $setupLog
         $startCode = $LASTEXITCODE
         if ($startCode -ne 0) {
             if (Test-Path $logFile) {
@@ -87,10 +139,10 @@ try {
     }
 
     $env:PGPASSWORD = "injezly_local"
-    $exists = (& (Join-Path $pgBin "psql.exe") -h 127.0.0.1 -p $Port -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='injezly_cafe'") | Out-String
+    $exists = (& (Join-Path $pgBin "psql.exe") -h 127.0.0.1 -p $activePort -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='injezly_cafe'") | Out-String
     if ($exists.Trim() -ne "1") {
         Write-SetupLog "Creating database injezly_cafe..."
-        & (Join-Path $pgBin "createdb.exe") -h 127.0.0.1 -p $Port -U postgres injezly_cafe *>> $setupLog
+        & (Join-Path $pgBin "createdb.exe") -h 127.0.0.1 -p $activePort -U postgres injezly_cafe *>> $setupLog
         if ($LASTEXITCODE -ne 0) {
             Write-SetupLog "ERROR: createdb.exe failed with exit code $LASTEXITCODE"
             exit $LASTEXITCODE
@@ -98,19 +150,12 @@ try {
     }
 
     $envPath = Join-Path $dataBase ".env"
-    if (-not (Test-Path $envPath)) {
-        @"
-DATABASE_URL=postgres://postgres:injezly_local@127.0.0.1:$Port/injezly_cafe
-APP_ENV=development
-APP_HOST=0.0.0.0
-APP_PORT=8080
-"@ | Set-Content -Path $envPath -Encoding UTF8
-    }
+    Update-EnvDatabaseUrl -EnvPath $envPath -ActivePort $activePort
 
-    Write-SetupLog "Bundled PostgreSQL 16 ready at $dataDir (port $Port, database injezly_cafe)."
+    Write-SetupLog "Bundled PostgreSQL 16 ready at $dataDir (port $activePort, database injezly_cafe)."
 } finally {
     if ($StopAfterInit -and $startedHere) {
         Write-SetupLog "Stopping temporary PostgreSQL instance cleanly after setup init..."
-        & (Join-Path $pgBin "pg_ctl.exe") -D $dataDir -m fast stop | Out-Null
+        & (Join-Path $pgBin "pg_ctl.exe") -D $dataDir -m fast -w -t 10 stop | Out-Null
     }
 }

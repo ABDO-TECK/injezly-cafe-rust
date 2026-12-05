@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.2.0-beta.2"
+  #define AppVersion "0.2.0-beta.3"
 #endif
 
 [Setup]
@@ -53,9 +53,20 @@ Name: "{autodesktop}\Injezly Cafe"; Filename: "{app}\InjezlyCafe.exe"; IconFilen
 [Run]
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Visual C++ 2015-2022 Redistributable (x64)..."; Check: NeedsVcRedist; Flags: waituntilterminated
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Check: NeedsWebView2; Flags: waituntilterminated
+Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Injezly Cafe LAN Server"""; Flags: runhidden waituntilterminated
 Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""Injezly Cafe LAN Server"" dir=in action=allow protocol=TCP localport=8080"; StatusMsg: "Configuring Windows Firewall for LAN Server..."; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\init-db.ps1"" -StopAfterInit"; StatusMsg: "Initializing local PostgreSQL 16 database..."; Flags: runhidden waituntilterminated runasoriginaluser
 Filename: "{app}\InjezlyCafe.exe"; Description: "{cm:LaunchProgram,Injezly Cafe}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[UninstallRun]
+Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Injezly Cafe LAN Server"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveInjezlyFirewallRule"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{commonappdata}\InjezlyCafe"
+Type: filesandordirs; Name: "{localappdata}\InjezlyCafe"
+Type: filesandordirs; Name: "{localappdata}\com.injezly.cafe"
+Type: filesandordirs; Name: "C:\InjezlyCafeData"
+Type: filesandordirs; Name: "{app}"
 
 [Code]
 function NeedsVcRedist(): Boolean;

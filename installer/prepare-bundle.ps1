@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.2.0-beta.2",
+    [string]$Version = "0.2.0-beta.3",
     [string]$PgZipCachePath = "",
     [string]$VcRedistCachePath = ""
 )
@@ -130,7 +130,7 @@ $smokePwFile = Join-Path $tmpSmokeRoot "pw.txt"
 $smokePgLog = Join-Path $tmpSmokeRoot "pg.log"
 $smokeSrvOut = Join-Path $tmpSmokeRoot "srv.out.log"
 $smokeSrvErr = Join-Path $tmpSmokeRoot "srv.err.log"
-$smokePort = 55439
+$smokePort = 15539
 $smokeHttpPort = 18089
 $smokeSrvProc = $null
 

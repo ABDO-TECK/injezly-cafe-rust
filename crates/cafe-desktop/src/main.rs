@@ -14,9 +14,11 @@ use serde::Serialize;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::RunEvent;
+use tauri::{RunEvent, WindowEvent};
+use tokio::sync::oneshot;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone, Serialize)]
@@ -160,6 +162,7 @@ fn spawn_embedded_server(
     admin_pwd: Option<String>,
     runtime: DesktopRuntimeState,
     pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>>,
+    shutdown_rx: oneshot::Receiver<()>,
 ) {
     std::thread::spawn(move || {
         let mut effective_db_url = std::env::var("DATABASE_URL")
@@ -277,7 +280,10 @@ fn spawn_embedded_server(
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
                     tracing::info!("embedded LAN server listening on http://{addr}");
-                    if let Err(err) = axum::serve(listener, app).await {
+                    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+                        let _ = shutdown_rx.await;
+                    });
+                    if let Err(err) = server.await {
                         tracing::error!("embedded Axum server stopped: {err}");
                     }
                 }
@@ -287,6 +293,31 @@ fn spawn_embedded_server(
             }
         });
     });
+}
+
+fn perform_clean_shutdown(
+    shutdown_once: &AtomicBool,
+    shutdown_tx_slot: &Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    pg_handle_slot: &Arc<Mutex<Option<ManagedPgHandle>>>,
+    data_dir: &Path,
+) {
+    if shutdown_once.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    if let Ok(mut guard) = shutdown_tx_slot.lock() {
+        if let Some(tx) = guard.take() {
+            let _ = tx.send(());
+        }
+    }
+
+    if let Ok(mut guard) = pg_handle_slot.lock() {
+        if let Some(mut handle) = guard.take() {
+            embedded_pg::stop_embedded_postgres(&mut handle);
+        } else {
+            embedded_pg::stop_embedded_postgres_by_dir(data_dir);
+        }
+    }
 }
 
 fn main() {
@@ -352,13 +383,25 @@ fn main() {
     };
 
     let pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>> = Arc::new(Mutex::new(None));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let shutdown_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>> =
+        Arc::new(Mutex::new(Some(shutdown_tx)));
+    let shutdown_once = Arc::new(AtomicBool::new(false));
+    let app_data_dir = runtime.data_dir.clone();
+
     spawn_embedded_server(
         is_production,
         activation_salt,
         admin_default_password,
         runtime.clone(),
         pg_handle_slot.clone(),
+        shutdown_rx,
     );
+
+    let shutdown_for_window = shutdown_once.clone();
+    let tx_for_window = shutdown_tx_slot.clone();
+    let pg_for_window = pg_handle_slot.clone();
+    let data_for_window = app_data_dir.clone();
 
     let app = tauri::Builder::default()
         .manage(runtime)
@@ -367,16 +410,28 @@ fn main() {
             list_system_printers,
             dispatch_raw_escpos_bytes
         ])
+        .on_window_event(move |_window, event| {
+            if let WindowEvent::CloseRequested { .. } = event {
+                perform_clean_shutdown(
+                    &shutdown_for_window,
+                    &tx_for_window,
+                    &pg_for_window,
+                    &data_for_window,
+                );
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while building Injezly Cafe desktop application");
 
     app.run(move |_app_handle, event| {
         if let RunEvent::Exit = event {
-            if let Ok(mut guard) = pg_handle_slot.lock() {
-                if let Some(mut handle) = guard.take() {
-                    embedded_pg::stop_embedded_postgres(&mut handle);
-                }
-            }
+            perform_clean_shutdown(
+                &shutdown_once,
+                &shutdown_tx_slot,
+                &pg_handle_slot,
+                &app_data_dir,
+            );
+            std::process::exit(0);
         }
     });
 }
