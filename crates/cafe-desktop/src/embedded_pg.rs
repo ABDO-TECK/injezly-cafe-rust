@@ -301,7 +301,8 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
     if active_port.is_none() {
         let candidate_ports = pick_bindable_ports();
         if candidate_ports.is_empty() {
-            let msg = "No bindable TCP loopback port found on 127.0.0.1 for PostgreSQL.".to_string();
+            let msg =
+                "No bindable TCP loopback port found on 127.0.0.1 for PostgreSQL.".to_string();
             append_boot_log(app_data_dir, &msg);
             tracing::error!("{msg}");
             return EmbeddedPgOutcome::Failed(msg);
@@ -363,9 +364,8 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
                 Ok(exit_status) => {
                     let ctl_tail = tail_file(&pg_ctl_log, 220);
                     let pg_tail = tail_file(&log_file, 400);
-                    last_error = format!(
-                        "pg_ctl start failed ({exit_status}): {ctl_tail} {pg_tail}"
-                    );
+                    last_error =
+                        format!("pg_ctl start failed ({exit_status}): {ctl_tail} {pg_tail}");
                     append_boot_log(app_data_dir, &last_error);
                 }
                 Err(err) => {
