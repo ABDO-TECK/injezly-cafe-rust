@@ -94,7 +94,7 @@ impl EscPosBuilder {
         let width = cols.clamp(16, 64);
         let left_len = left.chars().count();
         let right_len = right.chars().count();
-        if left_len + right_len + 1 <= width {
+        if left_len + right_len < width {
             let spaces = width - left_len - right_len;
             let formatted = format!("{left}{}{right}", " ".repeat(spaces));
             self.line(&formatted)
