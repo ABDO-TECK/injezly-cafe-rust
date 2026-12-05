@@ -1,7 +1,7 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 #[cfg(windows)]
@@ -19,7 +19,6 @@ pub struct ManagedPgHandle {
     pub bin_dir: PathBuf,
     pub data_dir: PathBuf,
     pub port: u16,
-    pub child: Option<Child>,
 }
 
 pub enum EmbeddedPgOutcome {
@@ -115,7 +114,8 @@ fn is_pg_ready(bin_dir: &Path) -> bool {
 }
 
 /// Ensures bundled PostgreSQL 16 is initialized and running when no external `DATABASE_URL`
-/// overrides it. Persists bootstrap diagnostics to `<app_data_dir>/boot.log`.
+/// overrides it. Uses `pg_ctl.exe` with pipe-free file logging so Windows restricted-token
+/// execution works cleanly for local Administrator accounts without inheriting GUI pipes.
 pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
     append_boot_log(
         app_data_dir,
@@ -162,6 +162,7 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
 
     let data_dir = app_data_dir.join("pgdata");
     let log_file = app_data_dir.join("pg.log");
+    let pg_ctl_log = app_data_dir.join("pg_ctl.log");
     let tmp_dir = app_data_dir.join("tmp");
     if let Err(err) = fs::create_dir_all(&tmp_dir) {
         let msg = format!(
@@ -227,75 +228,72 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
         }
     }
 
-    let mut child_handle: Option<Child> = None;
-
     if !is_pg_ready(&bin_dir) {
-        let postgres_bin = bin_dir.join(exe_name("postgres"));
-        let port_str = EMBEDDED_PG_PORT.to_string();
+        let pg_ctl = bin_dir.join(exe_name("pg_ctl"));
+        let opts = format!("-h 127.0.0.1 -p {EMBEDDED_PG_PORT}");
         append_boot_log(
             app_data_dir,
-            &format!("Starting postgres.exe directly on 127.0.0.1:{EMBEDDED_PG_PORT}..."),
+            &format!("Starting PostgreSQL via pg_ctl.exe on 127.0.0.1:{EMBEDDED_PG_PORT}..."),
         );
 
-        let mut cmd = new_cmd(&postgres_bin);
+        let mut cmd = new_cmd(&pg_ctl);
         cmd.env("LC_ALL", "C")
             .arg("-D")
             .arg(&data_dir)
-            .args(["-h", "127.0.0.1", "-p", &port_str]);
+            .arg("-l")
+            .arg(&log_file)
+            .args(["-o", &opts, "-w", "-t", "25", "start"]);
 
-        if let Ok(log_out) = OpenOptions::new().create(true).append(true).open(&log_file) {
-            if let Ok(log_err) = log_out.try_clone() {
-                cmd.stdout(Stdio::from(log_out))
-                    .stderr(Stdio::from(log_err));
+        if let Ok(ctl_out) = File::create(&pg_ctl_log) {
+            if let Ok(ctl_err) = ctl_out.try_clone() {
+                cmd.stdout(Stdio::from(ctl_out))
+                    .stderr(Stdio::from(ctl_err));
             } else {
-                cmd.stdout(Stdio::from(log_out)).stderr(Stdio::null());
+                cmd.stdout(Stdio::from(ctl_out)).stderr(Stdio::null());
             }
         } else {
             cmd.stdout(Stdio::null()).stderr(Stdio::null());
         }
 
-        let mut spawned = match cmd.spawn() {
-            Ok(child) => child,
-            Err(err) => {
-                let msg =
-                    format!("Failed spawning postgres.exe (install VC++ Redistributable?): {err}");
-                append_boot_log(app_data_dir, &msg);
-                tracing::error!("{msg}");
-                return EmbeddedPgOutcome::Failed(msg);
-            }
-        };
-
-        let mut ready = false;
-        for _ in 0..40 {
-            if is_pg_ready(&bin_dir) {
-                ready = true;
-                break;
-            }
-            if let Ok(Some(exit_status)) = spawned.try_wait() {
-                std::thread::sleep(Duration::from_millis(80));
-                let log_tail = tail_file(&log_file, 400);
-                let msg = format!("postgres.exe exited prematurely ({exit_status}): {log_tail}");
+        match cmd.status() {
+            Ok(exit_status) if exit_status.success() => {}
+            Ok(exit_status) => {
+                let ctl_tail = tail_file(&pg_ctl_log, 220);
+                let pg_tail = tail_file(&log_file, 220);
+                let msg = format!("pg_ctl start failed ({exit_status}): {ctl_tail} {pg_tail}");
                 append_boot_log(app_data_dir, &msg);
                 tracing::error!("{msg}");
                 return EmbeddedPgOutcome::Failed(msg.chars().take(420).collect());
             }
-            std::thread::sleep(Duration::from_millis(500));
+            Err(err) => {
+                let msg =
+                    format!("Failed invoking pg_ctl.exe (install VC++ Redistributable?): {err}");
+                append_boot_log(app_data_dir, &msg);
+                tracing::error!("{msg}");
+                return EmbeddedPgOutcome::Failed(msg);
+            }
+        }
+
+        let mut ready = false;
+        for _ in 0..10 {
+            if is_pg_ready(&bin_dir) {
+                ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(300));
         }
 
         if !ready {
-            let log_tail = tail_file(&log_file, 400);
-            let _ = spawned.kill();
-            let _ = spawned.wait();
+            let pg_tail = tail_file(&log_file, 360);
             let msg = format!(
-                "Bundled PostgreSQL timed out waiting for port {EMBEDDED_PG_PORT}. {log_tail}"
+                "Bundled PostgreSQL did not accept connections on port {EMBEDDED_PG_PORT}: {pg_tail}"
             );
             append_boot_log(app_data_dir, &msg);
             tracing::error!("{msg}");
             return EmbeddedPgOutcome::Failed(msg.chars().take(420).collect());
         }
 
-        child_handle = Some(spawned);
-        append_boot_log(app_data_dir, "postgres.exe is accepting connections.");
+        append_boot_log(app_data_dir, "PostgreSQL is accepting connections.");
     } else {
         append_boot_log(
             app_data_dir,
@@ -387,31 +385,21 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
             bin_dir,
             data_dir,
             port: EMBEDDED_PG_PORT,
-            child: child_handle,
         },
     }
 }
 
 pub fn stop_embedded_postgres(handle: &mut ManagedPgHandle) {
     let pg_ctl = handle.bin_dir.join(exe_name("pg_ctl"));
-    if pg_ctl.is_file() {
-        tracing::info!("stopping bundled PostgreSQL on port {}", handle.port);
-        let _ = new_cmd(&pg_ctl)
-            .arg("-D")
-            .arg(&handle.data_dir)
-            .args(["-m", "fast", "stop"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if !pg_ctl.is_file() {
+        return;
     }
-
-    if let Some(ref mut child) = handle.child {
-        if let Ok(None) = child.try_wait() {
-            std::thread::sleep(Duration::from_millis(300));
-            if let Ok(None) = child.try_wait() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
+    tracing::info!("stopping bundled PostgreSQL on port {}", handle.port);
+    let _ = new_cmd(&pg_ctl)
+        .arg("-D")
+        .arg(&handle.data_dir)
+        .args(["-m", "fast", "stop"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }

@@ -127,13 +127,11 @@ Remove-Item $tmpPgExtract -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "[4/6] Running end-to-end smoke test (slimmed PostgreSQL 16 + cafe-server.exe)..."
 $tmpSmokeData = Join-Path $tmpSmokeRoot "pgdata"
 $smokePwFile = Join-Path $tmpSmokeRoot "pw.txt"
-$smokePgOut = Join-Path $tmpSmokeRoot "pg.out.log"
-$smokePgErr = Join-Path $tmpSmokeRoot "pg.err.log"
+$smokePgLog = Join-Path $tmpSmokeRoot "pg.log"
 $smokeSrvOut = Join-Path $tmpSmokeRoot "srv.out.log"
 $smokeSrvErr = Join-Path $tmpSmokeRoot "srv.err.log"
 $smokePort = 55439
 $smokeHttpPort = 18089
-$smokePgProc = $null
 $smokeSrvProc = $null
 
 $env:LC_ALL = "C"
@@ -145,26 +143,14 @@ if ($LASTEXITCODE -ne 0) { throw "Smoke test initdb.exe failed" }
 Remove-Item $smokePwFile -Force -ErrorAction SilentlyContinue
 
 try {
-    $smokePgProc = Start-Process -FilePath (Join-Path $dstBin "postgres.exe") `
-        -ArgumentList @("-D", "`"$tmpSmokeData`"", "-h", "127.0.0.1", "-p", "$smokePort") `
-        -WindowStyle Hidden `
-        -RedirectStandardOutput $smokePgOut `
-        -RedirectStandardError $smokePgErr `
-        -PassThru
-
-    $pgReady = $false
-    for ($i = 0; $i -lt 30; $i++) {
-        & (Join-Path $dstBin "pg_isready.exe") -h 127.0.0.1 -p $smokePort -U postgres -q
-        if ($LASTEXITCODE -eq 0) {
-            $pgReady = $true
-            break
-        }
-        if ($smokePgProc.HasExited) {
-            throw "Smoke test postgres.exe exited early with code $($smokePgProc.ExitCode)"
-        }
-        Start-Sleep -Milliseconds 500
+    & (Join-Path $dstBin "pg_ctl.exe") -D $tmpSmokeData -l $smokePgLog -o "-h 127.0.0.1 -p $smokePort" -w -t 25 start
+    if ($LASTEXITCODE -ne 0) {
+        if (Test-Path $smokePgLog) { Get-Content $smokePgLog -Tail 40 }
+        throw "Smoke test pg_ctl start failed with exit code $LASTEXITCODE"
     }
-    if (-not $pgReady) { throw "Smoke test timed out waiting for postgres.exe" }
+
+    & (Join-Path $dstBin "pg_isready.exe") -h 127.0.0.1 -p $smokePort -U postgres
+    if ($LASTEXITCODE -ne 0) { throw "Smoke test pg_isready failed" }
 
     $env:PGPASSWORD = "injezly_local"
     & (Join-Path $dstBin "createdb.exe") -h 127.0.0.1 -p $smokePort -U postgres injezly_cafe
@@ -233,12 +219,6 @@ try {
         $smokeSrvProc.WaitForExit(3000) | Out-Null
     }
     & (Join-Path $dstBin "pg_ctl.exe") -D $tmpSmokeData -m fast stop | Out-Null
-    if ($smokePgProc -and -not $smokePgProc.HasExited) {
-        $smokePgProc.WaitForExit(3000) | Out-Null
-        if (-not $smokePgProc.HasExited) {
-            $smokePgProc.Kill()
-        }
-    }
     Remove-Item $tmpSmokeRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 

@@ -53,7 +53,6 @@ $env:LC_ALL = "C"
 $env:PGCLIENTENCODING = "UTF8"
 
 $startedHere = $false
-$pgProc = $null
 
 try {
     if (-not (Test-Path (Join-Path $dataDir "PG_VERSION"))) {
@@ -74,32 +73,17 @@ try {
 
     & (Join-Path $pgBin "pg_isready.exe") -h 127.0.0.1 -p $Port -U postgres -q
     if ($LASTEXITCODE -ne 0) {
-        Write-SetupLog "Starting PostgreSQL 16 on 127.0.0.1:$Port..."
-        $pgProc = Start-Process -FilePath (Join-Path $pgBin "postgres.exe") `
-            -ArgumentList @("-D", "`"$dataDir`"", "-h", "127.0.0.1", "-p", "$Port") `
-            -WindowStyle Hidden `
-            -RedirectStandardOutput $logFile `
-            -RedirectStandardError (Join-Path $dataBase "pg-stderr.log") `
-            -PassThru
+        Write-SetupLog "Starting PostgreSQL 16 via pg_ctl.exe on 127.0.0.1:$Port..."
+        & (Join-Path $pgBin "pg_ctl.exe") -D $dataDir -l $logFile -o "-h 127.0.0.1 -p $Port" -w -t 25 start *>> $setupLog
+        $startCode = $LASTEXITCODE
+        if ($startCode -ne 0) {
+            if (Test-Path $logFile) {
+                Get-Content $logFile -Tail 25 | Add-Content -Path $setupLog -ErrorAction SilentlyContinue
+            }
+            Write-SetupLog "ERROR: pg_ctl.exe start failed with exit code $startCode"
+            exit $startCode
+        }
         $startedHere = $true
-
-        $ready = $false
-        for ($i = 0; $i -lt 30; $i++) {
-            & (Join-Path $pgBin "pg_isready.exe") -h 127.0.0.1 -p $Port -U postgres -q
-            if ($LASTEXITCODE -eq 0) {
-                $ready = $true
-                break
-            }
-            if ($pgProc.HasExited) {
-                Write-SetupLog "ERROR: postgres.exe exited early with code $($pgProc.ExitCode)"
-                exit 1
-            }
-            Start-Sleep -Milliseconds 500
-        }
-        if (-not $ready) {
-            Write-SetupLog "ERROR: Timed out waiting for PostgreSQL on port $Port"
-            exit 1
-        }
     }
 
     $env:PGPASSWORD = "injezly_local"
@@ -128,11 +112,5 @@ APP_PORT=8080
     if ($StopAfterInit -and $startedHere) {
         Write-SetupLog "Stopping temporary PostgreSQL instance cleanly after setup init..."
         & (Join-Path $pgBin "pg_ctl.exe") -D $dataDir -m fast stop | Out-Null
-        if ($pgProc -and -not $pgProc.HasExited) {
-            $pgProc.WaitForExit(3000) | Out-Null
-            if (-not $pgProc.HasExited) {
-                $pgProc.Kill()
-            }
-        }
     }
 }
