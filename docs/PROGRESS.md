@@ -1,15 +1,36 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.2.0-beta.1` (Pre-release منشور على GitHub — افتتاح مرحلة Beta)
+- **الإصدار الحالي:** `v0.2.0-beta.2` (Pre-release منشور على GitHub — إصدار التثبيت الشامل المستقل لـ Windows)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة المكتملة:** المرحلة 8 — اختبارات الاعتمادية والتزامن، إصلاح `Tauri CORS`، دمج PostgreSQL 16 التلقائي، ومُثبّت Inno Setup الشامل
+- **المرحلة المكتملة:** المرحلة 8 (`v0.2.0-beta.2`) — إصلاح تشغيل PostgreSQL 16 على الأجهزة الجديدة بالكامل، وتضمين `VC++ 2015–2022 Redistributable (x64)` و`WebView2` وتصريح الجدار الناري في مُثبّت Inno Setup الشامل
 - **الخطوة القادمة:** المرحلة 9 (`v0.2.0-beta.x`) — استلام الملاحظات الميدانية وإضافة الميزات الجديدة المطلوبة واختبارها قبل الإصدار المستقر `v1.0.0`
 
 ---
 
 ## سجل المراحل
+
+### المرحلة 8 — تحديث التثبيت الشامل (`v0.2.0-beta.2`) ✅
+- **المشكلة المرصودة في `v0.2.0-beta.1` على جهاز جديد:**
+  - نجح اتصال الواجهة بخادم Rust (`CORS` محمول بالكامل)، لكن `/api/v1/health` أعاد `database: "unconfigured"` (`DB_OFF`) على الأجهزة الجديدة بسبب: غياب الحزمة الكاملة لـ `Microsoft Visual C++ 2015–2022 Redistributable (x64)` اللازمة لثنائيات PostgreSQL 16، وكتابة `pgdata` تحت `%LOCALAPPDATA%` (يتعطل مع أسماء مستخدمي ويندوز العربية أو الصلاحيات المرتفعة)، واعتماد `pg_ctl start` مع `.output()` تحت تطبيق GUI مما يسبب تعليق أو فشل أنابيب الإخراج، وغياب سجل تشخيصي واضح.
+- **ما تم إصلاحه في `v0.2.0-beta.2`:**
+  - **تضمين المتطلبات الكاملة في مُثبّت `Inno Setup 6` (`installer/injezly-cafe.iss` و`installer/prepare-bundle.ps1`):**
+    - ترقية المُثبّت إلى `PrivilegesRequired=admin` لتثبيت `vc_redist.x64.exe` و`MicrosoftEdgeWebview2Setup.exe` تلقائياً بصمت عند الحاجة، وفتح منفذ `TCP/8080` في جدار حماية Windows لعمل أجهزة الشبكة المحلية تلقائياً.
+    - إنشاء مجلد بيانات ASCII موحّد `C:\ProgramData\InjezlyCafe` بصلاحيات `users-full` (`[Dirs] Permissions: users-full`)، وتهيئة عنقود PostgreSQL 16 مسبقاً أثناء التثبيت عبر [init-db.ps1](file:///c:/xampp/htdocs/injezly_cafe_rust/installer/scripts/init-db.ps1) بصلاحية المستخدم العادي (`runasoriginaluser`) ثم تشغيل التطبيق مباشرة بدون خطوات يدوية.
+  - **تحصين الإقلاع التلقائي لـ PostgreSQL 16 (`crates/cafe-desktop/src/embedded_pg.rs` و`main.rs`):**
+    - تشغيل `pg_ctl.exe -w -t 25 start` مع توجيه الإخراج إلى ملفات `pg_ctl.log` و`pg.log` (لتوافق تام مع `CreateRestrictedToken` لحسابات المسؤول في Windows وبدون أنابيب `.output()` المعرّضة للتعليق).
+    - كتابة سجل تشخيصي دائم إلى `C:\ProgramData\InjezlyCafe\boot.log`، مع عرض أي خطأ قاعدة بيانات مباشرة في `/api/v1/health` (`database_error`) وشاشة [ConnectionStatusPage.tsx](file:///c:/xampp/htdocs/injezly_cafe_rust/web/src/pages/ConnectionStatusPage.tsx)، وزيادة محاولات التمهيد وإعادة الاتصال.
+  - **اختبار دخان متكامل على Windows في خط البناء (`prepare-bundle.ps1`):**
+    - التحقق الآلي من `initdb.exe` (`scram-sha-256`) -> `pg_ctl.exe start` -> `createdb` -> `psql SELECT 1` -> تشغيل `cafe-server.exe` الفعلي مع تطبيق الترحيلات والربط على `/api/v1/health` (`database == "connected"`) وتفعيل التطوير التلقائي (`/api/v1/system/activation`).
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `47575229586`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في 17ث، `Tauri v2 Desktop Check (Windows)` في 1د37ث، `Rust Workspace + PostgreSQL Tests` في 2د14ث شاملة `clippy` وجميع الاختبارات و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `47575489255` للوسم `v0.2.0-beta.2`: نجح (`22m50s`) مع اجتياز اختبار الدخان الكامل (`PG16 scram-sha-256 + migrations + /api/v1/health database=connected + version=0.2.0-beta.2`، حجم الحزمة قبل الضغط `97.56 MB` منها `65.18 MB` لـ PostgreSQL 16)، ونُشر على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.2` مع المخرجات التالية:
+    - `Injezly-Cafe-0.2.0-beta.2-Windows-x64-Setup.exe` (**46.93 MB** — شامل التطبيق وخادم LAN وPostgreSQL 16 و`VC++ Redistributable x64` و`WebView2`)
+    - `SHA256SUMS.txt` (بصمة التحقق `SHA-256`)
+- **أين توقفنا:**
+  - تم إغلاق خطأ التشغيل على الأجهزة الجديدة ونشر `v0.2.0-beta.2` بمثبّت شامل جاهز للعمل فور التثبيت بنقرة واحدة مع تطابق تام بين المستودع المحلي و`origin/main`.
+
 
 ### المرحلة 8 (`v0.2.0-beta.1`) — تثبيت Beta، PostgreSQL المدمج، ومُثبّت Inno Setup الشامل ✅
 - **ما تم تنفيذه:**
