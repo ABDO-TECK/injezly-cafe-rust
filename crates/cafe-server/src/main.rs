@@ -11,6 +11,16 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let _ = dotenvy::from_path(parent.join(".env"));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            let _ = dotenvy::from_path(PathBuf::from(local).join("InjezlyCafe").join(".env"));
+        }
+    }
 
     tracing_subscriber::registry()
         .with(
@@ -86,7 +96,15 @@ async fn main() {
 
     let static_dir = std::env::var("STATIC_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("web/dist"));
+        .ok()
+        .filter(|p| p.exists())
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|p| p.join("web").join("dist")))
+                .filter(|p| p.exists())
+        })
+        .unwrap_or_else(|| PathBuf::from("web/dist"));
 
     let addr: SocketAddr = format!("{host}:{port}")
         .parse()

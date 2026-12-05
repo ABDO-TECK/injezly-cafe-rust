@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod embedded_pg;
+
 use cafe_api::AppState;
 use cafe_printer::{detect_lan_ipv4_addresses, dispatch_escpos, PrinterConnectionType};
 use cafe_security::activation::{
@@ -7,10 +9,13 @@ use cafe_security::activation::{
 };
 use cafe_security::password::hash_password;
 use cafe_security::production::assert_safe_production_config;
+use embedded_pg::ManagedPgHandle;
 use serde::Serialize;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+use tauri::RunEvent;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone, Serialize)]
@@ -98,7 +103,7 @@ fn resolve_static_dir() -> Option<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            let candidate = parent.join("web/dist");
+            let candidate = parent.join("web").join("dist");
             if candidate.exists() {
                 return Some(candidate);
             }
@@ -117,12 +122,26 @@ fn spawn_embedded_server(
     activation_salt: String,
     admin_pwd: Option<String>,
     runtime: DesktopRuntimeState,
+    pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>>,
 ) {
     std::thread::spawn(move || {
+        let mut effective_db_url = std::env::var("DATABASE_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+
+        if let Some((managed_url, handle)) =
+            embedded_pg::ensure_embedded_postgres(&runtime.data_dir)
+        {
+            if let Ok(mut guard) = pg_handle_slot.lock() {
+                *guard = Some(handle);
+            }
+            effective_db_url = Some(managed_url);
+        }
+
         let rt = tokio::runtime::Runtime::new().expect("create Tokio runtime");
         rt.block_on(async {
-            let db = match std::env::var("DATABASE_URL") {
-                Ok(url) if !url.trim().is_empty() => match cafe_db::create_pool(&url).await {
+            let db = match effective_db_url {
+                Some(url) => match cafe_db::create_pool(&url).await {
                     Ok(pool) => {
                         if let Err(err) = cafe_db::run_migrations(&pool).await {
                             tracing::error!("migration error: {err}");
@@ -155,7 +174,7 @@ fn spawn_embedded_server(
                         None
                     }
                 },
-                _ => None,
+                None => None,
             };
 
             let addr: SocketAddr = format!("{}:{}", runtime.bind_host, runtime.bind_port)
@@ -194,6 +213,11 @@ fn spawn_embedded_server(
 
 fn main() {
     dotenvy::dotenv().ok();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let _ = dotenvy::from_path(parent.join(".env"));
+        }
+    }
 
     let data_dir = resolve_app_data_dir();
     let backup_dir = std::env::var("CAFE_BACKUP_DIR")
@@ -241,20 +265,32 @@ fn main() {
         backup_dir,
     };
 
+    let pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>> = Arc::new(Mutex::new(None));
     spawn_embedded_server(
         is_production,
         activation_salt,
         admin_default_password,
         runtime.clone(),
+        pg_handle_slot.clone(),
     );
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(runtime)
         .invoke_handler(tauri::generate_handler![
             desktop_node_info,
             list_system_printers,
             dispatch_raw_escpos_bytes
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Injezly Cafe desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building Injezly Cafe desktop application");
+
+    app.run(move |_app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Ok(guard) = pg_handle_slot.lock() {
+                if let Some(ref handle) = *guard {
+                    embedded_pg::stop_embedded_postgres(handle);
+                }
+            }
+        }
+    });
 }

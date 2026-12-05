@@ -501,15 +501,25 @@
   }
 }
 
+@media (max-width: 1366px) {
+  .pos-shell-split {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .pos-catalog {
+    padding: 20px 22px;
+  }
+}
+
 @media (max-width: 1120px) {
   .pos-shell-split {
-    grid-template-columns: minmax(0, 1fr) 330px;
+    grid-template-columns: minmax(0, 1fr) 315px;
   }
   .pos-products {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
   .pos-catalog {
-    padding: 20px 18px;
+    padding: 16px;
   }
 }
 

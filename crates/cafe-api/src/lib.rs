@@ -25,7 +25,7 @@ use sqlx::PgPool;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower_http::{
-    cors::CorsLayer,
+    cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer},
     services::{ServeDir, ServeFile},
     set_header::SetResponseHeaderLayer,
     trace::TraceLayer,
@@ -347,6 +347,12 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         router = router.fallback_service(service);
     }
 
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::mirror_request())
+        .allow_methods(AllowMethods::mirror_request())
+        .allow_headers(AllowHeaders::mirror_request())
+        .allow_credentials(true);
+
     router
         .layer(SetResponseHeaderLayer::if_not_present(
             axum::http::header::X_CONTENT_TYPE_OPTIONS,
@@ -360,7 +366,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             axum::http::header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer-when-downgrade"),
         ))
-        .layer(CorsLayer::permissive())
+        .layer(cors)
         .layer(TraceLayer::new_for_http())
 }
 
@@ -377,7 +383,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.7",
+                "0.2.0-beta.1",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -412,7 +418,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.1.0-alpha.7",
+                "0.2.0-beta.1",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -434,5 +440,45 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["user_roles"].as_array().unwrap().len(), 5);
         assert_eq!(json["order_statuses"].as_array().unwrap().len(), 6);
+    }
+
+    #[tokio::test]
+    async fn cors_mirrors_tauri_origin_with_credentials() {
+        let app = build_router(
+            AppState::new(
+                None,
+                "0.2.0-beta.1",
+                "INJEZLY_CAFE_2024".to_string(),
+                false,
+            ),
+            None,
+        );
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .header("origin", "http://tauri.localhost")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get("access-control-allow-origin")
+                .unwrap(),
+            "http://tauri.localhost"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("access-control-allow-credentials")
+                .unwrap(),
+            "true"
+        );
     }
 }

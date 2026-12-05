@@ -38,7 +38,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '4', version: 'v0.1.0-alpha.4', nameAr: 'النادل والمطبخ اللحظي WebSockets', nameEn: 'Waiter, Floor & Live KDS', state: 'done' },
   { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'done' },
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'done' },
-  { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'current' },
+  { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'done' },
+  { id: '8', version: 'v0.2.0-beta.1', nameAr: 'تثبيت Beta، PostgreSQL المدمج وInno Setup', nameEn: 'Beta Hardening, Embedded DB & Inno Setup', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -263,7 +264,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.1.0-alpha.7'}
+              {health?.version ?? 'v0.2.0-beta.1'}
             </Badge>
           </div>
         </div>
@@ -355,8 +356,8 @@ export function RoleWorkspacePage() {
             />
             <StatCard
               label={t('إصدار المرحلة', 'Stage Build')}
-              value={<span className="ids-num">alpha.7</span>}
-              hint="Native ESC/POS & Tauri v2 Master Node"
+              value={<span className="ids-num">beta.1</span>}
+              hint="Hardening, Embedded DB & All-in-One Setup"
               icon="key"
             />
           </div>

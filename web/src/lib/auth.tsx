@@ -1,7 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   apiClient,
   ApiError,
+  isTauriRuntime,
   setStoredToken,
   type ActivationStatusPayload,
   type AuthUser,
@@ -53,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [branches, setBranches] = useState<BranchSummary[]>([]);
   const [selectedBranchId, setSelectedBranchIdState] = useState<number | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
+  const isInitialBootRef = useRef(true);
 
   const setSelectedBranchId = useCallback((id: number | null) => {
     setSelectedBranchIdState(id);
@@ -86,17 +96,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshBootstrap = useCallback(async () => {
     setLastError(null);
-    let nextHealth: HealthPayload;
-    try {
-      nextHealth = await apiClient.getHealth();
-      setHealth(nextHealth);
-    } catch (err) {
+    const shouldRetryColdBoot = isInitialBootRef.current;
+    isInitialBootRef.current = false;
+
+    const maxAttempts = shouldRetryColdBoot ? 35 : 1;
+    let nextHealth: HealthPayload | null = null;
+    let lastHealthErr: unknown = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        const candidate = await apiClient.getHealth();
+        if (
+          shouldRetryColdBoot &&
+          isTauriRuntime() &&
+          candidate.database !== 'connected' &&
+          attempt < maxAttempts - 1
+        ) {
+          nextHealth = candidate;
+          await new Promise((resolve) => window.setTimeout(resolve, 600));
+          continue;
+        }
+        nextHealth = candidate;
+        break;
+      } catch (err) {
+        lastHealthErr = err;
+        if (attempt < maxAttempts - 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, 600));
+        }
+      }
+    }
+
+    if (!nextHealth) {
       setHealth(null);
       setUser(null);
       setPhase('offline');
-      setLastError(err instanceof ApiError ? err.message : 'Server unreachable');
+      setLastError(lastHealthErr instanceof ApiError ? lastHealthErr.message : 'Server unreachable');
       return;
     }
+
+    setHealth(nextHealth);
 
     if (nextHealth.database !== 'connected') {
       setUser(null);

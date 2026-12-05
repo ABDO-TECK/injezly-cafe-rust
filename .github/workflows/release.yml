@@ -13,7 +13,7 @@ env:
 
 jobs:
   build-windows:
-    name: Build Windows Desktop + LAN Server
+    name: Build Windows All-in-One Installer
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,25 +34,77 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Determine release channel
+      - name: Determine release channel & version
         id: channel
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
+          $ver = $tag.TrimStart('v')
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$ver"
           if ($tag -match '-') {
             Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=true"
-            Add-Content -Path $env:GITHUB_OUTPUT -Value "bundles=nsis"
           } else {
             Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=false"
-            Add-Content -Path $env:GITHUB_OUTPUT -Value "bundles=nsis,msi"
           }
 
       - name: Build standalone LAN server binary
         run: cargo build --release -p cafe-server
 
-      - name: Build Tauri v2 Windows installers
+      - name: Build Tauri v2 desktop executable (embeds web/dist)
         working-directory: crates/cafe-desktop
-        run: ..\..\web\node_modules\.bin\tauri.cmd build --bundles ${{ steps.channel.outputs.bundles }}
+        run: ..\..\web\node_modules\.bin\tauri.cmd build --no-bundle
+
+      - name: Cache PostgreSQL 16.16 Windows runtime archive
+        uses: actions/cache@v4
+        with:
+          path: installer/pg-cache
+          key: pg16-win-x64-16.16-3
+
+      - name: Stage slimmed bundle & smoke-test PostgreSQL 16
+        shell: pwsh
+        run: |
+          $pgCache = Join-Path $env:GITHUB_WORKSPACE "installer\pg-cache\postgresql-16.16-3-windows-x64-binaries.zip"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File installer\prepare-bundle.ps1 `
+            -Version "${{ steps.channel.outputs.version }}" `
+            -PgZipCachePath $pgCache
+
+      - name: Compile Inno Setup 6 all-in-one installer (LZMA2 ultra64)
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            throw "ISCC.exe (Inno Setup 6) not found"
+          }
+
+          $innoDir = Split-Path -Parent $iscc
+          $isccArgs = @("/DAppVersion=${{ steps.channel.outputs.version }}")
+          if (Test-Path (Join-Path $innoDir "Languages\Arabic.isl")) {
+            $isccArgs += "/DHAS_ARABIC"
+          }
+          $isccArgs += "installer\injezly-cafe.iss"
+
+          & $iscc @isccArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC compilation failed with exit code $LASTEXITCODE"
+          }
+
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "installer\output"
+          $setupExe = Get-ChildItem $outDir -Filter "Injezly-Cafe-*.exe" | Select-Object -First 1
+          if (-not $setupExe) {
+            throw "Installer .exe not found in $outDir"
+          }
+          $hash = (Get-FileHash $setupExe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($setupExe.Name)" | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding ASCII
+          Write-Host ("Generated Setup: {0} ({1:N2} MB)" -f $setupExe.Name, ($setupExe.Length / 1MB))
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -61,7 +113,5 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: false
           files: |
-            target/release/cafe-server.exe
-            target/release/cafe-desktop.exe
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/msi/*.msi
+            installer/output/Injezly-Cafe-*.exe
+            installer/output/SHA256SUMS.txt

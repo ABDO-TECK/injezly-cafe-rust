@@ -18,3 +18,10 @@ web/dist/
 *.log
 .DS_Store
 Thumbs.db
+
+# Installer staging, prerequisites & output + local root test binaries
+/installer/staging/
+/installer/prereqs/
+/installer/output/
+/cafe-server.exe
+/cafe-desktop.exe

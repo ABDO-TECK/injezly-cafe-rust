@@ -73,11 +73,11 @@ export function ConnectionStatusPage() {
           </header>
 
           <div className="ids-auth-body">
-            {isBooting ? (
+              {isBooting ? (
               <Alert tone="info">
                 {t(
-                  'يتم الآن التحقق من صحة الاتصال وحالة التفعيل والساعة الرتيبة.',
-                  'Checking server health, hardware activation, and monotonic clock.',
+                  'جاري تهيئة قاعدة البيانات وتشغيل خادم Rust المحلي والتحقق من التفعيل...',
+                  'Initializing local PostgreSQL database, Rust server, and activation checks...',
                 )}
               </Alert>
             ) : isDbDown ? (
@@ -138,7 +138,7 @@ export function ConnectionStatusPage() {
 
           <footer className="ids-auth-footer">
             <span>Injezly Cafe · Industrial Pro v1.0</span>
-            <span className="ids-num">v0.1.0-alpha.7</span>
+            <span className="ids-num">v0.2.0-beta.1</span>
           </footer>
         </section>
       </main>
