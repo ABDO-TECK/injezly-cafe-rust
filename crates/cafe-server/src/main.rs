@@ -18,7 +18,8 @@ async fn main() {
     }
     if let Ok(program_data) = std::env::var("PROGRAMDATA") {
         if !program_data.trim().is_empty() {
-            let _ = dotenvy::from_path(PathBuf::from(program_data).join("InjezlyCafe").join(".env"));
+            let _ =
+                dotenvy::from_path(PathBuf::from(program_data).join("InjezlyCafe").join(".env"));
         }
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
@@ -91,7 +92,8 @@ async fn main() {
         },
         _ => {
             tracing::warn!("DATABASE_URL is not configured; running in unconfigured DB mode");
-            db_error = Some("DATABASE_URL environment variable or .env file is missing.".to_string());
+            db_error =
+                Some("DATABASE_URL environment variable or .env file is missing.".to_string());
             None
         }
     };

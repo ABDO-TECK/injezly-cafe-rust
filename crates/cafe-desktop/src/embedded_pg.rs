@@ -119,7 +119,10 @@ fn is_pg_ready(bin_dir: &Path) -> bool {
 pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
     append_boot_log(
         app_data_dir,
-        &format!("--- Booting embedded PostgreSQL (data_dir={}) ---", app_data_dir.display()),
+        &format!(
+            "--- Booting embedded PostgreSQL (data_dir={}) ---",
+            app_data_dir.display()
+        ),
     );
 
     let configured = std::env::var("DATABASE_URL").ok();
@@ -136,7 +139,10 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
 
     let bin_dir = match locate_bundled_pg_bin(app_data_dir) {
         Some(dir) => {
-            append_boot_log(app_data_dir, &format!("Found PostgreSQL binaries: {}", dir.display()));
+            append_boot_log(
+                app_data_dir,
+                &format!("Found PostgreSQL binaries: {}", dir.display()),
+            );
             dir
         }
         None => {
@@ -239,7 +245,8 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
 
         if let Ok(log_out) = OpenOptions::new().create(true).append(true).open(&log_file) {
             if let Ok(log_err) = log_out.try_clone() {
-                cmd.stdout(Stdio::from(log_out)).stderr(Stdio::from(log_err));
+                cmd.stdout(Stdio::from(log_out))
+                    .stderr(Stdio::from(log_err));
             } else {
                 cmd.stdout(Stdio::from(log_out)).stderr(Stdio::null());
             }
@@ -250,7 +257,8 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
         let mut spawned = match cmd.spawn() {
             Ok(child) => child,
             Err(err) => {
-                let msg = format!("Failed spawning postgres.exe (install VC++ Redistributable?): {err}");
+                let msg =
+                    format!("Failed spawning postgres.exe (install VC++ Redistributable?): {err}");
                 append_boot_log(app_data_dir, &msg);
                 tracing::error!("{msg}");
                 return EmbeddedPgOutcome::Failed(msg);
@@ -266,9 +274,7 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
             if let Ok(Some(exit_status)) = spawned.try_wait() {
                 std::thread::sleep(Duration::from_millis(80));
                 let log_tail = tail_file(&log_file, 400);
-                let msg = format!(
-                    "postgres.exe exited prematurely ({exit_status}): {log_tail}"
-                );
+                let msg = format!("postgres.exe exited prematurely ({exit_status}): {log_tail}");
                 append_boot_log(app_data_dir, &msg);
                 tracing::error!("{msg}");
                 return EmbeddedPgOutcome::Failed(msg.chars().take(420).collect());
