@@ -126,9 +126,18 @@ try {
     if ($LASTEXITCODE -ne 0) {
         $activePort = Find-BindablePort -Preferred $Port
         Write-SetupLog "Starting PostgreSQL 16 via pg_ctl.exe on 127.0.0.1:$activePort..."
-        & (Join-Path $pgBin "pg_ctl.exe") -D $dataDir -l $logFile -o "-h 127.0.0.1 -p $activePort" -w -t 25 start *>> $setupLog
-        $startCode = $LASTEXITCODE
+        $ctlOut = Join-Path $dataBase "pg_ctl.out.log"
+        $ctlErr = Join-Path $dataBase "pg_ctl.err.log"
+        $pgCtlProc = Start-Process -FilePath (Join-Path $pgBin "pg_ctl.exe") `
+            -ArgumentList @("-D", "`"$dataDir`"", "-l", "`"$logFile`"", "-o", "`"-h 127.0.0.1 -p $activePort`"", "-w", "-t", "25", "start") `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput $ctlOut `
+            -RedirectStandardError $ctlErr `
+            -Wait -PassThru
+        $startCode = $pgCtlProc.ExitCode
         if ($startCode -ne 0) {
+            if (Test-Path $ctlOut) { Get-Content $ctlOut -Tail 25 | Add-Content -Path $setupLog -ErrorAction SilentlyContinue }
+            if (Test-Path $ctlErr) { Get-Content $ctlErr -Tail 25 | Add-Content -Path $setupLog -ErrorAction SilentlyContinue }
             if (Test-Path $logFile) {
                 Get-Content $logFile -Tail 25 | Add-Content -Path $setupLog -ErrorAction SilentlyContinue
             }

@@ -55,7 +55,7 @@ async fn stage1_end_to_end_postgres_auth_rbac_clock_and_activation() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.3",
+        "0.2.0-beta.4",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
