@@ -99,7 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const shouldRetryColdBoot = isInitialBootRef.current;
     isInitialBootRef.current = false;
 
-    const maxAttempts = shouldRetryColdBoot ? 35 : 1;
+    const maxAttempts = shouldRetryColdBoot ? 45 : 1;
     let nextHealth: HealthPayload | null = null;
     let lastHealthErr: unknown = null;
 
@@ -110,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           shouldRetryColdBoot &&
           isTauriRuntime() &&
           candidate.database !== 'connected' &&
+          !candidate.database_error &&
           attempt < maxAttempts - 1
         ) {
           nextHealth = candidate;

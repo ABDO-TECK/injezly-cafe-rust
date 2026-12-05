@@ -82,10 +82,35 @@ export function ConnectionStatusPage() {
               </Alert>
             ) : isDbDown ? (
               <Alert tone="warn" title={t('مطلوب تشغيل PostgreSQL', 'PostgreSQL Required')}>
-                {t(
-                  `خادم Rust يعمل (${health?.version ?? ''}) لكن قاعدة البيانات في وضع: ${health?.database ?? 'unconfigured'}. تأكد من تشغيل خدمة PostgreSQL وإعداد DATABASE_URL.`,
-                  `Rust API is running (${health?.version ?? ''}), but database status is "${health?.database ?? 'unconfigured'}". Ensure PostgreSQL is running and DATABASE_URL is configured.`,
+                <div>
+                  {t(
+                    `خادم Rust يعمل (${health?.version ?? ''}) لكن قاعدة البيانات في وضع: ${health?.database ?? 'unconfigured'}. تأكد من تشغيل خدمة PostgreSQL وإعداد DATABASE_URL.`,
+                    `Rust API is running (${health?.version ?? ''}), but database status is "${health?.database ?? 'unconfigured'}". Ensure PostgreSQL is running and DATABASE_URL is configured.`,
+                  )}
+                </div>
+                {health?.database_error && (
+                  <div
+                    dir="ltr"
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      background: 'rgba(0,0,0,0.28)',
+                      fontFamily: 'var(--font-mono, monospace)',
+                      fontSize: '0.82rem',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {health.database_error}
+                  </div>
                 )}
+                <div style={{ marginTop: 6, fontSize: '0.8rem', opacity: 0.85 }} dir="ltr">
+                  {t(
+                    'سجل التشغيل التشخيصي: C:\\ProgramData\\InjezlyCafe\\boot.log',
+                    'Diagnostic log: C:\\ProgramData\\InjezlyCafe\\boot.log',
+                  )}
+                </div>
               </Alert>
             ) : (
               <Alert tone="bad" title={t('تعذر الوصول إلى الخادم', 'Unable to Reach API Server')}>
@@ -138,7 +163,7 @@ export function ConnectionStatusPage() {
 
           <footer className="ids-auth-footer">
             <span>Injezly Cafe · Industrial Pro v1.0</span>
-            <span className="ids-num">v0.2.0-beta.1</span>
+            <span className="ids-num">v0.2.0-beta.2</span>
           </footer>
         </section>
       </main>

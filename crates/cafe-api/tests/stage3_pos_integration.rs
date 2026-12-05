@@ -95,7 +95,7 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.1",
+        "0.2.0-beta.2",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

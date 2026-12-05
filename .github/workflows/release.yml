@@ -58,15 +58,17 @@ jobs:
         uses: actions/cache@v4
         with:
           path: installer/pg-cache
-          key: pg16-win-x64-16.16-3
+          key: pg16-win-x64-16.16-3-vcredist
 
-      - name: Stage slimmed bundle & smoke-test PostgreSQL 16
+      - name: Stage slimmed bundle & smoke-test PostgreSQL 16 + API
         shell: pwsh
         run: |
           $pgCache = Join-Path $env:GITHUB_WORKSPACE "installer\pg-cache\postgresql-16.16-3-windows-x64-binaries.zip"
+          $vcCache = Join-Path $env:GITHUB_WORKSPACE "installer\pg-cache\vc_redist.x64.exe"
           pwsh -NoProfile -ExecutionPolicy Bypass -File installer\prepare-bundle.ps1 `
             -Version "${{ steps.channel.outputs.version }}" `
-            -PgZipCachePath $pgCache
+            -PgZipCachePath $pgCache `
+            -VcRedistCachePath $vcCache
 
       - name: Compile Inno Setup 6 all-in-one installer (LZMA2 ultra64)
         shell: pwsh

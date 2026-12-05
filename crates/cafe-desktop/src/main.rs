@@ -9,12 +9,13 @@ use cafe_security::activation::{
 };
 use cafe_security::password::hash_password;
 use cafe_security::production::assert_safe_production_config;
-use embedded_pg::ManagedPgHandle;
+use embedded_pg::{EmbeddedPgOutcome, ManagedPgHandle};
 use serde::Serialize;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::RunEvent;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -80,12 +81,48 @@ async fn dispatch_raw_escpos_bytes(
     Ok(outcome.bytes_sent)
 }
 
+fn is_dir_writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".injezly_write_probe");
+    if std::fs::write(&probe, b"ok").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
+}
+
 fn resolve_app_data_dir() -> PathBuf {
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.trim().is_empty() {
-            return PathBuf::from(local).join("InjezlyCafe");
+    if let Ok(override_dir) = std::env::var("INJEZLY_DATA_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
         }
     }
+
+    if cfg!(windows) {
+        if let Ok(program_data) = std::env::var("PROGRAMDATA") {
+            let trimmed = program_data.trim();
+            if !trimmed.is_empty() && trimmed.is_ascii() {
+                let candidate = PathBuf::from(trimmed).join("InjezlyCafe");
+                if is_dir_writable(&candidate) {
+                    return candidate;
+                }
+            }
+        }
+
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let trimmed = local.trim();
+            if !trimmed.is_empty() && trimmed.is_ascii() {
+                return PathBuf::from(trimmed).join("InjezlyCafe");
+            }
+        }
+
+        return PathBuf::from(r"C:\InjezlyCafeData");
+    }
+
     if let Ok(home) = std::env::var("HOME") {
         if !home.trim().is_empty() {
             return PathBuf::from(home).join(".injezly_cafe");
@@ -128,53 +165,93 @@ fn spawn_embedded_server(
         let mut effective_db_url = std::env::var("DATABASE_URL")
             .ok()
             .filter(|s| !s.trim().is_empty());
+        let mut db_error: Option<String> = None;
 
-        if let Some((managed_url, handle)) =
-            embedded_pg::ensure_embedded_postgres(&runtime.data_dir)
-        {
-            if let Ok(mut guard) = pg_handle_slot.lock() {
-                *guard = Some(handle);
+        match embedded_pg::ensure_embedded_postgres(&runtime.data_dir) {
+            EmbeddedPgOutcome::Managed { url, handle } => {
+                if let Ok(mut guard) = pg_handle_slot.lock() {
+                    *guard = Some(handle);
+                }
+                effective_db_url = Some(url);
             }
-            effective_db_url = Some(managed_url);
+            EmbeddedPgOutcome::ExternalUrl => {}
+            EmbeddedPgOutcome::Failed(err) => {
+                db_error = Some(err);
+            }
         }
 
         let rt = tokio::runtime::Runtime::new().expect("create Tokio runtime");
         rt.block_on(async {
             let db = match effective_db_url {
-                Some(url) => match cafe_db::create_pool(&url).await {
-                    Ok(pool) => {
-                        if let Err(err) = cafe_db::run_migrations(&pool).await {
-                            tracing::error!("migration error: {err}");
-                        } else {
-                            let pwd_plain = admin_pwd
-                                .as_deref()
-                                .filter(|s| !s.trim().is_empty())
-                                .unwrap_or("admin123");
-                            if let Ok(pwd_hash) = hash_password(pwd_plain) {
-                                let _ = cafe_db::seed::seed_defaults(&pool, &pwd_hash).await;
+                Some(url) => {
+                    let mut pool_result = Err("not attempted".to_string());
+                    for attempt in 0..6 {
+                        match cafe_db::create_pool(&url).await {
+                            Ok(pool) => {
+                                pool_result = Ok(pool);
+                                break;
                             }
-                            if !is_production {
-                                let fp = read_hardware_fingerprint();
-                                let expected =
-                                    generate_serial(&fp.processor_id, &fp.hdd_id, &activation_salt);
-                                let _ = cafe_db::system_repo::ensure_dev_activation(
-                                    &pool,
-                                    &expected,
-                                    &fp.processor_id,
-                                    &fp.hdd_id,
-                                    verify_serial_constant_time,
-                                )
-                                .await;
+                            Err(err) => {
+                                pool_result = Err(err.to_string());
+                                if attempt < 5 {
+                                    tokio::time::sleep(Duration::from_millis(500)).await;
+                                }
                             }
                         }
-                        Some(pool)
                     }
-                    Err(err) => {
-                        tracing::warn!("PostgreSQL unavailable: {err}");
-                        None
+
+                    match pool_result {
+                        Ok(pool) => {
+                            if let Err(err) = cafe_db::run_migrations(&pool).await {
+                                let msg = format!("PostgreSQL migration error: {err}");
+                                embedded_pg::append_boot_log(&runtime.data_dir, &msg);
+                                tracing::error!("{msg}");
+                                db_error = Some(msg);
+                            } else {
+                                let pwd_plain = admin_pwd
+                                    .as_deref()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or("admin123");
+                                if let Ok(pwd_hash) = hash_password(pwd_plain) {
+                                    let _ = cafe_db::seed::seed_defaults(&pool, &pwd_hash).await;
+                                }
+                                if !is_production {
+                                    let fp = read_hardware_fingerprint();
+                                    let expected = generate_serial(
+                                        &fp.processor_id,
+                                        &fp.hdd_id,
+                                        &activation_salt,
+                                    );
+                                    let _ = cafe_db::system_repo::ensure_dev_activation(
+                                        &pool,
+                                        &expected,
+                                        &fp.processor_id,
+                                        &fp.hdd_id,
+                                        verify_serial_constant_time,
+                                    )
+                                    .await;
+                                }
+                            }
+                            Some(pool)
+                        }
+                        Err(err) => {
+                            let msg = format!("PostgreSQL connection error: {err}");
+                            embedded_pg::append_boot_log(&runtime.data_dir, &msg);
+                            tracing::warn!("{msg}");
+                            db_error = Some(msg);
+                            None
+                        }
                     }
-                },
-                None => None,
+                }
+                None => {
+                    if db_error.is_none() {
+                        db_error = Some(
+                            "DATABASE_URL is not configured and bundled PostgreSQL could not start."
+                                .to_string(),
+                        );
+                    }
+                    None
+                }
             };
 
             let addr: SocketAddr = format!("{}:{}", runtime.bind_host, runtime.bind_port)
@@ -187,6 +264,7 @@ fn spawn_embedded_server(
                 activation_salt,
                 is_production,
             )
+            .with_db_error(db_error)
             .with_backup_dir(runtime.backup_dir.clone())
             .with_node_meta(
                 "desktop-master",
@@ -228,6 +306,14 @@ fn main() {
     let _ = std::fs::create_dir_all(&data_dir);
     let _ = std::fs::create_dir_all(&backup_dir);
     let _ = dotenvy::from_path(data_dir.join(".env"));
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            let legacy_env = PathBuf::from(local).join("InjezlyCafe").join(".env");
+            if legacy_env.is_file() {
+                let _ = dotenvy::from_path(legacy_env);
+            }
+        }
+    }
 
     tracing_subscriber::registry()
         .with(
@@ -286,9 +372,9 @@ fn main() {
 
     app.run(move |_app_handle, event| {
         if let RunEvent::Exit = event {
-            if let Ok(guard) = pg_handle_slot.lock() {
-                if let Some(ref handle) = *guard {
-                    embedded_pg::stop_embedded_postgres(handle);
+            if let Ok(mut guard) = pg_handle_slot.lock() {
+                if let Some(mut handle) = guard.take() {
+                    embedded_pg::stop_embedded_postgres(&mut handle);
                 }
             }
         }

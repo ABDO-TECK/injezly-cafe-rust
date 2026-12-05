@@ -34,6 +34,7 @@ use tower_http::{
 #[derive(Clone)]
 pub struct AppState {
     pub db: Option<PgPool>,
+    pub db_error: Option<String>,
     pub version: &'static str,
     pub activation_salt: String,
     pub is_production: bool,
@@ -60,6 +61,7 @@ impl AppState {
             .unwrap_or_else(|| std::env::temp_dir().join("injezly_cafe_backups"));
         Self {
             db,
+            db_error: None,
             version,
             activation_salt,
             is_production,
@@ -71,6 +73,11 @@ impl AppState {
             bind_port: 8080,
             started_at: chrono::Utc::now(),
         }
+    }
+
+    pub fn with_db_error(mut self, err: Option<String>) -> Self {
+        self.db_error = err;
+        self
     }
 
     pub fn with_backup_dir(mut self, dir: PathBuf) -> Self {
@@ -93,6 +100,8 @@ pub struct HealthResponse {
     pub version: &'static str,
     pub engine: &'static str,
     pub database: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database_error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -124,6 +133,12 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthRespon
         StatusCode::OK
     };
 
+    let database_error = if db_status == "connected" {
+        None
+    } else {
+        state.db_error.clone()
+    };
+
     (
         code,
         Json(HealthResponse {
@@ -136,6 +151,7 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthRespon
             version: state.version,
             engine: "postgresql",
             database: db_status,
+            database_error,
         }),
     )
 }
@@ -381,7 +397,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.1", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.2", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -406,12 +422,38 @@ mod tests {
         assert_eq!(json["status"], "ok");
         assert_eq!(json["engine"], "postgresql");
         assert_eq!(json["database"], "unconfigured");
+        assert!(json.get("database_error").is_none());
+    }
+
+    #[tokio::test]
+    async fn health_includes_database_error_when_unconfigured() {
+        let app = build_router(
+            AppState::new(None, "0.2.0-beta.2", "INJEZLY_CAFE_2024".to_string(), false)
+                .with_db_error(Some("initdb exited with code 1".to_string())),
+            None,
+        );
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["database"], "unconfigured");
+        assert_eq!(json["database_error"], "initdb exited with code 1");
     }
 
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.1", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.2", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -435,7 +477,7 @@ mod tests {
     #[tokio::test]
     async fn cors_mirrors_tauri_origin_with_credentials() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.1", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.2", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 

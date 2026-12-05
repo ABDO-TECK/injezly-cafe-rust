@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.2.0-beta.1"
+  #define AppVersion "0.2.0-beta.2"
 #endif
 
 [Setup]
@@ -12,8 +12,7 @@ AppPublisherURL=https://github.com/ABDO-TECK/injezly-cafe-rust
 DefaultDirName={autopf}\Injezly Cafe
 DefaultGroupName=Injezly Cafe
 AllowNoIcons=yes
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
@@ -36,8 +35,13 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[Dirs]
+Name: "{commonappdata}\InjezlyCafe"; Permissions: users-full
+Name: "{commonappdata}\InjezlyCafe\backups"; Permissions: users-full
+
 [Files]
 Source: "staging\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "prereqs\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsVcRedist
 Source: "prereqs\MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsWebView2
 
 [Icons]
@@ -47,10 +51,32 @@ Name: "{group}\{cm:UninstallProgram,Injezly Cafe}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Injezly Cafe"; Filename: "{app}\InjezlyCafe.exe"; IconFilename: "{app}\InjezlyCafe.exe"; Tasks: desktopicon
 
 [Run]
+Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Visual C++ 2015-2022 Redistributable (x64)..."; Check: NeedsVcRedist; Flags: waituntilterminated
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Check: NeedsWebView2; Flags: waituntilterminated
-Filename: "{app}\InjezlyCafe.exe"; Description: "{cm:LaunchProgram,Injezly Cafe}"; Flags: nowait postinstall skipifsilent
+Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""Injezly Cafe LAN Server"" dir=in action=allow protocol=TCP localport=8080"; StatusMsg: "Configuring Windows Firewall for LAN Server..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\init-db.ps1"" -StopAfterInit"; StatusMsg: "Initializing local PostgreSQL 16 database..."; Flags: runhidden waituntilterminated runasoriginaluser
+Filename: "{app}\InjezlyCafe.exe"; Description: "{cm:LaunchProgram,Injezly Cafe}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
+function NeedsVcRedist(): Boolean;
+var
+  Installed, Major, Minor: Cardinal;
+begin
+  Result := True;
+  if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1) then
+  begin
+    if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Major', Major) and
+       RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Minor', Minor) then
+    begin
+      if (Major > 14) or ((Major = 14) and (Minor >= 38)) then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
 function NeedsWebView2(): Boolean;
 var
   Version: String;

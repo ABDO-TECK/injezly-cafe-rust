@@ -16,6 +16,11 @@ async fn main() {
             let _ = dotenvy::from_path(parent.join(".env"));
         }
     }
+    if let Ok(program_data) = std::env::var("PROGRAMDATA") {
+        if !program_data.trim().is_empty() {
+            let _ = dotenvy::from_path(PathBuf::from(program_data).join("InjezlyCafe").join(".env"));
+        }
+    }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         if !local.trim().is_empty() {
             let _ = dotenvy::from_path(PathBuf::from(local).join("InjezlyCafe").join(".env"));
@@ -45,6 +50,7 @@ async fn main() {
     )
     .expect("safe production security configuration");
 
+    let mut db_error: Option<String> = None;
     let db = match std::env::var("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => match cafe_db::create_pool(&url).await {
             Ok(pool) => {
@@ -79,11 +85,13 @@ async fn main() {
             }
             Err(err) => {
                 tracing::warn!("PostgreSQL unavailable at startup: {err}");
+                db_error = Some(format!("PostgreSQL connection error: {err}"));
                 None
             }
         },
         _ => {
             tracing::warn!("DATABASE_URL is not configured; running in unconfigured DB mode");
+            db_error = Some("DATABASE_URL environment variable or .env file is missing.".to_string());
             None
         }
     };
@@ -117,6 +125,7 @@ async fn main() {
             activation_salt,
             is_production,
         )
+        .with_db_error(db_error)
         .with_node_meta("lan-server", host.clone(), port),
         Some(static_dir),
     );

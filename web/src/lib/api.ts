@@ -23,6 +23,7 @@ export interface HealthPayload {
   version: string;
   engine: string;
   database: string;
+  database_error?: string;
 }
 
 export interface ActivationStatusPayload {
