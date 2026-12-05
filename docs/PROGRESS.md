@@ -1,7 +1,7 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.1.0-alpha.7` (جاري البناء والتحقق على GitHub)
+- **الإصدار الحالي:** `v0.1.0-alpha.7` (Pre-release منشور على GitHub — ختام مرحلة Alpha)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
 - **المرحلة المكتملة:** المرحلة 7 — محرك الطباعة الحرارية الأصلي `cafe-printer` (`ESC/POS`)، تغليف سطح المكتب `Tauri v2 Master Node`، وإغلاق مرحلة Alpha
@@ -11,7 +11,7 @@
 
 ## سجل المراحل
 
-### المرحلة 7 (`v0.1.0-alpha.7`) — محرك الطباعة الحرارية ESC/POS وتغليف Tauri v2 Master Node 🔄
+### المرحلة 7 (`v0.1.0-alpha.7`) — محرك الطباعة الحرارية ESC/POS وتغليف Tauri v2 Master Node ✅
 - **ما تم تنفيذه:**
   - **وحدة الطباعة الحرارية الأصلية (`crates/cafe-printer`):**
     - منشئ أوامر `ESC/POS` (`escpos.rs`) لعرضي ورق `80mm` (48 عموداً) و`58mm` (32 عموداً)، مع المحاذاة والخط العريض والحجم المضاعف ورموز `QR Code` (`GS ( k`) والقص الجزئي (`GS V`) ونبضة فتح درج النقدية (`ESC p`).
@@ -26,8 +26,14 @@
     - شاشة الطابعات وتشخيص العقدة الرئيسية، واكتشاف طابعات النظام، ومعاينة الإيصالات الحرارية، ودمج أزرار **الطباعة الحرارية ESC/POS** و**فتح الدرج** في الكاشير والمطبخ.
   - **اختبارات التكامل (`crates/cafe-api/tests/stage7_printer_escpos_integration.rs`):**
     - محاكي طابعة `TCP` للتحقق من بايتات `ESC/POS` الفعلية للفواتير، والاختبار، وفتح الدرج، وتذاكر المطبخ، وعزل الفروع على PostgreSQL 16.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `47541321984`: نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)`, `Rust Workspace + PostgreSQL Tests` شاملة `clippy` و`26` اختبار وحدة وتكامل `26 passed; 0 failed` بما فيها `cafe-printer` و`stage7_printer_escpos_integration` على PostgreSQL 16 و`cargo fmt`, `Tauri v2 Desktop Check (Windows)`).
+  - `Release Build (Alpha / Beta / Stable)` Run `47541684837` للوسم `v0.1.0-alpha.7`: نجح (`21m25s`) ونُشر كـ Pre-release على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.1.0-alpha.7` مع المخرجات التالية:
+    - `Injezly.Cafe_0.1.0-alpha.7_x64-setup.exe` (مثبت Windows Tauri v2)
+    - `cafe-desktop.exe` (تنفيذي سطح المكتب لنظام Windows)
+    - `cafe-server.exe` (خادم الشبكة المحلية Rust + PostgreSQL)
 - **أين توقفنا:**
-  - تم إكمال جميع ملفات المرحلة 7 واجتياز `tsc --noEmit` و`vite build` محلياً (`65 modules transformed`)، وجاري رفع التعديلات إلى `main` للتحقق من `CI` وبناء وتدشين الإصدار `v0.1.0-alpha.7`.
+  - اكتملت المرحلة 7 وتم إغلاق كامل مرحلة **Alpha (`v0.1.0-alpha.0` → `v0.1.0-alpha.7`)** مع اجتياز `26 passed; 0 failed` وتطابق النسخة المحلية تماماً مع المستودع الخاص على الوسم `v0.1.0-alpha.7`.
 - **الخطوة القادمة (`v0.2.0-beta.1`):**
   - إغلاق مرحلة `Alpha` بالكامل والانتقال إلى المرحلة 8 (`Beta Phase`): اختبارات التحمل والتزامن والأمان وتوافق الشاشات وتجربة التشغيل الشاملة.
 
