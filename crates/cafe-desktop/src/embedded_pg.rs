@@ -91,7 +91,9 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> Option<(String, ManagedP
     let _ = std::fs::create_dir_all(&tmp_dir);
 
     if !data_dir.join("PG_VERSION").is_file() {
-        let _ = std::fs::create_dir_all(&data_dir);
+        if data_dir.exists() {
+            let _ = std::fs::remove_dir_all(&data_dir);
+        }
         let pw_file = tmp_dir.join("injezly_pw.txt");
         if let Err(err) = std::fs::write(&pw_file, EMBEDDED_PG_PASSWORD) {
             tracing::error!("failed writing temporary PostgreSQL initdb password file: {err}");

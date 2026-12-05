@@ -17,7 +17,9 @@ if (-not (Test-Path (Join-Path $pgBin "postgres.exe"))) {
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
 if (-not (Test-Path (Join-Path $dataDir "PG_VERSION"))) {
-    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    if (Test-Path $dataDir) {
+        Remove-Item $dataDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
     $pwFile = Join-Path $tmpDir "init_pw.txt"
     [System.IO.File]::WriteAllText($pwFile, "injezly_local", [System.Text.Encoding]::ASCII)
     & (Join-Path $pgBin "initdb.exe") -D $dataDir -U postgres --pwfile="$pwFile" -E UTF8 --locale=C -A scram-sha-256

@@ -10,7 +10,7 @@ $installerDir = $PSScriptRoot
 $stagingDir = Join-Path $installerDir "staging"
 $prereqsDir = Join-Path $installerDir "prereqs"
 $tmpPgExtract = Join-Path $installerDir "tmp_pg_extract"
-$tmpSmokeData = Join-Path $installerDir "tmp_pg_smoke"
+$tmpSmokeData = Join-Path ([System.IO.Path]::GetTempPath()) ("injezly_pg_smoke_" + [System.Guid]::NewGuid().ToString("N"))
 
 $desktopBin = Join-Path $repoRoot "target\release\cafe-desktop.exe"
 $serverBin = Join-Path $repoRoot "target\release\cafe-server.exe"
@@ -117,8 +117,7 @@ foreach ($dir in @("extension", "timezone", "timezonesets", "tsearch_data")) {
 Remove-Item $tmpPgExtract -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host "[4/5] Running live smoke test on slimmed PostgreSQL 16 runtime..."
-New-Item -ItemType Directory -Force -Path $tmpSmokeData | Out-Null
-$smokeLog = Join-Path $installerDir "tmp_smoke.log"
+$smokeLog = Join-Path ([System.IO.Path]::GetTempPath()) ("injezly_pg_smoke_" + [System.Guid]::NewGuid().ToString("N") + ".log")
 $smokePort = 55439
 
 & (Join-Path $dstBin "initdb.exe") -D $tmpSmokeData -U postgres -E UTF8 --locale=C -A trust
