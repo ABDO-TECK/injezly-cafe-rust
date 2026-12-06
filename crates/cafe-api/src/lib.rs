@@ -216,6 +216,12 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/branches", get(auth::list_branches))
         .route("/pos/catalog", get(pos::get_catalog))
         .route("/pos/orders", get(pos::list_orders).post(pos::create_order))
+        .route("/pos/orders/{id}", get(pos::get_order))
+        .route("/pos/orders/{id}/items", post(pos::add_order_items))
+        .route(
+            "/pos/orders/{id}/items/{item_id}/remove",
+            post(pos::remove_order_item),
+        )
         .route("/pos/orders/{id}/pay", post(pos::pay_order))
         .route("/pos/orders/{id}/cancel", post(pos::cancel_order))
         .route("/pos/checkout", post(pos::direct_checkout))
@@ -224,6 +230,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/pos/shift-summary", get(pos::shift_summary))
         .route("/kds/queue", get(ops::get_kds_queue))
         .route("/orders/{id}/status", post(ops::post_order_status))
+        .route("/floor/cashiers", get(ops::get_branch_cashiers))
         .route("/floor/tables", get(ops::get_floor_tables))
         .route("/floor/tables/{id}/status", post(ops::post_table_status))
         .route(
@@ -434,7 +441,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -465,7 +472,7 @@ mod tests {
     #[tokio::test]
     async fn health_includes_database_error_when_unconfigured() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false)
+            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false)
                 .with_db_error(Some("initdb exited with code 1".to_string())),
             None,
         );
@@ -490,7 +497,7 @@ mod tests {
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -514,7 +521,7 @@ mod tests {
     #[tokio::test]
     async fn cors_mirrors_tauri_origin_with_credentials() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 

@@ -16,7 +16,6 @@ import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
-import { ComponentKitView } from './ComponentKitView';
 import { KitchenDisplayView } from './KitchenDisplayView';
 import { OwnerWorkspaceView } from './OwnerWorkspaceView';
 import { PrintersWorkspaceView } from './PrintersWorkspaceView';
@@ -41,7 +40,7 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'done' },
   { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'done' },
   { id: '8', version: 'v0.2.0-beta.4', nameAr: 'تثبيت Beta، PostgreSQL المدمج وInno Setup الشامل', nameEn: 'Beta Hardening, Embedded DB & All-in-One Setup', state: 'done' },
-  { id: '9', version: 'v0.2.0-beta.6', nameAr: 'نظام التحديثات التفاضلي (Beta / Stable) وإصلاح واجهة الجداول', nameEn: 'Differential Binary Updater & Table UI Polish', state: 'current' },
+  { id: '9', version: 'v0.2.0-beta.7', nameAr: 'إدارة طلبات الطاولات والتحرير للكاشير وفصل صلاحيات الأدوار', nameEn: 'Table Order Flow, Cashier Release & Role Separation', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -50,47 +49,39 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
       return [
         { id: 'overview', label: t('الإدارة', 'Overview'), icon: 'store' },
         { id: 'branches', label: t('الفروع', 'Branches'), icon: 'globe' },
-        { id: 'catalog', label: t('القائمة', 'Catalog'), icon: 'coffee' },
-        { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
         { id: 'users', label: t('المستخدمون', 'Users'), icon: 'users' },
+        { id: 'catalog', label: t('القائمة', 'Catalog'), icon: 'coffee' },
+        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
         { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'updates', label: t('التحديثات', 'Updates'), icon: 'download' },
-        { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
-        { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
-        { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
-        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
-        { id: 'kit', label: t('المكونات', 'IIDS Kit'), icon: 'layers' },
       ];
     case 'branch_manager':
       return [
         { id: 'overview', label: t('الفرع', 'Branch'), icon: 'store' },
-        { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
-        { id: 'availability', label: t('التوفر', 'Menu'), icon: 'all' },
         { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
-        { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
-        { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
-        { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
-        { id: 'requests', label: t('الحجوزات', 'Bookings'), icon: 'dine' },
-        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
+        { id: 'availability', label: t('القائمة والتوفر', 'Menu & Availability'), icon: 'all' },
+        { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
+        { id: 'floor', label: t('الطاولات', 'Tables'), icon: 'table' },
+        { id: 'requests', label: t('الحجوزات وطلبات الطاولات', 'Bookings & Requests'), icon: 'dine' },
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
-        { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
+        { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
       ];
     case 'cashier':
       return [
-        { id: 'overview', label: t('نقطة البيع', 'POS'), icon: 'pos' },
-        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
-        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
+        { id: 'overview', label: t('نقطة البيع والتحصيل', 'POS Terminal'), icon: 'pos' },
+        { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
         { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
       ];
     case 'waiter':
       return [
         { id: 'overview', label: t('الطاولات', 'Tables'), icon: 'table' },
-        { id: 'requests', label: t('الحجوزات', 'Requests'), icon: 'dine' },
-        { id: 'kitchen', label: t('المطبخ', 'KDS'), icon: 'kitchen' },
+        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'requests', label: t('الحجوزات وطلبات الطاولات', 'Bookings & Requests'), icon: 'dine' },
       ];
     case 'employee':
-      return [{ id: 'overview', label: t('المطبخ', 'Kitchen'), icon: 'kitchen' }];
+      return [{ id: 'overview', label: t('شاشة المطبخ', 'Kitchen Display'), icon: 'kitchen' }];
   }
 }
 
@@ -131,24 +122,18 @@ export function RoleWorkspacePage() {
       activeNav === 'users' ||
       activeNav === 'settings');
   const isBranchManagerView =
-    (user.role === 'branch_manager' &&
-      (activeNav === 'overview' ||
-        activeNav === 'inventory' ||
-        activeNav === 'availability' ||
-        activeNav === 'staff')) ||
-    (user.role === 'owner' &&
-      (activeNav === 'inventory' || activeNav === 'availability' || activeNav === 'staff'));
+    user.role === 'branch_manager' &&
+    (activeNav === 'overview' ||
+      activeNav === 'inventory' ||
+      activeNav === 'availability' ||
+      activeNav === 'staff');
   const isCashierPosView =
-    (user.role === 'cashier' && activeNav !== 'kitchen') ||
-    ((user.role === 'owner' || user.role === 'branch_manager') &&
-      (activeNav === 'pos' || activeNav === 'orders' || activeNav === 'shift'));
+    user.role === 'cashier' ||
+    ((user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'orders');
   const isWaiterFloorView =
-    (user.role === 'waiter' && (activeNav === 'overview' || activeNav === 'requests')) ||
-    ((user.role === 'owner' || user.role === 'branch_manager') &&
-      (activeNav === 'floor' || activeNav === 'requests'));
-  const isKitchenView =
-    (user.role === 'employee' && activeNav === 'overview') ||
-    (user.role !== 'employee' && activeNav === 'kitchen');
+    user.role === 'waiter' ||
+    (user.role === 'branch_manager' && (activeNav === 'floor' || activeNav === 'requests'));
+  const isKitchenView = user.role === 'employee';
   const isPrintersView =
     (user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'printers';
   const isUpdatesView = user.role === 'owner' && activeNav === 'updates';
@@ -269,7 +254,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.6'}
+              {health?.version ?? 'v0.2.0-beta.7'}
             </Badge>
           </div>
         </div>
@@ -309,7 +294,13 @@ export function RoleWorkspacePage() {
         <KitchenDisplayView branchId={posBranchId} userRole={user.role} />
       ) : isWaiterFloorView ? (
         <WaiterFloorView
-          tab={activeNav === 'requests' ? 'requests' : 'floor'}
+          tab={
+            activeNav === 'requests'
+              ? 'requests'
+              : activeNav === 'orders'
+                ? 'orders'
+                : 'floor'
+          }
           branchId={posBranchId}
           userRole={user.role}
         />
@@ -319,8 +310,6 @@ export function RoleWorkspacePage() {
           branchId={posBranchId}
           operatorName={user.name}
         />
-      ) : activeNav === 'kit' && user.role === 'owner' ? (
-        <ComponentKitView />
       ) : activeNav !== 'overview' ? (
         <Surface
           title={navItems.find((n) => n.id === activeNav)?.label}

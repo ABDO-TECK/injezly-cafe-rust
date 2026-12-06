@@ -893,6 +893,220 @@ pub async fn create_pos_order(
     Ok(detail)
 }
 
+pub async fn get_branch_order_detail(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    let detail = load_order_detail_conn(&mut conn, order_id).await?;
+    if detail.order.branch_id != branch_id {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    }
+    Ok(detail)
+}
+
+pub async fn add_items_to_order(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    user_id: i64,
+    items: &[OrderItemInput],
+    notes: Option<&str>,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, LockedOrderRow>(
+        "SELECT id, table_id, status, amount
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    if locked.status == OrderStatus::Completed.as_str()
+        || locked.status == OrderStatus::Cancelled.as_str()
+    {
+        return Err(PosRepoError::InvalidTransition(
+            "لا يمكن تعديل أصناف طلب مكتمل أو ملغي".to_string(),
+        ));
+    }
+
+    let (lines, _added_subtotal) =
+        resolve_and_deduct_items(&mut tx, branch_id, user_id, items).await?;
+
+    for line in &lines {
+        sqlx::query(
+            "INSERT INTO order_items
+             (order_id, product_id, product_variant_id, quantity, price, notes, status)
+             VALUES ($1, $2, $3, $4, $5, $6, 'pending')",
+        )
+        .bind(locked.id)
+        .bind(line.product_id)
+        .bind(line.variant_id)
+        .bind(line.quantity)
+        .bind(line.unit_price)
+        .bind(line.notes.as_deref())
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let extra_note = notes.map(str::trim).filter(|s| !s.is_empty());
+    sqlx::query(
+        "UPDATE orders
+         SET amount = COALESCE((SELECT SUM(price * quantity) FROM order_items WHERE order_id = $1), 0),
+             notes = CASE
+                 WHEN $2::TEXT IS NULL THEN notes
+                 WHEN notes IS NULL OR BTRIM(notes) = '' THEN $2
+                 ELSE notes || E'\n' || $2
+             END,
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(locked.id)
+    .bind(extra_note)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, $3, $4)",
+    )
+    .bind(locked.id)
+    .bind(user_id)
+    .bind(&locked.status)
+    .bind(format!("إضافة {} صنف/أصناف للطلب", lines.len()))
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, locked.id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn remove_item_from_order(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    item_id: i64,
+    user_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, LockedOrderRow>(
+        "SELECT id, table_id, status, amount
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    if locked.status == OrderStatus::Completed.as_str()
+        || locked.status == OrderStatus::Cancelled.as_str()
+    {
+        return Err(PosRepoError::InvalidTransition(
+            "لا يمكن حذف أصناف من طلب مكتمل أو ملغي".to_string(),
+        ));
+    }
+
+    let item_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM order_items WHERE order_id = $1")
+        .bind(locked.id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+    if item_count <= 1 {
+        return Err(PosRepoError::Validation(
+            "لا يمكن حذف آخر صنف في الطلب؛ استخدم إلغاء الطلب بدلاً من ذلك".to_string(),
+        ));
+    }
+
+    let item_row: Option<(Option<i64>, i32)> = sqlx::query_as(
+        "SELECT product_variant_id, quantity
+         FROM order_items
+         WHERE id = $1 AND order_id = $2",
+    )
+    .bind(item_id)
+    .bind(locked.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((variant_opt, qty)) = item_row else {
+        return Err(PosRepoError::NotFound(
+            "العنصر غير موجود في هذا الطلب".to_string(),
+        ));
+    };
+
+    if let Some(vid) = variant_opt {
+        let inv: Option<(i64, i32)> = sqlx::query_as(
+            "SELECT id, quantity
+             FROM inventory
+             WHERE branch_id = $1 AND product_variant_id = $2
+             FOR UPDATE",
+        )
+        .bind(branch_id)
+        .bind(vid)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((inv_id, old_qty)) = inv {
+            let new_qty = old_qty + qty;
+            sqlx::query(
+                "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
+            )
+            .bind(new_qty)
+            .bind(inv_id)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO inventory_history
+                 (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'add', $8)",
+            )
+            .bind(inv_id)
+            .bind(vid)
+            .bind(branch_id)
+            .bind(user_id)
+            .bind(qty)
+            .bind(old_qty)
+            .bind(new_qty)
+            .bind(format!("استرجاع مخزون لحذف صنف من الطلب #{order_id}"))
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    sqlx::query("DELETE FROM order_items WHERE id = $1 AND order_id = $2")
+        .bind(item_id)
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "UPDATE orders
+         SET amount = COALESCE((SELECT SUM(price * quantity) FROM order_items WHERE order_id = $1), 0),
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, locked.id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
 pub async fn direct_checkout(
     pool: &PgPool,
     input: DirectCheckoutInput,

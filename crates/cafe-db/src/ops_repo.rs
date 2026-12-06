@@ -94,6 +94,13 @@ pub struct TableRequestDecision {
     pub created_table: Option<PosTable>,
 }
 
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BranchCashierSummary {
+    pub id: i64,
+    pub name: String,
+    pub username: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct CreateReservationInput {
     pub branch_id: i64,
@@ -137,6 +144,7 @@ struct UpcomingResRow {
 #[derive(Debug, FromRow)]
 struct LockedOrderStatusRow {
     id: i64,
+    table_id: Option<i64>,
     status: String,
 }
 
@@ -246,6 +254,25 @@ pub async fn get_kds_ticket_by_order_id(
     })
 }
 
+pub async fn list_branch_cashiers(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<Vec<BranchCashierSummary>, PosRepoError> {
+    let rows = sqlx::query_as::<_, BranchCashierSummary>(
+        "SELECT id, name, username
+         FROM users
+         WHERE branch_id = $1
+           AND role = 'cashier'
+           AND deleted_at IS NULL
+         ORDER BY name ASC, id ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows)
+}
+
 pub async fn transition_order_status(
     pool: &PgPool,
     branch_id: i64,
@@ -253,6 +280,8 @@ pub async fn transition_order_status(
     user_id: i64,
     next_status: OrderStatus,
     notes: Option<&str>,
+    cashier_id: Option<i64>,
+    release_table: bool,
 ) -> Result<OrderDetail, PosRepoError> {
     if next_status == OrderStatus::Completed {
         return Err(PosRepoError::Validation(
@@ -268,7 +297,7 @@ pub async fn transition_order_status(
     let mut tx = pool.begin().await?;
 
     let locked = sqlx::query_as::<_, LockedOrderStatusRow>(
-        "SELECT id, status
+        "SELECT id, table_id, status
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -294,13 +323,45 @@ pub async fn transition_order_status(
     if next_status == OrderStatus::Delivered {
         sqlx::query(
             "UPDATE orders
-             SET status = $1, delivered_at = NOW(), updated_at = NOW()
-             WHERE id = $2",
+             SET status = $1,
+                 delivered_at = NOW(),
+                 cashier_id = COALESCE($2, cashier_id),
+                 updated_at = NOW()
+             WHERE id = $3",
         )
         .bind(next_str)
+        .bind(cashier_id)
         .bind(locked.id)
         .execute(&mut *tx)
         .await?;
+
+        if release_table {
+            if let Some(tid) = locked.table_id {
+                let other_kitchen_orders: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*)
+                     FROM orders
+                     WHERE table_id = $1
+                       AND id <> $2
+                       AND deleted_at IS NULL
+                       AND status IN ('pending', 'preparing', 'ready')",
+                )
+                .bind(tid)
+                .bind(locked.id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+                if other_kitchen_orders == 0 {
+                    sqlx::query(
+                        "UPDATE tables
+                         SET status = 'available'
+                         WHERE id = $1 AND status = 'occupied'",
+                    )
+                    .bind(tid)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
     } else {
         sqlx::query("UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2")
             .bind(next_str)
@@ -318,7 +379,7 @@ pub async fn transition_order_status(
     let log_note = notes.unwrap_or(match next_status {
         OrderStatus::Preparing => "بدأ التحضير في المطبخ",
         OrderStatus::Ready => "الطلب جاهز للتسليم",
-        OrderStatus::Delivered => "تم تسليم الطلب للعميل",
+        OrderStatus::Delivered => "تم تسليم الطلب وإرسال الفاتورة للكاشير",
         _ => "تحديث حالة الطلب",
     });
 
@@ -359,11 +420,15 @@ pub async fn list_floor_tables(
         "SELECT o.id, o.daily_order_number, o.table_id, o.status, o.amount,
                 COALESCE(SUM(oi.quantity), 0)::BIGINT AS items_count
          FROM orders o
+         INNER JOIN tables t ON t.id = o.table_id
          LEFT JOIN order_items oi ON oi.order_id = o.id
          WHERE o.branch_id = $1
            AND o.table_id IS NOT NULL
            AND o.deleted_at IS NULL
-           AND o.status IN ('pending', 'preparing', 'ready', 'delivered')
+           AND (
+             o.status IN ('pending', 'preparing', 'ready')
+             OR (o.status = 'delivered' AND t.status = 'occupied')
+           )
          GROUP BY o.id
          ORDER BY o.created_at DESC",
     )
@@ -428,7 +493,7 @@ pub async fn update_table_status(
              FROM orders
              WHERE table_id = $1
                AND deleted_at IS NULL
-               AND status IN ('pending', 'preparing', 'ready', 'delivered')",
+               AND status IN ('pending', 'preparing', 'ready')",
         )
         .bind(locked.id)
         .fetch_one(&mut *tx)
@@ -436,7 +501,7 @@ pub async fn update_table_status(
 
         if active_orders > 0 {
             return Err(PosRepoError::Conflict(
-                "لا يمكن تحرير الطاولة لوجود طلب نشط غير مدفوع عليها".to_string(),
+                "لا يمكن تحرير الطاولة لوجود طلب قيد التحضير عليها؛ سلّم الطلب للكاشير أولاً".to_string(),
             ));
         }
     }

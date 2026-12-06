@@ -94,9 +94,22 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
     .await
     .unwrap();
 
+    let cashier_hash = hash_password("cashierPass#4").unwrap();
+    sqlx::query(
+        "INSERT INTO users (username, password, role, branch_id, name, email)
+         VALUES ('stage4_cashier', $1, 'cashier', $2, 'Stage4 Cashier', 's4_cashier@example.com')
+         ON CONFLICT (username) WHERE deleted_at IS NULL
+         DO UPDATE SET password = EXCLUDED.password, branch_id = EXCLUDED.branch_id",
+    )
+    .bind(&cashier_hash)
+    .bind(seed.main_branch_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.6",
+        "0.2.0-beta.7",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -104,6 +117,7 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
     let owner_token = login_as(&state, "admin", "admin123", "10.0.4.1").await;
     let waiter_token = login_as(&state, "stage4_waiter", "waiterPass#4", "10.0.4.2").await;
     let kitchen_token = login_as(&state, "stage4_kitchen", "kitchenPass#4", "10.0.4.3").await;
+    let cashier_token = login_as(&state, "stage4_cashier", "cashierPass#4", "10.0.4.4").await;
 
     let mut rx = state.realtime.subscribe(seed.main_branch_id).await;
 
@@ -403,4 +417,147 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
     let decision = body_json(owner_respond).await;
     assert_eq!(decision["request"]["status"], "approved");
     assert!(decision["created_table"]["id"].as_i64().is_some());
+
+    // 6. Inspect active table order, add & remove items, deliver with release_table=true, and cashier pays
+    let cashiers_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/floor/cashiers")
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cashiers_resp.status(), StatusCode::OK);
+    let cashiers_json = body_json(cashiers_resp).await;
+    let cashier_id = cashiers_json.as_array().unwrap()[0]["id"].as_i64().unwrap();
+
+    let t2_order_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/pos/orders")
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
+                .body(Body::from(
+                    json!({
+                        "order_type": "dine_in",
+                        "table_id": reserve_table_id,
+                        "items": [{ "product_id": prod_id, "variant_id": var_id, "quantity": 1 }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(t2_order_resp.status(), StatusCode::CREATED);
+    let t2_order_id = body_json(t2_order_resp).await["id"].as_i64().unwrap();
+
+    let get_detail_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/pos/orders/{t2_order_id}"))
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_detail_resp.status(), StatusCode::OK);
+    let detail_json = body_json(get_detail_resp).await;
+    assert_eq!(detail_json["items"].as_array().unwrap().len(), 1);
+
+    let add_items_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/pos/orders/{t2_order_id}/items"))
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
+                .body(Body::from(
+                    json!({
+                        "items": [{ "product_id": prod_id, "variant_id": var_id, "quantity": 2 }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(add_items_resp.status(), StatusCode::OK);
+    let after_add = body_json(add_items_resp).await;
+    let added_items = after_add["items"].as_array().unwrap();
+    assert_eq!(added_items.len(), 2);
+    let second_item_id = added_items[1]["id"].as_i64().unwrap();
+
+    let remove_item_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/pos/orders/{t2_order_id}/items/{second_item_id}/remove"
+                ))
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(remove_item_resp.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(remove_item_resp).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let deliver_release_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/orders/{t2_order_id}/status"))
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
+                .body(Body::from(
+                    json!({
+                        "status": "delivered",
+                        "cashier_id": cashier_id,
+                        "release_table": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(deliver_release_resp.status(), StatusCode::OK);
+    let released_detail = body_json(deliver_release_resp).await;
+    assert_eq!(released_detail["status"], "delivered");
+    assert_eq!(released_detail["cashier_id"], cashier_id);
+
+    let tbl_status_after_release: String =
+        sqlx::query_scalar("SELECT status FROM tables WHERE id = $1")
+            .bind(reserve_table_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(tbl_status_after_release, "available");
+
+    let cashier_pay_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/pos/orders/{t2_order_id}/pay"))
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::from(json!({ "payment_method": "cash" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cashier_pay_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(cashier_pay_resp).await["status"], "completed");
 }

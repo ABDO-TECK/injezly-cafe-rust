@@ -7,11 +7,12 @@ use axum::http::StatusCode;
 use axum::Json;
 use cafe_db::ops_repo::{
     create_reservation as db_create_reservation, create_table_request as db_create_table_request,
-    list_floor_tables, list_kds_queue, list_reservations as db_list_reservations,
+    list_branch_cashiers, list_floor_tables, list_kds_queue, list_reservations as db_list_reservations,
     list_table_requests as db_list_table_requests, respond_table_request as db_respond_table_req,
     transition_order_status, update_reservation_status as db_update_reservation_status,
-    update_table_status as db_update_table_status, CreateReservationInput, CreateTableRequestInput,
-    FloorTableSummary, KdsTicket, TableRequestDecision, TableRequestRow, TableReservationRow,
+    update_table_status as db_update_table_status, BranchCashierSummary, CreateReservationInput,
+    CreateTableRequestInput, FloorTableSummary, KdsTicket, TableRequestDecision, TableRequestRow,
+    TableReservationRow,
 };
 use cafe_db::pos_repo::{OrderDetail, PosTable};
 use cafe_domain::{OrderStatus, ReservationStatus, TableStatus, UserRole};
@@ -43,6 +44,8 @@ pub struct TransitionOrderStatusRequest {
     pub branch_id: Option<i64>,
     pub status: OrderStatus,
     pub notes: Option<String>,
+    pub cashier_id: Option<i64>,
+    pub release_table: Option<bool>,
 }
 
 pub async fn post_order_status(
@@ -77,6 +80,7 @@ pub async fn post_order_status(
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let release_table = payload.release_table.unwrap_or(false);
     let updated = transition_order_status(
         pool,
         branch_id,
@@ -84,6 +88,8 @@ pub async fn post_order_status(
         auth.0.id,
         payload.status,
         payload.notes.as_deref(),
+        payload.cashier_id,
+        release_table,
     )
     .await?;
 
@@ -96,8 +102,28 @@ pub async fn post_order_status(
             Some(updated.order.status.as_str()),
         )
         .await;
+    if release_table {
+        if let Some(tid) = updated.order.table_id {
+            state
+                .realtime
+                .publish(branch_id, "table_updated", tid, Some("available"))
+                .await;
+        }
+    }
 
     Ok(Json(updated))
+}
+
+pub async fn get_branch_cashiers(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<Vec<BranchCashierSummary>>, ApiError> {
+    ensure_floor_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let cashiers = list_branch_cashiers(pool, branch_id).await?;
+    Ok(Json(cashiers))
 }
 
 pub async fn get_floor_tables(

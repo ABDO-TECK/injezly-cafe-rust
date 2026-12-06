@@ -288,6 +288,12 @@ export interface TableRequestDecision {
   created_table: PosTable | null;
 }
 
+export interface BranchCashierSummary {
+  id: number;
+  name: string;
+  username: string;
+}
+
 export type InventoryAdjustMode = 'add' | 'remove' | 'set';
 
 export interface ManagerRecentOrder {
@@ -785,6 +791,23 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getPosOrder: (orderId: number, branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}${qs}`);
+  },
+  addPosOrderItems: (
+    orderId: number,
+    payload: { branch_id?: number | null; items: OrderItemRequest[]; notes?: string },
+  ) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/items`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  removePosOrderItem: (orderId: number, itemId: number, branchId?: number | null) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/items/${itemId}/remove`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
   payPosOrder: (
     orderId: number,
     payload: {
@@ -841,12 +864,24 @@ export const apiClient = {
     orderId: number,
     status: OrderStatus,
     branchId?: number | null,
-    notes?: string,
-  ) =>
-    apiFetch<OrderDetail>(`/api/v1/orders/${orderId}/status`, {
+    options?: string | { cashier_id?: number | null; release_table?: boolean; notes?: string },
+  ) => {
+    const opts = typeof options === 'string' ? { notes: options } : (options ?? {});
+    return apiFetch<OrderDetail>(`/api/v1/orders/${orderId}/status`, {
       method: 'POST',
-      body: JSON.stringify({ branch_id: branchId ?? null, status, notes }),
-    }),
+      body: JSON.stringify({
+        branch_id: branchId ?? null,
+        status,
+        notes: opts.notes,
+        cashier_id: opts.cashier_id ?? null,
+        release_table: opts.release_table ?? false,
+      }),
+    });
+  },
+  listBranchCashiers: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<BranchCashierSummary[]>(`/api/v1/floor/cashiers${qs}`);
+  },
   getFloorTables: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<FloorTableSummary[]>(`/api/v1/floor/tables${qs}`);

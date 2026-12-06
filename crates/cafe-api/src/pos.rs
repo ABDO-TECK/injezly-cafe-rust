@@ -5,10 +5,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use cafe_db::pos_repo::{
-    cancel_order as db_cancel_order, create_pos_order, direct_checkout as db_direct_checkout,
-    get_invoice_receipt, get_shift_summary, list_branch_invoices, list_branch_orders,
-    list_pos_catalog, pay_existing_order, CreateOrderInput, DirectCheckoutInput, InvoiceReceipt,
-    InvoiceSummary, OrderDetail, OrderItemInput, PayOrderInput, PosCatalog, ShiftSummary,
+    add_items_to_order, cancel_order as db_cancel_order, create_pos_order,
+    direct_checkout as db_direct_checkout, get_branch_order_detail, get_invoice_receipt,
+    get_shift_summary, list_branch_invoices, list_branch_orders, list_pos_catalog,
+    pay_existing_order, remove_item_from_order, CreateOrderInput, DirectCheckoutInput,
+    InvoiceReceipt, InvoiceSummary, OrderDetail, OrderItemInput, PayOrderInput, PosCatalog,
+    ShiftSummary,
 };
 use cafe_domain::{OrderType, PaymentMethod, ServiceChargeType, UserRole};
 use rust_decimal::Decimal;
@@ -42,6 +44,15 @@ pub(crate) fn resolve_branch_scope(
     requested_branch_id: Option<i64>,
 ) -> Result<i64, ApiError> {
     resolve_branch_scope_user(&auth.0, requested_branch_id)
+}
+
+fn require_floor_or_pos_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "هذه العملية غير متاحة لهذا الدور".to_string(),
+        )),
+    }
 }
 
 fn require_pos_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
@@ -115,6 +126,18 @@ pub struct DirectCheckoutRequest {
 pub struct CancelOrderRequest {
     pub branch_id: Option<i64>,
     pub reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct AddOrderItemsRequest {
+    pub branch_id: Option<i64>,
+    pub items: Vec<OrderItemInput>,
+    pub notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct RemoveOrderItemRequest {
+    pub branch_id: Option<i64>,
 }
 
 pub async fn get_catalog(
@@ -234,13 +257,93 @@ pub async fn pay_order(
     Ok(Json(receipt))
 }
 
+pub async fn get_order(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_floor_or_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let detail = get_branch_order_detail(pool, branch_id, order_id).await?;
+    Ok(Json(detail))
+}
+
+pub async fn add_order_items(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    Json(payload): Json<AddOrderItemsRequest>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_floor_or_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let detail = add_items_to_order(
+        pool,
+        branch_id,
+        order_id,
+        auth.0.id,
+        &payload.items,
+        payload.notes.as_deref(),
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some(detail.order.status.as_str()),
+        )
+        .await;
+    if let Some(tid) = detail.order.table_id {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", tid, None)
+            .await;
+    }
+
+    Ok(Json(detail))
+}
+
+pub async fn remove_order_item(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path((order_id, item_id)): Path<(i64, i64)>,
+    payload: Option<Json<RemoveOrderItemRequest>>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_floor_or_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let requested_branch = payload.and_then(|p| p.0.branch_id);
+    let branch_id = resolve_branch_scope(&auth, requested_branch)?;
+    let detail = remove_item_from_order(pool, branch_id, order_id, item_id, auth.0.id).await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some(detail.order.status.as_str()),
+        )
+        .await;
+    state
+        .realtime
+        .publish(branch_id, "inventory_updated", order_id, None)
+        .await;
+
+    Ok(Json(detail))
+}
+
 pub async fn cancel_order(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
     Path(order_id): Path<i64>,
     Json(payload): Json<CancelOrderRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    require_pos_operator(&auth)?;
+    require_floor_or_pos_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
 

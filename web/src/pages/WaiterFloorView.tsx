@@ -10,13 +10,16 @@ import {
   Select,
   StatCard,
   Surface,
+  Switch,
   useToast,
   type TableColumn,
 } from '../components/iids';
 import {
   apiClient,
   ApiError,
+  type BranchCashierSummary,
   type FloorTableSummary,
+  type OrderDetail,
   type PosCatalogPayload,
   type ReservationStatus,
   type TableRequest,
@@ -38,11 +41,55 @@ function tableTone(status: TableStatus): 'good' | 'warn' | 'info' {
   }
 }
 
+function tableStatusLabel(status: TableStatus, t: (ar: string, en: string) => string): string {
+  switch (status) {
+    case 'available':
+      return t('متاحة', 'Available');
+    case 'occupied':
+      return t('مشغولة', 'Occupied');
+    case 'reserved':
+      return t('محجوزة', 'Reserved');
+  }
+}
+
+function orderStatusMeta(
+  status: string,
+  t: (ar: string, en: string) => string,
+): { label: string; tone: 'good' | 'warn' | 'info' | 'bad' | 'accent' } {
+  switch (status) {
+    case 'pending':
+      return { label: t('بانتظار التحضير', 'Pending'), tone: 'accent' };
+    case 'preparing':
+      return { label: t('قيد التحضير', 'Preparing'), tone: 'warn' };
+    case 'ready':
+      return { label: t('جاهز للتسليم', 'Ready'), tone: 'info' };
+    case 'delivered':
+      return { label: t('مسلّم للكاشير', 'Sent to Cashier'), tone: 'good' };
+    case 'completed':
+      return { label: t('مكتمل ومدفوع', 'Completed'), tone: 'good' };
+    case 'cancelled':
+      return { label: t('ملغي', 'Cancelled'), tone: 'bad' };
+    default:
+      return { label: status, tone: 'info' };
+  }
+}
+
+function moneyFmt(val: string | number): string {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return String(val);
+  return num.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 export interface WaiterFloorViewProps {
-  tab: 'floor' | 'requests';
+  tab: 'floor' | 'orders' | 'requests';
   branchId: number | null;
   userRole: UserRole;
 }
+
+type OrderFilterKey = 'all' | 'active' | 'ready' | 'delivered' | 'completed' | 'cancelled';
 
 export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProps) {
   const { t } = useI18n();
@@ -51,18 +98,41 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
   const [tables, setTables] = useState<FloorTableSummary[]>([]);
   const [reservations, setReservations] = useState<TableReservation[]>([]);
   const [requests, setRequests] = useState<TableRequest[]>([]);
+  const [branchOrders, setBranchOrders] = useState<OrderDetail[]>([]);
+  const [cashiers, setCashiers] = useState<BranchCashierSummary[]>([]);
+  const [currencySymbol, setCurrencySymbol] = useState('ج.م');
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [areaFilter, setAreaFilter] = useState<string>('all');
   const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<OrderDetail | null>(null);
+  const [orderDetailLoading, setOrderDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Quick Dine-In Order Dialog
+  // Orders tab filters & detail modal
+  const [orderFilter, setOrderFilter] = useState<OrderFilterKey>('active');
+  const [inspectedOrder, setInspectedOrder] = useState<OrderDetail | null>(null);
+
+  // Quick Order Dialog (create new OR append items to existing order)
   const [quickOrderOpen, setQuickOrderOpen] = useState(false);
+  const [quickOrderTargetId, setQuickOrderTargetId] = useState<number | null>(null);
+  const [quickOrderTableLabel, setQuickOrderTableLabel] = useState('');
   const [catalog, setCatalog] = useState<PosCatalogPayload | null>(null);
-  const [quickCart, setQuickCart] = useState<Record<string, { productId: number; variantId: number | null; name: string; qty: number }>>({});
+  const [quickCart, setQuickCart] = useState<
+    Record<string, { productId: number; variantId: number | null; name: string; qty: number }>
+  >({});
   const [quickNotes, setQuickNotes] = useState('');
+
+  // Send Bill to Cashier & Release Table Dialog
+  const [deliverTarget, setDeliverTarget] = useState<OrderDetail | null>(null);
+  const [selectedCashierId, setSelectedCashierId] = useState<string>('');
+  const [releaseTableOnDeliver, setReleaseTableOnDeliver] = useState(true);
+
+  // Cancel Order Dialog
+  const [cancelTarget, setCancelTarget] = useState<OrderDetail | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
 
   // Reservation Dialog
   const [resDialogOpen, setResDialogOpen] = useState(false);
@@ -85,20 +155,29 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     setLoading(true);
     setError(null);
     try {
-      const [tbls, resList, reqList] = await Promise.all([
+      const [tbls, resList, reqList, ordList, cashierList, cat] = await Promise.all([
         apiClient.getFloorTables(branchId),
         apiClient.listReservations(branchId),
         apiClient.listTableRequests(branchId),
+        apiClient.listPosOrders(branchId, 'all'),
+        apiClient.listBranchCashiers(branchId),
+        apiClient.getPosCatalog(branchId),
       ]);
       setTables(tbls);
       setReservations(resList);
       setRequests(reqList);
+      setBranchOrders(ordList);
+      setCashiers(cashierList);
+      setCatalog(cat);
+      setCurrencySymbol(cat.config.currency_symbol);
       setSelectedTableId((prev) => {
         if (prev && tbls.some((tb) => tb.id === prev)) return prev;
         return tbls[0]?.id ?? null;
       });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('تعذر تحميل بيانات الصالة', 'Failed to load floor state'));
+      setError(
+        err instanceof ApiError ? err.message : t('تعذر تحميل بيانات الصالة', 'Failed to load floor state'),
+      );
     } finally {
       setLoading(false);
     }
@@ -107,6 +186,14 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!inspectedOrder) return;
+    const fresh = branchOrders.find((o) => o.id === inspectedOrder.id);
+    if (fresh) {
+      setInspectedOrder(fresh);
+    }
+  }, [branchOrders, inspectedOrder?.id]);
 
   const wsState = useBranchRealtime(branchId, (ev) => {
     if (
@@ -122,6 +209,29 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     }
   });
 
+  const selectedTable = tables.find((tb) => tb.id === selectedTableId) ?? null;
+  const activeOrderId = selectedTable?.active_order_id ?? null;
+
+  const refreshSelectedOrder = useCallback(async () => {
+    if (!branchId || !activeOrderId) {
+      setSelectedOrder(null);
+      return;
+    }
+    setOrderDetailLoading(true);
+    try {
+      const detail = await apiClient.getPosOrder(activeOrderId, branchId);
+      setSelectedOrder(detail);
+    } catch {
+      setSelectedOrder(null);
+    } finally {
+      setOrderDetailLoading(false);
+    }
+  }, [branchId, activeOrderId]);
+
+  useEffect(() => {
+    void refreshSelectedOrder();
+  }, [refreshSelectedOrder, branchOrders]);
+
   const areas = useMemo(() => {
     const set = new Set<string>();
     tables.forEach((tb) => {
@@ -135,25 +245,38 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     return tables.filter((tb) => tb.location === areaFilter);
   }, [tables, areaFilter]);
 
-  const selectedTable = tables.find((tb) => tb.id === selectedTableId) ?? null;
-
   const canApproveRequests = userRole === 'owner' || userRole === 'branch_manager';
 
-  async function openQuickOrderModal() {
-    if (!branchId || !selectedTable) return;
+  async function openQuickOrderModal(mode: 'create' | 'append', targetOrder?: OrderDetail | null) {
+    if (!branchId) return;
+    if (mode === 'create' && !selectedTable) return;
     setQuickCart({});
     setQuickNotes('');
+    if (mode === 'append' && targetOrder) {
+      setQuickOrderTargetId(targetOrder.id);
+      setQuickOrderTableLabel(
+        targetOrder.table_number
+          ? t(`إضافة أصناف · طاولة ${targetOrder.table_number}`, `Add Items · Table ${targetOrder.table_number}`)
+          : t(`إضافة أصناف للطلب #${targetOrder.daily_order_number ?? targetOrder.id}`, `Add Items · Order #${targetOrder.daily_order_number ?? targetOrder.id}`),
+      );
+    } else if (selectedTable) {
+      setQuickOrderTargetId(null);
+      setQuickOrderTableLabel(
+        t(`طلب جديد · طاولة ${selectedTable.number}`, `New Order · Table ${selectedTable.number}`),
+      );
+    }
     setQuickOrderOpen(true);
     try {
       const cat = await apiClient.getPosCatalog(branchId);
       setCatalog(cat);
+      setCurrencySymbol(cat.config.currency_symbol);
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر تحميل القائمة', 'Catalog load failed'), 'bad');
     }
   }
 
   async function submitQuickOrder() {
-    if (!branchId || !selectedTable) return;
+    if (!branchId) return;
     const items = Object.values(quickCart).map((entry) => ({
       product_id: entry.productId,
       variant_id: entry.variantId,
@@ -163,21 +286,125 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
 
     setBusy(true);
     try {
-      const created = await apiClient.createPosOrder({
-        branch_id: branchId,
-        order_type: 'dine_in',
-        table_id: selectedTable.id,
-        notes: quickNotes.trim() || undefined,
-        items,
-      });
-      pushToast(
-        t(`تم إرسال طلب الطاولة ${selectedTable.number} (#${created.daily_order_number ?? created.id})`, `Order #${created.daily_order_number ?? created.id} sent to kitchen`),
-        'good',
-      );
+      if (quickOrderTargetId) {
+        const updated = await apiClient.addPosOrderItems(quickOrderTargetId, {
+          branch_id: branchId,
+          notes: quickNotes.trim() || undefined,
+          items,
+        });
+        setSelectedOrder((prev) => (prev?.id === updated.id ? updated : prev));
+        setInspectedOrder((prev) => (prev?.id === updated.id ? updated : prev));
+        pushToast(
+          t(
+            `تمت إضافة الأصناف للطلب #${updated.daily_order_number ?? updated.id}`,
+            `Items added to Order #${updated.daily_order_number ?? updated.id}`,
+          ),
+          'good',
+        );
+      } else if (selectedTable) {
+        const created = await apiClient.createPosOrder({
+          branch_id: branchId,
+          order_type: 'dine_in',
+          table_id: selectedTable.id,
+          notes: quickNotes.trim() || undefined,
+          items,
+        });
+        setSelectedOrder(created);
+        pushToast(
+          t(
+            `تم إرسال طلب الطاولة ${selectedTable.number} (#${created.daily_order_number ?? created.id})`,
+            `Order #${created.daily_order_number ?? created.id} sent to kitchen`,
+          ),
+          'good',
+        );
+      }
       setQuickOrderOpen(false);
       await loadData();
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر إنشاء الطلب', 'Order failed'), 'bad');
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ الطلب', 'Order failed'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveOrderItem(orderId: number, itemId: number) {
+    if (!branchId) return;
+    setBusy(true);
+    try {
+      const updated = await apiClient.removePosOrderItem(orderId, itemId, branchId);
+      setSelectedOrder((prev) => (prev?.id === updated.id ? updated : prev));
+      setInspectedOrder((prev) => (prev?.id === updated.id ? updated : prev));
+      pushToast(t('تم حذف الصنف وتحديث الإجمالي', 'Item removed & total updated'), 'good');
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حذف الصنف', 'Remove item failed'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openDeliverDialog(order: OrderDetail) {
+    setDeliverTarget(order);
+    setSelectedCashierId(cashiers[0] ? String(cashiers[0].id) : '');
+    setReleaseTableOnDeliver(Boolean(order.table_id));
+  }
+
+  async function handleConfirmDeliverAndRelease() {
+    if (!branchId || !deliverTarget) return;
+    setBusy(true);
+    try {
+      const cashierId = selectedCashierId ? Number(selectedCashierId) : null;
+      await apiClient.transitionOrderStatus(deliverTarget.id, 'delivered', branchId, {
+        cashier_id: cashierId,
+        release_table: releaseTableOnDeliver,
+      });
+      pushToast(
+        releaseTableOnDeliver
+          ? t(
+              'تم إرسال الفاتورة للكاشير وتحرير الطاولة بنجاح',
+              'Bill sent to Cashier & table marked available',
+            )
+          : t('تم إرسال الفاتورة للكاشير بنجاح', 'Order sent to Cashier for payment'),
+        'good',
+      );
+      setDeliverTarget(null);
+      if (releaseTableOnDeliver) {
+        setSelectedOrder(null);
+      }
+      await loadData();
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر تسليم الطلب للكاشير', 'Send to cashier failed'),
+        'bad',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmCancelOrder(e: FormEvent) {
+    e.preventDefault();
+    if (!branchId || !cancelTarget) return;
+    setBusy(true);
+    try {
+      await apiClient.cancelPosOrder(
+        cancelTarget.id,
+        branchId,
+        cancelReason.trim() || t('إلغاء من النادل', 'Cancelled by waiter'),
+      );
+      pushToast(
+        t('تم إلغاء الطلب واسترجاع المخزون وتحرير الطاولة', 'Order cancelled & table freed'),
+        'good',
+      );
+      if (inspectedOrder?.id === cancelTarget.id) {
+        setInspectedOrder(null);
+      }
+      setCancelTarget(null);
+      setCancelReason('');
+      setSelectedOrder(null);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر إلغاء الطلب', 'Cancel failed'), 'bad');
     } finally {
       setBusy(false);
     }
@@ -188,24 +415,11 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     setBusy(true);
     try {
       await apiClient.updateTableStatus(selectedTable.id, status, branchId);
-      pushToast(t('تم تحديث حالة الطاولة', 'Table status updated'), 'good');
+      pushToast(t('تم تحرير الطاولة وأصبحت متاحة الآن', 'Table released and marked available'), 'good');
+      setSelectedOrder(null);
       await loadData();
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر تحديث الطاولة', 'Update failed'), 'bad');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleMarkDelivered(orderId: number) {
-    if (!branchId) return;
-    setBusy(true);
-    try {
-      await apiClient.transitionOrderStatus(orderId, 'delivered', branchId);
-      pushToast(t('تم تأكيد تسليم الطلب للطاولة', 'Order marked delivered'), 'good');
-      await loadData();
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر تأكيد التسليم', 'Handoff failed'), 'bad');
     } finally {
       setBusy(false);
     }
@@ -294,7 +508,10 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
   if (!branchId) {
     return (
       <Alert tone="warn" title={t('تحديد الفرع مطلوب', 'Branch Selection Required')}>
-        {t('اختر فرعاً من الشريط العلوي لعرض صالة الطاولات والحجوزات.', 'Select a branch from the top bar to view floor tables and reservations.')}
+        {t(
+          'اختر فرعاً من الشريط العلوي لعرض صالة الطاولات والحجوزات.',
+          'Select a branch from the top bar to view floor tables and reservations.',
+        )}
       </Alert>
     );
   }
@@ -305,6 +522,78 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     reserved: tables.filter((tb) => tb.status === 'reserved').length,
     withOrder: tables.filter((tb) => tb.active_order_id !== null).length,
   };
+
+  const readyDineInOrders = branchOrders.filter((o) => o.status === 'ready');
+  const filteredOrders = useMemo(() => {
+    switch (orderFilter) {
+      case 'active':
+        return branchOrders.filter((o) => o.status === 'pending' || o.status === 'preparing' || o.status === 'ready');
+      case 'ready':
+        return branchOrders.filter((o) => o.status === 'ready');
+      case 'delivered':
+        return branchOrders.filter((o) => o.status === 'delivered');
+      case 'completed':
+        return branchOrders.filter((o) => o.status === 'completed');
+      case 'cancelled':
+        return branchOrders.filter((o) => o.status === 'cancelled');
+      default:
+        return branchOrders;
+    }
+  }, [branchOrders, orderFilter]);
+
+  const orderColumns: TableColumn<OrderDetail>[] = [
+    {
+      key: 'id',
+      header: t('رقم الطلب', 'Order #'),
+      numeric: true,
+      render: (r) => `#${r.daily_order_number ?? r.id}`,
+    },
+    {
+      key: 'table',
+      header: t('الطاولة / النوع', 'Table / Type'),
+      render: (r) =>
+        r.order_type === 'dine_in'
+          ? t(`طاولة ${r.table_number ?? '—'}`, `Table ${r.table_number ?? '—'}`)
+          : r.order_type === 'delivery'
+            ? t('توصيل', 'Delivery')
+            : t('تيك أواي', 'Takeaway'),
+    },
+    {
+      key: 'items',
+      header: t('الأصناف', 'Items'),
+      render: (r) => r.items.map((it) => `${it.quantity}× ${it.product_name}`).join(' · '),
+    },
+    {
+      key: 'amount',
+      header: t('الإجمالي', 'Total'),
+      numeric: true,
+      render: (r) => `${moneyFmt(r.amount)} ${currencySymbol}`,
+    },
+    {
+      key: 'status',
+      header: t('الحالة', 'Status'),
+      render: (r) => {
+        const meta = orderStatusMeta(r.status, t);
+        return <Badge tone={meta.tone}>{meta.label}</Badge>;
+      },
+    },
+    {
+      key: 'actions',
+      header: t('إجراء', 'Actions'),
+      render: (r) => (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <Button variant="secondary" size="compact" onClick={() => setInspectedOrder(r)}>
+            {t('تفاصيل', 'Details')}
+          </Button>
+          {(r.status === 'pending' || r.status === 'preparing' || r.status === 'ready') && (
+            <Button variant="primary" size="compact" icon="send" onClick={() => openDeliverDialog(r)}>
+              {t('إرسال للكاشير', 'To Cashier')}
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   const reservationColumns: TableColumn<TableReservation>[] = [
     { key: 'table', header: t('الطاولة', 'Table'), numeric: true, render: (r) => `#${r.table_number}` },
@@ -331,10 +620,20 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
       render: (r) =>
         r.status === 'confirmed' || r.status === 'pending' ? (
           <div style={{ display: 'flex', gap: 6 }}>
-            <Button variant="primary" size="compact" disabled={busy} onClick={() => void handleReservationAction(r.id, 'completed')}>
+            <Button
+              variant="primary"
+              size="compact"
+              disabled={busy}
+              onClick={() => void handleReservationAction(r.id, 'completed')}
+            >
               {t('تسجيل الحضور', 'Seat')}
             </Button>
-            <Button variant="danger" size="compact" disabled={busy} onClick={() => void handleReservationAction(r.id, 'cancelled')}>
+            <Button
+              variant="danger"
+              size="compact"
+              disabled={busy}
+              onClick={() => void handleReservationAction(r.id, 'cancelled')}
+            >
               {t('إلغاء', 'Cancel')}
             </Button>
           </div>
@@ -376,16 +675,95 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     },
   ];
 
+  function renderOrderItemsBox(order: OrderDetail) {
+    const canModifyItems = order.status !== 'completed' && order.status !== 'cancelled';
+    return (
+      <div
+        style={{
+          display: 'grid',
+          gap: 6,
+          padding: 10,
+          marginBottom: 12,
+          borderRadius: 'var(--ids-radius-control)',
+          background: 'var(--ids-raised)',
+          border: '1px solid var(--ids-border)',
+        }}
+      >
+        <div className="ids-eyebrow">{t('تفاصيل أصناف الطلب', 'ORDER ITEMS')}</div>
+        {order.items.map((it) => (
+          <div
+            key={it.id}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              paddingBottom: 6,
+              borderBottom: '1px solid var(--ids-border)',
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                <span className="ids-num">{it.quantity}×</span> {it.product_name}
+                {it.variant_size && it.variant_size !== 'قياسي' ? (
+                  <span className="ids-muted"> ({it.variant_size})</span>
+                ) : null}
+              </div>
+              {it.notes && (
+                <div className="ids-muted" style={{ fontSize: 11.5 }}>
+                  {it.notes}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <span className="ids-num" style={{ fontWeight: 700, fontSize: 12.5 }}>
+                {moneyFmt(Number(it.price) * it.quantity)} {currencySymbol}
+              </span>
+              {canModifyItems && order.items.length > 1 && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  icon="trash"
+                  disabled={busy}
+                  aria-label={t('حذف الصنف', 'Remove item')}
+                  onClick={() => void handleRemoveOrderItem(order.id, it.id)}
+                >
+                  {''}
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {order.notes && (
+          <div className="ids-muted" style={{ fontSize: 12 }}>
+            <strong>{t('ملاحظات:', 'Notes:')}</strong> {order.notes}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="ids-page-head">
         <div>
           <div className="ids-eyebrow">{t('إدارة الصالة والطاولات', 'FLOOR & TABLE OPERATIONS')}</div>
           <h1>
-            {tab === 'floor' ? t('خريطة الطاولات', 'Floor & tables') : t('الحجوزات وطلبات الطاولات', 'Reservations & requests')}
+            {tab === 'floor'
+              ? t('خريطة الطاولات', 'Floor & tables')
+              : tab === 'orders'
+                ? t('طلبات الصالة والخدمة', 'Service Orders')
+                : t('الحجوزات وطلبات الطاولات', 'Reservations & requests')}
             <span style={{ color: 'var(--ids-accent)' }}>.</span>
           </h1>
-          <p>{t('متابعة لحظية للطاولات والطلبات المفتوحة والحجوزات.', 'Real-time tracking of tables, open tickets, and bookings.')}</p>
+          <p>
+            {t(
+              'عرض تفاصيل طلبات الطاولات لحظياً، إضافة أصناف، وإرسال الفاتورة للكاشير مع تحرير الطاولة.',
+              'Inspect table tickets in real time, append items, and send bills to the Cashier while freeing tables.',
+            )}
+          </p>
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -427,6 +805,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
             <div className="ops-floor-grid">
               {filteredTables.map((tb) => {
                 const selected = tb.id === selectedTableId;
+                const orderMeta = tb.active_order_status ? orderStatusMeta(tb.active_order_status, t) : null;
                 return (
                   <button
                     key={tb.id}
@@ -440,22 +819,21 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                     </div>
 
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <Badge tone={tableTone(tb.status)}>
-                        {tb.status === 'available'
-                          ? t('متاحة', 'Available')
-                          : tb.status === 'occupied'
-                            ? t('مشغولة', 'Occupied')
-                            : t('محجوزة', 'Reserved')}
-                      </Badge>
-                      {tb.active_order_status && (
-                        <Badge tone={tb.active_order_status === 'ready' ? 'good' : 'accent'}>
-                          #{tb.active_order_number ?? tb.active_order_id} · {tb.active_order_status}
+                      <Badge tone={tableTone(tb.status)}>{tableStatusLabel(tb.status, t)}</Badge>
+                      {orderMeta && (
+                        <Badge tone={orderMeta.tone}>
+                          #{tb.active_order_number ?? tb.active_order_id} · {orderMeta.label}
                         </Badge>
                       )}
                     </div>
 
                     <div className="ids-muted" style={{ fontSize: 12 }}>
                       <span className="ids-num">{tb.capacity}</span> {t('مقاعد', 'seats')} · {tb.location ?? t('الصالة', 'Floor')}
+                      {tb.active_order_amount ? (
+                        <span className="ids-num" style={{ display: 'block', marginTop: 2, color: 'var(--ids-text)', fontWeight: 700 }}>
+                          {tb.active_items_count} {t('أصناف', 'items')} · {moneyFmt(tb.active_order_amount)} {currencySymbol}
+                        </span>
+                      ) : null}
                     </div>
                   </button>
                 );
@@ -465,9 +843,16 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
             <aside className="ops-detail-panel">
               {selectedTable ? (
                 <Surface
-                  title={t(`طاولة ${String(selectedTable.number).padStart(2, '0')}`, `Table ${String(selectedTable.number).padStart(2, '0')}`)}
+                  title={t(
+                    `طاولة ${String(selectedTable.number).padStart(2, '0')}`,
+                    `Table ${String(selectedTable.number).padStart(2, '0')}`,
+                  )}
                   subtitle={selectedTable.location ?? t('الصالة الرئيسية', 'Main Floor')}
-                  action={<Badge tone={tableTone(selectedTable.status)}>{selectedTable.status}</Badge>}
+                  action={
+                    <Badge tone={tableTone(selectedTable.status)}>
+                      {tableStatusLabel(selectedTable.status, t)}
+                    </Badge>
+                  }
                 >
                   <div className="ids-kv-list" style={{ marginBottom: 14 }}>
                     <div className="ids-kv-row">
@@ -478,8 +863,9 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                       <span className="ids-muted">{t('الطلب المفتوح', 'Active Ticket')}</span>
                       <span>
                         {selectedTable.active_order_id ? (
-                          <Badge tone="accent" mono>
-                            #{selectedTable.active_order_number ?? selectedTable.active_order_id} ({selectedTable.active_order_status})
+                          <Badge tone={orderStatusMeta(selectedTable.active_order_status ?? 'pending', t).tone} mono>
+                            #{selectedTable.active_order_number ?? selectedTable.active_order_id} ·{' '}
+                            {orderStatusMeta(selectedTable.active_order_status ?? 'pending', t).label}
                           </Badge>
                         ) : (
                           t('لا يوجد', 'None')
@@ -489,7 +875,9 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                     {selectedTable.active_order_amount && (
                       <div className="ids-kv-row">
                         <span className="ids-muted">{t('إجمالي الطلب', 'Ticket Total')}</span>
-                        <strong className="ids-num">{selectedTable.active_order_amount}</strong>
+                        <strong className="ids-num">
+                          {moneyFmt(selectedOrder?.amount ?? selectedTable.active_order_amount)} {currencySymbol}
+                        </strong>
                       </div>
                     )}
                     {selectedTable.next_reservation_customer && (
@@ -500,37 +888,117 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                     )}
                   </div>
 
+                  {selectedTable.active_order_id ? (
+                    orderDetailLoading && !selectedOrder ? (
+                      <div style={{ display: 'grid', gap: 6, marginBottom: 12 }}>
+                        <div className="ids-skeleton-row" />
+                        <div className="ids-skeleton-row" style={{ width: '75%' }} />
+                      </div>
+                    ) : selectedOrder ? (
+                      renderOrderItemsBox(selectedOrder)
+                    ) : null
+                  ) : null}
+
                   <div style={{ display: 'grid', gap: 8 }}>
-                    <Button variant="primary" size="touch" icon="plus" fullWidth onClick={() => void openQuickOrderModal()}>
-                      {t('إضافة طلب جديد للطاولة', 'New Dine-in Order')}
-                    </Button>
+                    {selectedTable.active_order_id && selectedOrder ? (
+                      <>
+                        {selectedOrder.status !== 'completed' && selectedOrder.status !== 'cancelled' && (
+                          <Button
+                            variant="secondary"
+                            size="touch"
+                            icon="plus"
+                            fullWidth
+                            disabled={busy}
+                            onClick={() => void openQuickOrderModal('append', selectedOrder)}
+                          >
+                            {t('إضافة أصناف للطلب الحالي', 'Add Items to Order')}
+                          </Button>
+                        )}
 
-                    {selectedTable.active_order_id && selectedTable.active_order_status === 'ready' && (
-                      <Button
-                        variant="secondary"
-                        size="touch"
-                        icon="check"
-                        fullWidth
-                        loading={busy}
-                        onClick={() => void handleMarkDelivered(selectedTable.active_order_id!)}
-                      >
-                        {t('تأكيد تسليم الطلب الجاهز', 'Mark Order Delivered')}
-                      </Button>
-                    )}
+                        {(selectedOrder.status === 'pending' ||
+                          selectedOrder.status === 'preparing' ||
+                          selectedOrder.status === 'ready') && (
+                          <Button
+                            variant="primary"
+                            size="touch"
+                            icon="send"
+                            fullWidth
+                            disabled={busy}
+                            onClick={() => openDeliverDialog(selectedOrder)}
+                          >
+                            {t('إرسال الفاتورة للكاشير (تسليم)', 'Send Bill to Cashier')}
+                          </Button>
+                        )}
 
-                    <Button variant="secondary" icon="shift" fullWidth onClick={() => setResDialogOpen(true)}>
-                      {t('تسجيل حجز على الطاولة', 'Book Reservation')}
-                    </Button>
+                        {selectedOrder.status === 'delivered' && (
+                          <>
+                            <Alert tone="good">
+                              {t(
+                                'تم إرسال الفاتورة إلى الكاشير وهي متاحة للتحصيل الآن.',
+                                'Bill has been sent to the Cashier queue for payment.',
+                              )}
+                            </Alert>
+                            {selectedTable.status !== 'available' && (
+                              <Button
+                                variant="primary"
+                                size="touch"
+                                icon="check"
+                                fullWidth
+                                loading={busy}
+                                onClick={() => void handleTableStatusChange('available')}
+                              >
+                                {t('تحرير الطاولة الآن (متاحة لعميل جديد)', 'Release Table (Available)')}
+                              </Button>
+                            )}
+                          </>
+                        )}
 
-                    {selectedTable.status !== 'available' && !selectedTable.active_order_id && (
-                      <Button
-                        variant="secondary"
-                        fullWidth
-                        loading={busy}
-                        onClick={() => void handleTableStatusChange('available')}
-                      >
-                        {t('تحرير الطاولة (متاحة)', 'Mark Available')}
-                      </Button>
+                        {(selectedOrder.status === 'pending' ||
+                          selectedOrder.status === 'preparing' ||
+                          selectedOrder.status === 'ready' ||
+                          selectedOrder.status === 'delivered') && (
+                          <Button
+                            variant="danger"
+                            size="compact"
+                            icon="trash"
+                            fullWidth
+                            disabled={busy}
+                            onClick={() => {
+                              setCancelReason('');
+                              setCancelTarget(selectedOrder);
+                            }}
+                          >
+                            {t('إلغاء الطلب وتحرير الطاولة', 'Cancel Order & Free Table')}
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          variant="primary"
+                          size="touch"
+                          icon="plus"
+                          fullWidth
+                          onClick={() => void openQuickOrderModal('create')}
+                        >
+                          {t('إضافة طلب جديد للطاولة', 'New Dine-in Order')}
+                        </Button>
+
+                        <Button variant="secondary" icon="shift" fullWidth onClick={() => setResDialogOpen(true)}>
+                          {t('تسجيل حجز على الطاولة', 'Book Reservation')}
+                        </Button>
+
+                        {selectedTable.status !== 'available' && (
+                          <Button
+                            variant="secondary"
+                            fullWidth
+                            loading={busy}
+                            onClick={() => void handleTableStatusChange('available')}
+                          >
+                            {t('تحرير الطاولة (متاحة)', 'Mark Available')}
+                          </Button>
+                        )}
+                      </>
                     )}
                   </div>
                 </Surface>
@@ -542,6 +1010,49 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
             </aside>
           </div>
         </>
+      ) : tab === 'orders' ? (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {readyDineInOrders.length > 0 && (
+            <Alert tone="good" title={t(`يوجد ${readyDineInOrders.length} طلبات جاهزة للتسليم`, `${readyDineInOrders.length} ready orders waiting`)}>
+              {t(
+                'اضغط «إرسال للكاشير» لنقل الفاتورة إلى نقطة بيع الكاشير وتحرير الطاولة.',
+                'Click "To Cashier" to hand off the bill to Cashier POS and free the table.',
+              )}
+            </Alert>
+          )}
+
+          <div className="ids-tabs">
+            {(
+              [
+                ['active', t('نشطة بالمطبخ', 'Active')],
+                ['ready', t('جاهزة للتسليم', 'Ready')],
+                ['delivered', t('لدى الكاشير', 'At Cashier')],
+                ['completed', t('مكتملة', 'Completed')],
+                ['cancelled', t('ملغاة', 'Cancelled')],
+                ['all', t('الكل', 'All')],
+              ] as const
+            ).map(([k, lbl]) => (
+              <Button
+                key={k}
+                variant={orderFilter === k ? 'primary' : 'secondary'}
+                size="compact"
+                onClick={() => setOrderFilter(k)}
+              >
+                {lbl}
+              </Button>
+            ))}
+          </div>
+
+          <Surface title={t('سجل طلبات الصالة والفرع', 'Branch Service Orders')} noPadding>
+            <DataTable
+              columns={orderColumns}
+              rows={filteredOrders}
+              rowKey={(r) => String(r.id)}
+              loading={loading}
+              emptyTitle={t('لا توجد طلبات في هذا التصنيف.', 'No orders in this filter.')}
+            />
+          </Surface>
+        </div>
       ) : (
         <div style={{ display: 'grid', gap: 18 }}>
           <Surface title={t('الحجوزات', 'Table Reservations')} noPadding>
@@ -566,15 +1077,84 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
         </div>
       )}
 
-      {/* Quick Dine-in Order Dialog */}
+      {/* Inspect Order Detail Dialog (Orders Tab) */}
+      <Dialog
+        open={inspectedOrder !== null}
+        onClose={() => !busy && setInspectedOrder(null)}
+        title={
+          inspectedOrder
+            ? t(
+                `تفاصيل الطلب #${inspectedOrder.daily_order_number ?? inspectedOrder.id}`,
+                `Order #${inspectedOrder.daily_order_number ?? inspectedOrder.id}`,
+              )
+            : ''
+        }
+        footer={
+          inspectedOrder ? (
+            <>
+              <Button variant="secondary" disabled={busy} onClick={() => setInspectedOrder(null)}>
+                {t('إغلاق', 'Close')}
+              </Button>
+              {inspectedOrder.status !== 'completed' && inspectedOrder.status !== 'cancelled' && (
+                <Button
+                  variant="secondary"
+                  icon="plus"
+                  disabled={busy}
+                  onClick={() => void openQuickOrderModal('append', inspectedOrder)}
+                >
+                  {t('إضافة أصناف', 'Add Items')}
+                </Button>
+              )}
+              {(inspectedOrder.status === 'pending' ||
+                inspectedOrder.status === 'preparing' ||
+                inspectedOrder.status === 'ready') && (
+                <Button
+                  variant="primary"
+                  icon="send"
+                  disabled={busy}
+                  onClick={() => openDeliverDialog(inspectedOrder)}
+                >
+                  {t('إرسال للكاشير', 'Send to Cashier')}
+                </Button>
+              )}
+            </>
+          ) : null
+        }
+      >
+        {inspectedOrder && (
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div className="ids-kv-list">
+              <div className="ids-kv-row">
+                <span className="ids-muted">{t('الطاولة / النوع', 'Table / Type')}</span>
+                <strong>
+                  {inspectedOrder.table_number
+                    ? t(`طاولة ${inspectedOrder.table_number}`, `Table ${inspectedOrder.table_number}`)
+                    : inspectedOrder.order_type}
+                </strong>
+              </div>
+              <div className="ids-kv-row">
+                <span className="ids-muted">{t('الحالة', 'Status')}</span>
+                <Badge tone={orderStatusMeta(inspectedOrder.status, t).tone}>
+                  {orderStatusMeta(inspectedOrder.status, t).label}
+                </Badge>
+              </div>
+              <div className="ids-kv-row">
+                <span className="ids-muted">{t('الإجمالي', 'Total')}</span>
+                <strong className="ids-num">
+                  {moneyFmt(inspectedOrder.amount)} {currencySymbol}
+                </strong>
+              </div>
+            </div>
+            {renderOrderItemsBox(inspectedOrder)}
+          </div>
+        )}
+      </Dialog>
+
+      {/* Quick Dine-in Order / Append Items Dialog */}
       <Dialog
         open={quickOrderOpen}
         onClose={() => !busy && setQuickOrderOpen(false)}
-        title={
-          selectedTable
-            ? t(`طلب طاولة ${selectedTable.number}`, `Quick Order · Table ${selectedTable.number}`)
-            : ''
-        }
+        title={quickOrderTableLabel}
         footer={
           <>
             <Button variant="secondary" disabled={busy} onClick={() => setQuickOrderOpen(false)}>
@@ -587,7 +1167,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
               disabled={Object.keys(quickCart).length === 0}
               onClick={() => void submitQuickOrder()}
             >
-              {t('إرسال للمطبخ', 'Send to Kitchen')}
+              {quickOrderTargetId ? t('إضافة للطلب الحالي', 'Append to Order') : t('إرسال للمطبخ', 'Send to Kitchen')}
             </Button>
           </>
         }
@@ -622,7 +1202,9 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                     >
                       -
                     </Button>
-                    <span className="ids-num" style={{ minWidth: 20, textAlign: 'center' }}>{count}</span>
+                    <span className="ids-num" style={{ minWidth: 20, textAlign: 'center' }}>
+                      {count}
+                    </span>
                     <Button
                       variant="primary"
                       size="compact"
@@ -650,6 +1232,113 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
         </div>
       </Dialog>
 
+      {/* Send Bill to Cashier & Release Table Dialog */}
+      <Dialog
+        open={deliverTarget !== null}
+        onClose={() => !busy && setDeliverTarget(null)}
+        title={
+          deliverTarget
+            ? t(
+                `إرسال الطلب #${deliverTarget.daily_order_number ?? deliverTarget.id} للكاشير`,
+                `Send Order #${deliverTarget.daily_order_number ?? deliverTarget.id} to Cashier`,
+              )
+            : ''
+        }
+        footer={
+          <>
+            <Button variant="secondary" disabled={busy} onClick={() => setDeliverTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              icon="send"
+              loading={busy}
+              onClick={() => void handleConfirmDeliverAndRelease()}
+            >
+              {t('تأكيد وإرسال للكاشير', 'Confirm Send to Cashier')}
+            </Button>
+          </>
+        }
+      >
+        {deliverTarget && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <Alert tone="info">
+              {t(
+                `قيمة الفاتورة: ${moneyFmt(deliverTarget.amount)} ${currencySymbol} — ستظهر فوراً في شاشة الكاشير للتحصيل.`,
+                `Bill total: ${moneyFmt(deliverTarget.amount)} ${currencySymbol} — it will appear immediately in Cashier POS.`,
+              )}
+            </Alert>
+
+            {cashiers.length > 0 && (
+              <Select
+                label={t('اختيار الكاشير المستلم', 'Assign Cashier')}
+                value={selectedCashierId}
+                onChange={(e) => setSelectedCashierId(e.target.value)}
+                options={cashiers.map((c) => ({
+                  value: String(c.id),
+                  label: `${c.name} (@${c.username})`,
+                }))}
+              />
+            )}
+
+            {deliverTarget.table_id && (
+              <Switch
+                checked={releaseTableOnDeliver}
+                onChange={setReleaseTableOnDeliver}
+                label={t(
+                  'تحرير الطاولة فوراً لتصبح متاحة لعملاء جدد',
+                  'Free the table immediately so new guests can sit',
+                )}
+              />
+            )}
+          </div>
+        )}
+      </Dialog>
+
+      {/* Cancel Order Confirmation Dialog */}
+      <Dialog
+        open={cancelTarget !== null}
+        onClose={() => !busy && setCancelTarget(null)}
+        title={
+          cancelTarget
+            ? t(
+                `إلغاء الطلب #${cancelTarget.daily_order_number ?? cancelTarget.id}`,
+                `Cancel Order #${cancelTarget.daily_order_number ?? cancelTarget.id}`,
+              )
+            : ''
+        }
+        footer={
+          <>
+            <Button variant="secondary" disabled={busy} onClick={() => setCancelTarget(null)}>
+              {t('تراجع', 'Keep Order')}
+            </Button>
+            <Button
+              variant="danger"
+              icon="trash"
+              loading={busy}
+              onClick={(e) => void handleConfirmCancelOrder(e as unknown as FormEvent)}
+            >
+              {t('تأكيد الإلغاء وتحرير الطاولة', 'Confirm Cancel')}
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={(e) => void handleConfirmCancelOrder(e)} style={{ display: 'grid', gap: 10 }}>
+          <Alert tone="warn">
+            {t(
+              'سيتم استرجاع المخزون المخصوم وتحرير الطاولة لتعود متاحة.',
+              'Stock quantities will be restored and the table will become available.',
+            )}
+          </Alert>
+          <Input
+            label={t('سبب الإلغاء', 'Cancellation Reason')}
+            value={cancelReason}
+            onChange={(e) => setCancelReason(e.target.value)}
+            placeholder={t('مثال: طلب العميل الإلغاء قبل التحضير', 'Optional reason...')}
+          />
+        </form>
+      </Dialog>
+
       {/* Reservation Dialog */}
       <Dialog
         open={resDialogOpen}
@@ -660,17 +1349,39 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
             <Button variant="secondary" disabled={busy} onClick={() => setResDialogOpen(false)}>
               {t('إلغاء', 'Cancel')}
             </Button>
-            <Button variant="primary" loading={busy} onClick={(e) => void handleCreateReservation(e as unknown as FormEvent)}>
+            <Button
+              variant="primary"
+              loading={busy}
+              onClick={(e) => void handleCreateReservation(e as unknown as FormEvent)}
+            >
               {t('تأكيد الحجز', 'Confirm Booking')}
             </Button>
           </>
         }
       >
         <form onSubmit={(e) => void handleCreateReservation(e)} style={{ display: 'grid', gap: 10 }}>
-          <Input label={t('اسم العميل', 'Guest Name')} value={resCustomer} onChange={(e) => setResCustomer(e.target.value)} required />
+          <Input
+            label={t('اسم العميل', 'Guest Name')}
+            value={resCustomer}
+            onChange={(e) => setResCustomer(e.target.value)}
+            required
+          />
           <Input label={t('رقم الهاتف', 'Phone')} value={resPhone} onChange={(e) => setResPhone(e.target.value)} dir="ltr" />
-          <Input label={t('عدد الأشخاص', 'Party Size')} type="number" min="1" value={resPersons} onChange={(e) => setResPersons(e.target.value)} dir="ltr" />
-          <Input label={t('تاريخ ووقت الحجز', 'Date & Time')} type="datetime-local" value={resDateTime} onChange={(e) => setResDateTime(e.target.value)} dir="ltr" />
+          <Input
+            label={t('عدد الأشخاص', 'Party Size')}
+            type="number"
+            min="1"
+            value={resPersons}
+            onChange={(e) => setResPersons(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('تاريخ ووقت الحجز', 'Date & Time')}
+            type="datetime-local"
+            value={resDateTime}
+            onChange={(e) => setResDateTime(e.target.value)}
+            dir="ltr"
+          />
         </form>
       </Dialog>
 
@@ -684,7 +1395,11 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
             <Button variant="secondary" disabled={busy} onClick={() => setReqDialogOpen(false)}>
               {t('إلغاء', 'Cancel')}
             </Button>
-            <Button variant="primary" loading={busy} onClick={(e) => void handleCreateTableRequest(e as unknown as FormEvent)}>
+            <Button
+              variant="primary"
+              loading={busy}
+              onClick={(e) => void handleCreateTableRequest(e as unknown as FormEvent)}
+            >
               {t('إرسال الطلب', 'Submit Request')}
             </Button>
           </>
@@ -702,7 +1417,11 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
               { value: '8', label: '8' },
             ]}
           />
-          <Input label={t('الموقع المقترح', 'Suggested Area')} value={reqLocation} onChange={(e) => setReqLocation(e.target.value)} />
+          <Input
+            label={t('الموقع المقترح', 'Suggested Area')}
+            value={reqLocation}
+            onChange={(e) => setReqLocation(e.target.value)}
+          />
           <Input label={t('ملاحظات', 'Notes')} value={reqNotes} onChange={(e) => setReqNotes(e.target.value)} />
         </form>
       </Dialog>

@@ -66,13 +66,16 @@ impl OrderStatus {
     pub const fn can_transition_to(self, next: Self) -> bool {
         matches!(
             (self, next),
-            (Self::Pending, Self::Preparing | Self::Cancelled)
-                | (Self::Preparing, Self::Ready | Self::Cancelled)
-                | (
-                    Self::Ready,
-                    Self::Completed | Self::Delivered | Self::Cancelled
-                )
-                | (Self::Delivered, Self::Completed)
+            (
+                Self::Pending,
+                Self::Preparing | Self::Delivered | Self::Cancelled
+            ) | (
+                Self::Preparing,
+                Self::Ready | Self::Delivered | Self::Cancelled
+            ) | (
+                Self::Ready,
+                Self::Completed | Self::Delivered | Self::Cancelled
+            ) | (Self::Delivered, Self::Completed | Self::Cancelled)
         )
     }
 }
@@ -271,13 +274,16 @@ mod tests {
     #[test]
     fn order_state_machine_enforces_valid_transitions() {
         assert!(OrderStatus::Pending.can_transition_to(OrderStatus::Preparing));
+        assert!(OrderStatus::Pending.can_transition_to(OrderStatus::Delivered));
         assert!(OrderStatus::Pending.can_transition_to(OrderStatus::Cancelled));
         assert!(!OrderStatus::Pending.can_transition_to(OrderStatus::Completed));
 
         assert!(OrderStatus::Preparing.can_transition_to(OrderStatus::Ready));
+        assert!(OrderStatus::Preparing.can_transition_to(OrderStatus::Delivered));
         assert!(OrderStatus::Ready.can_transition_to(OrderStatus::Completed));
         assert!(OrderStatus::Ready.can_transition_to(OrderStatus::Delivered));
         assert!(OrderStatus::Delivered.can_transition_to(OrderStatus::Completed));
+        assert!(OrderStatus::Delivered.can_transition_to(OrderStatus::Cancelled));
 
         assert!(!OrderStatus::Completed.can_transition_to(OrderStatus::Cancelled));
         assert!(!OrderStatus::Cancelled.can_transition_to(OrderStatus::Pending));

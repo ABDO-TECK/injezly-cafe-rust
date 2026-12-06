@@ -67,6 +67,28 @@ function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+function orderStatusMeta(
+  status: string,
+  t: (ar: string, en: string) => string,
+): { label: string; tone: 'good' | 'warn' | 'info' | 'bad' | 'accent' } {
+  switch (status) {
+    case 'delivered':
+      return { label: t('مسلّم للكاشير · جاهز للدفع', 'Delivered · Ready'), tone: 'good' };
+    case 'ready':
+      return { label: t('جاهز من المطبخ', 'Kitchen Ready'), tone: 'info' };
+    case 'preparing':
+      return { label: t('قيد التحضير', 'Preparing'), tone: 'warn' };
+    case 'pending':
+      return { label: t('بانتظار التحضير', 'Pending'), tone: 'accent' };
+    case 'completed':
+      return { label: t('مكتمل ومدفوع', 'Completed'), tone: 'good' };
+    case 'cancelled':
+      return { label: t('ملغي', 'Cancelled'), tone: 'bad' };
+    default:
+      return { label: status, tone: 'info' };
+  }
+}
+
 export interface CashierPosViewProps {
   tab: 'pos' | 'orders' | 'shift';
   branchId: number | null;
@@ -169,6 +191,7 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
     if (!branchId) return;
     if (tab === 'pos') {
       void loadCatalog();
+      void loadOrdersAndInvoices();
     } else if (tab === 'orders') {
       void loadOrdersAndInvoices();
     } else if (tab === 'shift') {
@@ -186,7 +209,10 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
       ev.event === 'inventory_updated' ||
       ev.event === 'availability_updated'
     ) {
-      if (tab === 'pos') void loadCatalog();
+      if (tab === 'pos') {
+        void loadCatalog();
+        void loadOrdersAndInvoices();
+      }
       if (tab === 'orders') void loadOrdersAndInvoices();
       if (tab === 'shift') void loadShiftSummary();
     }
@@ -367,6 +393,7 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
           'good',
         );
         await loadOrdersAndInvoices();
+        await loadCatalog();
       } else {
         issued = await apiClient.directPosCheckout({
           branch_id: branchId,
@@ -387,7 +414,7 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
         });
         pushToast(t(`تم إصدار الفاتورة #${issued.id}`, `Issued Invoice #${issued.id}`), 'good');
         resetCartState();
-        await loadCatalog();
+        await Promise.all([loadCatalog(), loadOrdersAndInvoices()]);
       }
       setPaymentDialogOpen(false);
       setPayingOrderTarget(null);
@@ -471,7 +498,26 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
 
   const currencySymbol = catalog?.config.currency_symbol ?? 'ج.م';
 
-  const openOrders = orders.filter((o) => o.status !== 'completed' && o.status !== 'cancelled');
+  const openOrders = useMemo(() => {
+    const rank: Record<string, number> = {
+      delivered: 0,
+      ready: 1,
+      preparing: 2,
+      pending: 3,
+    };
+    return orders
+      .filter((o) => o.status !== 'completed' && o.status !== 'cancelled')
+      .slice()
+      .sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
+  }, [orders]);
+
+  const pendingTableBills = useMemo(
+    () =>
+      openOrders.filter(
+        (o) => o.order_type === 'dine_in' || o.status === 'delivered' || o.status === 'ready',
+      ),
+    [openOrders],
+  );
 
   const invoiceColumns: TableColumn<InvoiceSummary>[] = [
     {
@@ -559,7 +605,10 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
     {
       key: 'status',
       header: t('الحالة', 'Status'),
-      render: (row) => <Badge tone="warn">{row.status}</Badge>,
+      render: (row) => {
+        const meta = orderStatusMeta(row.status, t);
+        return <Badge tone={meta.tone}>{meta.label}</Badge>;
+      },
     },
     {
       key: 'actions',
@@ -637,6 +686,78 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
               >
                 {catalogError}
               </Alert>
+            )}
+
+            {pendingTableBills.length > 0 && (
+              <Surface
+                title={t('فواتير الطاولات والطلبات المفتوحة للتحصيل', 'Open & Delivered Bills Ready to Pay')}
+                subtitle={t(
+                  'تصل تلقائياً فور تسليمها من النادل حتى بعد تحرير الطاولة',
+                  'Synced live from floor service even after table release',
+                )}
+                action={
+                  <Badge tone="good" mono>
+                    {pendingTableBills.length}
+                  </Badge>
+                }
+              >
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {pendingTableBills.map((ord) => {
+                    const meta = orderStatusMeta(ord.status, t);
+                    return (
+                      <div
+                        key={ord.id}
+                        className="ids-kv-row"
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--ids-radius-control)',
+                          border:
+                            ord.status === 'delivered'
+                              ? '1px solid var(--ids-success)'
+                              : '1px solid var(--ids-border)',
+                          background:
+                            ord.status === 'delivered' ? 'var(--ids-success-bg)' : 'var(--ids-raised)',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ display: 'grid', gap: 2 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <strong className="ids-num">
+                              #{ord.daily_order_number ?? ord.id}
+                            </strong>
+                            <span>
+                              {ord.order_type === 'dine_in'
+                                ? t(`طاولة ${ord.table_number ?? '—'}`, `Table ${ord.table_number ?? '—'}`)
+                                : ord.order_type === 'delivery'
+                                  ? t('توصيل', 'Delivery')
+                                  : t('تيك أواي', 'Takeaway')}
+                            </span>
+                            <Badge tone={meta.tone}>{meta.label}</Badge>
+                          </div>
+                          <div className="ids-muted" style={{ fontSize: 12 }}>
+                            {ord.items.map((it) => `${it.quantity}× ${it.product_name}`).join(' · ')}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                          <strong className="ids-num">
+                            {moneyFmt(ord.amount)} {currencySymbol}
+                          </strong>
+                          <Button
+                            variant="primary"
+                            size="compact"
+                            icon="cash"
+                            onClick={() => openPayOrderDialog(ord)}
+                          >
+                            {t('تحصيل الفاتورة', 'Pay Bill')}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Surface>
             )}
 
             <div className="pos-search">
