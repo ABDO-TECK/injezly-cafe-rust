@@ -860,6 +860,70 @@ textarea {
   border-radius: 4px;
 }
 
+.ids-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ids-border);
+  background: var(--ids-raised);
+  font-size: 12px;
+  color: var(--ids-muted);
+}
+
+.ids-pagination-info {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.ids-pagination-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ids-pagination-select {
+  width: auto;
+  min-width: 64px;
+  height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.ids-pagination-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ids-page-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ids-border);
+  background: var(--ids-surface);
+  color: var(--ids-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ids-page-btn:hover {
+  border-color: var(--ids-accent);
+}
+
+.ids-page-btn.is-active {
+  background: var(--ids-accent);
+  border-color: var(--ids-accent);
+  color: #111;
+  font-weight: 700;
+}
+
 /* ---------- Dialog & Toast ---------- */
 .ids-dialog {
   margin: auto;

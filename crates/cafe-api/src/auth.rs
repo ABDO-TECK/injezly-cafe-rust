@@ -7,8 +7,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::{
-    create_session, delete_session, find_active_user_by_username, find_session_user,
-    list_branches_for_user, log_activity, update_user_password, AuthUser, BranchSummary,
+    check_email_taken_by_other, create_session, delete_session, find_active_user_by_username,
+    find_session_user, find_user_password_hash, get_user_profile, list_branches_for_user,
+    log_activity, update_user_password, update_user_profile_info, AuthUser, BranchSummary,
+    UserProfilePayload,
 };
 use cafe_db::system_repo::{
     activate_system, is_system_activated, validate_and_update_monotonic_clock, ClockStatus,
@@ -387,4 +389,120 @@ pub async fn list_branches(
         branches,
         assigned_branch_id: auth.0.branch_id,
     }))
+}
+
+pub async fn get_profile(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<UserProfilePayload>, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let profile = get_user_profile(pool, auth.0.id)
+        .await?
+        .ok_or_else(|| ApiError::Unauthorized("الحساب غير موجود أو غير نشط".to_string()))?;
+    Ok(Json(profile))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateProfileRequest {
+    pub name: String,
+    pub email: String,
+    pub phone: Option<String>,
+}
+
+pub async fn post_update_profile(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateProfileRequest>,
+) -> Result<Json<UserProfilePayload>, ApiError> {
+    let name = payload.name.trim();
+    let email = payload.email.trim();
+    if name.is_empty() {
+        return Err(ApiError::Unprocessable("الاسم الكامل مطلوب".to_string()));
+    }
+    if email.is_empty() || !email.contains('@') {
+        return Err(ApiError::Unprocessable(
+            "البريد الإلكتروني غير صالح".to_string(),
+        ));
+    }
+
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    if check_email_taken_by_other(pool, email, auth.0.id).await? {
+        return Err(ApiError::Conflict(
+            "البريد الإلكتروني مستخدم بالفعل لحساب آخر".to_string(),
+        ));
+    }
+
+    let phone = payload
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    update_user_profile_info(pool, auth.0.id, name, email, phone).await?;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحديث الملف الشخصي",
+        Some(&format!("تحديث الاسم/البريد للحساب {}", auth.0.username)),
+        Some(&extract_client_key(&headers)),
+    )
+    .await;
+
+    let profile = get_user_profile(pool, auth.0.id)
+        .await?
+        .ok_or_else(|| ApiError::Unauthorized("الحساب غير موجود أو غير نشط".to_string()))?;
+    Ok(Json(profile))
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Serialize)]
+pub struct ChangePasswordResponse {
+    pub success: bool,
+}
+
+pub async fn post_change_password(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+    Json(payload): Json<ChangePasswordRequest>,
+) -> Result<Json<ChangePasswordResponse>, ApiError> {
+    if payload.new_password.len() < 8 {
+        return Err(ApiError::Unprocessable(
+            "كلمة المرور الجديدة يجب أن تتكون من 8 أحرف على الأقل".to_string(),
+        ));
+    }
+
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let current_hash = find_user_password_hash(pool, auth.0.id)
+        .await?
+        .ok_or_else(|| ApiError::Unauthorized("الحساب غير موجود أو غير نشط".to_string()))?;
+
+    let ok = verify_password(&payload.current_password, &current_hash)
+        .map_err(|_| ApiError::Internal("تعذر التحقق من كلمة المرور الحالية".to_string()))?;
+    if !ok {
+        return Err(ApiError::Unprocessable(
+            "كلمة المرور الحالية غير صحيحة".to_string(),
+        ));
+    }
+
+    let new_hash = hash_password(&payload.new_password)
+        .map_err(|_| ApiError::Internal("تعذر تشفير كلمة المرور الجديدة".to_string()))?;
+    update_user_password(pool, auth.0.id, &new_hash).await?;
+
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تغيير كلمة المرور",
+        Some("تم تغيير كلمة المرور من الملف الشخصي"),
+        Some(&extract_client_key(&headers)),
+    )
+    .await;
+
+    Ok(Json(ChangePasswordResponse { success: true }))
 }

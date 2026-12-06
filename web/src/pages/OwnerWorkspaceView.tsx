@@ -23,6 +23,7 @@ import {
   type FinancialDailyRow,
   type FinancialReport,
   type OwnerBranch,
+  type OwnerBranchDetails,
   type OwnerCatalog,
   type OwnerCategory,
   type OwnerOverview,
@@ -126,6 +127,9 @@ export function OwnerWorkspaceView({
   const [brPhone, setBrPhone] = useState('');
   const [brManagerId, setBrManagerId] = useState<string>('');
   const [deleteBranchTarget, setDeleteBranchTarget] = useState<OwnerBranch | null>(null);
+  const [branchDetails, setBranchDetails] = useState<OwnerBranchDetails | null>(null);
+  const [branchDetailsOpen, setBranchDetailsOpen] = useState(false);
+  const [branchDetailsLoading, setBranchDetailsLoading] = useState(false);
 
   // Category modal
   const [catDialogOpen, setCatDialogOpen] = useState(false);
@@ -615,6 +619,36 @@ export function OwnerWorkspaceView({
     }
   }
 
+  async function openBranchDetailsModal(branchIdToView: number) {
+    setBranchDetailsOpen(true);
+    setBranchDetailsLoading(true);
+    setBranchDetails(null);
+    try {
+      const data = await apiClient.getOwnerBranchDetails(branchIdToView);
+      setBranchDetails(data);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تحميل تفاصيل الفرع', 'Failed to load branch details'), 'bad');
+      setBranchDetailsOpen(false);
+    } finally {
+      setBranchDetailsLoading(false);
+    }
+  }
+
+  function handleLogoFileChange(file: File | undefined) {
+    if (!file || !settings) return;
+    if (file.size > 300 * 1024) {
+      pushToast(t('الحد الأقصى لحجم الشعار 300 كيلوبايت', 'Logo file size limit is 300 KB'), 'warn');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSettings((prev) => (prev ? { ...prev, cafe_logo: reader.result as string } : prev));
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
   function openCurrencyModal(c: CurrencyRecord | null) {
     setEditingCurrency(c);
     setCurName(c?.name ?? '');
@@ -794,6 +828,9 @@ export function OwnerWorkspaceView({
       header: t('الإجراءات', 'Actions'),
       render: (b) => (
         <div className="own-row-actions">
+          <Button size="compact" variant="secondary" onClick={() => void openBranchDetailsModal(b.id)}>
+            {t('التفاصيل', 'Details')}
+          </Button>
           <Button size="compact" variant="secondary" onClick={() => openEditBranch(b)}>
             {t('تعديل', 'Edit')}
           </Button>
@@ -1578,6 +1615,63 @@ export function OwnerWorkspaceView({
                   />
                 </div>
                 <div className="own-form-2">
+                  <Select
+                    label={t('حجم الشعار في الإيصال', 'Receipt Logo Size')}
+                    options={[
+                      { value: 'small', label: t('صغير', 'Small') },
+                      { value: 'medium', label: t('متوسط', 'Medium') },
+                      { value: 'large', label: t('كبير', 'Large') },
+                    ]}
+                    value={settings.logo_size || 'medium'}
+                    onChange={(e) => setSettings({ ...settings, logo_size: e.target.value })}
+                  />
+                  <Input
+                    label={t('رابط رمز الاستجابة السريعة QR', 'Receipt QR Code URL')}
+                    dir="ltr"
+                    mono
+                    placeholder="https://..."
+                    value={settings.qr_code_url}
+                    onChange={(e) => setSettings({ ...settings, qr_code_url: e.target.value })}
+                  />
+                </div>
+                <div style={{ display: 'grid', gap: 8, padding: 12, borderRadius: 8, border: '1px solid var(--ids-border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div>
+                      <strong style={{ fontSize: 13 }}>{t('شعار المقهى على الإيصالات', 'Cafe Receipt Logo')}</strong>
+                      <div className="ids-muted" style={{ fontSize: 12 }}>
+                        {t('صيغة PNG أو JPG بحد أقصى 300 كيلوبايت', 'PNG/JPG image up to 300 KB')}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <label className="ids-btn ids-btn-secondary ids-btn-compact" style={{ cursor: 'pointer' }}>
+                        {t('رفع شعار', 'Upload Logo')}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          style={{ display: 'none' }}
+                          onChange={(e) => handleLogoFileChange(e.target.files?.[0])}
+                        />
+                      </label>
+                      {settings.cafe_logo && (
+                        <Button
+                          size="compact"
+                          variant="danger"
+                          onClick={() => setSettings({ ...settings, cafe_logo: '' })}
+                        >
+                          {t('إزالة الشعار', 'Remove Logo')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {settings.cafe_logo && (
+                    <img
+                      src={settings.cafe_logo}
+                      alt={settings.cafe_name}
+                      style={{ maxHeight: 72, maxWidth: 200, objectFit: 'contain', borderRadius: 6 }}
+                    />
+                  )}
+                </div>
+                <div className="own-form-2">
                   <Switch
                     checked={settings.show_kitchen_buttons}
                     label={t('إظهار أزرار المطبخ السريعة', 'Show Kitchen Quick Buttons')}
@@ -2022,6 +2116,68 @@ export function OwnerWorkspaceView({
           </div>
           <Input label={t('سعر الصرف مقابل العملة الافتراضية', 'Exchange Rate')} required mono value={curRate} onChange={(e) => setCurRate(e.target.value)} />
         </form>
+      </Dialog>
+
+      {/* Branch Details Dialog */}
+      <Dialog
+        open={branchDetailsOpen}
+        onClose={() => setBranchDetailsOpen(false)}
+        title={
+          branchDetails
+            ? t(`تفاصيل الفرع: ${branchDetails.branch.name}`, `Branch Details: ${branchDetails.branch.name}`)
+            : t('تفاصيل الفرع', 'Branch Details')
+        }
+        footer={
+          <Button variant="secondary" onClick={() => setBranchDetailsOpen(false)}>
+            {t('إغلاق', 'Close')}
+          </Button>
+        }
+      >
+        {branchDetailsLoading ? (
+          <div className="ids-muted">{t('جاري تحميل تفاصيل الفرع...', 'Loading branch details...')}</div>
+        ) : branchDetails ? (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+              <span>{t('العنوان:', 'Address:')} <strong>{branchDetails.branch.address}</strong></span>
+              <span>{t('الهاتف:', 'Phone:')} <strong className="ids-num">{branchDetails.branch.phone ?? '—'}</strong></span>
+              <span>
+                {t('مبيعات 30 يوم:', '30d Sales:')}{' '}
+                <strong className="ids-num">{moneyFmt(branchDetails.sales_30d, branchDetails.currency_symbol)}</strong>
+              </span>
+              <span>
+                {t('فواتير مدفوعة:', 'Paid Orders:')}{' '}
+                <strong className="ids-num">{branchDetails.paid_orders_30d}</strong>
+              </span>
+            </div>
+            <div>
+              <strong style={{ fontSize: 13 }}>{t(`طاقم الفرع (${branchDetails.staff.length})`, `Staff (${branchDetails.staff.length})`)}</strong>
+              <DataTable
+                columns={[
+                  { key: 'name', header: t('الاسم', 'Name'), render: (r) => r.name },
+                  { key: 'role', header: t('الدور', 'Role'), render: (r) => <Badge tone="info">{roleLabel(r.role)}</Badge> },
+                  { key: 'phone', header: t('الهاتف', 'Phone'), numeric: true, render: (r) => r.phone ?? '—' },
+                ]}
+                rows={branchDetails.staff}
+                rowKey={(r) => String(r.id)}
+                emptyTitle={t('لا يوجد موظفون', 'No staff')}
+              />
+            </div>
+            <div>
+              <strong style={{ fontSize: 13 }}>{t(`الطاولات (${branchDetails.tables.length})`, `Tables (${branchDetails.tables.length})`)}</strong>
+              <DataTable
+                columns={[
+                  { key: 'num', header: t('رقم', '#'), numeric: true, render: (r) => r.number },
+                  { key: 'cap', header: t('السعة', 'Capacity'), numeric: true, render: (r) => r.capacity },
+                  { key: 'status', header: t('الحالة', 'Status'), render: (r) => <Badge tone={r.status === 'available' ? 'good' : 'warn'}>{r.status}</Badge> },
+                  { key: 'loc', header: t('الموقع', 'Location'), render: (r) => r.location ?? '—' },
+                ]}
+                rows={branchDetails.tables}
+                rowKey={(r) => String(r.id)}
+                emptyTitle={t('لا توجد طاولات', 'No tables')}
+              />
+            </div>
+          </div>
+        ) : null}
       </Dialog>
     </div>
   );

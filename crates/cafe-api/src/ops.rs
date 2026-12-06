@@ -6,14 +6,17 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use cafe_db::ops_repo::{
+    create_merged_reservations as db_create_merged_reservations,
     create_reservation as db_create_reservation, create_table_request as db_create_table_request,
     list_branch_cashiers, list_floor_tables, list_kds_queue,
     list_reservations as db_list_reservations, list_table_requests as db_list_table_requests,
     respond_table_request as db_respond_table_req, transition_order_status,
+    update_order_item_status as db_update_order_item_status,
     update_reservation_status as db_update_reservation_status,
-    update_table_status as db_update_table_status, BranchCashierSummary, CreateReservationInput,
-    CreateTableRequestInput, FloorTableSummary, KdsTicket, TableRequestDecision, TableRequestRow,
-    TableReservationRow, TransitionOrderStatusInput,
+    update_table_status as db_update_table_status, BranchCashierSummary,
+    CreateMergedReservationInput, CreateReservationInput, CreateTableRequestInput,
+    FloorTableSummary, KdsTicket, TableRequestDecision, TableRequestRow, TableReservationRow,
+    TransitionOrderStatusInput,
 };
 use cafe_db::pos_repo::{OrderDetail, PosTable};
 use cafe_domain::{OrderStatus, ReservationStatus, TableStatus, UserRole};
@@ -127,6 +130,95 @@ pub async fn get_branch_cashiers(
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let cashiers = list_branch_cashiers(pool, branch_id).await?;
     Ok(Json(cashiers))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateOrderItemStatusRequest {
+    pub branch_id: Option<i64>,
+    pub status: OrderStatus,
+}
+
+pub async fn post_order_item_status(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path((order_id, item_id)): Path<(i64, i64)>,
+    Json(payload): Json<UpdateOrderItemStatusRequest>,
+) -> Result<Json<KdsTicket>, ApiError> {
+    if !matches!(
+        auth.0.role,
+        UserRole::Owner | UserRole::BranchManager | UserRole::Employee
+    ) {
+        return Err(ApiError::Forbidden(
+            "تحديث حالة أصناف المطبخ مخصص للمطبخ وإدارة الفرع".to_string(),
+        ));
+    }
+
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let ticket =
+        db_update_order_item_status(pool, branch_id, order_id, item_id, payload.status).await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some(ticket.order.status.as_str()),
+        )
+        .await;
+
+    Ok(Json(ticket))
+}
+
+#[derive(Deserialize)]
+pub struct CreateMergedReservationRequest {
+    pub branch_id: Option<i64>,
+    pub table_ids: Vec<i64>,
+    pub customer_name: String,
+    pub customer_phone: Option<String>,
+    pub reservation_datetime: DateTime<Utc>,
+    pub end_datetime: Option<DateTime<Utc>>,
+    pub persons: i32,
+    pub notes: Option<String>,
+}
+
+pub async fn post_merged_reservation(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<CreateMergedReservationRequest>,
+) -> Result<(StatusCode, Json<Vec<TableReservationRow>>), ApiError> {
+    ensure_floor_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let created = db_create_merged_reservations(
+        pool,
+        CreateMergedReservationInput {
+            branch_id,
+            table_ids: payload.table_ids,
+            customer_name: payload.customer_name,
+            customer_phone: payload.customer_phone,
+            reservation_datetime: payload.reservation_datetime,
+            end_datetime: payload.end_datetime,
+            persons: payload.persons,
+            notes: payload.notes,
+            created_by: auth.0.id,
+        },
+    )
+    .await?;
+
+    for row in &created {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", row.table_id, Some("reserved"))
+            .await;
+    }
+    state
+        .realtime
+        .publish(branch_id, "reservation_updated", 0, Some("confirmed"))
+        .await;
+
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 pub async fn get_floor_tables(

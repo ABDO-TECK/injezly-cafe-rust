@@ -68,6 +68,9 @@ export interface PosConfig {
   service_fee_rate: string;
   cafe_name: string;
   receipt_footer: string;
+  cafe_logo: string;
+  logo_size: string;
+  qr_code_url: string;
   currency_code: string;
   currency_symbol: string;
 }
@@ -190,9 +193,47 @@ export interface InvoiceReceipt extends InvoiceSummary {
   items: InvoiceItemRow[];
   cafe_name: string;
   receipt_footer: string;
+  cafe_logo: string;
+  logo_size: string;
+  qr_code_url: string;
+  qr_code_svg: string | null;
   currency_code: string;
   currency_symbol: string;
   branch_name: string;
+}
+
+export interface DeliveryCustomerSuggestion {
+  customer_name: string;
+  customer_phone: string;
+  customer_address: string;
+  order_count: number;
+  last_order_date: string;
+}
+
+export interface VerifyManagerResponse {
+  authorized: boolean;
+  manager_id: number;
+  manager_name: string;
+  role: UserRole;
+}
+
+export interface ProfileActivityRow {
+  id: number;
+  action: string;
+  details: string | null;
+  created_at: string;
+}
+
+export interface UserProfilePayload {
+  id: number;
+  username: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  role: UserRole;
+  branch_id: number | null;
+  branch_name: string | null;
+  recent_activities: ProfileActivityRow[];
 }
 
 export interface ShiftSummary {
@@ -575,11 +616,39 @@ export interface SystemSettingsPayload {
   service_fee_rate: string;
   receipt_footer: string;
   cafe_logo: string;
+  logo_size: string;
   qr_code_url: string;
   timezone: string;
   time_format: string;
   show_kitchen_buttons: boolean;
   show_financial_details: boolean;
+}
+
+export interface BranchDetailStaffRow {
+  id: number;
+  username: string;
+  name: string;
+  role: UserRole;
+  email: string;
+  phone: string | null;
+}
+
+export interface BranchDetailTableRow {
+  id: number;
+  number: number;
+  status: TableStatus;
+  capacity: number;
+  location: string | null;
+}
+
+export interface OwnerBranchDetails {
+  branch: OwnerBranch;
+  currency_symbol: string;
+  sales_30d: string;
+  paid_orders_30d: number;
+  staff: BranchDetailStaffRow[];
+  tables: BranchDetailTableRow[];
+  recent_orders: OwnerRecentOrder[];
 }
 
 export interface CurrencyRecord {
@@ -763,6 +832,17 @@ export const apiClient = {
     }),
   postLogout: () => apiFetch<{ success: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
   getMe: () => apiFetch<MePayload>('/api/v1/auth/me'),
+  getUserProfile: () => apiFetch<UserProfilePayload>('/api/v1/auth/profile'),
+  updateUserProfile: (payload: { name: string; email: string; phone?: string }) =>
+    apiFetch<UserProfilePayload>('/api/v1/auth/profile', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  changeUserPassword: (payload: { current_password: string; new_password: string }) =>
+    apiFetch<{ success: boolean }>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getBranches: () => apiFetch<BranchesPayload>('/api/v1/branches'),
   getOwnerPing: () => apiFetch<OwnerPingPayload>('/api/v1/owner/ping'),
   getBranchScopeCheck: () => apiFetch<BranchScopePayload>('/api/v1/branch/scope-check'),
@@ -770,10 +850,11 @@ export const apiClient = {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<PosCatalogPayload>(`/api/v1/pos/catalog${qs}`);
   },
-  listPosOrders: (branchId?: number | null, status?: string) => {
+  listPosOrders: (branchId?: number | null, status?: string, limit = 200) => {
     const params = new URLSearchParams();
     if (branchId) params.set('branch_id', String(branchId));
     if (status) params.set('status', status);
+    params.set('limit', String(limit));
     const qs = params.toString() ? `?${params.toString()}` : '';
     return apiFetch<OrderDetail[]>(`/api/v1/pos/orders${qs}`);
   },
@@ -808,6 +889,15 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
+  updatePosOrderItem: (
+    orderId: number,
+    itemId: number,
+    payload: { branch_id?: number | null; quantity: number; notes?: string },
+  ) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/items/${itemId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   payPosOrder: (
     orderId: number,
     payload: {
@@ -827,6 +917,26 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null, reason }),
     }),
+  restorePosOrder: (orderId: number, branchId?: number | null) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
+  verifyManagerAuthorization: (payload: {
+    branch_id?: number | null;
+    username: string;
+    password: string;
+    action?: string;
+  }) =>
+    apiFetch<VerifyManagerResponse>('/api/v1/pos/verify-manager', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  searchDeliveryCustomers: (q: string, branchId?: number | null) => {
+    const params = new URLSearchParams({ q });
+    if (branchId) params.set('branch_id', String(branchId));
+    return apiFetch<DeliveryCustomerSuggestion[]>(`/api/v1/pos/customers/search?${params.toString()}`);
+  },
   directPosCheckout: (payload: {
     branch_id?: number | null;
     order_type: OrderType;
@@ -844,14 +954,28 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  listPosInvoices: (branchId?: number | null) => {
-    const qs = branchId ? `?branch_id=${branchId}` : '';
-    return apiFetch<InvoiceSummary[]>(`/api/v1/pos/invoices${qs}`);
+  listPosInvoices: (branchId?: number | null, limit = 200) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (branchId) params.set('branch_id', String(branchId));
+    return apiFetch<InvoiceSummary[]>(`/api/v1/pos/invoices?${params.toString()}`);
   },
   getPosInvoice: (invoiceId: number, branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<InvoiceReceipt>(`/api/v1/pos/invoices/${invoiceId}${qs}`);
   },
+  cancelPosInvoice: (
+    invoiceId: number,
+    payload: {
+      branch_id?: number | null;
+      reason?: string;
+      manager_username?: string;
+      manager_password?: string;
+    },
+  ) =>
+    apiFetch<InvoiceReceipt>(`/api/v1/pos/invoices/${invoiceId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getPosShiftSummary: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<ShiftSummary>(`/api/v1/pos/shift-summary${qs}`);
@@ -878,6 +1002,16 @@ export const apiClient = {
       }),
     });
   },
+  updateOrderItemStatus: (
+    orderId: number,
+    itemId: number,
+    status: 'pending' | 'preparing' | 'ready' | 'completed',
+    branchId?: number | null,
+  ) =>
+    apiFetch<KdsTicket>(`/api/v1/orders/${orderId}/items/${itemId}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null, status }),
+    }),
   listBranchCashiers: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<BranchCashierSummary[]>(`/api/v1/floor/cashiers${qs}`);
@@ -905,6 +1039,19 @@ export const apiClient = {
     notes?: string;
   }) =>
     apiFetch<TableReservation>('/api/v1/floor/reservations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createMergedReservation: (payload: {
+    branch_id?: number | null;
+    table_ids: number[];
+    customer_name: string;
+    customer_phone?: string;
+    reservation_datetime: string;
+    persons: number;
+    notes?: string;
+  }) =>
+    apiFetch<TableReservation[]>('/api/v1/floor/reservations/merge', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -948,6 +1095,100 @@ export const apiClient = {
   getManagerOverview: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<BranchOverview>(`/api/v1/manager/overview${qs}`);
+  },
+  getManagerCatalog: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<OwnerCatalog>(`/api/v1/manager/catalog${qs}`);
+  },
+  createManagerProduct: (payload: {
+    branch_id?: number | null;
+    name: string;
+    description?: string;
+    category_id?: number | null;
+    price: string | number;
+    cost_price?: string | number | null;
+    use_variants: boolean;
+    availability: boolean;
+    variants: Array<{ size: string; price: string | number; cost_price?: string | number | null }>;
+  }) =>
+    apiFetch<OwnerProduct>('/api/v1/manager/products', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateManagerProduct: (
+    productId: number,
+    payload: {
+      branch_id?: number | null;
+      name: string;
+      description?: string;
+      category_id?: number | null;
+      price: string | number;
+      cost_price?: string | number | null;
+      use_variants: boolean;
+      availability: boolean;
+      variants: Array<{ size: string; price: string | number; cost_price?: string | number | null }>;
+    },
+  ) =>
+    apiFetch<OwnerProduct>(`/api/v1/manager/products/${productId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createManagerTable: (payload: {
+    branch_id?: number | null;
+    number: number;
+    capacity: number;
+    location?: string;
+    status?: TableStatus;
+  }) =>
+    apiFetch<PosTable>('/api/v1/manager/tables', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateManagerTable: (
+    tableId: number,
+    payload: {
+      branch_id?: number | null;
+      number: number;
+      capacity: number;
+      location?: string;
+      status?: TableStatus;
+    },
+  ) =>
+    apiFetch<PosTable>(`/api/v1/manager/tables/${tableId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteManagerTable: (tableId: number, branchId?: number | null) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/tables/${tableId}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
+  getManagerFinancialReport: (params: {
+    startDate: string;
+    endDate: string;
+    branchId?: number | null;
+  }) => {
+    const qs = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+    });
+    if (params.branchId) qs.set('branch_id', String(params.branchId));
+    return apiFetch<FinancialReport>(`/api/v1/manager/reports/financial?${qs.toString()}`);
+  },
+  downloadManagerReportCsv: (params: {
+    startDate: string;
+    endDate: string;
+    branchId?: number | null;
+  }) => {
+    const qs = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+    });
+    if (params.branchId) qs.set('branch_id', String(params.branchId));
+    return apiDownloadBlob(
+      `/api/v1/manager/reports/export.csv?${qs.toString()}`,
+      `injezly-branch-report-${params.startDate}-${params.endDate}.csv`,
+    );
   },
   getManagerInventory: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
@@ -1206,6 +1447,8 @@ export const apiClient = {
     if (params.branchId) qs.set('branch_id', String(params.branchId));
     return apiFetch<FinancialReport>(`/api/v1/owner/reports/financial?${qs.toString()}`);
   },
+  getOwnerBranchDetails: (branchId: number) =>
+    apiFetch<OwnerBranchDetails>(`/api/v1/owner/branches/${branchId}/details`),
   downloadOwnerReportCsv: (params: {
     startDate: string;
     endDate: string;

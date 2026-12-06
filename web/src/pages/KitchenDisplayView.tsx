@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Alert,
   Badge,
@@ -10,6 +10,30 @@ import {
 import { apiClient, ApiError, type KdsTicket, type OrderStatus, type UserRole } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useBranchRealtime } from '../lib/realtime';
+
+function playKdsChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1175, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.14, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+    setTimeout(() => {
+      void ctx.close();
+    }, 500);
+  } catch {
+    // ignore Web Audio blocks without user gesture
+  }
+}
 
 function formatElapsed(createdIso: string, nowMs: number): { label: string; minutes: number } {
   const createdMs = Date.parse(createdIso);
@@ -37,8 +61,12 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'pending' | 'preparing' | 'ready'>('all');
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyItemId, setBusyItemId] = useState<number | null>(null);
   const [printingId, setPrintingId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const seenTicketIdsRef = useRef<Set<number> | null>(null);
 
   const loadQueue = useCallback(async () => {
     if (!branchId) return;
@@ -47,12 +75,59 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     try {
       const data = await apiClient.getKdsQueue(branchId);
       setTickets(data);
+      const pendingIds = data.filter((tk) => tk.status === 'pending').map((tk) => tk.id);
+      if (seenTicketIdsRef.current === null) {
+        seenTicketIdsRef.current = new Set(data.map((tk) => tk.id));
+      } else {
+        const hasNew = pendingIds.some((id) => !seenTicketIdsRef.current?.has(id));
+        data.forEach((tk) => seenTicketIdsRef.current?.add(tk.id));
+        if (hasNew && soundEnabled) {
+          playKdsChime();
+        }
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('تعذر تحميل قائمة المطبخ', 'Failed to load kitchen queue'));
     } finally {
       setLoading(false);
     }
-  }, [branchId, t]);
+  }, [branchId, soundEnabled, t]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  async function toggleFullscreen() {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore unsupported fullscreen requests
+    }
+  }
+
+  async function handleToggleItemReady(orderId: number, itemId: number, currentStatus: string) {
+    if (!branchId || !canKitchenAction) return;
+    setBusyItemId(itemId);
+    const nextStatus = currentStatus === 'ready' ? 'preparing' : 'ready';
+    try {
+      const updatedTicket = await apiClient.updateOrderItemStatus(
+        orderId,
+        itemId,
+        nextStatus,
+        branchId,
+      );
+      setTickets((prev) => prev.map((tk) => (tk.id === orderId ? updatedTicket : tk)));
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تحديث الصنف', 'Item update failed'), 'bad');
+    } finally {
+      setBusyItemId(null);
+    }
+  }
 
   useEffect(() => {
     void loadQueue();
@@ -164,6 +239,13 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Badge tone="neutral" mono>
+            {new Date(nowMs).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })}
+          </Badge>
           <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
             {wsState === 'live'
               ? t('بث مباشر WebSocket', 'WebSocket Live')
@@ -171,6 +253,16 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                 ? t('إعادة اتصال...', 'Reconnecting...')
                 : t('غير متصل', 'Offline')}
           </Badge>
+          <Button
+            variant={soundEnabled ? 'secondary' : 'ghost'}
+            size="compact"
+            onClick={() => setSoundEnabled((v) => !v)}
+          >
+            {soundEnabled ? t('🔔 الصوت مفعل', '🔔 Sound On') : t('🔕 صامت', '🔕 Muted')}
+          </Button>
+          <Button variant="secondary" size="compact" onClick={() => void toggleFullscreen()}>
+            {isFullscreen ? t('إنهاء ملء الشاشة', 'Exit Fullscreen') : t('ملء الشاشة', 'Fullscreen')}
+          </Button>
           <Button variant="secondary" size="compact" icon="refresh" loading={loading} onClick={() => void loadQueue()}>
             {t('تحديث', 'Refresh')}
           </Button>
@@ -287,15 +379,32 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                     <div key={category}>
                       <div className="ops-ticket-cat">{category}</div>
                       {items.map((item) => (
-                        <div key={item.id} className="ops-ticket-item">
-                          <b className="ids-num">{item.quantity}×</b>
-                          <div style={{ minWidth: 0 }}>
-                            <div>
-                              {item.product_name}
-                              {item.variant_size && item.variant_size !== 'قياسي' ? ` (${item.variant_size})` : ''}
+                        <div key={item.id} className="ops-ticket-item" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div style={{ display: 'flex', gap: 8, minWidth: 0 }}>
+                            <b className="ids-num">{item.quantity}×</b>
+                            <div style={{ minWidth: 0 }}>
+                              <div
+                                style={{
+                                  textDecoration: item.status === 'ready' ? 'line-through' : 'none',
+                                  opacity: item.status === 'ready' ? 0.65 : 1,
+                                }}
+                              >
+                                {item.product_name}
+                                {item.variant_size && item.variant_size !== 'قياسي' ? ` (${item.variant_size})` : ''}
+                              </div>
+                              {item.notes && <div className="ops-ticket-note">↳ {item.notes}</div>}
                             </div>
-                            {item.notes && <div className="ops-ticket-note">↳ {item.notes}</div>}
                           </div>
+                          {canKitchenAction && (
+                            <Button
+                              variant={item.status === 'ready' ? 'primary' : 'secondary'}
+                              size="compact"
+                              loading={busyItemId === item.id}
+                              onClick={() => void handleToggleItemReady(ticket.id, item.id, item.status)}
+                            >
+                              {item.status === 'ready' ? t('✓ جاهز', '✓ Ready') : t('تجهيز', 'Ready?')}
+                            </Button>
+                          )}
                         </div>
                       ))}
                     </div>

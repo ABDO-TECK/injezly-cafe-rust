@@ -19,6 +19,7 @@ import { CashierPosView } from './CashierPosView';
 import { KitchenDisplayView } from './KitchenDisplayView';
 import { OwnerWorkspaceView } from './OwnerWorkspaceView';
 import { PrintersWorkspaceView } from './PrintersWorkspaceView';
+import { ProfileWorkspaceView } from './ProfileWorkspaceView';
 import { UpdatesWorkspaceView } from './UpdatesWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
 
@@ -40,7 +41,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'done' },
   { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'done' },
   { id: '8', version: 'v0.2.0-beta.4', nameAr: 'تثبيت Beta، PostgreSQL المدمج وInno Setup الشامل', nameEn: 'Beta Hardening, Embedded DB & All-in-One Setup', state: 'done' },
-  { id: '9', version: 'v0.2.0-beta.7', nameAr: 'إدارة طلبات الطاولات والتحرير للكاشير وفصل صلاحيات الأدوار', nameEn: 'Table Order Flow, Cashier Release & Role Separation', state: 'current' },
+  { id: '9', version: 'v0.2.0-beta.7', nameAr: 'إدارة طلبات الطاولات والتحرير للكاشير وفصل صلاحيات الأدوار', nameEn: 'Table Order Flow, Cashier Release & Role Separation', state: 'done' },
+  { id: '10', version: 'v0.2.0-beta.8', nameAr: 'استكمال التطابق، ترقيم الجداول، التقارير والملف الشخصي', nameEn: 'Parity Completion, Table Pagination, Branch Reports & Profile', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -56,32 +58,41 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
         { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'updates', label: t('التحديثات', 'Updates'), icon: 'download' },
+        { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'branch_manager':
       return [
         { id: 'overview', label: t('الفرع', 'Branch'), icon: 'store' },
         { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
-        { id: 'availability', label: t('القائمة والتوفر', 'Menu & Availability'), icon: 'all' },
+        { id: 'availability', label: t('القائمة والتسعير والتوفر', 'Catalog & Availability'), icon: 'all' },
         { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
-        { id: 'floor', label: t('الطاولات', 'Tables'), icon: 'table' },
+        { id: 'tables', label: t('إدارة الطاولات', 'Manage Tables'), icon: 'table' },
+        { id: 'floor', label: t('صالة الطاولات', 'Floor View'), icon: 'dine' },
         { id: 'requests', label: t('الحجوزات وطلبات الطاولات', 'Bookings & Requests'), icon: 'dine' },
-        { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
+        { id: 'reports', label: t('التقارير المالية', 'Financial Reports'), icon: 'orders' },
         { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
+        { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'cashier':
       return [
         { id: 'overview', label: t('نقطة البيع والتحصيل', 'POS Terminal'), icon: 'pos' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
         { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
+        { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'waiter':
       return [
         { id: 'overview', label: t('الطاولات', 'Tables'), icon: 'table' },
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
         { id: 'requests', label: t('الحجوزات وطلبات الطاولات', 'Bookings & Requests'), icon: 'dine' },
+        { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'employee':
-      return [{ id: 'overview', label: t('شاشة المطبخ', 'Kitchen Display'), icon: 'kitchen' }];
+      return [
+        { id: 'overview', label: t('شاشة المطبخ', 'Kitchen Display'), icon: 'kitchen' },
+        { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
+      ];
   }
 }
 
@@ -126,17 +137,20 @@ export function RoleWorkspacePage() {
     (activeNav === 'overview' ||
       activeNav === 'inventory' ||
       activeNav === 'availability' ||
-      activeNav === 'staff');
+      activeNav === 'staff' ||
+      activeNav === 'tables' ||
+      activeNav === 'reports');
   const isCashierPosView =
-    user.role === 'cashier' ||
+    (user.role === 'cashier' && activeNav !== 'profile') ||
     ((user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'orders');
   const isWaiterFloorView =
-    user.role === 'waiter' ||
+    (user.role === 'waiter' && activeNav !== 'profile') ||
     (user.role === 'branch_manager' && (activeNav === 'floor' || activeNav === 'requests'));
-  const isKitchenView = user.role === 'employee';
+  const isKitchenView = user.role === 'employee' && activeNav !== 'profile';
   const isPrintersView =
     (user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'printers';
   const isUpdatesView = user.role === 'owner' && activeNav === 'updates';
+  const isProfileView = activeNav === 'profile';
   const hideOuterHead =
     isOwnerWorkspaceView ||
     isBranchManagerView ||
@@ -144,7 +158,8 @@ export function RoleWorkspacePage() {
     isWaiterFloorView ||
     isKitchenView ||
     isPrintersView ||
-    isUpdatesView;
+    isUpdatesView ||
+    isProfileView;
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -254,7 +269,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.7'}
+              {health?.version ?? 'v0.2.0-beta.8'}
             </Badge>
           </div>
         </div>
@@ -278,7 +293,11 @@ export function RoleWorkspacePage() {
       ) : isBranchManagerView ? (
         <BranchManagerView
           tab={
-            activeNav === 'inventory' || activeNav === 'availability' || activeNav === 'staff'
+            activeNav === 'inventory' ||
+            activeNav === 'availability' ||
+            activeNav === 'staff' ||
+            activeNav === 'tables' ||
+            activeNav === 'reports'
               ? activeNav
               : 'overview'
           }
@@ -286,6 +305,8 @@ export function RoleWorkspacePage() {
           currentUserId={user.id}
           onNavigateTab={(next) => setActiveNav(next)}
         />
+      ) : isProfileView ? (
+        <ProfileWorkspaceView />
       ) : isUpdatesView ? (
         <UpdatesWorkspaceView />
       ) : isPrintersView ? (
@@ -309,6 +330,8 @@ export function RoleWorkspacePage() {
           tab={activeNav === 'orders' ? 'orders' : activeNav === 'shift' ? 'shift' : 'pos'}
           branchId={posBranchId}
           operatorName={user.name}
+          readOnly={user.role !== 'cashier'}
+          userRole={user.role}
         />
       ) : activeNav !== 'overview' ? (
         <Surface

@@ -53,6 +53,9 @@ pub struct PosConfig {
     pub service_fee_rate: Decimal,
     pub cafe_name: String,
     pub receipt_footer: String,
+    pub cafe_logo: String,
+    pub logo_size: String,
+    pub qr_code_url: String,
     pub currency_code: String,
     pub currency_symbol: String,
 }
@@ -238,9 +241,31 @@ pub struct InvoiceReceipt {
     pub items: Vec<InvoiceItemRow>,
     pub cafe_name: String,
     pub receipt_footer: String,
+    pub cafe_logo: String,
+    pub logo_size: String,
+    pub qr_code_url: String,
+    pub qr_code_svg: Option<String>,
     pub currency_code: String,
     pub currency_symbol: String,
     pub branch_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct DeliveryCustomerSuggestion {
+    pub customer_name: String,
+    pub customer_phone: String,
+    pub customer_address: String,
+    pub order_count: i64,
+    pub last_order_date: DateTime<Utc>,
+}
+
+pub struct UpdateOrderItemInput {
+    pub branch_id: i64,
+    pub order_id: i64,
+    pub item_id: i64,
+    pub user_id: i64,
+    pub quantity: i32,
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -308,7 +333,7 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
     let settings_rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT setting_key, setting_value
          FROM system_settings
-         WHERE setting_key IN ('tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer')",
+         WHERE setting_key IN ('tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer', 'cafe_logo', 'logo_size', 'qr_code_url')",
     )
     .fetch_all(&mut *conn)
     .await?;
@@ -317,6 +342,9 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
     let mut service_fee_rate = Decimal::ZERO;
     let mut cafe_name = "injezly cafe".to_string();
     let mut receipt_footer = "شكراً لزيارتكم".to_string();
+    let mut cafe_logo = String::new();
+    let mut logo_size = "medium".to_string();
+    let mut qr_code_url = String::new();
 
     for (key, val) in settings_rows {
         match key.as_str() {
@@ -331,6 +359,18 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
                 if let Some(v) = val.filter(|s| !s.trim().is_empty()) {
                     receipt_footer = v;
                 }
+            }
+            "cafe_logo" => {
+                cafe_logo = val.unwrap_or_default();
+            }
+            "logo_size" => {
+                if let Some(v) = val.filter(|s| matches!(s.as_str(), "small" | "medium" | "large"))
+                {
+                    logo_size = v;
+                }
+            }
+            "qr_code_url" => {
+                qr_code_url = val.unwrap_or_default();
             }
             _ => {}
         }
@@ -353,8 +393,25 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
         service_fee_rate,
         cafe_name,
         receipt_footer,
+        cafe_logo,
+        logo_size,
+        qr_code_url,
         currency_code,
         currency_symbol,
+    })
+}
+
+fn render_qr_svg(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    qrcode::QrCode::new(trimmed.as_bytes()).ok().map(|code| {
+        code.render::<qrcode::render::svg::Color<'_>>()
+            .min_dimensions(128, 128)
+            .dark_color(qrcode::render::svg::Color("#111111"))
+            .light_color(qrcode::render::svg::Color("#ffffff"))
+            .build()
     })
 }
 
@@ -814,11 +871,17 @@ async fn load_invoice_receipt_conn(
         .fetch_one(&mut *conn)
         .await?;
 
+    let qr_code_svg = render_qr_svg(&config.qr_code_url);
+
     Ok(InvoiceReceipt {
         invoice: summary,
         items,
         cafe_name: config.cafe_name,
         receipt_footer: config.receipt_footer,
+        cafe_logo: config.cafe_logo,
+        logo_size: config.logo_size,
+        qr_code_url: config.qr_code_url,
+        qr_code_svg,
         currency_code: config.currency_code,
         currency_symbol: config.currency_symbol,
         branch_name,
@@ -1104,6 +1167,392 @@ pub async fn remove_item_from_order(
     let detail = load_order_detail_conn(&mut tx, locked.id).await?;
     tx.commit().await?;
     Ok(detail)
+}
+
+pub async fn update_order_item(
+    pool: &PgPool,
+    input: UpdateOrderItemInput,
+) -> Result<OrderDetail, PosRepoError> {
+    if input.quantity <= 0 {
+        return Err(PosRepoError::Validation(
+            "كمية الصنف يجب أن تكون أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, LockedOrderRow>(
+        "SELECT id, table_id, status, amount
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(input.order_id)
+    .bind(input.branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    if locked.status == OrderStatus::Completed.as_str()
+        || locked.status == OrderStatus::Cancelled.as_str()
+    {
+        return Err(PosRepoError::InvalidTransition(
+            "لا يمكن تعديل أصناف طلب مكتمل أو ملغي".to_string(),
+        ));
+    }
+
+    let existing_row: Option<(i64, Option<i64>, i32)> = sqlx::query_as(
+        "SELECT oi.product_id, oi.product_variant_id, oi.quantity
+         FROM order_items oi
+         WHERE oi.id = $1 AND oi.order_id = $2",
+    )
+    .bind(input.item_id)
+    .bind(locked.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((product_id, variant_opt, old_qty)) = existing_row else {
+        return Err(PosRepoError::NotFound(
+            "العنصر غير موجود في هذا الطلب".to_string(),
+        ));
+    };
+
+    let diff = input.quantity - old_qty;
+    if diff != 0 {
+        if let Some(vid) = variant_opt {
+            let inv: Option<(i64, i32)> = sqlx::query_as(
+                "SELECT id, quantity
+                 FROM inventory
+                 WHERE branch_id = $1 AND product_variant_id = $2
+                 FOR UPDATE",
+            )
+            .bind(input.branch_id)
+            .bind(vid)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if let Some((inv_id, inv_old)) = inv {
+                if diff > 0 && inv_old < diff {
+                    let prod_name: String =
+                        sqlx::query_scalar("SELECT name FROM products WHERE id = $1")
+                            .bind(product_id)
+                            .fetch_optional(&mut *tx)
+                            .await?
+                            .unwrap_or_else(|| "الصنف".to_string());
+                    return Err(PosRepoError::InsufficientStock {
+                        product_name: prod_name,
+                        available: inv_old,
+                        requested: diff,
+                    });
+                }
+                let inv_new = inv_old - diff;
+                sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
+                    .bind(inv_new)
+                    .bind(inv_id)
+                    .execute(&mut *tx)
+                    .await?;
+
+                let change_type = if diff > 0 { "order" } else { "add" };
+                sqlx::query(
+                    "INSERT INTO inventory_history
+                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                )
+                .bind(inv_id)
+                .bind(vid)
+                .bind(input.branch_id)
+                .bind(input.user_id)
+                .bind(-diff)
+                .bind(inv_old)
+                .bind(inv_new)
+                .bind(change_type)
+                .bind(format!("تعديل كمية صنف في الطلب #{}", locked.id))
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+
+    let clean_note = input
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    sqlx::query(
+        "UPDATE order_items
+         SET quantity = $1, notes = $2
+         WHERE id = $3 AND order_id = $4",
+    )
+    .bind(input.quantity)
+    .bind(clean_note)
+    .bind(input.item_id)
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE orders
+         SET amount = COALESCE((SELECT SUM(price * quantity) FROM order_items WHERE order_id = $1), 0),
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, locked.id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn restore_cancelled_order(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    user_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let row: Option<(i64, Option<i64>, String, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, table_id, status, notes, updated_at
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((oid, table_id_opt, status, _notes, updated_at)) = row else {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    };
+
+    if status != OrderStatus::Cancelled.as_str() {
+        return Err(PosRepoError::InvalidTransition(
+            "يمكن استرجاع الطلبات الملغاة فقط".to_string(),
+        ));
+    }
+
+    let elapsed_mins = (Utc::now() - updated_at).num_minutes();
+    if elapsed_mins > 30 {
+        return Err(PosRepoError::Conflict(
+            "انتهت مدة استرجاع الطلب (الحد الأقصى 30 دقيقة بعد الإلغاء)".to_string(),
+        ));
+    }
+
+    if let Some(tid) = table_id_opt {
+        let blocking_orders: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM orders
+             WHERE table_id = $1 AND id <> $2 AND deleted_at IS NULL
+               AND status IN ('pending', 'preparing', 'ready', 'delivered')",
+        )
+        .bind(tid)
+        .bind(oid)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let table_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM tables WHERE id = $1")
+                .bind(tid)
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        if blocking_orders > 0 || table_status.as_deref() == Some("reserved") {
+            return Err(PosRepoError::Conflict(
+                "لا يمكن استرجاع الطلب لأن الطاولة مشغولة أو محجوزة حالياً".to_string(),
+            ));
+        }
+    }
+
+    let items: Vec<(i64, Option<i64>, i32, String)> = sqlx::query_as(
+        "SELECT oi.product_id, oi.product_variant_id, oi.quantity, p.name
+         FROM order_items oi
+         INNER JOIN products p ON p.id = oi.product_id
+         WHERE oi.order_id = $1",
+    )
+    .bind(oid)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for (_pid, var_opt, qty, pname) in items {
+        if let Some(vid) = var_opt {
+            let inv: Option<(i64, i32)> = sqlx::query_as(
+                "SELECT id, quantity
+                 FROM inventory
+                 WHERE branch_id = $1 AND product_variant_id = $2
+                 FOR UPDATE",
+            )
+            .bind(branch_id)
+            .bind(vid)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if let Some((inv_id, old_qty)) = inv {
+                if old_qty < qty {
+                    return Err(PosRepoError::InsufficientStock {
+                        product_name: pname,
+                        available: old_qty,
+                        requested: qty,
+                    });
+                }
+                let new_qty = old_qty - qty;
+                sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
+                    .bind(new_qty)
+                    .bind(inv_id)
+                    .execute(&mut *tx)
+                    .await?;
+
+                sqlx::query(
+                    "INSERT INTO inventory_history
+                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, 'order', $8)",
+                )
+                .bind(inv_id)
+                .bind(vid)
+                .bind(branch_id)
+                .bind(user_id)
+                .bind(-qty)
+                .bind(old_qty)
+                .bind(new_qty)
+                .bind(format!("إعادة خصم مخزون لاسترجاع الطلب #{oid}"))
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+
+    sqlx::query(
+        "UPDATE orders
+         SET status = 'preparing',
+             needs_kitchen_attention = TRUE,
+             delivered_at = NULL,
+             completed_at = NULL,
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(oid)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE order_items SET status = 'preparing' WHERE order_id = $1")
+        .bind(oid)
+        .execute(&mut *tx)
+        .await?;
+
+    if let Some(tid) = table_id_opt {
+        sqlx::query("UPDATE tables SET status = 'occupied' WHERE id = $1")
+            .bind(tid)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, 'cancelled', 'preparing', 'استرجاع طلب ملغي خلال 30 دقيقة')",
+    )
+    .bind(oid)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, oid).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn cancel_invoice(
+    pool: &PgPool,
+    branch_id: i64,
+    invoice_id: i64,
+    reason: Option<&str>,
+) -> Result<InvoiceReceipt, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM invoices
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(invoice_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(curr_status) = status else {
+        return Err(PosRepoError::NotFound(
+            "الفاتورة غير موجودة في هذا الفرع".to_string(),
+        ));
+    };
+
+    if curr_status == "cancelled" {
+        return Err(PosRepoError::Conflict(
+            "هذه الفاتورة ملغاة بالفعل".to_string(),
+        ));
+    }
+
+    let cancel_note = reason
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|r| format!("[إلغاء فاتورة: {r}]"))
+        .unwrap_or_else(|| "[إلغاء فاتورة]".to_string());
+
+    sqlx::query(
+        "UPDATE invoices
+         SET status = 'cancelled',
+             notes = CASE
+                 WHEN notes IS NULL OR BTRIM(notes) = '' THEN $1
+                 ELSE notes || E'\n' || $1
+             END,
+             updated_at = NOW()
+         WHERE id = $2",
+    )
+    .bind(&cancel_note)
+    .bind(invoice_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let receipt = load_invoice_receipt_conn(&mut tx, branch_id, invoice_id).await?;
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+pub async fn search_delivery_customers(
+    pool: &PgPool,
+    branch_id: i64,
+    query_str: &str,
+) -> Result<Vec<DeliveryCustomerSuggestion>, PosRepoError> {
+    let trimmed = query_str.trim();
+    if trimmed.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    let pattern = format!("%{trimmed}%");
+    let rows = sqlx::query_as::<_, DeliveryCustomerSuggestion>(
+        "SELECT customer_name,
+                COALESCE(customer_phone, '') AS customer_phone,
+                COALESCE(customer_address, '') AS customer_address,
+                COUNT(*)::BIGINT AS order_count,
+                MAX(created_at) AS last_order_date
+         FROM orders
+         WHERE branch_id = $1
+           AND order_type = 'delivery'
+           AND deleted_at IS NULL
+           AND customer_name IS NOT NULL
+           AND BTRIM(customer_name) <> ''
+           AND (customer_name ILIKE $2 OR COALESCE(customer_phone, '') ILIKE $2)
+         GROUP BY customer_name, COALESCE(customer_phone, ''), COALESCE(customer_address, '')
+         ORDER BY MAX(created_at) DESC, COUNT(*) DESC
+         LIMIT 10",
+    )
+    .bind(branch_id)
+    .bind(pattern)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows)
 }
 
 pub async fn direct_checkout(
@@ -1509,7 +1958,7 @@ pub async fn list_branch_orders(
     limit: i64,
 ) -> Result<Vec<OrderDetail>, PosRepoError> {
     let mut conn = pool.acquire().await?;
-    let safe_limit = limit.clamp(1, 100);
+    let safe_limit = limit.clamp(1, 500);
 
     let headers = match status_filter {
         Some("open") => sqlx::query_as::<_, OrderHeaderRow>(
@@ -1595,7 +2044,7 @@ pub async fn list_branch_invoices(
     branch_id: i64,
     limit: i64,
 ) -> Result<Vec<InvoiceSummary>, PosRepoError> {
-    let safe_limit = limit.clamp(1, 100);
+    let safe_limit = limit.clamp(1, 500);
     let rows = sqlx::query_as::<_, InvoiceSummary>(
         "SELECT i.id, i.branch_id, i.order_id, o.daily_order_number,
                 i.cashier_id, u.name AS cashier_name,

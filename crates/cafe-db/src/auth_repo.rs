@@ -34,6 +34,39 @@ pub struct BranchSummary {
     pub phone: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ProfileActivityRow {
+    pub id: i64,
+    pub action: String,
+    pub details: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct ProfileUserRow {
+    id: i64,
+    username: String,
+    role: String,
+    branch_id: Option<i64>,
+    branch_name: Option<String>,
+    name: String,
+    email: String,
+    phone: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserProfilePayload {
+    pub id: i64,
+    pub username: String,
+    pub name: String,
+    pub email: String,
+    pub phone: Option<String>,
+    pub role: UserRole,
+    pub branch_id: Option<i64>,
+    pub branch_name: Option<String>,
+    pub recent_activities: Vec<ProfileActivityRow>,
+}
+
 pub fn parse_role(role: &str) -> Option<UserRole> {
     match role {
         "owner" => Some(UserRole::Owner),
@@ -207,7 +240,7 @@ pub async fn log_activity(
     details: Option<&str>,
     ip_address: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let _ = sqlx::query(
         "INSERT INTO activity_log (user_id, action, details, ip_address)
          VALUES ($1, $2, $3, $4)",
     )
@@ -218,4 +251,101 @@ pub async fn log_activity(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn get_user_profile(
+    pool: &PgPool,
+    user_id: i64,
+) -> Result<Option<UserProfilePayload>, sqlx::Error> {
+    let user_row = sqlx::query_as::<_, ProfileUserRow>(
+        "SELECT u.id, u.username, u.role, u.branch_id, b.name AS branch_name,
+                u.name, u.email, u.phone
+         FROM users u
+         LEFT JOIN branches b ON b.id = u.branch_id
+         WHERE u.id = $1 AND u.deleted_at IS NULL
+         LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(u) = user_row else {
+        return Ok(None);
+    };
+    let Some(role) = parse_role(&u.role) else {
+        return Ok(None);
+    };
+
+    let recent_activities = sqlx::query_as::<_, ProfileActivityRow>(
+        "SELECT id, action, details, created_at
+         FROM activity_log
+         WHERE user_id = $1
+         ORDER BY created_at DESC, id DESC
+         LIMIT 25",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(Some(UserProfilePayload {
+        id: u.id,
+        username: u.username,
+        name: u.name,
+        email: u.email,
+        phone: u.phone,
+        role,
+        branch_id: u.branch_id,
+        branch_name: u.branch_name,
+        recent_activities,
+    }))
+}
+
+pub async fn update_user_profile_info(
+    pool: &PgPool,
+    user_id: i64,
+    name: &str,
+    email: &str,
+    phone: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE users
+         SET name = $1, email = $2, phone = $3, updated_at = NOW()
+         WHERE id = $4 AND deleted_at IS NULL",
+    )
+    .bind(name)
+    .bind(email)
+    .bind(phone)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn check_email_taken_by_other(
+    pool: &PgPool,
+    email: &str,
+    exclude_user_id: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM users
+            WHERE LOWER(email) = LOWER($1)
+              AND id <> $2
+              AND deleted_at IS NULL
+        )",
+    )
+    .bind(email)
+    .bind(exclude_user_id)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn find_user_password_hash(
+    pool: &PgPool,
+    user_id: i64,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT password FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
 }

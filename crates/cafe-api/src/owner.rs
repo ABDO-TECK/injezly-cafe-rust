@@ -14,18 +14,18 @@ use cafe_db::owner_repo::{
     create_product as db_create_product, delete_backup_record, delete_branch as db_delete_branch,
     delete_category as db_delete_category, delete_currency as db_delete_currency,
     delete_owner_user as db_delete_owner_user, delete_product as db_delete_product,
-    get_backup_record, get_financial_report, get_owner_overview, get_owner_settings,
-    insert_backup_record, list_activity_logs, list_backup_records, list_currencies,
-    list_owner_branches, list_owner_catalog, list_owner_users,
+    get_backup_record, get_financial_report, get_owner_branch_details, get_owner_overview,
+    get_owner_settings, insert_backup_record, list_activity_logs, list_backup_records,
+    list_currencies, list_owner_branches, list_owner_catalog, list_owner_users,
     reset_owner_user_password as db_reset_owner_user_password,
     set_default_currency as db_set_default_currency, update_branch as db_update_branch,
     update_category as db_update_category, update_owner_settings,
     update_owner_user as db_update_owner_user, update_product as db_update_product,
     upsert_currency as db_upsert_currency, ActivityLogRow, BackupRecordRow, BranchUpsertInput,
-    CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput, FinancialReport, OwnerBranchRow,
-    OwnerCatalog, OwnerCategoryRow, OwnerOverview, OwnerProductRow, OwnerUserCreateInput,
-    OwnerUserRow, OwnerUserUpdateInput, ProductUpsertInput, ProductVariantInput,
-    SystemSettingsPayload,
+    CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput, FinancialReport, OwnerBranchDetails,
+    OwnerBranchRow, OwnerCatalog, OwnerCategoryRow, OwnerOverview, OwnerProductRow,
+    OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput, ProductUpsertInput,
+    ProductVariantInput, SystemSettingsPayload,
 };
 use cafe_domain::UserRole;
 use cafe_security::backup::{
@@ -59,7 +59,7 @@ fn safe_backup_path(dir: &StdPath, filename: &str) -> Result<PathBuf, ApiError> 
     Ok(dir.join(filename))
 }
 
-fn csv_cell(val: &str) -> String {
+pub(crate) fn csv_cell(val: &str) -> String {
     if val.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", val.replace('"', "\"\""))
     } else {
@@ -85,6 +85,16 @@ pub async fn get_branches(
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     Ok(Json(list_owner_branches(pool).await?))
+}
+
+pub async fn get_branch_details(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(branch_id): Path<i64>,
+) -> Result<Json<OwnerBranchDetails>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    Ok(Json(get_owner_branch_details(pool, branch_id).await?))
 }
 
 #[derive(Deserialize)]
@@ -503,35 +513,18 @@ pub struct ReportQuery {
     pub branch_id: Option<i64>,
 }
 
-fn resolve_report_dates(query: &ReportQuery) -> (NaiveDate, NaiveDate) {
+pub(crate) fn resolve_report_dates(query: &ReportQuery) -> (NaiveDate, NaiveDate) {
     let today = Utc::now().date_naive();
     let end = query.end_date.unwrap_or(today);
     let start = query.start_date.unwrap_or_else(|| end - Duration::days(29));
     (start, end)
 }
 
-pub async fn get_report_financial(
-    State(state): State<AppState>,
-    auth: AuthenticatedUser,
-    Query(query): Query<ReportQuery>,
-) -> Result<Json<FinancialReport>, ApiError> {
-    auth.require_role(UserRole::Owner)?;
-    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let (start_date, end_date) = resolve_report_dates(&query);
-    let report = get_financial_report(pool, start_date, end_date, query.branch_id).await?;
-    Ok(Json(report))
-}
-
-pub async fn get_report_csv(
-    State(state): State<AppState>,
-    auth: AuthenticatedUser,
-    Query(query): Query<ReportQuery>,
-) -> Result<impl IntoResponse, ApiError> {
-    auth.require_role(UserRole::Owner)?;
-    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let (start_date, end_date) = resolve_report_dates(&query);
-    let report = get_financial_report(pool, start_date, end_date, query.branch_id).await?;
-
+pub(crate) fn build_financial_report_csv_response(
+    report: &FinancialReport,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+) -> impl IntoResponse {
     let mut csv = String::from("\u{FEFF}");
     csv.push_str("section,label,count,amount,extra\n");
     csv.push_str(&format!(
@@ -566,7 +559,7 @@ pub async fn get_report_csv(
     }
 
     let filename = format!("injezly-report-{start_date}-{end_date}.csv");
-    Ok((
+    (
         StatusCode::OK,
         [
             (CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
@@ -576,7 +569,31 @@ pub async fn get_report_csv(
             ),
         ],
         csv,
-    ))
+    )
+}
+
+pub async fn get_report_financial(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<FinancialReport>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let (start_date, end_date) = resolve_report_dates(&query);
+    let report = get_financial_report(pool, start_date, end_date, query.branch_id).await?;
+    Ok(Json(report))
+}
+
+pub async fn get_report_csv(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<ReportQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let (start_date, end_date) = resolve_report_dates(&query);
+    let report = get_financial_report(pool, start_date, end_date, query.branch_id).await?;
+    Ok(build_financial_report_csv_response(&report, start_date, end_date))
 }
 
 pub async fn get_settings(

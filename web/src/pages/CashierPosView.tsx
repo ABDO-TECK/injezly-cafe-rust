@@ -16,6 +16,7 @@ import {
 import {
   apiClient,
   ApiError,
+  type DeliveryCustomerSuggestion,
   type InvoiceReceipt,
   type InvoiceSummary,
   type OrderDetail,
@@ -25,6 +26,7 @@ import {
   type PosProduct,
   type PosVariant,
   type ShiftSummary,
+  type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useBranchRealtime } from '../lib/realtime';
@@ -93,9 +95,17 @@ export interface CashierPosViewProps {
   tab: 'pos' | 'orders' | 'shift';
   branchId: number | null;
   operatorName: string;
+  readOnly?: boolean;
+  userRole?: UserRole;
 }
 
-export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewProps) {
+export function CashierPosView({
+  tab,
+  branchId,
+  operatorName,
+  readOnly = false,
+  userRole = 'cashier',
+}: CashierPosViewProps) {
   const { isAr, t } = useI18n();
   const { pushToast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -134,6 +144,31 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
   const [receipt, setReceipt] = useState<InvoiceReceipt | null>(null);
   const [thermalBusy, setThermalBusy] = useState(false);
   const [drawerBusy, setDrawerBusy] = useState(false);
+
+  const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | OrderType>('all');
+  const [orderSearchFilter, setOrderSearchFilter] = useState('');
+  const [orderDetailsTarget, setOrderDetailsTarget] = useState<OrderDetail | null>(null);
+
+  const [invSearch, setInvSearch] = useState('');
+  const [invMethodFilter, setInvMethodFilter] = useState<'all' | PaymentMethod>('all');
+  const [invStatusFilter, setInvStatusFilter] = useState<'all' | 'completed' | 'cancelled'>('all');
+  const [invDateFrom, setInvDateFrom] = useState('');
+  const [invDateTo, setInvDateTo] = useState('');
+  const [cancelInvoiceTarget, setCancelInvoiceTarget] = useState<InvoiceSummary | null>(null);
+  const [cancelInvReason, setCancelInvReason] = useState('');
+
+  const [mgrAuthOpen, setMgrAuthOpen] = useState(false);
+  const [mgrAuthAction, setMgrAuthAction] = useState<'discount' | 'cancel_invoice'>('discount');
+  const [mgrUsername, setMgrUsername] = useState('');
+  const [mgrPassword, setMgrPassword] = useState('');
+  const [mgrAuthBusy, setMgrAuthBusy] = useState(false);
+  const [authorizedManager, setAuthorizedManager] = useState<{
+    name: string;
+    amount: string;
+  } | null>(null);
+
+  const [customerSuggestions, setCustomerSuggestions] = useState<DeliveryCustomerSuggestion[]>([]);
+  const custSearchTimeoutRef = useRef<number | null>(null);
 
   const loadCatalog = useCallback(async () => {
     if (!branchId) return;
@@ -354,10 +389,32 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
     setCart([]);
     setDiscountInput('0');
     setDiscountReason('');
+    setAuthorizedManager(null);
     setOrderNotes('');
     setCustomerName('');
     setCustomerPhone('');
     setCustomerAddress('');
+    setCustomerSuggestions([]);
+  }
+
+  function triggerCustomerSearch(queryText: string) {
+    if (!branchId) return;
+    if (custSearchTimeoutRef.current) {
+      window.clearTimeout(custSearchTimeoutRef.current);
+    }
+    const q = queryText.trim();
+    if (q.length < 2) {
+      setCustomerSuggestions([]);
+      return;
+    }
+    custSearchTimeoutRef.current = window.setTimeout(async () => {
+      try {
+        const res = await apiClient.searchDeliveryCustomers(q, branchId);
+        setCustomerSuggestions(res);
+      } catch {
+        setCustomerSuggestions([]);
+      }
+    }, 250);
   }
 
   function openCheckoutDialog() {
@@ -368,16 +425,79 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
   }
 
   function openPayOrderDialog(order: OrderDetail) {
+    if (readOnly) return;
     setPayingOrderTarget(order);
     setPaymentMethod('cash');
     setDiscountInput('0');
     setDiscountReason('');
+    setAuthorizedManager(null);
     setCashTendered(order.amount);
     setPaymentDialogOpen(true);
   }
 
-  async function handleConfirmPayment() {
+  async function submitManagerAuth() {
     if (!branchId) return;
+    setMgrAuthBusy(true);
+    try {
+      const res = await apiClient.verifyManagerAuthorization({
+        branch_id: branchId,
+        username: mgrUsername.trim(),
+        password: mgrPassword,
+        action: mgrAuthAction === 'discount' ? 'discount' : 'cancel_invoice',
+      });
+      if (mgrAuthAction === 'discount') {
+        const discVal = payingOrderTarget
+          ? round2(Math.max(0, Number(discountInput) || 0)).toFixed(2)
+          : totals.discount.toFixed(2);
+        setAuthorizedManager({ name: res.manager_name, amount: discVal });
+        setMgrAuthOpen(false);
+        setMgrPassword('');
+        pushToast(t(`تم اعتماد الخصم بواسطة ${res.manager_name}`, `Approved by ${res.manager_name}`), 'good');
+      }
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل التحقق من المدير', 'Verification failed'), 'bad');
+    } finally {
+      setMgrAuthBusy(false);
+    }
+  }
+
+  async function handleConfirmCancelInvoice() {
+    if (!cancelInvoiceTarget || !branchId) return;
+    setSubmitting(true);
+    try {
+      await apiClient.cancelPosInvoice(cancelInvoiceTarget.id, {
+        branch_id: branchId,
+        reason: cancelInvReason.trim() || undefined,
+        manager_username: userRole === 'cashier' ? mgrUsername.trim() : undefined,
+        manager_password: userRole === 'cashier' ? mgrPassword : undefined,
+      });
+      pushToast(t('تم إلغاء الفاتورة', 'Invoice cancelled'), 'good');
+      setCancelInvoiceTarget(null);
+      setCancelInvReason('');
+      setMgrUsername('');
+      setMgrPassword('');
+      await loadOrdersAndInvoices();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر إلغاء الفاتورة', 'Cancel invoice failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmPayment() {
+    if (!branchId || readOnly) return;
+    const discVal = payingOrderTarget
+      ? round2(Math.max(0, Number(discountInput) || 0))
+      : totals.discount;
+    if (
+      discVal > 0 &&
+      userRole === 'cashier' &&
+      (!authorizedManager || authorizedManager.amount !== discVal.toFixed(2))
+    ) {
+      setMgrAuthAction('discount');
+      setMgrAuthOpen(true);
+      return;
+    }
     setSubmitting(true);
     try {
       let issued: InvoiceReceipt;
@@ -505,11 +625,66 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
       preparing: 2,
       pending: 3,
     };
+    const q = orderSearchFilter.trim().toLowerCase();
     return orders
       .filter((o) => o.status !== 'completed' && o.status !== 'cancelled')
+      .filter((o) => orderTypeFilter === 'all' || o.order_type === orderTypeFilter)
+      .filter((o) => {
+        if (!q) return true;
+        const num = String(o.daily_order_number ?? o.id);
+        const cust = (o.customer_name ?? '').toLowerCase();
+        const tbl = String(o.table_number ?? '');
+        return num.includes(q) || cust.includes(q) || tbl.includes(q);
+      })
       .slice()
       .sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
-  }, [orders]);
+  }, [orders, orderTypeFilter, orderSearchFilter]);
+
+  const filteredInvoices = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    return invoices.filter((inv) => {
+      if (invMethodFilter !== 'all' && inv.payment_method !== invMethodFilter) return false;
+      if (invStatusFilter !== 'all' && inv.status !== invStatusFilter) return false;
+      const d = inv.created_at.slice(0, 10);
+      if (invDateFrom && d < invDateFrom) return false;
+      if (invDateTo && d > invDateTo) return false;
+      if (!q) return true;
+      return (
+        String(inv.id).includes(q) ||
+        String(inv.daily_order_number ?? '').includes(q) ||
+        inv.cashier_name.toLowerCase().includes(q)
+      );
+    });
+  }, [invoices, invMethodFilter, invStatusFilter, invDateFrom, invDateTo, invSearch]);
+
+  function exportFilteredInvoicesCsv() {
+    const lines = ['invoice_id,order_number,cashier,payment_method,amount,discount,tax,final_amount,status,created_at'];
+    for (const inv of filteredInvoices) {
+      lines.push(
+        [
+          inv.id,
+          inv.daily_order_number ?? '',
+          `"${inv.cashier_name.replace(/"/g, '""')}"`,
+          inv.payment_method,
+          inv.amount,
+          inv.discount,
+          inv.tax_amount,
+          inv.final_amount,
+          inv.status,
+          inv.created_at,
+        ].join(','),
+      );
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `invoices-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   const pendingTableBills = useMemo(
     () =>
@@ -548,6 +723,15 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
       ),
     },
     {
+      key: 'status',
+      header: t('الحالة', 'Status'),
+      render: (row) => (
+        <Badge tone={row.status === 'cancelled' ? 'bad' : 'good'}>
+          {row.status === 'cancelled' ? t('ملغاة', 'Cancelled') : t('مكتملة', 'Completed')}
+        </Badge>
+      ),
+    },
+    {
       key: 'final_amount',
       header: t('الصافي', 'Final'),
       numeric: true,
@@ -560,16 +744,33 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
     },
     {
       key: 'actions',
-      header: t('الإيصال', 'Receipt'),
+      header: t('الإيصال', 'Actions'),
       render: (row) => (
-        <Button
-          variant="secondary"
-          size="compact"
-          icon="orders"
-          onClick={() => void openReceiptById(row.id)}
-        >
-          {t('عرض', 'View')}
-        </Button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Button
+            variant="secondary"
+            size="compact"
+            icon="orders"
+            onClick={() => void openReceiptById(row.id)}
+          >
+            {t('عرض', 'View')}
+          </Button>
+          {!readOnly && row.status !== 'cancelled' && (
+            <Button
+              variant="danger"
+              size="compact"
+              icon="trash"
+              onClick={() => {
+                setCancelInvReason('');
+                setMgrUsername('');
+                setMgrPassword('');
+                setCancelInvoiceTarget(row);
+              }}
+            >
+              {t('إلغاء', 'Void')}
+            </Button>
+          )}
+        </div>
       ),
     },
   ];
@@ -614,13 +815,25 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
       key: 'actions',
       header: t('إجراء', 'Actions'),
       render: (row) => (
-        <div style={{ display: 'flex', gap: 6 }}>
-          <Button variant="primary" size="compact" icon="cash" onClick={() => openPayOrderDialog(row)}>
-            {t('تحصيل', 'Pay')}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <Button
+            variant="secondary"
+            size="compact"
+            icon="orders"
+            onClick={() => setOrderDetailsTarget(row)}
+          >
+            {t('التفاصيل', 'Details')}
           </Button>
-          <Button variant="danger" size="compact" icon="trash" onClick={() => setCancelTarget(row)}>
-            {t('إلغاء', 'Cancel')}
-          </Button>
+          {!readOnly && (
+            <>
+              <Button variant="primary" size="compact" icon="cash" onClick={() => openPayOrderDialog(row)}>
+                {t('تحصيل', 'Pay')}
+              </Button>
+              <Button variant="danger" size="compact" icon="trash" onClick={() => setCancelTarget(row)}>
+                {t('إلغاء', 'Cancel')}
+              </Button>
+            </>
+          )}
         </div>
       ),
     },
@@ -1004,16 +1217,57 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
                     <Input
                       label={t('اسم العميل', 'Customer Name')}
                       value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
+                      onChange={(e) => {
+                        setCustomerName(e.target.value);
+                        triggerCustomerSearch(e.target.value);
+                      }}
                       placeholder={t('اسم العميل للتوصيل', 'Customer full name')}
                     />
                     <Input
                       label={t('رقم الهاتف', 'Phone')}
                       value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      onChange={(e) => {
+                        setCustomerPhone(e.target.value);
+                        triggerCustomerSearch(e.target.value);
+                      }}
                       dir="ltr"
                       placeholder="010..."
                     />
+                    {customerSuggestions.length > 0 && (
+                      <div
+                        style={{
+                          display: 'grid',
+                          gap: 4,
+                          padding: 6,
+                          borderRadius: 6,
+                          border: '1px solid var(--ids-border)',
+                          background: 'var(--ids-raised)',
+                        }}
+                      >
+                        <div className="ids-muted" style={{ fontSize: 11 }}>
+                          {t('عملاء مسجلون سابقاً:', 'Previous delivery customers:')}
+                        </div>
+                        {customerSuggestions.map((c, idx) => (
+                          <button
+                            key={`${c.customer_phone}-${idx}`}
+                            type="button"
+                            className="pos-cat-btn"
+                            style={{ justifyContent: 'space-between', width: '100%' }}
+                            onClick={() => {
+                              setCustomerName(c.customer_name);
+                              setCustomerPhone(c.customer_phone);
+                              setCustomerAddress(c.customer_address);
+                              setCustomerSuggestions([]);
+                            }}
+                          >
+                            <span>{c.customer_name}</span>
+                            <span className="ids-num ids-muted" style={{ fontSize: 11 }}>
+                              {c.customer_phone}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <Input
                       label={t('العنوان', 'Delivery Address')}
                       value={customerAddress}
@@ -1178,19 +1432,56 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
 
       {tab === 'orders' && (
         <div style={{ display: 'grid', gap: 18 }}>
+          {readOnly && (
+            <Alert tone="info" title={t('وضع الاطلاع والمراجعة فقط', 'Read-Only Monitoring Mode')}>
+              {t(
+                'تحصيل الفواتير وإلغاؤها مخصص لحساب الكاشير فقط. يمكنك متابعة تفاصيل الطلبات وعرض أو طباعة الإيصالات من هنا.',
+                'Payment collection and invoice voiding are restricted to Cashier accounts. You can inspect order details and view receipts here.',
+              )}
+            </Alert>
+          )}
           <Surface
             title={t('الطلبات المفتوحة بالفرع', 'Open Branch Orders')}
-            subtitle={t('يمكن تحصيلها أو إلغاؤها مع استرجاع المخزون تلقائياً', 'Collect payment or cancel with automatic stock restoration')}
+            subtitle={
+              readOnly
+                ? t('استعراض الطلبات النشطة وتفاصيل الأصناف', 'Inspect active orders and item breakdown')
+                : t('يمكن تحصيلها أو إلغاؤها مع استرجاع المخزون تلقائياً', 'Collect payment or cancel with automatic stock restoration')
+            }
             noPadding
             action={
-              <Button
-                variant="secondary"
-                size="compact"
-                icon="refresh"
-                onClick={() => void loadOrdersAndInvoices()}
-              >
-                {t('تحديث', 'Refresh')}
-              </Button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {(['all', 'dine_in', 'takeaway', 'delivery'] as const).map((tp) => (
+                  <Button
+                    key={tp}
+                    variant={orderTypeFilter === tp ? 'primary' : 'secondary'}
+                    size="compact"
+                    onClick={() => setOrderTypeFilter(tp)}
+                  >
+                    {tp === 'all'
+                      ? t('الكل', 'All')
+                      : tp === 'dine_in'
+                        ? t('صالة', 'Dine-in')
+                        : tp === 'takeaway'
+                          ? t('تيك أواي', 'Takeaway')
+                          : t('توصيل', 'Delivery')}
+                  </Button>
+                ))}
+                <input
+                  className="ids-input"
+                  style={{ width: 160, height: 30, fontSize: 12 }}
+                  placeholder={t('بحث برقم/عميل/طاولة', 'Search #/guest/table')}
+                  value={orderSearchFilter}
+                  onChange={(e) => setOrderSearchFilter(e.target.value)}
+                />
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="refresh"
+                  onClick={() => void loadOrdersAndInvoices()}
+                >
+                  {t('تحديث', 'Refresh')}
+                </Button>
+              </div>
             }
           >
             <DataTable
@@ -1198,21 +1489,78 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
               rows={openOrders}
               rowKey={(row) => String(row.id)}
               loading={ordersLoading}
-              emptyTitle={t('لا توجد طلبات مفتوحة حالياً.', 'No open orders right now.')}
+              emptyTitle={t('لا توجد طلبات مفتوحة مطابقة.', 'No matching open orders.')}
             />
           </Surface>
 
           <Surface
-            title={t('سجل الفواتير المكتملة', 'Recent Invoices')}
-            subtitle={t('بيانات محفوظة في PostgreSQL', 'Persisted in PostgreSQL')}
+            title={t('سجل الفواتير', 'Invoices History')}
+            subtitle={t('تصفية، مراجعة، وتصدير فواتير الفرع', 'Filter, review and export branch invoices')}
             noPadding
+            action={
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  className="ids-input"
+                  style={{ width: 140, height: 30, fontSize: 12 }}
+                  placeholder={t('رقم الفاتورة / الكاشير', 'Invoice # / Cashier')}
+                  value={invSearch}
+                  onChange={(e) => setInvSearch(e.target.value)}
+                />
+                <select
+                  className="ids-input"
+                  style={{ width: 115, height: 30, fontSize: 12 }}
+                  value={invMethodFilter}
+                  onChange={(e) => setInvMethodFilter(e.target.value as 'all' | PaymentMethod)}
+                >
+                  <option value="all">{t('كل الطرق', 'All Methods')}</option>
+                  <option value="cash">{t('نقدي', 'Cash')}</option>
+                  <option value="credit_card">{t('بطاقة', 'Card')}</option>
+                  <option value="bank_transfer">{t('تحويل', 'Transfer')}</option>
+                  <option value="other">{t('أخرى', 'Other')}</option>
+                </select>
+                <select
+                  className="ids-input"
+                  style={{ width: 110, height: 30, fontSize: 12 }}
+                  value={invStatusFilter}
+                  onChange={(e) =>
+                    setInvStatusFilter(e.target.value as 'all' | 'completed' | 'cancelled')
+                  }
+                >
+                  <option value="all">{t('كل الحالات', 'All Status')}</option>
+                  <option value="completed">{t('مكتملة', 'Completed')}</option>
+                  <option value="cancelled">{t('ملغاة', 'Cancelled')}</option>
+                </select>
+                <input
+                  type="date"
+                  className="ids-input"
+                  style={{ width: 130, height: 30, fontSize: 12 }}
+                  value={invDateFrom}
+                  onChange={(e) => setInvDateFrom(e.target.value)}
+                />
+                <input
+                  type="date"
+                  className="ids-input"
+                  style={{ width: 130, height: 30, fontSize: 12 }}
+                  value={invDateTo}
+                  onChange={(e) => setInvDateTo(e.target.value)}
+                />
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="download"
+                  onClick={exportFilteredInvoicesCsv}
+                >
+                  {t('تصدير CSV', 'Export CSV')}
+                </Button>
+              </div>
+            }
           >
             <DataTable
               columns={invoiceColumns}
-              rows={invoices}
+              rows={filteredInvoices}
               rowKey={(row) => String(row.id)}
               loading={ordersLoading}
-              emptyTitle={t('لم تُصدر فواتير بعد لهذا الفرع.', 'No invoices issued yet for this branch.')}
+              emptyTitle={t('لا توجد فواتير مطابقة للبحث.', 'No matching invoices found.')}
             />
           </Surface>
         </div>
@@ -1483,6 +1831,24 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
         {receipt && (
           <div className="pos-receipt-sheet">
             <div style={{ textAlign: 'center', borderBottom: '1px dashed var(--ids-border-strong)', paddingBottom: 10 }}>
+              {receipt.cafe_logo && (
+                <img
+                  src={receipt.cafe_logo}
+                  alt={receipt.cafe_name}
+                  style={{
+                    maxHeight:
+                      receipt.logo_size === 'large'
+                        ? 76
+                        : receipt.logo_size === 'small'
+                          ? 38
+                          : 56,
+                    maxWidth: '100%',
+                    objectFit: 'contain',
+                    display: 'block',
+                    margin: '0 auto 8px',
+                  }}
+                />
+              )}
               <strong style={{ fontSize: 16 }}>{receipt.cafe_name}</strong>
               <div className="ids-muted" style={{ fontSize: 12 }}>
                 {receipt.branch_name} · {receipt.cashier_name}
@@ -1547,8 +1913,166 @@ export function CashierPosView({ tab, branchId, operatorName }: CashierPosViewPr
             <div style={{ textAlign: 'center', fontSize: 12 }} className="ids-muted">
               {receipt.receipt_footer}
             </div>
+            {receipt.qr_code_svg && (
+              <div
+                style={{ display: 'flex', justifyContent: 'center', marginTop: 8 }}
+                dangerouslySetInnerHTML={{ __html: receipt.qr_code_svg }}
+              />
+            )}
           </div>
         )}
+      </Dialog>
+
+      {/* Order Details Dialog */}
+      <Dialog
+        open={Boolean(orderDetailsTarget)}
+        onClose={() => setOrderDetailsTarget(null)}
+        title={
+          orderDetailsTarget
+            ? t(
+                `تفاصيل الطلب #${orderDetailsTarget.daily_order_number ?? orderDetailsTarget.id}`,
+                `Order #${orderDetailsTarget.daily_order_number ?? orderDetailsTarget.id} Details`,
+              )
+            : ''
+        }
+        footer={
+          <Button variant="secondary" onClick={() => setOrderDetailsTarget(null)}>
+            {t('إغلاق', 'Close')}
+          </Button>
+        }
+      >
+        {orderDetailsTarget && (
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Badge tone={orderStatusMeta(orderDetailsTarget.status, t).tone}>
+                {orderStatusMeta(orderDetailsTarget.status, t).label}
+              </Badge>
+              {orderDetailsTarget.table_number && (
+                <Badge tone="info">
+                  {t(`طاولة ${orderDetailsTarget.table_number}`, `Table ${orderDetailsTarget.table_number}`)}
+                </Badge>
+              )}
+            </div>
+            {orderDetailsTarget.customer_name && (
+              <div className="ids-muted" style={{ fontSize: 13 }}>
+                {t('العميل:', 'Customer:')} {orderDetailsTarget.customer_name}{' '}
+                {orderDetailsTarget.customer_phone ? `(${orderDetailsTarget.customer_phone})` : ''}
+              </div>
+            )}
+            <div style={{ display: 'grid', gap: 6, borderTop: '1px solid var(--ids-border)', paddingTop: 8 }}>
+              {orderDetailsTarget.items.map((it) => (
+                <div key={it.id} className="ids-kv-row">
+                  <span>
+                    <strong className="ids-num">{it.quantity}×</strong> {it.product_name}
+                    {it.variant_size && it.variant_size !== 'قياسي' ? ` (${it.variant_size})` : ''}
+                  </span>
+                  <span className="ids-num">
+                    {moneyFmt(Number(it.price) * it.quantity)} {currencySymbol}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {orderDetailsTarget.notes && (
+              <Alert tone="info">{orderDetailsTarget.notes}</Alert>
+            )}
+            <div className="ids-kv-row" style={{ fontWeight: 700, borderTop: '1px solid var(--ids-border)', paddingTop: 8 }}>
+              <span>{t('الإجمالي', 'Subtotal')}</span>
+              <span className="ids-num">
+                {moneyFmt(orderDetailsTarget.amount)} {currencySymbol}
+              </span>
+            </div>
+          </div>
+        )}
+      </Dialog>
+
+      {/* Manager Authorization Dialog for Discount */}
+      <Dialog
+        open={mgrAuthOpen}
+        onClose={() => !mgrAuthBusy && setMgrAuthOpen(false)}
+        title={t('تفويض مدير الفرع / المالك للخصم', 'Manager Authorization for Discount')}
+        footer={
+          <>
+            <Button variant="secondary" disabled={mgrAuthBusy} onClick={() => setMgrAuthOpen(false)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="primary" loading={mgrAuthBusy} onClick={() => void submitManagerAuth()}>
+              {t('اعتماد الخصم', 'Authorize Discount')}
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Alert tone="warn">
+            {t(
+              'إدخال خصم من الكاشير يتطلب اسم مستخدم وكلمة مرور مدير الفرع أو المالك.',
+              'Applying a discount requires Manager or Owner credentials.',
+            )}
+          </Alert>
+          <Input
+            label={t('اسم مستخدم المدير', 'Manager Username')}
+            value={mgrUsername}
+            onChange={(e) => setMgrUsername(e.target.value)}
+          />
+          <Input
+            label={t('كلمة مرور المدير', 'Manager Password')}
+            type="password"
+            value={mgrPassword}
+            onChange={(e) => setMgrPassword(e.target.value)}
+          />
+        </div>
+      </Dialog>
+
+      {/* Cancel Invoice Dialog */}
+      <Dialog
+        open={Boolean(cancelInvoiceTarget)}
+        onClose={() => !submitting && setCancelInvoiceTarget(null)}
+        title={
+          cancelInvoiceTarget
+            ? t(`إلغاء الفاتورة #${cancelInvoiceTarget.id}`, `Cancel Invoice #${cancelInvoiceTarget.id}`)
+            : ''
+        }
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => setCancelInvoiceTarget(null)}
+            >
+              {t('تراجع', 'Back')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={submitting}
+              onClick={() => void handleConfirmCancelInvoice()}
+            >
+              {t('تأكيد إلغاء الفاتورة', 'Confirm Void Invoice')}
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Input
+            label={t('سبب الإلغاء', 'Reason')}
+            value={cancelInvReason}
+            onChange={(e) => setCancelInvReason(e.target.value)}
+            placeholder={t('خطأ في الصنف أو تراجع العميل', 'Mistake or refund')}
+          />
+          {userRole === 'cashier' && (
+            <>
+              <Input
+                label={t('اسم مستخدم المدير للاعتماد', 'Manager Username')}
+                value={mgrUsername}
+                onChange={(e) => setMgrUsername(e.target.value)}
+              />
+              <Input
+                label={t('كلمة مرور المدير', 'Manager Password')}
+                type="password"
+                value={mgrPassword}
+                onChange={(e) => setMgrPassword(e.target.value)}
+              />
+            </>
+          )}
+        </div>
       </Dialog>
     </>
   );

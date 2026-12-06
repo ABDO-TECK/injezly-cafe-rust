@@ -115,6 +115,19 @@ pub struct CreateReservationInput {
 }
 
 #[derive(Debug, Clone)]
+pub struct CreateMergedReservationInput {
+    pub branch_id: i64,
+    pub table_ids: Vec<i64>,
+    pub customer_name: String,
+    pub customer_phone: Option<String>,
+    pub reservation_datetime: DateTime<Utc>,
+    pub end_datetime: Option<DateTime<Utc>>,
+    pub persons: i32,
+    pub notes: Option<String>,
+    pub created_by: i64,
+}
+
+#[derive(Debug, Clone)]
 pub struct CreateTableRequestInput {
     pub branch_id: i64,
     pub waiter_id: i64,
@@ -631,6 +644,149 @@ pub async fn create_reservation(
     let row = load_reservation_row_conn(&mut tx, res_id).await?;
     tx.commit().await?;
     Ok(row)
+}
+
+pub async fn create_merged_reservations(
+    pool: &PgPool,
+    input: CreateMergedReservationInput,
+) -> Result<Vec<TableReservationRow>, PosRepoError> {
+    if input.customer_name.trim().is_empty() {
+        return Err(PosRepoError::Validation(
+            "اسم العميل مطلوب للحجز المجمع".to_string(),
+        ));
+    }
+    if input.persons <= 0 {
+        return Err(PosRepoError::Validation(
+            "عدد الأشخاص يجب أن يكون أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut unique_tables = Vec::new();
+    for tid in input.table_ids {
+        if tid > 0 && !unique_tables.contains(&tid) {
+            unique_tables.push(tid);
+        }
+    }
+    if unique_tables.len() < 2 {
+        return Err(PosRepoError::Validation(
+            "يرجى اختيار طاولتين على الأقل للحجز المجمع".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let mut created_rows = Vec::with_capacity(unique_tables.len());
+    let base_note = input.notes.as_deref().map(str::trim).unwrap_or("");
+    let merged_note = if base_note.is_empty() {
+        format!(
+            "حجز طاولات مجمعة ({} طاولات) للعميل: {}",
+            unique_tables.len(),
+            input.customer_name.trim()
+        )
+    } else {
+        format!(
+            "{base_note} | حجز طاولات مجمعة ({} طاولات)",
+            unique_tables.len()
+        )
+    };
+
+    for tid in unique_tables {
+        let table = sqlx::query_as::<_, LockedTableRow>(
+            "SELECT id, status
+             FROM tables
+             WHERE id = $1 AND branch_id = $2
+             FOR UPDATE",
+        )
+        .bind(tid)
+        .bind(input.branch_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| {
+            PosRepoError::NotFound("إحدى الطاولات المحددة غير موجودة في هذا الفرع".to_string())
+        })?;
+
+        let res_id: i64 = sqlx::query_scalar(
+            "INSERT INTO table_reservations
+             (table_id, branch_id, customer_name, customer_phone, reservation_datetime, end_datetime, persons, status, notes, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'confirmed', $8, $9)
+             RETURNING id",
+        )
+        .bind(table.id)
+        .bind(input.branch_id)
+        .bind(input.customer_name.trim())
+        .bind(input.customer_phone.as_deref())
+        .bind(input.reservation_datetime)
+        .bind(input.end_datetime)
+        .bind(input.persons)
+        .bind(&merged_note)
+        .bind(input.created_by)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if table.status == TableStatus::Available.as_str() {
+            sqlx::query("UPDATE tables SET status = 'reserved' WHERE id = $1")
+                .bind(table.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        created_rows.push(load_reservation_row_conn(&mut tx, res_id).await?);
+    }
+
+    tx.commit().await?;
+    Ok(created_rows)
+}
+
+pub async fn update_order_item_status(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    item_id: i64,
+    next_status: OrderStatus,
+) -> Result<KdsTicket, PosRepoError> {
+    if !matches!(
+        next_status,
+        OrderStatus::Pending | OrderStatus::Preparing | OrderStatus::Ready
+    ) {
+        return Err(PosRepoError::Validation(
+            "حالة عنصر المطبخ يجب أن تكون pending أو preparing أو ready".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let order_exists: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM orders WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if order_exists.is_none() {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    }
+
+    let updated: Option<i64> = sqlx::query_scalar(
+        "UPDATE order_items
+         SET status = $1
+         WHERE id = $2 AND order_id = $3
+         RETURNING id",
+    )
+    .bind(next_status.as_str())
+    .bind(item_id)
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if updated.is_none() {
+        return Err(PosRepoError::NotFound(
+            "الصنف غير موجود في هذا الطلب".to_string(),
+        ));
+    }
+
+    tx.commit().await?;
+    get_kds_ticket_by_order_id(pool, branch_id, order_id).await
 }
 
 pub async fn update_reservation_status(

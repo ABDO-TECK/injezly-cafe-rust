@@ -4,17 +4,22 @@ use crate::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use cafe_db::auth_repo::{find_active_user_by_username, log_activity};
 use cafe_db::pos_repo::{
-    add_items_to_order, cancel_order as db_cancel_order, create_pos_order,
-    direct_checkout as db_direct_checkout, get_branch_order_detail, get_invoice_receipt,
-    get_shift_summary, list_branch_invoices, list_branch_orders, list_pos_catalog,
-    pay_existing_order, remove_item_from_order, CreateOrderInput, DirectCheckoutInput,
-    InvoiceReceipt, InvoiceSummary, OrderDetail, OrderItemInput, PayOrderInput, PosCatalog,
-    ShiftSummary,
+    add_items_to_order, cancel_invoice as db_cancel_invoice, cancel_order as db_cancel_order,
+    create_pos_order, direct_checkout as db_direct_checkout, get_branch_order_detail,
+    get_invoice_receipt, get_shift_summary, list_branch_invoices, list_branch_orders,
+    list_pos_catalog, pay_existing_order, remove_item_from_order,
+    restore_cancelled_order as db_restore_cancelled_order,
+    search_delivery_customers as db_search_delivery_customers,
+    update_order_item as db_update_order_item, CreateOrderInput, DeliveryCustomerSuggestion,
+    DirectCheckoutInput, InvoiceReceipt, InvoiceSummary, OrderDetail, OrderItemInput,
+    PayOrderInput, PosCatalog, ShiftSummary, UpdateOrderItemInput,
 };
 use cafe_domain::{OrderType, PaymentMethod, ServiceChargeType, UserRole};
+use cafe_security::password::verify_password;
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub(crate) fn resolve_branch_scope_user(
     user: &cafe_db::auth_repo::AuthUser,
@@ -62,6 +67,59 @@ fn require_pos_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
             "هذه العملية مخصصة للكاشير ومدير الفرع والمالك فقط".to_string(),
         )),
     }
+}
+
+fn require_cashier_only(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Cashier => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "تحصيل فواتير الطلبات مخصص لحساب الكاشير فقط".to_string(),
+        )),
+    }
+}
+
+async fn verify_manager_credentials(
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    username: &str,
+    password: &str,
+) -> Result<(i64, String, String), ApiError> {
+    let trimmed_user = username.trim();
+    if trimmed_user.is_empty() || password.is_empty() {
+        return Err(ApiError::Unprocessable(
+            "يرجى إدخال اسم المستخدم وكلمة مرور المدير".to_string(),
+        ));
+    }
+
+    let mgr = find_active_user_by_username(pool, trimmed_user)
+        .await?
+        .ok_or_else(|| {
+            ApiError::Unauthorized("بيانات اعتماد المدير غير صحيحة أو الحساب معطل".to_string())
+        })?;
+
+    let role = mgr.parse_role().ok_or_else(|| {
+        ApiError::Unauthorized("تعذر التحقق من صلاحية الحساب".to_string())
+    })?;
+
+    let allowed_scope = match role {
+        UserRole::Owner => true,
+        UserRole::BranchManager => mgr.branch_id == Some(branch_id),
+        _ => false,
+    };
+    if !allowed_scope {
+        return Err(ApiError::Forbidden(
+            "هذا الحساب لا يملك صلاحية اعتماد مدير لهذا الفرع".to_string(),
+        ));
+    }
+
+    let ok = verify_password(password, &mgr.password).unwrap_or(false);
+    if !ok {
+        return Err(ApiError::Unauthorized(
+            "كلمة مرور المدير غير صحيحة".to_string(),
+        ));
+    }
+
+    Ok((mgr.id, mgr.name, role.as_str().to_string()))
 }
 
 #[derive(Deserialize)]
@@ -138,6 +196,48 @@ pub struct AddOrderItemsRequest {
 #[derive(Deserialize)]
 pub struct RemoveOrderItemRequest {
     pub branch_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateOrderItemRequest {
+    pub branch_id: Option<i64>,
+    pub quantity: i32,
+    pub notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct RestoreOrderRequest {
+    pub branch_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct VerifyManagerRequest {
+    pub branch_id: Option<i64>,
+    pub username: String,
+    pub password: String,
+    pub action: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct VerifyManagerResponse {
+    pub authorized: bool,
+    pub manager_id: i64,
+    pub manager_name: String,
+    pub role: String,
+}
+
+#[derive(Deserialize)]
+pub struct CancelInvoiceRequest {
+    pub branch_id: Option<i64>,
+    pub reason: Option<String>,
+    pub manager_username: Option<String>,
+    pub manager_password: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CustomerSearchQuery {
+    pub branch_id: Option<i64>,
+    pub q: Option<String>,
 }
 
 pub async fn get_catalog(
@@ -225,7 +325,7 @@ pub async fn pay_order(
     Path(order_id): Path<i64>,
     Json(payload): Json<PayOrderRequest>,
 ) -> Result<Json<InvoiceReceipt>, ApiError> {
-    require_pos_operator(&auth)?;
+    require_cashier_only(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
 
@@ -445,4 +545,160 @@ pub async fn shift_summary(
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let summary = get_shift_summary(pool, branch_id).await?;
     Ok(Json(summary))
+}
+
+pub async fn update_order_item(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path((order_id, item_id)): Path<(i64, i64)>,
+    Json(payload): Json<UpdateOrderItemRequest>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_floor_or_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let detail = db_update_order_item(
+        pool,
+        UpdateOrderItemInput {
+            branch_id,
+            order_id,
+            item_id,
+            user_id: auth.0.id,
+            quantity: payload.quantity,
+            notes: payload.notes,
+        },
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some(detail.order.status.as_str()),
+        )
+        .await;
+    state
+        .realtime
+        .publish(branch_id, "inventory_updated", order_id, None)
+        .await;
+
+    Ok(Json(detail))
+}
+
+pub async fn restore_order(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    payload: Option<Json<RestoreOrderRequest>>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_floor_or_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let requested_branch = payload.and_then(|p| p.0.branch_id);
+    let branch_id = resolve_branch_scope(&auth, requested_branch)?;
+    let detail = db_restore_cancelled_order(pool, branch_id, order_id, auth.0.id).await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some(detail.order.status.as_str()),
+        )
+        .await;
+    state
+        .realtime
+        .publish(branch_id, "inventory_updated", order_id, None)
+        .await;
+    if let Some(tid) = detail.order.table_id {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", tid, Some("occupied"))
+            .await;
+    }
+
+    Ok(Json(detail))
+}
+
+pub async fn verify_manager_authorization(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<VerifyManagerRequest>,
+) -> Result<Json<VerifyManagerResponse>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let (manager_id, manager_name, role) =
+        verify_manager_credentials(pool, branch_id, &payload.username, &payload.password).await?;
+
+    let details = format!(
+        "تفويض بواسطة {} ({}) للإجراء: {}",
+        manager_name,
+        role,
+        payload.action.as_deref().unwrap_or("خصم / تعديل")
+    );
+    let _ = log_activity(pool, auth.0.id, "تفويض خصم أو إجراء", Some(&details), None).await;
+
+    Ok(Json(VerifyManagerResponse {
+        authorized: true,
+        manager_id,
+        manager_name,
+        role,
+    }))
+}
+
+pub async fn cancel_invoice(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(invoice_id): Path<i64>,
+    Json(payload): Json<CancelInvoiceRequest>,
+) -> Result<Json<InvoiceReceipt>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+
+    let mut approver_note = String::new();
+    if auth.0.role == UserRole::Cashier {
+        let mgr_user = payload.manager_username.as_deref().unwrap_or("");
+        let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
+        let (_, mgr_name, _) =
+            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?;
+        approver_note = format!(" | باعتماد: {mgr_name}");
+    }
+
+    let receipt =
+        db_cancel_invoice(pool, branch_id, invoice_id, payload.reason.as_deref()).await?;
+
+    let details = format!(
+        "إلغاء الفاتورة #{invoice_id}{}{}",
+        payload
+            .reason
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default(),
+        approver_note
+    );
+    let _ = log_activity(pool, auth.0.id, "إلغاء فاتورة", Some(&details), None).await;
+
+    state
+        .realtime
+        .publish(branch_id, "invoice_cancelled", invoice_id, Some("cancelled"))
+        .await;
+
+    Ok(Json(receipt))
+}
+
+pub async fn search_customers(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<CustomerSearchQuery>,
+) -> Result<Json<Vec<DeliveryCustomerSuggestion>>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let rows =
+        db_search_delivery_customers(pool, branch_id, query.q.as_deref().unwrap_or("")).await?;
+    Ok(Json(rows))
 }

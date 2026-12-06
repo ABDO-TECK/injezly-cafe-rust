@@ -8,6 +8,7 @@ authors.workspace = true
 [dependencies]
 cafe-domain.workspace = true
 chrono.workspace = true
+qrcode.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true

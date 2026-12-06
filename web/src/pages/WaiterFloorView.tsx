@@ -144,6 +144,18 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     return dt.toISOString().slice(0, 16);
   });
 
+  // Merged Reservation Dialog
+  const [mergeResOpen, setMergeResOpen] = useState(false);
+  const [mergeTableIds, setMergeTableIds] = useState<number[]>([]);
+  const [mergeCustomer, setMergeCustomer] = useState('');
+  const [mergePhone, setMergePhone] = useState('');
+  const [mergePersons, setMergePersons] = useState('6');
+  const [mergeDateTime, setMergeDateTime] = useState(() => {
+    const dt = new Date(Date.now() + 3600_000);
+    return dt.toISOString().slice(0, 16);
+  });
+  const [mergeNotes, setMergeNotes] = useState('');
+
   // New Table Request Dialog
   const [reqDialogOpen, setReqDialogOpen] = useState(false);
   const [reqCapacity, setReqCapacity] = useState('4');
@@ -343,6 +355,77 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     }
   }
 
+  async function handleUpdateOrderItemQty(
+    orderId: number,
+    itemId: number,
+    quantity: number,
+    notes: string | null,
+  ) {
+    if (!branchId || quantity < 1) return;
+    setBusy(true);
+    try {
+      const updated = await apiClient.updatePosOrderItem(orderId, itemId, {
+        branch_id: branchId,
+        quantity,
+        notes: notes ?? undefined,
+      });
+      setSelectedOrder((prev) => (prev?.id === updated.id ? updated : prev));
+      setInspectedOrder((prev) => (prev?.id === updated.id ? updated : prev));
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تعديل الكمية', 'Quantity update failed'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestoreCancelledOrder(orderId: number) {
+    if (!branchId) return;
+    setBusy(true);
+    try {
+      const restored = await apiClient.restorePosOrder(orderId, branchId);
+      setInspectedOrder((prev) => (prev?.id === restored.id ? restored : prev));
+      pushToast(t('تم استعادة الطلب بنجاح', 'Cancelled order restored'), 'good');
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر استعادة الطلب (قد يتجاوز 30 دقيقة)', 'Restore failed'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateMergedReservation(e: FormEvent) {
+    e.preventDefault();
+    if (!branchId) return;
+    if (mergeTableIds.length < 2) {
+      pushToast(t('اختر طاولتين على الأقل للحجز المدمج', 'Select at least 2 tables to merge'), 'warn');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiClient.createMergedReservation({
+        branch_id: branchId,
+        table_ids: mergeTableIds,
+        customer_name: mergeCustomer.trim(),
+        customer_phone: mergePhone.trim() || undefined,
+        reservation_datetime: new Date(mergeDateTime).toISOString(),
+        persons: Math.max(1, Number(mergePersons) || 6),
+        notes: mergeNotes.trim() || undefined,
+      });
+      pushToast(t('تم إنشاء الحجز المدمج بنجاح', 'Merged reservation confirmed'), 'good');
+      setMergeResOpen(false);
+      setMergeTableIds([]);
+      setMergeCustomer('');
+      setMergePhone('');
+      setMergeNotes('');
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ الحجز المدمج', 'Merged reservation failed'), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function openDeliverDialog(order: OrderDetail) {
     setDeliverTarget(order);
     setSelectedCashierId(cashiers[0] ? String(cashiers[0].id) : '');
@@ -523,6 +606,15 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     withOrder: tables.filter((tb) => tb.active_order_id !== null).length,
   };
 
+  const upcomingReservations = useMemo(() => {
+    const now = Date.now();
+    return reservations.filter((r) => {
+      if (r.status !== 'confirmed' && r.status !== 'pending') return false;
+      const ms = Date.parse(r.reservation_datetime);
+      return Number.isFinite(ms) && ms >= now - 5 * 60_000 && ms <= now + 60 * 60_000;
+    });
+  }, [reservations]);
+
   const readyDineInOrders = branchOrders.filter((o) => o.status === 'ready');
   const filteredOrders = useMemo(() => {
     switch (orderFilter) {
@@ -588,6 +680,17 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
           {(r.status === 'pending' || r.status === 'preparing' || r.status === 'ready') && (
             <Button variant="primary" size="compact" icon="send" onClick={() => openDeliverDialog(r)}>
               {t('إرسال للكاشير', 'To Cashier')}
+            </Button>
+          )}
+          {r.status === 'cancelled' && (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="refresh"
+              disabled={busy}
+              onClick={() => void handleRestoreCancelledOrder(r.id)}
+            >
+              {t('استعادة (30د)', 'Restore')}
             </Button>
           )}
         </div>
@@ -717,6 +820,34 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {canModifyItems && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    icon="minus"
+                    disabled={busy || it.quantity <= 1}
+                    aria-label={t('إنقاص الكمية', 'Decrease qty')}
+                    onClick={() =>
+                      void handleUpdateOrderItemQty(order.id, it.id, it.quantity - 1, it.notes)
+                    }
+                  >
+                    {''}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    icon="plus"
+                    disabled={busy}
+                    aria-label={t('زيادة الكمية', 'Increase qty')}
+                    onClick={() =>
+                      void handleUpdateOrderItemQty(order.id, it.id, it.quantity + 1, it.notes)
+                    }
+                  >
+                    {''}
+                  </Button>
+                </div>
+              )}
               <span className="ids-num" style={{ fontWeight: 700, fontSize: 12.5 }}>
                 {moneyFmt(Number(it.price) * it.quantity)} {currencySymbol}
               </span>
@@ -770,6 +901,17 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
           <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
             {wsState === 'live' ? t('مباشر', 'Live') : wsState === 'reconnecting' ? t('إعادة اتصال', 'Syncing') : t('منقطع', 'Offline')}
           </Badge>
+          <Button
+            variant="secondary"
+            size="compact"
+            icon="layers"
+            onClick={() => {
+              setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
+              setMergeResOpen(true);
+            }}
+          >
+            {t('حجز مدمج لعدة طاولات', 'Merged Reservation')}
+          </Button>
           <Button variant="secondary" size="compact" icon="plus" onClick={() => setReqDialogOpen(true)}>
             {t('طلب طاولة إضافية', 'Request Table')}
           </Button>
@@ -778,6 +920,23 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
           </Button>
         </div>
       </div>
+
+      {upcomingReservations.length > 0 && (
+        <Alert
+          tone="warn"
+          title={t(
+            `تنبيه: ${upcomingReservations.length} حجز قادم خلال الساعة القادمة`,
+            `Upcoming Alert: ${upcomingReservations.length} reservation(s) within 1 hour`,
+          )}
+        >
+          {upcomingReservations
+            .map(
+              (r) =>
+                `${t('طاولة', 'Table')} #${r.table_number} — ${r.customer_name} (${new Date(r.reservation_datetime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+            )
+            .join(' · ')}
+        </Alert>
+      )}
 
       {error && <Alert tone="bad">{error}</Alert>}
 
@@ -1055,7 +1214,23 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
         </div>
       ) : (
         <div style={{ display: 'grid', gap: 18 }}>
-          <Surface title={t('الحجوزات', 'Table Reservations')} noPadding>
+          <Surface
+            title={t('الحجوزات', 'Table Reservations')}
+            action={
+              <Button
+                variant="secondary"
+                size="compact"
+                icon="layers"
+                onClick={() => {
+                  setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
+                  setMergeResOpen(true);
+                }}
+              >
+                {t('حجز مدمج', 'Merge Tables Booking')}
+              </Button>
+            }
+            noPadding
+          >
             <DataTable
               columns={reservationColumns}
               rows={reservations}
@@ -1423,6 +1598,83 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
             onChange={(e) => setReqLocation(e.target.value)}
           />
           <Input label={t('ملاحظات', 'Notes')} value={reqNotes} onChange={(e) => setReqNotes(e.target.value)} />
+        </form>
+      </Dialog>
+
+      {/* Merged Multi-Table Reservation Dialog */}
+      <Dialog
+        open={mergeResOpen}
+        onClose={() => !busy && setMergeResOpen(false)}
+        title={t('حجز مدمج لعدة طاولات', 'Merged Multi-Table Reservation')}
+        footer={
+          <>
+            <Button variant="secondary" disabled={busy} onClick={() => setMergeResOpen(false)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={busy}
+              onClick={(e) => void handleCreateMergedReservation(e as unknown as FormEvent)}
+            >
+              {t('تأكيد الحجز المدمج', 'Confirm Merged Booking')}
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={(e) => void handleCreateMergedReservation(e)} style={{ display: 'grid', gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+              {t('اختر الطاولات المطلوب دمجها (طاولتان على الأقل):', 'Select tables to merge (min 2):')}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {tables.map((tb) => {
+                const checked = mergeTableIds.includes(tb.id);
+                return (
+                  <Button
+                    key={tb.id}
+                    type="button"
+                    size="compact"
+                    variant={checked ? 'primary' : 'secondary'}
+                    onClick={() =>
+                      setMergeTableIds((prev) =>
+                        prev.includes(tb.id) ? prev.filter((id) => id !== tb.id) : [...prev, tb.id],
+                      )
+                    }
+                  >
+                    {t(`طاولة ${tb.number}`, `T${tb.number}`)} ({tb.capacity})
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+          <Input
+            label={t('اسم العميل', 'Guest Name')}
+            value={mergeCustomer}
+            onChange={(e) => setMergeCustomer(e.target.value)}
+            required
+          />
+          <Input
+            label={t('رقم الهاتف', 'Phone')}
+            value={mergePhone}
+            onChange={(e) => setMergePhone(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('عدد الأشخاص', 'Party Size')}
+            type="number"
+            min="1"
+            value={mergePersons}
+            onChange={(e) => setMergePersons(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('تاريخ ووقت الحجز', 'Date & Time')}
+            type="datetime-local"
+            value={mergeDateTime}
+            onChange={(e) => setMergeDateTime(e.target.value)}
+            dir="ltr"
+          />
+          <Input label={t('ملاحظات', 'Notes')} value={mergeNotes} onChange={(e) => setMergeNotes(e.target.value)} />
         </form>
       </Dialog>
     </div>

@@ -1,9 +1,13 @@
-use crate::pos_repo::PosRepoError;
-use cafe_domain::UserRole;
+use crate::owner_repo::{
+    list_owner_catalog, OwnerCatalog, OwnerProductRow, ProductUpsertInput, ProductVariantInput,
+};
+use crate::pos_repo::{PosRepoError, PosTable};
+use cafe_domain::{TableStatus, UserRole};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ManagerRecentOrder {
@@ -160,6 +164,14 @@ pub struct UpdateBranchStaffInput {
     pub email: String,
     pub phone: Option<String>,
     pub role: UserRole,
+}
+
+pub struct BranchTableUpsertInput {
+    pub branch_id: i64,
+    pub number: i32,
+    pub capacity: i32,
+    pub location: Option<String>,
+    pub status: Option<TableStatus>,
 }
 
 #[derive(Debug, FromRow)]
@@ -1023,4 +1035,473 @@ pub async fn delete_branch_staff(
 
     tx.commit().await?;
     Ok(staff_name)
+}
+
+pub async fn create_branch_table(
+    pool: &PgPool,
+    input: BranchTableUpsertInput,
+) -> Result<PosTable, PosRepoError> {
+    if input.number <= 0 || input.capacity <= 0 {
+        return Err(PosRepoError::Validation(
+            "رقم الطاولة والسعة يجب أن يكونا أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, input.branch_id).await?;
+
+    let exists: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM tables WHERE branch_id = $1 AND number = $2 LIMIT 1",
+    )
+    .bind(input.branch_id)
+    .bind(input.number)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if exists.is_some() {
+        return Err(PosRepoError::Conflict(
+            "يوجد طاولة بنفس الرقم في هذا الفرع بالفعل".to_string(),
+        ));
+    }
+
+    let location = input
+        .location
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let status = input.status.unwrap_or(TableStatus::Available);
+
+    let table = sqlx::query_as::<_, PosTable>(
+        "INSERT INTO tables (branch_id, number, capacity, status, location)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, number, status, location, capacity",
+    )
+    .bind(input.branch_id)
+    .bind(input.number)
+    .bind(input.capacity)
+    .bind(status.as_str())
+    .bind(location)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(table)
+}
+
+pub async fn update_branch_table(
+    pool: &PgPool,
+    table_id: i64,
+    input: BranchTableUpsertInput,
+) -> Result<PosTable, PosRepoError> {
+    if input.number <= 0 || input.capacity <= 0 {
+        return Err(PosRepoError::Validation(
+            "رقم الطاولة والسعة يجب أن يكونا أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let current_status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE",
+    )
+    .bind(table_id)
+    .bind(input.branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(curr_status) = current_status else {
+        return Err(PosRepoError::NotFound(
+            "الطاولة غير موجودة في هذا الفرع".to_string(),
+        ));
+    };
+
+    let duplicate: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM tables WHERE branch_id = $1 AND number = $2 AND id <> $3 LIMIT 1",
+    )
+    .bind(input.branch_id)
+    .bind(input.number)
+    .bind(table_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if duplicate.is_some() {
+        return Err(PosRepoError::Conflict(
+            "يوجد طاولة أخرى بنفس الرقم في هذا الفرع".to_string(),
+        ));
+    }
+
+    let next_status = input
+        .status
+        .map(|s| s.as_str().to_string())
+        .unwrap_or(curr_status);
+    let location = input
+        .location
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let updated = sqlx::query_as::<_, PosTable>(
+        "UPDATE tables
+         SET number = $1, capacity = $2, location = $3, status = $4
+         WHERE id = $5 AND branch_id = $6
+         RETURNING id, number, status, location, capacity",
+    )
+    .bind(input.number)
+    .bind(input.capacity)
+    .bind(location)
+    .bind(&next_status)
+    .bind(table_id)
+    .bind(input.branch_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(updated)
+}
+
+pub async fn delete_branch_table(
+    pool: &PgPool,
+    branch_id: i64,
+    table_id: i64,
+) -> Result<i32, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let table_num: Option<i32> = sqlx::query_scalar(
+        "SELECT number FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE",
+    )
+    .bind(table_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(num) = table_num else {
+        return Err(PosRepoError::NotFound(
+            "الطاولة غير موجودة في هذا الفرع".to_string(),
+        ));
+    };
+
+    let active_orders: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM orders
+         WHERE table_id = $1
+           AND deleted_at IS NULL
+           AND status IN ('pending', 'preparing', 'ready', 'delivered')",
+    )
+    .bind(table_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active_orders > 0 {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حذف طاولة مرتبطة بطلب نشط".to_string(),
+        ));
+    }
+
+    sqlx::query("DELETE FROM tables WHERE id = $1 AND branch_id = $2")
+        .bind(table_id)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(num)
+}
+
+pub async fn list_branch_catalog_for_manager(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<OwnerCatalog, PosRepoError> {
+    let full = list_owner_catalog(pool).await?;
+    let categories = full
+        .categories
+        .into_iter()
+        .filter(|c| c.branch_ids.is_empty() || c.branch_ids.contains(&branch_id))
+        .collect();
+    let products = full
+        .products
+        .into_iter()
+        .filter(|p| p.branch_ids.is_empty() || p.branch_ids.contains(&branch_id))
+        .collect();
+    Ok(OwnerCatalog {
+        categories,
+        products,
+    })
+}
+
+fn validate_branch_variants(
+    input: &ProductUpsertInput,
+) -> Result<(Vec<ProductVariantInput>, bool, Decimal, Option<Decimal>), PosRepoError> {
+    let mut variants = if input.variants.is_empty() {
+        vec![ProductVariantInput {
+            id: None,
+            size: "قياسي".to_string(),
+            price: input.price,
+            cost_price: input.cost_price,
+        }]
+    } else {
+        input.variants.clone()
+    };
+
+    let mut seen_sizes = HashSet::new();
+    for v in &mut variants {
+        let trimmed = v.size.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(PosRepoError::Validation(
+                "اسم الحجم مطلوب لكل متغير".to_string(),
+            ));
+        }
+        if v.price < Decimal::ZERO || v.cost_price.is_some_and(|c| c < Decimal::ZERO) {
+            return Err(PosRepoError::Validation(
+                "الأسعار والتكلفة لا يمكن أن تكون سالبة".to_string(),
+            ));
+        }
+        if !seen_sizes.insert(trimmed.to_lowercase()) {
+            return Err(PosRepoError::Validation(
+                "لا يمكن تكرار اسم الحجم داخل نفس الصنف".to_string(),
+            ));
+        }
+        v.size = trimmed;
+    }
+
+    let base_price = variants.first().map(|v| v.price).unwrap_or(input.price);
+    let base_cost = variants
+        .first()
+        .and_then(|v| v.cost_price)
+        .or(input.cost_price);
+    let use_variants = input.use_variants || variants.len() > 1;
+    Ok((variants, use_variants, base_price, base_cost))
+}
+
+async fn resolve_branch_category_name(
+    conn: &mut PgConnection,
+    branch_id: i64,
+    category_id: Option<i64>,
+) -> Result<Option<String>, PosRepoError> {
+    let Some(cid) = category_id else {
+        return Ok(None);
+    };
+    let row: Option<String> = sqlx::query_scalar(
+        "SELECT c.name
+         FROM product_categories c
+         WHERE c.id = $1
+           AND (
+             NOT EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id)
+             OR EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id AND cb.branch_id = $2)
+           )
+         LIMIT 1",
+    )
+    .bind(cid)
+    .bind(branch_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let name =
+        row.ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة أو غير متاحة لهذا الفرع".to_string()))?;
+    Ok(Some(name))
+}
+
+pub async fn create_branch_product(
+    pool: &PgPool,
+    branch_id: i64,
+    input: ProductUpsertInput,
+) -> Result<OwnerProductRow, PosRepoError> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
+    }
+    let (variants, use_variants, base_price, base_cost) = validate_branch_variants(&input)?;
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, branch_id).await?;
+    let category_name = resolve_branch_category_name(&mut tx, branch_id, input.category_id).await?;
+
+    let prod_id: i64 = sqlx::query_scalar(
+        "INSERT INTO products
+         (name, description, category, category_id, price, cost_price, use_variants, availability)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id",
+    )
+    .bind(&name)
+    .bind(desc)
+    .bind(category_name.as_deref())
+    .bind(input.category_id)
+    .bind(base_price)
+    .bind(base_cost)
+    .bind(use_variants)
+    .bind(input.availability)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO product_branches (product_id, branch_id)
+         VALUES ($1, $2)
+         ON CONFLICT (product_id, branch_id) DO NOTHING",
+    )
+    .bind(prod_id)
+    .bind(branch_id)
+    .execute(&mut *tx)
+    .await?;
+
+    for v in variants {
+        let vid: i64 = sqlx::query_scalar(
+            "INSERT INTO product_variants (product_id, size, price, cost_price)
+             VALUES ($1, $2, $3, $4)
+             RETURNING id",
+        )
+        .bind(prod_id)
+        .bind(&v.size)
+        .bind(v.price)
+        .bind(v.cost_price)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO inventory (product_variant_id, branch_id, quantity)
+             VALUES ($1, $2, 0)
+             ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+        )
+        .bind(vid)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
+    cat.products
+        .into_iter()
+        .find(|p| p.id == prod_id)
+        .ok_or_else(|| PosRepoError::NotFound("الصنف غير موجود".to_string()))
+}
+
+pub async fn update_branch_product(
+    pool: &PgPool,
+    branch_id: i64,
+    product_id: i64,
+    input: ProductUpsertInput,
+) -> Result<OwnerProductRow, PosRepoError> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
+    }
+    let (variants, use_variants, base_price, base_cost) = validate_branch_variants(&input)?;
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut tx = pool.begin().await?;
+    let visible: Option<i64> = sqlx::query_scalar(
+        "SELECT p.id
+         FROM products p
+         WHERE p.id = $1
+           AND (
+             NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+             OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $2)
+           )
+         LIMIT 1",
+    )
+    .bind(product_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if visible.is_none() {
+        return Err(PosRepoError::NotFound(
+            "الصنف غير موجود في هذا الفرع".to_string(),
+        ));
+    }
+
+    let category_name = resolve_branch_category_name(&mut tx, branch_id, input.category_id).await?;
+
+    sqlx::query(
+        "UPDATE products
+         SET name = $1,
+             description = $2,
+             category = $3,
+             category_id = $4,
+             price = $5,
+             cost_price = $6,
+             use_variants = $7,
+             availability = $8,
+             version = version + 1,
+             updated_at = NOW()
+         WHERE id = $9",
+    )
+    .bind(&name)
+    .bind(desc)
+    .bind(category_name.as_deref())
+    .bind(input.category_id)
+    .bind(base_price)
+    .bind(base_cost)
+    .bind(use_variants)
+    .bind(input.availability)
+    .bind(product_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let mut kept_variant_ids = Vec::with_capacity(variants.len());
+    for v in variants {
+        let vid: i64 = if let Some(existing_vid) = v.id {
+            let updated: Option<i64> = sqlx::query_scalar(
+                "UPDATE product_variants
+                 SET size = $1, price = $2, cost_price = $3, updated_at = NOW()
+                 WHERE id = $4 AND product_id = $5
+                 RETURNING id",
+            )
+            .bind(&v.size)
+            .bind(v.price)
+            .bind(v.cost_price)
+            .bind(existing_vid)
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            updated.ok_or_else(|| {
+                PosRepoError::NotFound("أحد أحجام الصنف غير موجود".to_string())
+            })?
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO product_variants (product_id, size, price, cost_price)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (product_id, size)
+                 DO UPDATE SET price = EXCLUDED.price,
+                               cost_price = EXCLUDED.cost_price,
+                               updated_at = NOW()
+                 RETURNING id",
+            )
+            .bind(product_id)
+            .bind(&v.size)
+            .bind(v.price)
+            .bind(v.cost_price)
+            .fetch_one(&mut *tx)
+            .await?
+        };
+        kept_variant_ids.push(vid);
+
+        sqlx::query(
+            "INSERT INTO inventory (product_variant_id, branch_id, quantity)
+             VALUES ($1, $2, 0)
+             ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+        )
+        .bind(vid)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query(
+        "DELETE FROM product_variants
+         WHERE product_id = $1 AND NOT (id = ANY($2))",
+    )
+    .bind(product_id)
+    .bind(&kept_variant_ids)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
+    cat.products
+        .into_iter()
+        .find(|p| p.id == product_id)
+        .ok_or_else(|| PosRepoError::NotFound("الصنف غير موجود".to_string()))
 }

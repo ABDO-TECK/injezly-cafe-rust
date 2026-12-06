@@ -240,6 +240,10 @@ pub struct FinancialReport {
     pub staff_performance: Vec<StaffReportRow>,
 }
 
+pub fn default_logo_size() -> String {
+    "medium".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSettingsPayload {
     pub cafe_name: String,
@@ -247,11 +251,43 @@ pub struct SystemSettingsPayload {
     pub service_fee_rate: String,
     pub receipt_footer: String,
     pub cafe_logo: String,
+    #[serde(default = "default_logo_size")]
+    pub logo_size: String,
     pub qr_code_url: String,
     pub timezone: String,
     pub time_format: String,
     pub show_kitchen_buttons: bool,
     pub show_financial_details: bool,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BranchDetailStaffRow {
+    pub id: i64,
+    pub username: String,
+    pub name: String,
+    pub role: String,
+    pub email: String,
+    pub phone: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct BranchDetailTableRow {
+    pub id: i64,
+    pub number: i32,
+    pub status: String,
+    pub capacity: i32,
+    pub location: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OwnerBranchDetails {
+    pub branch: OwnerBranchRow,
+    pub currency_symbol: String,
+    pub sales_30d: Decimal,
+    pub paid_orders_30d: i64,
+    pub staff: Vec<BranchDetailStaffRow>,
+    pub tables: Vec<BranchDetailTableRow>,
+    pub recent_orders: Vec<OwnerRecentOrderRow>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -1895,6 +1931,7 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         service_fee_rate: "0".to_string(),
         receipt_footer: "شكراً لزيارتكم".to_string(),
         cafe_logo: String::new(),
+        logo_size: "medium".to_string(),
         qr_code_url: String::new(),
         timezone: "Africa/Cairo".to_string(),
         time_format: "12".to_string(),
@@ -1910,6 +1947,9 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             "service_fee_rate" if !val.is_empty() => payload.service_fee_rate = val,
             "receipt_footer" => payload.receipt_footer = val,
             "cafe_logo" => payload.cafe_logo = val,
+            "logo_size" if matches!(val.as_str(), "small" | "medium" | "large") => {
+                payload.logo_size = val;
+            }
             "qr_code_url" => payload.qr_code_url = val,
             "timezone" if !val.is_empty() => payload.timezone = val,
             "time_format" if !val.is_empty() => payload.time_format = val,
@@ -1947,13 +1987,24 @@ pub async fn update_owner_settings(
             "تنسيق الوقت يجب أن يكون 12 أو 24".to_string(),
         ));
     }
+    let logo_size = match payload.logo_size.trim() {
+        "small" | "medium" | "large" => payload.logo_size.trim().to_string(),
+        _ => "medium".to_string(),
+    };
+    let cafe_logo = payload.cafe_logo.trim().to_string();
+    if cafe_logo.len() > 450_000 {
+        return Err(PosRepoError::Validation(
+            "حجم صورة الشعار كبير جداً (الحد الأقصى ~300 KB)".to_string(),
+        ));
+    }
 
     let entries = [
         ("cafe_name", cafe_name.to_string()),
         ("tax_rate", tax.normalize().to_string()),
         ("service_fee_rate", service.normalize().to_string()),
         ("receipt_footer", payload.receipt_footer.trim().to_string()),
-        ("cafe_logo", payload.cafe_logo.trim().to_string()),
+        ("cafe_logo", cafe_logo),
+        ("logo_size", logo_size),
         ("qr_code_url", payload.qr_code_url.trim().to_string()),
         ("timezone", payload.timezone.trim().to_string()),
         ("time_format", payload.time_format.clone()),
@@ -1993,6 +2044,80 @@ pub async fn update_owner_settings(
     tx.commit().await?;
 
     get_owner_settings(pool).await
+}
+
+pub async fn get_owner_branch_details(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<OwnerBranchDetails, PosRepoError> {
+    let branch = list_owner_branches(pool)
+        .await?
+        .into_iter()
+        .find(|b| b.id == branch_id)
+        .ok_or_else(|| PosRepoError::NotFound("الفرع غير موجود".to_string()))?;
+
+    let mut conn = pool.acquire().await?;
+    let (_, currency_symbol) = load_default_currency_conn(&mut conn).await?;
+
+    let (sales_30d, paid_orders_30d): (Decimal, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(final_amount), 0.00), COUNT(*)::BIGINT
+         FROM invoices
+         WHERE branch_id = $1
+           AND status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= (CURRENT_DATE - INTERVAL '29 days')",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let staff = sqlx::query_as::<_, BranchDetailStaffRow>(
+        "SELECT id, username, name, role, email, phone
+         FROM users
+         WHERE branch_id = $1 AND deleted_at IS NULL
+         ORDER BY CASE role
+             WHEN 'branch_manager' THEN 1
+             WHEN 'cashier' THEN 2
+             WHEN 'waiter' THEN 3
+             ELSE 4
+         END, name ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let tables = sqlx::query_as::<_, BranchDetailTableRow>(
+        "SELECT id, number, status, capacity, location
+         FROM tables
+         WHERE branch_id = $1
+         ORDER BY number ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let recent_orders = sqlx::query_as::<_, OwnerRecentOrderRow>(
+        "SELECT o.id, o.daily_order_number, o.branch_id, b.name AS branch_name,
+                o.order_type, o.status, o.amount, o.created_at
+         FROM orders o
+         INNER JOIN branches b ON b.id = o.branch_id
+         WHERE o.branch_id = $1 AND o.deleted_at IS NULL
+         ORDER BY o.created_at DESC
+         LIMIT 25",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(OwnerBranchDetails {
+        branch,
+        currency_symbol,
+        sales_30d,
+        paid_orders_30d,
+        staff,
+        tables,
+        recent_orders,
+    })
 }
 
 pub async fn list_currencies(pool: &PgPool) -> Result<Vec<CurrencyRow>, PosRepoError> {

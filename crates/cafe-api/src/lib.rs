@@ -208,6 +208,11 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
         .route(
+            "/auth/profile",
+            get(auth::get_profile).post(auth::post_update_profile),
+        )
+        .route("/auth/change-password", post(auth::post_change_password))
+        .route(
             "/system/activation",
             get(auth::get_activation_status).post(auth::post_activate),
         )
@@ -219,23 +224,39 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/pos/orders/{id}", get(pos::get_order))
         .route("/pos/orders/{id}/items", post(pos::add_order_items))
         .route(
+            "/pos/orders/{id}/items/{item_id}/update",
+            post(pos::update_order_item),
+        )
+        .route(
             "/pos/orders/{id}/items/{item_id}/remove",
             post(pos::remove_order_item),
         )
         .route("/pos/orders/{id}/pay", post(pos::pay_order))
         .route("/pos/orders/{id}/cancel", post(pos::cancel_order))
+        .route("/pos/orders/{id}/restore", post(pos::restore_order))
+        .route("/pos/verify-manager", post(pos::verify_manager_authorization))
+        .route("/pos/customers/search", get(pos::search_customers))
         .route("/pos/checkout", post(pos::direct_checkout))
         .route("/pos/invoices", get(pos::list_invoices))
         .route("/pos/invoices/{id}", get(pos::get_invoice))
+        .route("/pos/invoices/{id}/cancel", post(pos::cancel_invoice))
         .route("/pos/shift-summary", get(pos::shift_summary))
         .route("/kds/queue", get(ops::get_kds_queue))
         .route("/orders/{id}/status", post(ops::post_order_status))
+        .route(
+            "/orders/{order_id}/items/{item_id}/status",
+            post(ops::post_order_item_status),
+        )
         .route("/floor/cashiers", get(ops::get_branch_cashiers))
         .route("/floor/tables", get(ops::get_floor_tables))
         .route("/floor/tables/{id}/status", post(ops::post_table_status))
         .route(
             "/floor/reservations",
             get(ops::get_reservations).post(ops::post_reservation),
+        )
+        .route(
+            "/floor/reservations/merge",
+            post(ops::post_merged_reservation),
         )
         .route(
             "/floor/reservations/{id}/status",
@@ -288,11 +309,26 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/manager/staff/{id}/delete",
             post(manager::post_delete_staff),
         )
+        .route("/manager/catalog", get(manager::get_catalog))
+        .route("/manager/products", post(manager::post_create_product))
+        .route(
+            "/manager/products/{id}/update",
+            post(manager::post_update_product),
+        )
+        .route("/manager/tables", post(manager::post_create_table))
+        .route("/manager/tables/{id}/update", post(manager::post_update_table))
+        .route("/manager/tables/{id}/delete", post(manager::post_delete_table))
+        .route(
+            "/manager/reports/financial",
+            get(manager::get_report_financial),
+        )
+        .route("/manager/reports/export.csv", get(manager::get_report_csv))
         .route("/owner/overview", get(owner::get_overview))
         .route(
             "/owner/branches",
             get(owner::get_branches).post(owner::post_create_branch),
         )
+        .route("/owner/branches/{id}/details", get(owner::get_branch_details))
         .route(
             "/owner/branches/{id}/update",
             post(owner::post_update_branch),
@@ -441,7 +477,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.8", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -472,7 +508,7 @@ mod tests {
     #[tokio::test]
     async fn health_includes_database_error_when_unconfigured() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false)
+            AppState::new(None, "0.2.0-beta.8", "INJEZLY_CAFE_2024".to_string(), false)
                 .with_db_error(Some("initdb exited with code 1".to_string())),
             None,
         );
@@ -497,7 +533,7 @@ mod tests {
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.8", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -521,7 +557,7 @@ mod tests {
     #[tokio::test]
     async fn cors_mirrors_tauri_origin_with_credentials() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.7", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.8", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
