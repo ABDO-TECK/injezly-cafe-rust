@@ -13,10 +13,12 @@ env:
 
 jobs:
   build-windows:
-    name: Build Windows All-in-One Installer
+    name: Build Windows All-in-One Installer & Delta Patches
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
 
       - uses: actions/setup-node@v4
         with:
@@ -43,12 +45,17 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$ver"
           if ($tag -match '-') {
             Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=true"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "channel=beta"
           } else {
             Add-Content -Path $env:GITHUB_OUTPUT -Value "prerelease=false"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "channel=stable"
           }
 
       - name: Build standalone LAN server binary
         run: cargo build --release -p cafe-server
+
+      - name: Build differential updater patch generator (cafe-patchgen)
+        run: cargo build --release -p cafe-updater --bin cafe-patchgen
 
       - name: Build Tauri v2 desktop executable (embeds web/dist)
         working-directory: crates/cafe-desktop
@@ -99,14 +106,87 @@ jobs:
             throw "ISCC compilation failed with exit code $LASTEXITCODE"
           }
 
+      - name: Generate slim bundle, binary delta patches, update-manifest.json & checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = "${{ steps.channel.outputs.version }}"
+          $tag = "$env:GITHUB_REF_NAME"
+          $channel = "${{ steps.channel.outputs.channel }}"
+          $stagingDir = Join-Path $env:GITHUB_WORKSPACE "installer\staging"
           $outDir = Join-Path $env:GITHUB_WORKSPACE "installer\output"
+          $patchgen = Join-Path $env:GITHUB_WORKSPACE "target\release\cafe-patchgen.exe"
+
           $setupExe = Get-ChildItem $outDir -Filter "Injezly-Cafe-*.exe" | Select-Object -First 1
           if (-not $setupExe) {
             throw "Installer .exe not found in $outDir"
           }
-          $hash = (Get-FileHash $setupExe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($setupExe.Name)" | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding ASCII
+
+          $bundleZip = Join-Path $outDir "Injezly-Cafe-$ver-app-files.zip"
+          & $patchgen bundle --app-dir $stagingDir --out $bundleZip
+          if ($LASTEXITCODE -ne 0) { throw "cafe-patchgen bundle failed" }
+
+          $deltaArgs = @()
+          $prevRoot = Join-Path $env:RUNNER_TEMP "prev_bundles"
+          New-Item -ItemType Directory -Force -Path $prevRoot | Out-Null
+
+          try {
+            $releasesJson = gh release list --limit 15 --json tagName,isDraft,isPrerelease | ConvertFrom-Json
+            $prevTags = @()
+            $latestAny = $releasesJson | Where-Object { -not $_.isDraft -and $_.tagName -ne $tag } | Select-Object -First 1
+            if ($latestAny) { $prevTags += $latestAny.tagName }
+            $latestStable = $releasesJson | Where-Object { -not $_.isDraft -and -not $_.isPrerelease -and $_.tagName -ne $tag } | Select-Object -First 1
+            if ($latestStable -and ($prevTags -notcontains $latestStable.tagName)) {
+              $prevTags += $latestStable.tagName
+            }
+
+            foreach ($prevTag in $prevTags) {
+              $prevVer = $prevTag.TrimStart('v')
+              $dlDir = Join-Path $prevRoot $prevVer
+              $extractDir = Join-Path $prevRoot ("extracted_" + $prevVer)
+              New-Item -ItemType Directory -Force -Path $dlDir, $extractDir | Out-Null
+              try {
+                gh release download $prevTag -p "*-app-files.zip" -D $dlDir
+                $prevZip = Get-ChildItem $dlDir -Filter "*-app-files.zip" | Select-Object -First 1
+                if ($prevZip) {
+                  Expand-Archive -Path $prevZip.FullName -DestinationPath $extractDir -Force
+                  $deltaOut = Join-Path $outDir "Injezly-Cafe-delta-$prevVer-to-$ver.injzpatch"
+                  & $patchgen delta --old $extractDir --new $stagingDir --from-version $prevVer --to-version $ver --channel $channel --out $deltaOut
+                  if ($LASTEXITCODE -eq 0) {
+                    & $patchgen verify --old $extractDir --patch $deltaOut --expected-new $stagingDir
+                    if ($LASTEXITCODE -eq 0) {
+                      $deltaArgs += @("--delta", $deltaOut)
+                    } else {
+                      Remove-Item $deltaOut -Force -ErrorAction SilentlyContinue
+                    }
+                  }
+                }
+              } catch {
+                Write-Host "Skipping binary delta generation from $($prevTag): $($_.Exception.Message)"
+              }
+            }
+          } catch {
+            Write-Host "Could not query previous releases for delta generation: $($_.Exception.Message)"
+          }
+
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+          git log -n 8 --pretty=format:"- %s" | Set-Content -Path $notesFile -Encoding UTF8
+
+          $manifestOut = Join-Path $outDir "update-manifest.json"
+          & $patchgen manifest --version $ver --channel $channel --app-dir $stagingDir --app-bundle $bundleZip --setup $setupExe.FullName @deltaArgs --notes-file $notesFile --out $manifestOut
+          if ($LASTEXITCODE -ne 0) { throw "cafe-patchgen manifest failed" }
+
+          $sumsPath = Join-Path $outDir "SHA256SUMS.txt"
+          Remove-Item $sumsPath -Force -ErrorAction SilentlyContinue
+          $sumLines = Get-ChildItem $outDir -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $sumLines | Set-Content -Path $sumsPath -Encoding ASCII
+
           Write-Host ("Generated Setup: {0} ({1:N2} MB)" -f $setupExe.Name, ($setupExe.Length / 1MB))
+          Write-Host ("Generated Slim App Bundle: {0} ({1:N2} MB)" -f (Split-Path -Leaf $bundleZip), ((Get-Item $bundleZip).Length / 1MB))
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -116,4 +196,7 @@ jobs:
           fail_on_unmatched_files: false
           files: |
             installer/output/Injezly-Cafe-*.exe
+            installer/output/Injezly-Cafe-*-app-files.zip
+            installer/output/Injezly-Cafe-delta-*.injzpatch
+            installer/output/update-manifest.json
             installer/output/SHA256SUMS.txt

@@ -122,3 +122,35 @@ pub async fn ensure_dev_activation(
     }
     Ok(())
 }
+
+pub async fn get_system_setting_value(
+    pool: &PgPool,
+    key: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT setting_value FROM system_settings WHERE setting_key = $1 LIMIT 1",
+    )
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn upsert_system_setting_value(
+    pool: &PgPool,
+    key: &str,
+    value: &str,
+    description: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value, setting_description)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (setting_key)
+         DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+    )
+    .bind(key)
+    .bind(value)
+    .bind(description)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

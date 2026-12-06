@@ -163,6 +163,7 @@ fn spawn_embedded_server(
     runtime: DesktopRuntimeState,
     pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>>,
     shutdown_rx: oneshot::Receiver<()>,
+    restart_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 ) {
     std::thread::spawn(move || {
         let mut effective_db_url = std::env::var("DATABASE_URL")
@@ -261,6 +262,11 @@ fn spawn_embedded_server(
                 .parse()
                 .expect("valid embedded server address");
 
+            let install_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(PathBuf::from))
+                .unwrap_or_else(|| runtime.data_dir.clone());
+
             let app_state = AppState::new(
                 db,
                 env!("CARGO_PKG_VERSION"),
@@ -269,6 +275,8 @@ fn spawn_embedded_server(
             )
             .with_db_error(db_error)
             .with_backup_dir(runtime.backup_dir.clone())
+            .with_update_paths(install_dir, runtime.data_dir.join("updates"))
+            .with_restart_trigger(restart_tx_slot)
             .with_node_meta(
                 "desktop-master",
                 runtime.bind_host.clone(),
@@ -386,8 +394,27 @@ fn main() {
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let shutdown_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>> =
         Arc::new(Mutex::new(Some(shutdown_tx)));
+    let (restart_tx, mut restart_rx) = oneshot::channel::<()>();
+    let restart_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>> =
+        Arc::new(Mutex::new(Some(restart_tx)));
     let shutdown_once = Arc::new(AtomicBool::new(false));
     let app_data_dir = runtime.data_dir.clone();
+
+    let shutdown_for_restart = shutdown_once.clone();
+    let tx_for_restart = shutdown_tx_slot.clone();
+    let pg_for_restart = pg_handle_slot.clone();
+    let data_for_restart = app_data_dir.clone();
+    std::thread::spawn(move || {
+        if restart_rx.blocking_recv().is_ok() {
+            perform_clean_shutdown(
+                &shutdown_for_restart,
+                &tx_for_restart,
+                &pg_for_restart,
+                &data_for_restart,
+            );
+            std::process::exit(0);
+        }
+    });
 
     spawn_embedded_server(
         is_production,
@@ -396,6 +423,7 @@ fn main() {
         runtime.clone(),
         pg_handle_slot.clone(),
         shutdown_rx,
+        restart_tx_slot,
     );
 
     let shutdown_for_window = shutdown_once.clone();

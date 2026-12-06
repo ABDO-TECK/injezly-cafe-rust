@@ -1272,6 +1272,37 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getUpdateConfig: () => apiFetch<UpdateConfigPayload>('/api/v1/owner/updates/config'),
+  saveUpdateConfig: (payload: UpdateConfigSavePayload) =>
+    apiFetch<UpdateConfigPayload>('/api/v1/owner/updates/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  checkUpdates: (channel?: UpdateChannel) =>
+    apiFetch<UpdateCheckPayload>('/api/v1/owner/updates/check', {
+      method: 'POST',
+      body: JSON.stringify(channel ? { channel } : {}),
+    }),
+  downloadUpdate: (channel?: UpdateChannel) =>
+    apiFetch<StagedUpdatePayload>('/api/v1/owner/updates/download', {
+      method: 'POST',
+      body: JSON.stringify(channel ? { channel } : {}),
+    }),
+  stageLocalUpdate: (file: File, targetVersion?: string) => {
+    const qs = new URLSearchParams({ filename: file.name });
+    if (targetVersion && targetVersion.trim()) {
+      qs.set('target_version', targetVersion.trim());
+    }
+    return apiFetch<StagedUpdatePayload>(`/api/v1/owner/updates/stage-local?${qs.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+  },
+  applyUpdate: () =>
+    apiFetch<UpdateApplyPayload>('/api/v1/owner/updates/apply', {
+      method: 'POST',
+    }),
 };
 
 export type PrinterRole = 'receipt' | 'kitchen' | 'bar' | 'both';
@@ -1360,4 +1391,77 @@ export interface PrintActionPayload {
   branch_id?: number | null;
   printer_id?: number | null;
   open_drawer?: boolean;
+}
+
+export type UpdateChannel = 'stable' | 'beta';
+export type TransferMode = 'binary_delta' | 'app_file_diff' | 'full_setup' | 'none';
+
+export interface StagedUpdatePayload {
+  target_version: string;
+  from_version: string;
+  channel: UpdateChannel;
+  transfer_mode: TransferMode;
+  staged_dir: string;
+  reconstructed_files: number;
+  deleted_files: number;
+  staged_at: string;
+}
+
+export interface UpdateConfigPayload {
+  current_version: string;
+  channel: UpdateChannel;
+  github_repo: string;
+  custom_feed_url: string;
+  has_github_token: boolean;
+  auto_check: boolean;
+  last_checked_at: string | null;
+  staged: StagedUpdatePayload | null;
+  install_dir: string;
+  updates_dir: string;
+}
+
+export interface UpdateConfigSavePayload {
+  channel?: UpdateChannel;
+  github_repo?: string;
+  custom_feed_url?: string;
+  github_token?: string;
+  auto_check?: boolean;
+}
+
+export interface UpdateCheckPayload {
+  current_version: string;
+  active_channel: UpdateChannel;
+  update_available: boolean;
+  latest_version: string | null;
+  latest_channel: UpdateChannel | null;
+  transfer_mode: TransferMode;
+  download_filename: string | null;
+  download_url: string | null;
+  download_size: number;
+  download_sha256: string | null;
+  app_bundle_filename?: string | null;
+  app_bundle_url?: string | null;
+  app_bundle_size?: number;
+  app_bundle_sha256?: string | null;
+  full_setup_filename: string | null;
+  full_setup_url: string | null;
+  full_setup_size: number;
+  saved_bytes: number;
+  savings_percent: number;
+  changed_files_count: number;
+  deleted_files_count: number;
+  notes: string;
+  published_at: string | null;
+  stable_migration_available: boolean;
+  latest_stable_version: string | null;
+  latest_stable_notes: string | null;
+}
+
+export interface UpdateApplyPayload {
+  launched: boolean;
+  target_version: string;
+  requires_elevation: boolean;
+  script_path: string;
+  plan_path: string;
+  log_path: string;
 }

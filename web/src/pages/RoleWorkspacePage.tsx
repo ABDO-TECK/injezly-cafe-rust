@@ -20,6 +20,7 @@ import { ComponentKitView } from './ComponentKitView';
 import { KitchenDisplayView } from './KitchenDisplayView';
 import { OwnerWorkspaceView } from './OwnerWorkspaceView';
 import { PrintersWorkspaceView } from './PrintersWorkspaceView';
+import { UpdatesWorkspaceView } from './UpdatesWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
 
 interface StageRow {
@@ -39,7 +40,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '5', version: 'v0.1.0-alpha.5', nameAr: 'لوحة مدير الفرع والمخزون', nameEn: 'Branch Manager & Inventory', state: 'done' },
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'done' },
   { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'done' },
-  { id: '8', version: 'v0.2.0-beta.4', nameAr: 'تثبيت Beta، PostgreSQL المدمج وInno Setup الشامل', nameEn: 'Beta Hardening, Embedded DB & All-in-One Setup', state: 'current' },
+  { id: '8', version: 'v0.2.0-beta.4', nameAr: 'تثبيت Beta، PostgreSQL المدمج وInno Setup الشامل', nameEn: 'Beta Hardening, Embedded DB & All-in-One Setup', state: 'done' },
+  { id: '9', version: 'v0.2.0-beta.5', nameAr: 'نظام التحديثات التفاضلي (Beta / Stable) وإصدار Setup', nameEn: 'Differential Binary Updater & Dual Channels', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -53,6 +55,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'users', label: t('المستخدمون', 'Users'), icon: 'users' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
         { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
+        { id: 'updates', label: t('التحديثات', 'Updates'), icon: 'download' },
         { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
         { id: 'pos', label: t('نقطة البيع', 'POS'), icon: 'pos' },
         { id: 'floor', label: t('الطاولات', 'Floor'), icon: 'table' },
@@ -148,13 +151,15 @@ export function RoleWorkspacePage() {
     (user.role !== 'employee' && activeNav === 'kitchen');
   const isPrintersView =
     (user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'printers';
+  const isUpdatesView = user.role === 'owner' && activeNav === 'updates';
   const hideOuterHead =
     isOwnerWorkspaceView ||
     isBranchManagerView ||
     (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) ||
     isWaiterFloorView ||
     isKitchenView ||
-    isPrintersView;
+    isPrintersView ||
+    isUpdatesView;
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -264,7 +269,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.4'}
+              {health?.version ?? 'v0.2.0-beta.5'}
             </Badge>
           </div>
         </div>
@@ -296,6 +301,8 @@ export function RoleWorkspacePage() {
           currentUserId={user.id}
           onNavigateTab={(next) => setActiveNav(next)}
         />
+      ) : isUpdatesView ? (
+        <UpdatesWorkspaceView />
       ) : isPrintersView ? (
         <PrintersWorkspaceView branchId={posBranchId} userRole={user.role} />
       ) : isKitchenView ? (

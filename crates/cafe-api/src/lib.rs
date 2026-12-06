@@ -7,11 +7,12 @@ pub mod pos;
 pub mod printing;
 pub mod rate_limit;
 pub mod realtime;
+pub mod updater;
 
 use crate::rate_limit::LoginRateLimiter;
 use crate::realtime::RealtimeHub;
 use axum::{
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderValue, StatusCode},
     routing::{get, post},
     Json, Router,
@@ -41,6 +42,9 @@ pub struct AppState {
     pub login_limiter: Arc<LoginRateLimiter>,
     pub realtime: Arc<RealtimeHub>,
     pub backup_dir: PathBuf,
+    pub install_dir: PathBuf,
+    pub updates_dir: PathBuf,
+    pub restart_tx: Option<Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>>,
     pub node_mode: &'static str,
     pub bind_host: String,
     pub bind_port: u16,
@@ -59,6 +63,11 @@ impl AppState {
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join("injezly_cafe_backups"));
+        let install_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(PathBuf::from))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let updates_dir = std::env::temp_dir().join("injezly_cafe_updates");
         Self {
             db,
             db_error: None,
@@ -68,6 +77,9 @@ impl AppState {
             login_limiter: Arc::new(LoginRateLimiter::default()),
             realtime: Arc::new(RealtimeHub::default()),
             backup_dir,
+            install_dir,
+            updates_dir,
+            restart_tx: None,
             node_mode: "lan-server",
             bind_host: "0.0.0.0".to_string(),
             bind_port: 8080,
@@ -82,6 +94,20 @@ impl AppState {
 
     pub fn with_backup_dir(mut self, dir: PathBuf) -> Self {
         self.backup_dir = dir;
+        self
+    }
+
+    pub fn with_update_paths(mut self, install_dir: PathBuf, updates_dir: PathBuf) -> Self {
+        self.install_dir = install_dir;
+        self.updates_dir = updates_dir;
+        self
+    }
+
+    pub fn with_restart_trigger(
+        mut self,
+        tx: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
+    ) -> Self {
+        self.restart_tx = Some(tx);
         self
     }
 
@@ -350,7 +376,18 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/print/kitchen/{order_id}",
             post(printing::post_print_kitchen),
         )
-        .route("/print/cash-drawer", post(printing::post_open_cash_drawer));
+        .route("/print/cash-drawer", post(printing::post_open_cash_drawer))
+        .route(
+            "/owner/updates/config",
+            get(updater::get_config).post(updater::post_config),
+        )
+        .route("/owner/updates/check", post(updater::post_check))
+        .route("/owner/updates/download", post(updater::post_download))
+        .route(
+            "/owner/updates/stage-local",
+            post(updater::post_stage_local).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route("/owner/updates/apply", post(updater::post_apply));
 
     let mut router = Router::new()
         .nest("/api/v1", api_routes)
@@ -397,7 +434,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.4", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -428,7 +465,7 @@ mod tests {
     #[tokio::test]
     async fn health_includes_database_error_when_unconfigured() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.4", "INJEZLY_CAFE_2024".to_string(), false)
+            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false)
                 .with_db_error(Some("initdb exited with code 1".to_string())),
             None,
         );
@@ -453,7 +490,7 @@ mod tests {
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.4", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -477,7 +514,7 @@ mod tests {
     #[tokio::test]
     async fn cors_mirrors_tauri_origin_with_credentials() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.4", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 

@@ -4,6 +4,7 @@ members = [
     "crates/cafe-domain",
     "crates/cafe-security",
     "crates/cafe-printer",
+    "crates/cafe-updater",
     "crates/cafe-db",
     "crates/cafe-api",
     "crates/cafe-server",
@@ -11,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0-beta.4"
+version = "0.2.0-beta.5"
 edition = "2021"
 license = "UNLICENSED"
 authors = ["ABDO-TECK"]
@@ -39,8 +40,13 @@ hex = "0.4"
 subtle = "2"
 aes-gcm = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
+qbsdiff = "1.4"
+semver = { version = "1", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 cafe-domain = { path = "crates/cafe-domain" }
 cafe-security = { path = "crates/cafe-security" }
 cafe-printer = { path = "crates/cafe-printer" }
+cafe-updater = { path = "crates/cafe-updater" }
 cafe-db = { path = "crates/cafe-db" }
 cafe-api = { path = "crates/cafe-api" }

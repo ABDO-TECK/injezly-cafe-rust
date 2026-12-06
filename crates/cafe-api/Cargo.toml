@@ -11,6 +11,7 @@ cafe-db.workspace = true
 cafe-domain.workspace = true
 cafe-printer.workspace = true
 cafe-security.workspace = true
+cafe-updater.workspace = true
 chrono.workspace = true
 hex.workspace = true
 rust_decimal.workspace = true

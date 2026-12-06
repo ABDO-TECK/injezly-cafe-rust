@@ -156,7 +156,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.4",
+        "0.2.0-beta.5",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )
@@ -179,7 +179,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
         .unwrap();
     assert_eq!(node_resp.status(), StatusCode::OK);
     let node_json = body_json(node_resp).await;
-    assert_eq!(node_json["version"], "0.2.0-beta.4");
+    assert_eq!(node_json["version"], "0.2.0-beta.5");
     assert_eq!(node_json["node_mode"], "desktop-master");
 
     // 2. Cashier gets 403 trying to register a printer
