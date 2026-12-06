@@ -1,15 +1,38 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.2.0-beta.4` (Pre-release منشور على GitHub — إصلاح تعليق التثبيت مع تهيئة تلقائية فورية عند أول تشغيل)
+- **الإصدار الحالي:** `v0.2.0-beta.5` (Pre-release منشور على GitHub — نظام التحديثات التفاضلي Binary Delta + قناتي Beta/Stable)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة المكتملة:** المرحلة 8 (`v0.2.0-beta.4`) — إزالة تعليق أنابيب PowerShell أثناء التثبيت، فحص المنافذ الآمنة، الإغلاق التام عند زر `X`، والإزالة الشاملة عند إلغاء التثبيت
-- **الخطوة القادمة:** المرحلة 9 (`v0.2.0-beta.x`) — استلام الملاحظات الميدانية وإضافة الميزات الجديدة المطلوبة واختبارها قبل الإصدار المستقر `v1.0.0`
+- **المرحلة المكتملة:** المرحلة 9 (`v0.2.0-beta.5`) — نظام التحديثات التفاضلي الذكي (`qbsdiff` Binary Delta + App File Diff) بدعم قناتي `Beta` و`Stable` والترقية الفورية إلى المستقر، مع نشر مُثبّت `Setup.exe` كامل مع كل إصدار
+- **الخطوة القادمة:** المرحلة 9 (`v0.2.0-beta.6+`) — الميزات الميدانية التالية والتحقق من أول حزمة `.injzpatch` تفاضلية تلقائية بين `beta.5` و`beta.6`
 
 ---
 
 ## سجل المراحل
+
+### المرحلة 9 — نظام التحديثات التفاضلي الذكي (`v0.2.0-beta.5`) ✅
+- **ما تم تنفيذه:**
+  - **مكتبة وأداة التحديث التفاضلي (`crates/cafe-updater` + `cafe-patchgen` CLI):**
+    - محرك فروقات ثنائية حقيقي باستخدام `qbsdiff = "1.4"` داخل صيغة الحزمة `INJZPATCH1` (`.injzpatch`) يرسل فقط التعديلات الثنائية داخل الملفات المتغيرة (0 بايت للملفات غير المتغيرة، وبدون المساس أبداً بـ `pgsql/` أو `pgdata/` أو `.env` أو `unins000.*`).
+    - آلية بديلة تلقائية (`AppFileDiff`) عبر حزمة التطبيق المصغرة `app-files.zip` التي تتحقق من `SHA-256` لكل ملف وتستخرج الملفات المختلفة فقط (مثلاً عند القفز عبر عدة إصدارات أو الانتقال من `Beta` إلى `Stable`).
+    - محلل إصدارات (`semver`) مزدوج القنوات (`beta` و`stable`) مع اكتشاف تلقائي لجاهزية الانتقال من `Beta` إلى `Stable` (`stable_migration_available`) بضغطة واحدة.
+    - دعم مصادر متعددة: GitHub Releases (العامة أو الخاصة عبر رمز قراءة اختياري)، أو رابط HTTPS مخصص، أو استيراد حزمة محلية بدون إنترنت (`.injzpatch` / `app-files.zip`).
+  - **مسارات المالك وواجهة إدارة التحديثات والترقية الآمنة (`crates/cafe-api/src/updater.rs`، `main.rs`، `UpdatesWorkspaceView.tsx`، `apply-update.ps1`):**
+    - 6 مسارات تحت `/api/v1/owner/updates/*` محمية بدور `Owner` لإدارة القناة، الفحص، التحميل الموثّق، الاستيراد المحلي، والتطبيق مع إعادة التشغيل النظيف لخادم Axum وPostgreSQL.
+    - أداة التطبيق [apply-update.ps1](file:///c:/xampp/htdocs/injezly_cafe_rust/installer/scripts/apply-update.ps1) تنشئ نسخة تراجع (`rollback`) تلقائية قبل استبدال الملفات المتغيرة فقط وتعيد تشغيل التطبيق بسلام في جلسة المستخدم العادية.
+  - **ترقية خط إصدار GitHub Actions (`.github/workflows/release.yml`):**
+    - بناء `cafe-patchgen` وإنتاج ونشر 4 مخرجات مع كل إصدار: `Setup.exe` الكامل، `app-files.zip` المصغر، حزم الفروقات الثنائية `*.injzpatch` (ابتداءً من الإصدار القادم مقارنة بـ `beta.5` وما يليه)، `update-manifest.json`، و`SHA256SUMS.txt`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `47592508404`: نجحت جميع الوظائف الثلاث (`Frontend` في 18ث، `Tauri v2 Desktop Check (Windows)` في 2د35ث، `Rust Workspace + PostgreSQL Tests` في 3د37ث شاملة `clippy` واختبارات وحدة `cafe-updater` واختبار التكامل `stage9_updater_integration` و`cargo fmt`).
+  - `Release Build (Alpha / Beta / Stable)` Run `47592867218` للوسم `v0.2.0-beta.5`: نجح (`25m56s`) مع اجتياز اختبار الدخان الكامل (`PG16 scram-sha-256 + migrations + /api/v1/health database=connected + version=0.2.0-beta.5`، حجم الحزمة قبل الضغط `101.16 MB`)، ونُشر على الرابط `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.5` مع المخرجات التالية:
+    - `Injezly-Cafe-0.2.0-beta.5-Windows-x64-Setup.exe` (**47.52 MB** — المُثبّت الشامل الكامل للأجهزة الجديدة)
+    - `Injezly-Cafe-0.2.0-beta.5-app-files.zip` (**12.55 MB** — حزمة التطبيق فقط دون قاعدة البيانات أو المتطلبات)
+    - `update-manifest.json` (**3.35 KB** — فهرس التحديثات وبصمات SHA-256 والملفات)
+    - `SHA256SUMS.txt`
+- **أين توقفنا:**
+  - اكتمل إطلاق `v0.2.0-beta.5` بنظام التحديثات التفاضلي بالكامل ومُثبّت Setup الكامل، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
+
 
 ### المرحلة 8 — تحديث التثبيت السريع الخالي من التعليق (`v0.2.0-beta.4`) ✅
 - **المشكلة المرصودة في `v0.2.0-beta.3`:**
