@@ -1306,6 +1306,14 @@ pub async fn update_order_item(
     Ok(detail)
 }
 
+#[derive(Debug, FromRow)]
+struct RestorableOrderRow {
+    id: i64,
+    table_id: Option<i64>,
+    status: String,
+    updated_at: DateTime<Utc>,
+}
+
 pub async fn restore_cancelled_order(
     pool: &PgPool,
     branch_id: i64,
@@ -1314,8 +1322,8 @@ pub async fn restore_cancelled_order(
 ) -> Result<OrderDetail, PosRepoError> {
     let mut tx = pool.begin().await?;
 
-    let row: Option<(i64, Option<i64>, String, Option<String>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT id, table_id, status, notes, updated_at
+    let row = sqlx::query_as::<_, RestorableOrderRow>(
+        "SELECT id, table_id, status, updated_at
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -1325,7 +1333,12 @@ pub async fn restore_cancelled_order(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((oid, table_id_opt, status, _notes, updated_at)) = row else {
+    let Some(RestorableOrderRow {
+        id: oid,
+        table_id: table_id_opt,
+        status,
+        updated_at,
+    }) = row else {
         return Err(PosRepoError::NotFound(
             "الطلب غير موجود في هذا الفرع".to_string(),
         ));

@@ -563,7 +563,7 @@ pub async fn post_update_product(
         .realtime
         .publish(branch_id, "availability_updated", updated.id, Some("product"))
         .await;
-    Ok(Json(updated)))
+    Ok(Json(updated))
 }
 
 pub async fn post_create_table(
