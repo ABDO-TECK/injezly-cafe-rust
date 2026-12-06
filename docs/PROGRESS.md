@@ -4,12 +4,19 @@
 - **الإصدار الحالي:** `v0.2.0-beta.6` (Pre-release منشور على GitHub — أول تحديث تفاضلي ثنائي حي `.injzpatch` + إصلاح محاذاة الجداول وتنظيم عمود الأصناف)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة المكتملة:** المرحلة 9 (`v0.2.0-beta.6`) — إطلاق أول حزمة `Binary Delta` حقيقية بين `v0.2.0-beta.5` و`v0.2.0-beta.6` بحجم **1.08 MB** فقط مع إصلاح محاذاة الأعمدة الرقمية في `DataTable` وتنظيم عمود الأصناف بالفئات المركزية
-- **الخطوة القادمة:** اختبار التحديث التفاضلي الحي على نسخة `v0.2.0-beta.5` ثم متابعة الميزات الميدانية التالية
+- **المرحلة المكتملة:** المرحلة 9 (`v0.2.0-beta.6`) — إطلاق أول حزمة `Binary Delta` حقيقية بين `v0.2.0-beta.5` و`v0.2.0-beta.6` بحجم **1.08 MB** فقط مع إصلاح محاذاة الأعمدة الرقمية في `DataTable` وتنظيم عمود الأصناف بالفئات المركزية + اعتماد الدستور الهندسي للمشروع
+- **الخطوة القادمة:** اختبار التحديث التفاضلي الحي على نسخة `v0.2.0-beta.5` ثم متابعة الميزات الميدانية التالية وفق [الدستور الهندسي](ENGINEERING_CONSTITUTION.md)
 
 ---
 
 ## سجل المراحل
+
+### حوكمة المشروع والدستور الهندسي للمطورين ونماذج الذكاء الاصطناعي ✅
+- **ما تم إضافته:**
+  - [AGENTS.md](../AGENTS.md) و[CLAUDE.md](../CLAUDE.md) و[.github/copilot-instructions.md](../.github/copilot-instructions.md): دستور العمل الموحد لأي مطوّر أو نموذج ذكاء اصطناعي (الخطوط الحمراء، دورة العمل من 8 خطوات من التحليل وتذكرة GitHub إلى `CI` ثم `Beta` أولاً ثم `Stable`).
+  - [ENGINEERING_CONSTITUTION.md](ENGINEERING_CONSTITUTION.md): الدليل الهندسي الشامل (المعمارية، بوابات الجودة والأمان، الدروس التقنية في Windows PG16 وSQLx وIIDS، وبروتوكول نماذج الذكاء الاصطناعي).
+  - [UPDATES_AND_RELEASES.md](UPDATES_AND_RELEASES.md): شرح نظام التحديثات التفاضلي الثلاثي (`Binary Delta .injzpatch` + `AppFileDiff app-files.zip` + `Setup.exe` الكامل)، قاعدة `Beta-First Always` حتى بعد وجود `Stable`، وقائمة الـ 18 ملفاً لتحديث الإصدارات.
+  - قوالب GitHub Issues: [bug_report.md](../.github/ISSUE_TEMPLATE/bug_report.md) و[feature_request.md](../.github/ISSUE_TEMPLATE/feature_request.md).
 
 ### المرحلة 9 — أول تحديث تفاضلي ثنائي حي + إصلاح محاذاة الجداول (`v0.2.0-beta.6`) ✅
 - **ما تم تنفيذه:**
