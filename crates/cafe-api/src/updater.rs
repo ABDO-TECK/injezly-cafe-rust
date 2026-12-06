@@ -227,10 +227,12 @@ pub async fn post_config(
 
     let _ = log_activity(
         pool,
-        Some(auth.0.id),
+        auth.0.id,
         "update_config_updated",
-        Some(&format!("تحديث إعدادات التحديث إلى قناة {}", cfg.channel.as_str())),
-        None,
+        Some(&format!(
+            "تحديث إعدادات التحديث إلى قناة {}",
+            cfg.channel.as_str()
+        )),
         None,
     )
     .await;
@@ -304,13 +306,12 @@ pub async fn post_download(
 
     let _ = log_activity(
         pool,
-        Some(auth.0.id),
+        auth.0.id,
         "update_staged",
         Some(&format!(
             "تم تجهيز التحديث {} -> {} ({} ملف)",
             staged.from_version, staged.target_version, staged.reconstructed_files
         )),
-        None,
         None,
     )
     .await;
@@ -365,13 +366,12 @@ pub async fn post_stage_local(
 
     let _ = log_activity(
         pool,
-        Some(auth.0.id),
+        auth.0.id,
         "update_staged_local",
         Some(&format!(
             "تجهيز حزمة تحديث محلية {} ({} ملف)",
             raw_name, staged.reconstructed_files
         )),
-        None,
         None,
     )
     .await;
@@ -392,10 +392,9 @@ pub async fn post_apply(
 
     let _ = log_activity(
         pool,
-        Some(auth.0.id),
+        auth.0.id,
         "update_applied",
         Some(&format!("بدء تطبيق التحديث إلى {}", launched.target_version)),
-        None,
         None,
     )
     .await;

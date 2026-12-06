@@ -113,6 +113,7 @@ pub fn launch_staged_update(
     updates_dir: &Path,
     relaunch_exe: &Path,
 ) -> Result<ApplyLaunchResult, UpdaterError> {
+    #[allow(unused_mut)]
     let (_staged, mut result) = prepare_apply_plan(install_dir, updates_dir, relaunch_exe)?;
 
     #[cfg(windows)]
