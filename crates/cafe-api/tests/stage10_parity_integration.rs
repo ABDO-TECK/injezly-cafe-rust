@@ -444,7 +444,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     )
     .await;
     assert_eq!(restore_ord_resp.status(), StatusCode::OK);
-    assert_eq!(body_json(restore_ord_resp).await["status"], "pending");
+    assert_eq!(body_json(restore_ord_resp).await["status"], "preparing");
 
     // 5. Owner Read-Only Billing Guard: Owner and Manager get 403 on /pay; Cashier succeeds
     let owner_pay_resp = api_call(
@@ -503,6 +503,17 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     .await;
     assert_eq!(verify_ok.status(), StatusCode::OK);
     assert_eq!(body_json(verify_ok).await["authorized"], true);
+
+    // Kitchen marks restored order ready before Cashier payment
+    let mark_ready_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/status"),
+        &kitchen_token,
+        Some(json!({ "status": "ready" })),
+    )
+    .await;
+    assert_eq!(mark_ready_resp.status(), StatusCode::OK);
 
     // Cashier pays order -> receives receipt with QR SVG + logo_size
     let pay_ok_resp = api_call(
