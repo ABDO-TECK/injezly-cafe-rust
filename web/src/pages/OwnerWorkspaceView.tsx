@@ -818,7 +818,16 @@ export function OwnerWorkspaceView({
         </div>
       ),
     },
-    { key: 'cnt', header: t('الأصناف', 'Products'), numeric: true, render: (c) => c.product_count },
+    {
+      key: 'cnt',
+      header: t('الأصناف', 'Products'),
+      numeric: true,
+      render: (c) => (
+        <Badge tone={c.product_count > 0 ? 'neutral' : 'warn'} mono>
+          {c.product_count}
+        </Badge>
+      ),
+    },
     {
       key: 'br',
       header: t('نطاق الفروع', 'Branch Scope'),

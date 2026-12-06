@@ -41,7 +41,7 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '6', version: 'v0.1.0-alpha.6', nameAr: 'لوحة المالك، التقارير، والنسخ المشفر', nameEn: 'Owner, Reports & Encrypted Backups', state: 'done' },
   { id: '7', version: 'v0.1.0-alpha.7', nameAr: 'الطباعة الحرارية ESC/POS وتغليف Tauri', nameEn: 'Native ESC/POS & Tauri Bundle', state: 'done' },
   { id: '8', version: 'v0.2.0-beta.4', nameAr: 'تثبيت Beta، PostgreSQL المدمج وInno Setup الشامل', nameEn: 'Beta Hardening, Embedded DB & All-in-One Setup', state: 'done' },
-  { id: '9', version: 'v0.2.0-beta.5', nameAr: 'نظام التحديثات التفاضلي (Beta / Stable) وإصدار Setup', nameEn: 'Differential Binary Updater & Dual Channels', state: 'current' },
+  { id: '9', version: 'v0.2.0-beta.6', nameAr: 'نظام التحديثات التفاضلي (Beta / Stable) وإصلاح واجهة الجداول', nameEn: 'Differential Binary Updater & Table UI Polish', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -269,7 +269,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.5'}
+              {health?.version ?? 'v0.2.0-beta.6'}
             </Badge>
           </div>
         </div>

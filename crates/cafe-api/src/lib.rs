@@ -434,7 +434,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -465,7 +465,7 @@ mod tests {
     #[tokio::test]
     async fn health_includes_database_error_when_unconfigured() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false)
+            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false)
                 .with_db_error(Some("initdb exited with code 1".to_string())),
             None,
         );
@@ -490,7 +490,7 @@ mod tests {
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -514,7 +514,7 @@ mod tests {
     #[tokio::test]
     async fn cors_mirrors_tauri_origin_with_credentials() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.5", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.6", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 

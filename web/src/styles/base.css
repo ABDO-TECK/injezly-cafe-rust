@@ -821,6 +821,21 @@ textarea {
   vertical-align: middle;
 }
 
+.ids-table th.ids-table-num-col,
+.ids-table td.ids-table-num-col {
+  text-align: start;
+  white-space: nowrap;
+}
+
+.ids-table td.ids-table-num-col {
+  font-variant-numeric: tabular-nums;
+}
+
+.ids-table th.ids-num,
+.ids-table td.ids-num {
+  display: table-cell;
+}
+
 .ids-table tbody tr:last-child td {
   border-bottom: 0;
 }

@@ -78,7 +78,9 @@ export function DataTable<T>({
         <thead>
           <tr>
             {columns.map((col) => (
-              <th key={col.key}>{col.header}</th>
+              <th key={col.key} className={col.numeric ? 'ids-table-num-col' : undefined}>
+                {col.header}
+              </th>
             ))}
           </tr>
         </thead>
@@ -86,8 +88,8 @@ export function DataTable<T>({
           {rows.map((row) => (
             <tr key={rowKey(row)}>
               {columns.map((col) => (
-                <td key={col.key} className={col.numeric ? 'ids-num' : undefined}>
-                  {col.render(row)}
+                <td key={col.key} className={col.numeric ? 'ids-table-num-col' : undefined}>
+                  {col.numeric ? <span className="ids-num">{col.render(row)}</span> : col.render(row)}
                 </td>
               ))}
             </tr>
