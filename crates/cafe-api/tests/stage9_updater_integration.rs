@@ -4,6 +4,8 @@ use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use axum::Router;
 use cafe_api::{build_router, AppState};
+use cafe_db::system_repo;
+use cafe_security::activation::{generate_serial, read_hardware_fingerprint};
 use cafe_security::password::hash_password;
 use cafe_updater::manifest::{ArtifactInfo, DeltaArtifact, ReleaseManifest, UpdateChannel};
 use cafe_updater::patch::{create_app_bundle_zip, create_delta_patch, sha256_file};
@@ -89,7 +91,13 @@ struct MockFeedState {
     artifacts_dir: std::path::PathBuf,
 }
 
-async fn serve_feed(State(st): State<MockFeedState>) -> (StatusCode, [(axum::http::header::HeaderName, &'static str); 1], Vec<u8>) {
+async fn serve_feed(
+    State(st): State<MockFeedState>,
+) -> (
+    StatusCode,
+    [(axum::http::header::HeaderName, &'static str); 1],
+    Vec<u8>,
+) {
     (
         StatusCode::OK,
         [(CONTENT_TYPE, "application/json")],
@@ -114,15 +122,33 @@ async fn stage9_updater_channels_binary_delta_and_local_patch() {
         return;
     };
 
+    let mut _lock_conn = pool.acquire().await.expect("acquire lock connection");
+    sqlx::query("SELECT pg_advisory_lock(9001001)")
+        .execute(&mut *_lock_conn)
+        .await
+        .expect("acquire global integration lock");
+
     let seed = cafe_db::seed::seed_defaults(&pool, &hash_password("admin123").unwrap())
         .await
         .unwrap();
+
+    let fp = read_hardware_fingerprint();
+    let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, "INJEZLY_CAFE_2024");
+    system_repo::activate_system(&pool, &expected_serial, &fp.processor_id, &fp.hdd_id)
+        .await
+        .expect("activate system");
+
+    sqlx::query("DELETE FROM system_settings WHERE setting_key = 'last_valid_time'")
+        .execute(&pool)
+        .await
+        .expect("reset clock");
 
     let cashier_hash = hash_password("cashierPass#9").unwrap();
     sqlx::query(
         "INSERT INTO users (username, name, email, password, role, branch_id)
          VALUES ('stage9_cashier', 'Cashier Nine', 'c9@injezly.local', $1, 'cashier', $2)
-         ON CONFLICT (username) DO UPDATE SET password = EXCLUDED.password",
+         ON CONFLICT (username) WHERE deleted_at IS NULL
+         DO UPDATE SET password = EXCLUDED.password, branch_id = EXCLUDED.branch_id",
     )
     .bind(&cashier_hash)
     .bind(seed.main_branch_id)
