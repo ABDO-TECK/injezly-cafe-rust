@@ -876,6 +876,19 @@ export const apiClient = {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}${qs}`);
   },
+  editPosOrder: (
+    orderId: number,
+    payload: {
+      branch_id?: number | null;
+      table_id?: number | null;
+      notes?: string;
+      items: OrderItemRequest[];
+    },
+  ) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/edit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   addPosOrderItems: (
     orderId: number,
     payload: { branch_id?: number | null; items: OrderItemRequest[]; notes?: string },
@@ -1025,8 +1038,11 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null, status }),
     }),
-  listReservations: (branchId?: number | null) => {
-    const qs = branchId ? `?branch_id=${branchId}` : '';
+  listReservations: (branchId?: number | null, activeOnly = false) => {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch_id', String(branchId));
+    if (activeOnly) params.set('active_only', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
     return apiFetch<TableReservation[]>(`/api/v1/floor/reservations${qs}`);
   },
   createReservation: (payload: {

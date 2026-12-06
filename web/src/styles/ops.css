@@ -13,8 +13,14 @@
   gap: 10px;
 }
 
+.ops-floor-grid-full {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .ops-table-card {
-  min-height: 138px;
+  min-height: 158px;
   padding: 14px;
   text-align: start;
   background: var(--ids-panel);
@@ -23,9 +29,66 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
+  gap: 10px;
   transition: border-color var(--ids-motion-fast) ease, background-color var(--ids-motion-fast) ease;
+}
+
+.ops-table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--ids-border);
+}
+
+.ops-table-actions .ids-btn {
+  min-height: 40px;
+  padding-inline: 10px;
+  flex: 1 1 auto;
+}
+
+.ops-order-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ops-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.ops-menu-card {
+  padding: 12px;
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-card);
+  background: var(--ids-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.ops-variant-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ops-variant-pills .ids-btn {
+  min-height: 36px;
+  flex: 1 1 auto;
+}
+
+.ops-cart-line {
+  padding: 10px;
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-card);
+  background: var(--ids-surface);
+  display: grid;
+  gap: 8px;
 }
 
 .ops-table-card:hover {
@@ -145,10 +208,14 @@
   .ops-floor-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .ops-floor-grid-full {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .ops-kds-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .ops-floor-layout {
+  .ops-floor-layout,
+  .ops-order-editor-grid {
     grid-template-columns: 1fr;
   }
   .ops-detail-panel {
@@ -157,8 +224,9 @@
 }
 
 @media (max-width: 760px) {
-  .ops-floor-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .ops-floor-grid,
+  .ops-floor-grid-full {
+    grid-template-columns: 1fr;
   }
   .ops-kds-grid {
     grid-template-columns: 1fr;

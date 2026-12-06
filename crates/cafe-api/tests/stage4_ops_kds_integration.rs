@@ -109,7 +109,7 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.8",
+        "0.2.0-beta.9",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -213,8 +213,8 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
         .iter()
         .any(|t| t["id"].as_i64() == Some(order_id)));
 
-    // 2. KDS transitions: pending -> preparing -> ready -> delivered + invalid jump 422
-    let prep_resp = build_router(state.clone(), None)
+    // 2. Barista display is strictly read-only (403 on status changes); Waiter picks up from Barista (pending -> ready) then delivers to guest/cashier (ready -> delivered)
+    let barista_forbidden = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -226,22 +226,7 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
         )
         .await
         .unwrap();
-    assert_eq!(prep_resp.status(), StatusCode::OK);
-    assert_eq!(body_json(prep_resp).await["status"], "preparing");
-
-    let bad_jump = build_router(state.clone(), None)
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/api/v1/orders/{order_id}/status"))
-                .header(CONTENT_TYPE, "application/json")
-                .header(AUTHORIZATION, format!("Bearer {kitchen_token}"))
-                .body(Body::from(json!({ "status": "pending" }).to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(bad_jump.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(barista_forbidden.status(), StatusCode::FORBIDDEN);
 
     let ready_resp = build_router(state.clone(), None)
         .oneshot(
@@ -249,13 +234,47 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
                 .method("POST")
                 .uri(format!("/api/v1/orders/{order_id}/status"))
                 .header(CONTENT_TYPE, "application/json")
-                .header(AUTHORIZATION, format!("Bearer {kitchen_token}"))
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
                 .body(Body::from(json!({ "status": "ready" }).to_string()))
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(ready_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(ready_resp).await["status"], "ready");
+
+    // Once picked up from Barista (ready), it disappears from the active Barista display queue
+    let kds_after_pickup = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/kds/queue")
+                .header(AUTHORIZATION, format!("Bearer {kitchen_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kds_after_pickup.status(), StatusCode::OK);
+    assert!(!body_json(kds_after_pickup)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["id"].as_i64() == Some(order_id)));
+
+    let bad_jump = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/orders/{order_id}/status"))
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {waiter_token}"))
+                .body(Body::from(json!({ "status": "pending" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_jump.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     let deliv_resp = build_router(state.clone(), None)
         .oneshot(

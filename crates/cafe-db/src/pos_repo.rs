@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
+use std::collections::BTreeMap;
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -125,6 +126,16 @@ pub struct CreateOrderInput {
     pub customer_name: Option<String>,
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
+    pub notes: Option<String>,
+    pub items: Vec<OrderItemInput>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EditOrderInput {
+    pub branch_id: i64,
+    pub order_id: i64,
+    pub user_id: i64,
+    pub table_id: Option<i64>,
     pub notes: Option<String>,
     pub items: Vec<OrderItemInput>,
 }
@@ -544,10 +555,9 @@ struct VariantLookupRow {
     is_available: bool,
 }
 
-async fn resolve_and_deduct_items(
+async fn resolve_order_items_conn(
     tx: &mut PgConnection,
     branch_id: i64,
-    user_id: i64,
     items: &[OrderItemInput],
 ) -> Result<(Vec<ResolvedLine>, Decimal), PosRepoError> {
     if items.is_empty() {
@@ -651,52 +661,6 @@ async fn resolve_and_deduct_items(
             }
         };
 
-        if let Some(vid) = variant_id {
-            let inv_row: Option<(i64, i32)> = sqlx::query_as(
-                "SELECT id, quantity
-                 FROM inventory
-                 WHERE branch_id = $1 AND product_variant_id = $2
-                 FOR UPDATE",
-            )
-            .bind(branch_id)
-            .bind(vid)
-            .fetch_optional(&mut *tx)
-            .await?;
-
-            if let Some((inv_id, old_qty)) = inv_row {
-                if old_qty < item.quantity {
-                    return Err(PosRepoError::InsufficientStock {
-                        product_name: display_name,
-                        available: old_qty,
-                        requested: item.quantity,
-                    });
-                }
-                let new_qty = old_qty - item.quantity;
-                sqlx::query(
-                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
-                )
-                .bind(new_qty)
-                .bind(inv_id)
-                .execute(&mut *tx)
-                .await?;
-
-                sqlx::query(
-                    "INSERT INTO inventory_history
-                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, 'order', 'خصم تلقائي عند الطلب من الكاشير')",
-                )
-                .bind(inv_id)
-                .bind(vid)
-                .bind(branch_id)
-                .bind(user_id)
-                .bind(-item.quantity)
-                .bind(old_qty)
-                .bind(new_qty)
-                .execute(&mut *tx)
-                .await?;
-            }
-        }
-
         let line_total = unit_price * Decimal::from(item.quantity);
         subtotal += line_total;
 
@@ -706,10 +670,98 @@ async fn resolve_and_deduct_items(
             display_name,
             unit_price,
             quantity: item.quantity,
-            notes: item.notes.clone().filter(|s| !s.trim().is_empty()),
+            notes: item
+                .notes
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         });
     }
 
+    Ok((resolved, subtotal))
+}
+
+async fn apply_variant_stock_delta_conn(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    user_id: i64,
+    variant_id: i64,
+    delta_used: i32,
+    display_name: &str,
+    history_note: &str,
+) -> Result<(), PosRepoError> {
+    if delta_used == 0 {
+        return Ok(());
+    }
+    let inv_row: Option<(i64, i32)> = sqlx::query_as(
+        "SELECT id, quantity
+         FROM inventory
+         WHERE branch_id = $1 AND product_variant_id = $2
+         FOR UPDATE",
+    )
+    .bind(branch_id)
+    .bind(variant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if let Some((inv_id, old_qty)) = inv_row {
+        if delta_used > 0 && old_qty < delta_used {
+            return Err(PosRepoError::InsufficientStock {
+                product_name: display_name.to_string(),
+                available: old_qty,
+                requested: delta_used,
+            });
+        }
+        let new_qty = old_qty - delta_used;
+        sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
+            .bind(new_qty)
+            .bind(inv_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let change_type = if delta_used > 0 { "order" } else { "add" };
+        sqlx::query(
+            "INSERT INTO inventory_history
+             (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(inv_id)
+        .bind(variant_id)
+        .bind(branch_id)
+        .bind(user_id)
+        .bind(-delta_used)
+        .bind(old_qty)
+        .bind(new_qty)
+        .bind(change_type)
+        .bind(history_note)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn resolve_and_deduct_items(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    user_id: i64,
+    items: &[OrderItemInput],
+) -> Result<(Vec<ResolvedLine>, Decimal), PosRepoError> {
+    let (resolved, subtotal) = resolve_order_items_conn(tx, branch_id, items).await?;
+    for line in &resolved {
+        if let Some(vid) = line.variant_id {
+            apply_variant_stock_delta_conn(
+                tx,
+                branch_id,
+                user_id,
+                vid,
+                line.quantity,
+                &line.display_name,
+                "خصم تلقائي عند الطلب",
+            )
+            .await?;
+        }
+    }
     Ok((resolved, subtotal))
 }
 
@@ -727,16 +779,24 @@ async fn validate_branch_table(
         return Ok(None);
     };
 
-    let exists: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE")
-            .bind(tid)
-            .bind(branch_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE",
+    )
+    .bind(tid)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
-    if exists.is_none() {
+    let Some(tbl_status) = status else {
         return Err(PosRepoError::NotFound(
             "الطاولة المحددة غير موجودة في هذا الفرع".to_string(),
+        ));
+    };
+
+    if tbl_status == "reserved" {
+        return Err(PosRepoError::Conflict(
+            "هذه الطاولة محجوزة حالياً ولا يمكن إضافة طلب عليها إلا بعد تسجيل حضور العميل الحاجز"
+                .to_string(),
         ));
     }
 
@@ -1053,6 +1113,175 @@ pub async fn add_items_to_order(
     Ok(detail)
 }
 
+#[derive(Debug, FromRow)]
+struct EditOrderLockedRow {
+    id: i64,
+    table_id: Option<i64>,
+    status: String,
+    order_type: String,
+}
+
+pub async fn edit_existing_order(
+    pool: &PgPool,
+    input: EditOrderInput,
+) -> Result<(OrderDetail, Option<i64>), PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked = sqlx::query_as::<_, EditOrderLockedRow>(
+        "SELECT id, table_id, status, order_type
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(input.order_id)
+    .bind(input.branch_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
+
+    if locked.status == OrderStatus::Completed.as_str()
+        || locked.status == OrderStatus::Cancelled.as_str()
+    {
+        return Err(PosRepoError::InvalidTransition(
+            "لا يمكن تعديل طلب مكتمل أو ملغي".to_string(),
+        ));
+    }
+
+    let (resolved, subtotal) =
+        resolve_order_items_conn(&mut tx, input.branch_id, &input.items).await?;
+
+    let old_rows: Vec<(Option<i64>, i32)> =
+        sqlx::query_as("SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1")
+            .bind(locked.id)
+            .fetch_all(&mut *tx)
+            .await?;
+
+    let mut old_by_var: BTreeMap<i64, i32> = BTreeMap::new();
+    for (vid_opt, qty) in old_rows {
+        if let Some(vid) = vid_opt {
+            *old_by_var.entry(vid).or_insert(0) += qty;
+        }
+    }
+
+    let mut new_by_var: BTreeMap<i64, (i32, String)> = BTreeMap::new();
+    for line in &resolved {
+        if let Some(vid) = line.variant_id {
+            let entry = new_by_var
+                .entry(vid)
+                .or_insert_with(|| (0, line.display_name.clone()));
+            entry.0 += line.quantity;
+        }
+    }
+
+    let mut all_vars: Vec<i64> = old_by_var.keys().copied().collect();
+    for vid in new_by_var.keys() {
+        if !old_by_var.contains_key(vid) {
+            all_vars.push(*vid);
+        }
+    }
+    let note_hist = format!("تعديل أصناف الطلب #{}", locked.id);
+    for vid in all_vars {
+        let old_q = old_by_var.get(&vid).copied().unwrap_or(0);
+        let (new_q, dname) = new_by_var
+            .get(&vid)
+            .map(|(q, n)| (*q, n.as_str()))
+            .unwrap_or((0, "صنف"));
+        apply_variant_stock_delta_conn(
+            &mut tx,
+            input.branch_id,
+            input.user_id,
+            vid,
+            new_q - old_q,
+            dname,
+            &note_hist,
+        )
+        .await?;
+    }
+
+    let mut next_table_id = locked.table_id;
+    let mut prev_table_to_notify = None;
+    if locked.order_type == OrderType::DineIn.as_str() && input.table_id != locked.table_id {
+        next_table_id = validate_branch_table(
+            &mut tx,
+            input.branch_id,
+            OrderType::DineIn,
+            input.table_id,
+        )
+        .await?;
+        if let Some(old_tid) = locked.table_id {
+            refresh_table_status_if_free(&mut tx, old_tid, locked.id).await?;
+            prev_table_to_notify = Some(old_tid);
+        }
+        if let Some(new_tid) = next_table_id {
+            sqlx::query("UPDATE tables SET status = 'occupied' WHERE id = $1")
+                .bind(new_tid)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+
+    sqlx::query("DELETE FROM order_items WHERE order_id = $1")
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await?;
+
+    let item_status = if locked.status == OrderStatus::Delivered.as_str() {
+        OrderStatus::Ready.as_str()
+    } else {
+        locked.status.as_str()
+    };
+    for line in &resolved {
+        sqlx::query(
+            "INSERT INTO order_items
+             (order_id, product_id, product_variant_id, quantity, price, notes, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(locked.id)
+        .bind(line.product_id)
+        .bind(line.variant_id)
+        .bind(line.quantity)
+        .bind(line.unit_price)
+        .bind(line.notes.as_deref())
+        .bind(item_status)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let clean_notes = input
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    sqlx::query(
+        "UPDATE orders
+         SET amount = $1,
+             table_id = $2,
+             notes = $3,
+             updated_at = NOW()
+         WHERE id = $4",
+    )
+    .bind(subtotal)
+    .bind(next_table_id)
+    .bind(clean_notes)
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, $3, 'تم تعديل أصناف وملاحظات الطلب')",
+    )
+    .bind(locked.id)
+    .bind(input.user_id)
+    .bind(&locked.status)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, locked.id).await?;
+    tx.commit().await?;
+    Ok((detail, prev_table_to_notify))
+}
+
 pub async fn remove_item_from_order(
     pool: &PgPool,
     branch_id: i64,
@@ -1168,6 +1397,7 @@ pub async fn remove_item_from_order(
     tx.commit().await?;
     Ok(detail)
 }
+
 
 pub async fn update_order_item(
     pool: &PgPool,
@@ -1307,6 +1537,7 @@ pub async fn update_order_item(
     tx.commit().await?;
     Ok(detail)
 }
+
 
 #[derive(Debug, FromRow)]
 struct RestorableOrderRow {

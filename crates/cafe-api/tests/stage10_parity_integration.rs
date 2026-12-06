@@ -164,7 +164,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.8",
+        "0.2.0-beta.9",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -396,7 +396,108 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     )
     .await;
     assert_eq!(merge_resp.status(), StatusCode::CREATED);
-    assert_eq!(body_json(merge_resp).await.as_array().unwrap().len(), 2);
+    let merge_rows = body_json(merge_resp).await;
+    let merge_arr = merge_rows.as_array().unwrap();
+    assert_eq!(merge_arr.len(), 2);
+    let tbl_a_res_id = merge_arr[0]["id"].as_i64().unwrap();
+
+    // Creating a dine-in order on a reserved table must be rejected until seated
+    let blocked_reserved_order = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/orders",
+        &waiter_token,
+        Some(json!({
+            "order_type": "dine_in",
+            "table_id": tbl_a_id,
+            "items": [{ "product_id": prod_id, "variant_id": variant_id, "quantity": 1 }]
+        })),
+    )
+    .await;
+    assert_eq!(blocked_reserved_order.status(), StatusCode::CONFLICT);
+
+    // Seat the future reservation early -> table becomes occupied -> order succeeds -> reserving occupied table fails
+    let seat_early_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/floor/reservations/{tbl_a_res_id}/status"),
+        &waiter_token,
+        Some(json!({ "status": "completed" })),
+    )
+    .await;
+    assert_eq!(seat_early_resp.status(), StatusCode::OK);
+
+    let seated_order_resp = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/orders",
+        &waiter_token,
+        Some(json!({
+            "order_type": "dine_in",
+            "table_id": tbl_a_id,
+            "notes": "Seated guest note",
+            "items": [{ "product_id": prod_id, "variant_id": variant_id, "quantity": 1, "notes": "Hot" }]
+        })),
+    )
+    .await;
+    assert_eq!(seated_order_resp.status(), StatusCode::CREATED);
+    let seated_order_id = body_json(seated_order_resp).await["id"].as_i64().unwrap();
+
+    // Full order edit page backend: update items, per-item note, whole-order note, and cancel cleanup later
+    let full_edit_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/pos/orders/{seated_order_id}/edit"),
+        &waiter_token,
+        Some(json!({
+            "table_id": tbl_a_id,
+            "notes": "Updated kitchen note",
+            "items": [
+                { "product_id": prod_id, "variant_id": variant_id, "quantity": 2, "notes": "Warm" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(full_edit_resp.status(), StatusCode::OK);
+    let full_edit_json = body_json(full_edit_resp).await;
+    assert_eq!(full_edit_json["notes"], "Updated kitchen note");
+    assert_eq!(full_edit_json["items"][0]["quantity"], 2);
+    assert_eq!(full_edit_json["items"][0]["notes"], "Warm");
+
+    // Trying to reserve an occupied table must return 409 Conflict
+    let blocked_reserve_occ = api_call(
+        &state,
+        "POST",
+        "/api/v1/floor/reservations",
+        &waiter_token,
+        Some(json!({
+            "table_id": tbl_a_id,
+            "customer_name": "Another Guest",
+            "reservation_datetime": (Utc::now() + Duration::hours(2)).to_rfc3339(),
+            "persons": 2
+        })),
+    )
+    .await;
+    assert_eq!(blocked_reserve_occ.status(), StatusCode::CONFLICT);
+
+    // active_only=true returns only pending/confirmed reservations (tbl_a seated is excluded, tbl_b confirmed remains)
+    let active_res_resp = api_call(
+        &state,
+        "GET",
+        "/api/v1/floor/reservations?active_only=true",
+        &waiter_token,
+        None,
+    )
+    .await;
+    assert_eq!(active_res_resp.status(), StatusCode::OK);
+    let active_res_json = body_json(active_res_resp).await;
+    let active_res_arr = active_res_json.as_array().unwrap();
+    assert!(!active_res_arr
+        .iter()
+        .any(|r| r["id"].as_i64() == Some(tbl_a_res_id)));
+    assert!(active_res_arr
+        .iter()
+        .any(|r| r["table_id"].as_i64() == Some(tbl_b_id)));
 
     let order_resp = api_call(
         &state,
@@ -437,12 +538,22 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     let item_upd_json = body_json(item_upd_resp).await;
     assert_eq!(item_upd_json["items"][0]["quantity"], 3);
 
-    // KDS per-item ready toggle
-    let kds_item_resp = api_call(
+    // Barista (employee) cannot mutate item status (403); Waiter/Manager can
+    let kds_forbidden = api_call(
         &state,
         "POST",
         &format!("/api/v1/orders/{order_id}/items/{item_id}/status"),
         &kitchen_token,
+        Some(json!({ "status": "ready" })),
+    )
+    .await;
+    assert_eq!(kds_forbidden.status(), StatusCode::FORBIDDEN);
+
+    let kds_item_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/items/{item_id}/status"),
+        &waiter_token,
         Some(json!({ "status": "ready" })),
     )
     .await;
@@ -533,12 +644,22 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     assert_eq!(verify_ok.status(), StatusCode::OK);
     assert_eq!(body_json(verify_ok).await["authorized"], true);
 
-    // Kitchen marks restored order ready before Cashier payment
-    let mark_ready_resp = api_call(
+    // Barista cannot mark order status (403); Waiter picks up from Barista (preparing -> ready) before Cashier payment
+    let barista_status_forbidden = api_call(
         &state,
         "POST",
         &format!("/api/v1/orders/{order_id}/status"),
         &kitchen_token,
+        Some(json!({ "status": "ready" })),
+    )
+    .await;
+    assert_eq!(barista_status_forbidden.status(), StatusCode::FORBIDDEN);
+
+    let mark_ready_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/status"),
+        &waiter_token,
         Some(json!({ "status": "ready" })),
     )
     .await;

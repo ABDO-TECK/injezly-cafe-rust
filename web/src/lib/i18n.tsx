@@ -42,7 +42,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       case 'waiter':
         return t('نادل', 'Waiter');
       case 'employee':
-        return t('موظف مطبخ / عام', 'Kitchen / Staff');
+        return t('باريستا', 'Barista');
     }
   };
 

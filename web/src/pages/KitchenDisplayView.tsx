@@ -7,7 +7,7 @@ import {
   Surface,
   useToast,
 } from '../components/iids';
-import { apiClient, ApiError, type KdsTicket, type OrderStatus, type UserRole } from '../lib/api';
+import { apiClient, ApiError, type KdsTicket, type UserRole } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useBranchRealtime } from '../lib/realtime';
 
@@ -52,16 +52,14 @@ export interface KitchenDisplayViewProps {
   userRole: UserRole;
 }
 
-export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewProps) {
+export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
   const { t } = useI18n();
   const { pushToast } = useToast();
 
   const [tickets, setTickets] = useState<KdsTicket[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'pending' | 'preparing' | 'ready'>('all');
-  const [busyId, setBusyId] = useState<number | null>(null);
-  const [busyItemId, setBusyItemId] = useState<number | null>(null);
+  const [filter, setFilter] = useState<'all' | 'pending' | 'preparing'>('all');
   const [printingId, setPrintingId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -110,25 +108,6 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     }
   }
 
-  async function handleToggleItemReady(orderId: number, itemId: number, currentStatus: string) {
-    if (!branchId || !canKitchenAction) return;
-    setBusyItemId(itemId);
-    const nextStatus = currentStatus === 'ready' ? 'preparing' : 'ready';
-    try {
-      const updatedTicket = await apiClient.updateOrderItemStatus(
-        orderId,
-        itemId,
-        nextStatus,
-        branchId,
-      );
-      setTickets((prev) => prev.map((tk) => (tk.id === orderId ? updatedTicket : tk)));
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر تحديث الصنف', 'Item update failed'), 'bad');
-    } finally {
-      setBusyItemId(null);
-    }
-  }
-
   useEffect(() => {
     void loadQueue();
   }, [loadQueue]);
@@ -148,31 +127,6 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
       void loadQueue();
     }
   });
-
-  const canKitchenAction =
-    userRole === 'employee' || userRole === 'branch_manager' || userRole === 'owner';
-  const canHandoffAction =
-    userRole === 'waiter' ||
-    userRole === 'cashier' ||
-    userRole === 'branch_manager' ||
-    userRole === 'owner';
-
-  async function handleTransition(ticket: KdsTicket, next: OrderStatus) {
-    if (!branchId) return;
-    setBusyId(ticket.id);
-    try {
-      await apiClient.transitionOrderStatus(ticket.id, next, branchId);
-      pushToast(
-        t(`تم تحديث الطلب #${ticket.daily_order_number ?? ticket.id}`, `Updated Order #${ticket.daily_order_number ?? ticket.id}`),
-        'good',
-      );
-      await loadQueue();
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر تحديث الحالة', 'Update failed'), 'bad');
-    } finally {
-      setBusyId(null);
-    }
-  }
 
   async function handlePrintTicket(ticket: KdsTicket) {
     if (!branchId) return;
@@ -205,7 +159,6 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
       total: tickets.length,
       pending: tickets.filter((x) => x.status === 'pending').length,
       preparing: tickets.filter((x) => x.status === 'preparing').length,
-      ready: tickets.filter((x) => x.status === 'ready').length,
     }),
     [tickets],
   );
@@ -214,8 +167,8 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     return (
       <Alert tone="warn" title={t('تحديد الفرع مطلوب', 'Branch Required')}>
         {t(
-          'اختر فرعاً من الشريط العلوي لعرض شاشة المطبخ اللحظية.',
-          'Select a branch from the top bar to monitor its live KDS queue.',
+          'اختر فرعاً من الشريط العلوي لعرض شاشة الباريستا اللحظية.',
+          'Select a branch from the top bar to monitor its live Barista display.',
         )}
       </Alert>
     );
@@ -225,15 +178,15 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="ids-page-head">
         <div>
-          <div className="ids-eyebrow">{t('شاشة المطبخ اللحظية', 'LIVE KITCHEN DISPLAY · KDS')}</div>
+          <div className="ids-eyebrow">{t('شاشة الباريستا · للعرض فقط', 'BARISTA DISPLAY · READ ONLY')}</div>
           <h1>
-            {t('قائمة التحضير', 'Kitchen queue')}
+            {t('طلبات الباريستا الواردة', 'Incoming Barista Orders')}
             <span style={{ color: 'var(--ids-accent)' }}>.</span>
           </h1>
           <p>
             {t(
-              'مرتبة من الأقدم إلى الأحدث مع تجميع الأصناف حسب الفئة وتحديث لحظي عبر WebSockets.',
-              'Oldest-first queue grouped by category with real-time WebSocket updates.',
+              'تُعرض هنا الطلبات المرسلة من النادل أو الكاشير للتحضير فقط — يقوم النادل أو الكاشير بتأكيد الاستلام لتختفي التذكرة تلقائياً.',
+              'Monitor incoming orders sent by Waiter or Cashier. Tickets clear automatically once picked up.',
             )}
           </p>
         </div>
@@ -270,10 +223,9 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
       </div>
 
       <div className="ids-stat-grid">
-        <StatCard label={t('إجمالي النشطة', 'Active Tickets')} value={<span className="ids-num">{counts.total}</span>} icon="kitchen" />
-        <StatCard label={t('طلبات جديدة', 'New / Pending')} value={<span className="ids-num">{counts.pending}</span>} icon="orders" tone="info" />
+        <StatCard label={t('إجمالي الواردة', 'Incoming Queue')} value={<span className="ids-num">{counts.total}</span>} icon="kitchen" />
+        <StatCard label={t('طلبات جديدة', 'New Orders')} value={<span className="ids-num">{counts.pending}</span>} icon="orders" tone="info" />
         <StatCard label={t('قيد التحضير', 'Preparing')} value={<span className="ids-num">{counts.preparing}</span>} icon="shift" tone="warn" />
-        <StatCard label={t('جاهز للتسليم', 'Ready Handoff')} value={<span className="ids-num">{counts.ready}</span>} icon="check" tone="good" />
       </div>
 
       {error && (
@@ -288,7 +240,6 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
             ['all', t(`الكل (${counts.total})`, `All (${counts.total})`)],
             ['pending', t(`جديد (${counts.pending})`, `New (${counts.pending})`)],
             ['preparing', t(`قيد التحضير (${counts.preparing})`, `Preparing (${counts.preparing})`)],
-            ['ready', t(`جاهز (${counts.ready})`, `Ready (${counts.ready})`)],
           ] as const
         ).map(([key, label]) => (
           <Button
@@ -379,32 +330,15 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                     <div key={category}>
                       <div className="ops-ticket-cat">{category}</div>
                       {items.map((item) => (
-                        <div key={item.id} className="ops-ticket-item" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                          <div style={{ display: 'flex', gap: 8, minWidth: 0 }}>
-                            <b className="ids-num">{item.quantity}×</b>
-                            <div style={{ minWidth: 0 }}>
-                              <div
-                                style={{
-                                  textDecoration: item.status === 'ready' ? 'line-through' : 'none',
-                                  opacity: item.status === 'ready' ? 0.65 : 1,
-                                }}
-                              >
-                                {item.product_name}
-                                {item.variant_size && item.variant_size !== 'قياسي' ? ` (${item.variant_size})` : ''}
-                              </div>
-                              {item.notes && <div className="ops-ticket-note">↳ {item.notes}</div>}
+                        <div key={item.id} className="ops-ticket-item">
+                          <b className="ids-num">{item.quantity}×</b>
+                          <div style={{ minWidth: 0 }}>
+                            <div>
+                              {item.product_name}
+                              {item.variant_size && item.variant_size !== 'قياسي' ? ` (${item.variant_size})` : ''}
                             </div>
+                            {item.notes && <div className="ops-ticket-note">↳ {item.notes}</div>}
                           </div>
-                          {canKitchenAction && (
-                            <Button
-                              variant={item.status === 'ready' ? 'primary' : 'secondary'}
-                              size="compact"
-                              loading={busyItemId === item.id}
-                              onClick={() => void handleToggleItemReady(ticket.id, item.id, item.status)}
-                            >
-                              {item.status === 'ready' ? t('✓ جاهز', '✓ Ready') : t('تجهيز', 'Ready?')}
-                            </Button>
-                          )}
                         </div>
                       ))}
                     </div>
@@ -417,47 +351,9 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                 </div>
 
                 <footer className="ops-ticket-footer">
-                  {ticket.status === 'pending' && canKitchenAction && (
-                    <Button
-                      variant="primary"
-                      size="touch"
-                      fullWidth
-                      loading={busyId === ticket.id}
-                      onClick={() => void handleTransition(ticket, 'preparing')}
-                    >
-                      {t('بدء التحضير', 'Start Preparing')}
-                    </Button>
-                  )}
-
-                  {ticket.status === 'preparing' && canKitchenAction && (
-                    <Button
-                      variant="primary"
-                      size="touch"
-                      icon="check"
-                      fullWidth
-                      loading={busyId === ticket.id}
-                      onClick={() => void handleTransition(ticket, 'ready')}
-                    >
-                      {t('تم التحضير (جاهز)', 'Mark Ready')}
-                    </Button>
-                  )}
-
-                  {ticket.status === 'ready' && canHandoffAction && (
-                    <Button
-                      variant="secondary"
-                      size="touch"
-                      icon="arrow"
-                      fullWidth
-                      loading={busyId === ticket.id}
-                      onClick={() => void handleTransition(ticket, 'delivered')}
-                    >
-                      {t('تأكيد التسليم', 'Complete Handoff')}
-                    </Button>
-                  )}
-
-                  {ticket.status === 'ready' && !canHandoffAction && (
-                    <Badge tone="good">{t('بانتظار استلام النادل / الكاشير', 'Awaiting Waiter / Cashier Pickup')}</Badge>
-                  )}
+                  <Badge tone="info">
+                    {t('شاشة عرض فقط · بانتظار استلام النادل أو الكاشير', 'Read-only · Awaiting Waiter / Cashier pickup')}
+                  </Badge>
                 </footer>
               </article>
             );

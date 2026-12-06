@@ -29,7 +29,7 @@ function roleLabel(role: UserRole, t: (ar: string, en: string) => string): strin
     case 'waiter':
       return t('نادل', 'Waiter');
     case 'employee':
-      return t('مطبخ', 'Kitchen');
+      return t('باريستا', 'Barista');
   }
 }
 

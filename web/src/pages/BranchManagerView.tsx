@@ -981,7 +981,7 @@ export function BranchManagerView({
             <StatCard
               label={t('الطلبات المفتوحة', 'Open Tickets')}
               value={<span className="ids-num">{overview?.open_tickets ?? 0}</span>}
-              hint={t(`${overview?.awaiting_kitchen ?? 0} قيد التحضير بالمطبخ`, `${overview?.awaiting_kitchen ?? 0} in kitchen`)}
+              hint={t(`${overview?.awaiting_kitchen ?? 0} قيد التحضير لدى الباريستا`, `${overview?.awaiting_kitchen ?? 0} at barista`)}
               icon="pos"
               tone="info"
             />
@@ -1296,7 +1296,7 @@ export function BranchManagerView({
       {tab === 'staff' && (
         <Surface
           title={t('فريق عمل الفرع', 'Branch Team Directory')}
-          subtitle={t('إضافة وتعديل الكاشير والنادل والمطبخ وإعادة تعيين كلمات المرور مع سحب الجلسات فوراً', 'Create & manage cashiers, waiters and kitchen accounts with instant session revocation')}
+          subtitle={t('إضافة وتعديل الكاشير والنادل والباريستا وإعادة تعيين كلمات المرور مع سحب الجلسات فوراً', 'Create & manage cashiers, waiters and barista accounts with instant session revocation')}
           noPadding
         >
           <DataTable

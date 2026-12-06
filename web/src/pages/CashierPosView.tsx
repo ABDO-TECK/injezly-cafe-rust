@@ -566,15 +566,35 @@ export function CashierPosView({
       });
       pushToast(
         t(
-          `تم إرسال الطلب اليومي #${created.daily_order_number ?? created.id} للمطبخ`,
-          `Sent Order #${created.daily_order_number ?? created.id} to kitchen`,
+          `تم إرسال الطلب اليومي #${created.daily_order_number ?? created.id} للباريستا`,
+          `Sent Order #${created.daily_order_number ?? created.id} to Barista`,
         ),
         'good',
       );
       resetCartState();
-      await loadCatalog();
+      await Promise.all([loadCatalog(), loadOrdersAndInvoices()]);
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('فشل إرسال الطلب', 'Failed to send order'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleReceiveFromBarista(order: OrderDetail) {
+    if (!branchId) return;
+    setSubmitting(true);
+    try {
+      const updated = await apiClient.transitionOrderStatus(order.id, 'ready', branchId);
+      pushToast(
+        t(
+          `تم استلام الطلب #${updated.daily_order_number ?? updated.id} من الباريستا`,
+          `Order #${updated.daily_order_number ?? updated.id} received from Barista`,
+        ),
+        'good',
+      );
+      await loadOrdersAndInvoices();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تحديث حالة الطلب', 'Status update failed'), 'bad');
     } finally {
       setSubmitting(false);
     }
@@ -686,13 +706,7 @@ export function CashierPosView({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const pendingTableBills = useMemo(
-    () =>
-      openOrders.filter(
-        (o) => o.order_type === 'dine_in' || o.status === 'delivered' || o.status === 'ready',
-      ),
-    [openOrders],
-  );
+  const pendingTableBills = useMemo(() => openOrders, [openOrders]);
 
   const invoiceColumns: TableColumn<InvoiceSummary>[] = [
     {
@@ -826,6 +840,17 @@ export function CashierPosView({
           </Button>
           {!readOnly && (
             <>
+              {(row.status === 'pending' || row.status === 'preparing') && (
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="check"
+                  disabled={submitting}
+                  onClick={() => void handleReceiveFromBarista(row)}
+                >
+                  {t('استلام من الباريستا', 'Pickup from Barista')}
+                </Button>
+              )}
               <Button variant="primary" size="compact" icon="cash" onClick={() => openPayOrderDialog(row)}>
                 {t('تحصيل', 'Pay')}
               </Button>
@@ -953,10 +978,21 @@ export function CashierPosView({
                           </div>
                         </div>
 
-                        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                           <strong className="ids-num">
                             {moneyFmt(ord.amount)} {currencySymbol}
                           </strong>
+                          {!readOnly && (ord.status === 'pending' || ord.status === 'preparing') && (
+                            <Button
+                              variant="secondary"
+                              size="compact"
+                              icon="check"
+                              disabled={submitting}
+                              onClick={() => void handleReceiveFromBarista(ord)}
+                            >
+                              {t('استلام من الباريستا', 'Pickup from Barista')}
+                            </Button>
+                          )}
                           <Button
                             variant="primary"
                             size="compact"
@@ -1414,7 +1450,7 @@ export function CashierPosView({
                   disabled={cart.length === 0}
                   onClick={() => void handleSendToKitchen()}
                 >
-                  {t('إرسال للمطبخ', 'Send Kitchen')}
+                  {t('إرسال للباريستا', 'Send to Barista')}
                 </Button>
                 <Button
                   variant="secondary"

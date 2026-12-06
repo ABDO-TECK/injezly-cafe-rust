@@ -7,14 +7,14 @@ use axum::Json;
 use cafe_db::auth_repo::{find_active_user_by_username, log_activity};
 use cafe_db::pos_repo::{
     add_items_to_order, cancel_invoice as db_cancel_invoice, cancel_order as db_cancel_order,
-    create_pos_order, direct_checkout as db_direct_checkout, get_branch_order_detail,
-    get_invoice_receipt, get_shift_summary, list_branch_invoices, list_branch_orders,
-    list_pos_catalog, pay_existing_order, remove_item_from_order,
+    create_pos_order, direct_checkout as db_direct_checkout, edit_existing_order,
+    get_branch_order_detail, get_invoice_receipt, get_shift_summary, list_branch_invoices,
+    list_branch_orders, list_pos_catalog, pay_existing_order, remove_item_from_order,
     restore_cancelled_order as db_restore_cancelled_order,
     search_delivery_customers as db_search_delivery_customers,
     update_order_item as db_update_order_item, CreateOrderInput, DeliveryCustomerSuggestion,
-    DirectCheckoutInput, InvoiceReceipt, InvoiceSummary, OrderDetail, OrderItemInput,
-    PayOrderInput, PosCatalog, ShiftSummary, UpdateOrderItemInput,
+    DirectCheckoutInput, EditOrderInput, InvoiceReceipt, InvoiceSummary, OrderDetail,
+    OrderItemInput, PayOrderInput, PosCatalog, ShiftSummary, UpdateOrderItemInput,
 };
 use cafe_domain::{OrderType, PaymentMethod, ServiceChargeType, UserRole};
 use cafe_security::password::verify_password;
@@ -202,6 +202,14 @@ pub struct AddOrderItemsRequest {
 #[derive(Deserialize)]
 pub struct RemoveOrderItemRequest {
     pub branch_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct EditOrderRequest {
+    pub branch_id: Option<i64>,
+    pub table_id: Option<i64>,
+    pub notes: Option<String>,
+    pub items: Vec<OrderItemInput>,
 }
 
 #[derive(Deserialize)]
@@ -551,6 +559,57 @@ pub async fn shift_summary(
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let summary = get_shift_summary(pool, branch_id).await?;
     Ok(Json(summary))
+}
+
+pub async fn edit_order(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    Json(payload): Json<EditOrderRequest>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_floor_or_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let (detail, prev_table_opt) = edit_existing_order(
+        pool,
+        EditOrderInput {
+            branch_id,
+            order_id,
+            user_id: auth.0.id,
+            table_id: payload.table_id,
+            notes: payload.notes,
+            items: payload.items,
+        },
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some(detail.order.status.as_str()),
+        )
+        .await;
+    state
+        .realtime
+        .publish(branch_id, "inventory_updated", order_id, None)
+        .await;
+    if let Some(tid) = detail.order.table_id {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", tid, Some("occupied"))
+            .await;
+    }
+    if let Some(old_tid) = prev_table_opt {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", old_tid, None)
+            .await;
+    }
+
+    Ok(Json(detail))
 }
 
 pub async fn update_order_item(

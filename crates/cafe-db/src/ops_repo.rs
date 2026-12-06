@@ -192,7 +192,7 @@ pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTick
          LEFT JOIN tables t ON t.id = o.table_id
          WHERE o.branch_id = $1
            AND o.deleted_at IS NULL
-           AND o.status IN ('pending', 'preparing', 'ready')
+           AND o.status IN ('pending', 'preparing')
          ORDER BY o.created_at ASC",
     )
     .bind(branch_id)
@@ -569,6 +569,7 @@ async fn load_reservation_row_conn(
 pub async fn list_reservations(
     pool: &PgPool,
     branch_id: i64,
+    active_only: bool,
 ) -> Result<Vec<TableReservationRow>, PosRepoError> {
     let rows = sqlx::query_as::<_, TableReservationRow>(
         "SELECT r.id, r.table_id, t.number AS table_number, r.branch_id,
@@ -577,14 +578,50 @@ pub async fn list_reservations(
          FROM table_reservations r
          INNER JOIN tables t ON t.id = r.table_id
          WHERE r.branch_id = $1
-         ORDER BY r.reservation_datetime DESC
-         LIMIT 60",
+           AND ($2 = FALSE OR r.status IN ('pending', 'confirmed'))
+         ORDER BY
+           CASE WHEN $2 THEN r.reservation_datetime END ASC,
+           r.reservation_datetime DESC
+         LIMIT 100",
     )
     .bind(branch_id)
+    .bind(active_only)
     .fetch_all(pool)
     .await?;
 
     Ok(rows)
+}
+
+async fn ensure_table_reservable_conn(
+    tx: &mut PgConnection,
+    table: &LockedTableRow,
+) -> Result<(), PosRepoError> {
+    if table.status == TableStatus::Occupied.as_str() {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حجز طاولة مشغولة حالياً".to_string(),
+        ));
+    }
+    if table.status == TableStatus::Reserved.as_str() {
+        return Err(PosRepoError::Conflict(
+            "هذه الطاولة محجوزة بالفعل".to_string(),
+        ));
+    }
+    let active_orders: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM orders
+         WHERE table_id = $1
+           AND deleted_at IS NULL
+           AND status IN ('pending', 'preparing', 'ready', 'delivered')",
+    )
+    .bind(table.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active_orders > 0 {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حجز الطاولة لوجود طلب مفتوح عليها".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 pub async fn create_reservation(
@@ -615,6 +652,8 @@ pub async fn create_reservation(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| PosRepoError::NotFound("الطاولة غير موجودة في هذا الفرع".to_string()))?;
+
+    ensure_table_reservable_conn(&mut tx, &table).await?;
 
     let res_id: i64 = sqlx::query_scalar(
         "INSERT INTO table_reservations
@@ -703,6 +742,8 @@ pub async fn create_merged_reservations(
         .ok_or_else(|| {
             PosRepoError::NotFound("إحدى الطاولات المحددة غير موجودة في هذا الفرع".to_string())
         })?;
+
+        ensure_table_reservable_conn(&mut tx, &table).await?;
 
         let res_id: i64 = sqlx::query_scalar(
             "INSERT INTO table_reservations

@@ -68,7 +68,7 @@ impl OrderStatus {
             (self, next),
             (
                 Self::Pending,
-                Self::Preparing | Self::Delivered | Self::Cancelled
+                Self::Preparing | Self::Ready | Self::Delivered | Self::Cancelled
             ) | (
                 Self::Preparing,
                 Self::Ready | Self::Delivered | Self::Cancelled

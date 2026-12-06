@@ -58,15 +58,21 @@ pub async fn post_order_status(
     Path(order_id): Path<i64>,
     Json(payload): Json<TransitionOrderStatusRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
+    if auth.0.role == UserRole::Employee {
+        return Err(ApiError::Forbidden(
+            "شاشة الباريستا للعرض فقط ولا تملك صلاحية تغيير حالة الطلبات".to_string(),
+        ));
+    }
+
     match payload.status {
         OrderStatus::Preparing | OrderStatus::Ready
             if !matches!(
                 auth.0.role,
-                UserRole::Owner | UserRole::BranchManager | UserRole::Employee
+                UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter
             ) =>
         {
             return Err(ApiError::Forbidden(
-                "تحديث التحضير والجاهزية مخصص للمطبخ وإدارة الفرع".to_string(),
+                "تحديث استلام الطلب وجاهزيته مخصص للنادل والكاشير وإدارة الفرع".to_string(),
             ));
         }
         OrderStatus::Delivered
@@ -146,10 +152,10 @@ pub async fn post_order_item_status(
 ) -> Result<Json<KdsTicket>, ApiError> {
     if !matches!(
         auth.0.role,
-        UserRole::Owner | UserRole::BranchManager | UserRole::Employee
+        UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter
     ) {
         return Err(ApiError::Forbidden(
-            "تحديث حالة أصناف المطبخ مخصص للمطبخ وإدارة الفرع".to_string(),
+            "شاشة الباريستا للعرض فقط ولا تملك صلاحية تعديل حالة الأصناف".to_string(),
         ));
     }
 
@@ -257,15 +263,21 @@ pub async fn post_table_status(
     Ok(Json(updated))
 }
 
+#[derive(Deserialize)]
+pub struct ReservationsQuery {
+    pub branch_id: Option<i64>,
+    pub active_only: Option<bool>,
+}
+
 pub async fn get_reservations(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
-    Query(query): Query<BranchQuery>,
+    Query(query): Query<ReservationsQuery>,
 ) -> Result<Json<Vec<TableReservationRow>>, ApiError> {
     ensure_floor_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
-    let rows = db_list_reservations(pool, branch_id).await?;
+    let rows = db_list_reservations(pool, branch_id, query.active_only.unwrap_or(false)).await?;
     Ok(Json(rows))
 }
 
