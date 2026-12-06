@@ -485,7 +485,7 @@ pub async fn post_change_password(
 
     let ok = verify_password(&payload.current_password, &current_hash)
         .map_err(|_| ApiError::Internal("تعذر التحقق من كلمة المرور الحالية".to_string()))?;
-    if !ok {
+    if !ok.valid {
         return Err(ApiError::Unprocessable(
             "كلمة المرور الحالية غير صحيحة".to_string(),
         ));

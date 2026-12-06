@@ -97,13 +97,16 @@ async fn verify_manager_credentials(
             ApiError::Unauthorized("بيانات اعتماد المدير غير صحيحة أو الحساب معطل".to_string())
         })?;
 
-    let role = mgr.parse_role().ok_or_else(|| {
+    let valid_pw = verify_password(password, &mgr.password)
+        .map(|o| o.valid)
+        .unwrap_or(false);
+    let auth_user = mgr.into_auth_user().ok_or_else(|| {
         ApiError::Unauthorized("تعذر التحقق من صلاحية الحساب".to_string())
     })?;
 
-    let allowed_scope = match role {
+    let allowed_scope = match auth_user.role {
         UserRole::Owner => true,
-        UserRole::BranchManager => mgr.branch_id == Some(branch_id),
+        UserRole::BranchManager => auth_user.branch_id == Some(branch_id),
         _ => false,
     };
     if !allowed_scope {
@@ -112,14 +115,17 @@ async fn verify_manager_credentials(
         ));
     }
 
-    let ok = verify_password(password, &mgr.password).unwrap_or(false);
-    if !ok {
+    if !valid_pw {
         return Err(ApiError::Unauthorized(
             "كلمة مرور المدير غير صحيحة".to_string(),
         ));
     }
 
-    Ok((mgr.id, mgr.name, role.as_str().to_string()))
+    Ok((
+        auth_user.id,
+        auth_user.name,
+        auth_user.role.as_str().to_string(),
+    ))
 }
 
 #[derive(Deserialize)]

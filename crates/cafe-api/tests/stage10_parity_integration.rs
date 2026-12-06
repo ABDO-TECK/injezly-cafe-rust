@@ -315,8 +315,8 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         Some(json!({
             "name": "Stage10 Branch Drink",
             "category_id": first_cat_id,
-            "price": 55,
-            "cost_price": 20,
+            "price": "55.00",
+            "cost_price": "20.00",
             "use_variants": false,
             "availability": true
         })),
@@ -336,8 +336,8 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         Some(json!({
             "name": "Stage10 Branch Drink",
             "category_id": first_cat_id,
-            "price": 60,
-            "cost_price": 22,
+            "price": "60.00",
+            "cost_price": "22.00",
             "use_variants": false,
             "availability": true
         })),
@@ -385,7 +385,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
             "items": [
                 {
                     "product_id": prod_id,
-                    "product_variant_id": variant_id,
+                    "variant_id": variant_id,
                     "quantity": 1,
                     "notes": "No sugar"
                 }
@@ -395,7 +395,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     .await;
     assert_eq!(order_resp.status(), StatusCode::CREATED);
     let order_json = body_json(order_resp).await;
-    let order_id = order_json["order"]["id"].as_i64().unwrap();
+    let order_id = order_json["id"].as_i64().unwrap();
     let item_id = order_json["items"][0]["id"].as_i64().unwrap();
 
     // Update item quantity 1 -> 3
@@ -433,7 +433,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     )
     .await;
     assert_eq!(cancel_ord_resp.status(), StatusCode::OK);
-    assert_eq!(body_json(cancel_ord_resp).await["order"]["status"], "cancelled");
+    assert_eq!(body_json(cancel_ord_resp).await["status"], "cancelled");
 
     let restore_ord_resp = api_call(
         &state,
@@ -444,7 +444,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     )
     .await;
     assert_eq!(restore_ord_resp.status(), StatusCode::OK);
-    assert_eq!(body_json(restore_ord_resp).await["order"]["status"], "pending");
+    assert_eq!(body_json(restore_ord_resp).await["status"], "pending");
 
     // 5. Owner Read-Only Billing Guard: Owner and Manager get 403 on /pay; Cashier succeeds
     let owner_pay_resp = api_call(
@@ -455,7 +455,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         Some(json!({
             "branch_id": seed.main_branch_id,
             "payment_method": "cash",
-            "discount": 0
+            "discount": "0"
         })),
     )
     .await;
@@ -468,7 +468,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &mgr_token,
         Some(json!({
             "payment_method": "cash",
-            "discount": 0
+            "discount": "0"
         })),
     )
     .await;
@@ -512,7 +512,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &cashier_token,
         Some(json!({
             "payment_method": "cash",
-            "discount": 5,
+            "discount": "5",
             "discount_reason": "VIP"
         })),
     )

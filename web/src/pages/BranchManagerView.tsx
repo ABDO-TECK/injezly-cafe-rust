@@ -738,15 +738,15 @@ export function BranchManagerView({
         name: prodName.trim(),
         description: prodDesc.trim() || undefined,
         category_id: prodCategoryId ? Number(prodCategoryId) : null,
-        price: Number(prodPrice) || 0,
-        cost_price: prodCostPrice.trim() ? Number(prodCostPrice) : null,
+        price: prodPrice.trim() || '0',
+        cost_price: prodCostPrice.trim() || null,
         use_variants: prodUseVariants,
         availability: prodAvail,
         variants: prodUseVariants
           ? prodVariants.map((v) => ({
               size: v.size.trim(),
-              price: Number(v.price) || 0,
-              cost_price: v.cost_price.trim() ? Number(v.cost_price) : null,
+              price: v.price.trim() || '0',
+              cost_price: v.cost_price.trim() || null,
             }))
           : [],
       };
