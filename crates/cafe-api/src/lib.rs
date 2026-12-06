@@ -234,7 +234,10 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/pos/orders/{id}/pay", post(pos::pay_order))
         .route("/pos/orders/{id}/cancel", post(pos::cancel_order))
         .route("/pos/orders/{id}/restore", post(pos::restore_order))
-        .route("/pos/verify-manager", post(pos::verify_manager_authorization))
+        .route(
+            "/pos/verify-manager",
+            post(pos::verify_manager_authorization),
+        )
         .route("/pos/customers/search", get(pos::search_customers))
         .route("/pos/checkout", post(pos::direct_checkout))
         .route("/pos/invoices", get(pos::list_invoices))
@@ -316,8 +319,14 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(manager::post_update_product),
         )
         .route("/manager/tables", post(manager::post_create_table))
-        .route("/manager/tables/{id}/update", post(manager::post_update_table))
-        .route("/manager/tables/{id}/delete", post(manager::post_delete_table))
+        .route(
+            "/manager/tables/{id}/update",
+            post(manager::post_update_table),
+        )
+        .route(
+            "/manager/tables/{id}/delete",
+            post(manager::post_delete_table),
+        )
         .route(
             "/manager/reports/financial",
             get(manager::get_report_financial),
@@ -328,7 +337,10 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/owner/branches",
             get(owner::get_branches).post(owner::post_create_branch),
         )
-        .route("/owner/branches/{id}/details", get(owner::get_branch_details))
+        .route(
+            "/owner/branches/{id}/details",
+            get(owner::get_branch_details),
+        )
         .route(
             "/owner/branches/{id}/update",
             post(owner::post_update_branch),

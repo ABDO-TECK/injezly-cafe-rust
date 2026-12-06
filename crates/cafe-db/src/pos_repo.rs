@@ -1246,11 +1246,13 @@ pub async fn update_order_item(
                     });
                 }
                 let inv_new = inv_old - diff;
-                sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
-                    .bind(inv_new)
-                    .bind(inv_id)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(
+                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
+                )
+                .bind(inv_new)
+                .bind(inv_id)
+                .execute(&mut *tx)
+                .await?;
 
                 let change_type = if diff > 0 { "order" } else { "add" };
                 sqlx::query(
@@ -1338,7 +1340,8 @@ pub async fn restore_cancelled_order(
         table_id: table_id_opt,
         status,
         updated_at,
-    }) = row else {
+    }) = row
+    else {
         return Err(PosRepoError::NotFound(
             "الطلب غير موجود في هذا الفرع".to_string(),
         ));
@@ -1413,11 +1416,13 @@ pub async fn restore_cancelled_order(
                     });
                 }
                 let new_qty = old_qty - qty;
-                sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
-                    .bind(new_qty)
-                    .bind(inv_id)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(
+                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
+                )
+                .bind(new_qty)
+                .bind(inv_id)
+                .execute(&mut *tx)
+                .await?;
 
                 sqlx::query(
                     "INSERT INTO inventory_history

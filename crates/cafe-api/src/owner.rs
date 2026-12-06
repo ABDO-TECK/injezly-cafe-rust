@@ -593,7 +593,9 @@ pub async fn get_report_csv(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let (start_date, end_date) = resolve_report_dates(&query);
     let report = get_financial_report(pool, start_date, end_date, query.branch_id).await?;
-    Ok(build_financial_report_csv_response(&report, start_date, end_date))
+    Ok(build_financial_report_csv_response(
+        &report, start_date, end_date,
+    ))
 }
 
 pub async fn get_settings(

@@ -100,9 +100,9 @@ async fn verify_manager_credentials(
     let valid_pw = verify_password(password, &mgr.password)
         .map(|o| o.valid)
         .unwrap_or(false);
-    let auth_user = mgr.into_auth_user().ok_or_else(|| {
-        ApiError::Unauthorized("تعذر التحقق من صلاحية الحساب".to_string())
-    })?;
+    let auth_user = mgr
+        .into_auth_user()
+        .ok_or_else(|| ApiError::Unauthorized("تعذر التحقق من صلاحية الحساب".to_string()))?;
 
     let allowed_scope = match auth_user.role {
         UserRole::Owner => true,
@@ -673,8 +673,7 @@ pub async fn cancel_invoice(
         approver_note = format!(" | باعتماد: {mgr_name}");
     }
 
-    let receipt =
-        db_cancel_invoice(pool, branch_id, invoice_id, payload.reason.as_deref()).await?;
+    let receipt = db_cancel_invoice(pool, branch_id, invoice_id, payload.reason.as_deref()).await?;
 
     let details = format!(
         "إلغاء الفاتورة #{invoice_id}{}{}",
@@ -690,7 +689,12 @@ pub async fn cancel_invoice(
 
     state
         .realtime
-        .publish(branch_id, "invoice_cancelled", invoice_id, Some("cancelled"))
+        .publish(
+            branch_id,
+            "invoice_cancelled",
+            invoice_id,
+            Some("cancelled"),
+        )
         .await;
 
     Ok(Json(receipt))

@@ -1050,13 +1050,12 @@ pub async fn create_branch_table(
     let mut tx = pool.begin().await?;
     ensure_branch_exists(&mut tx, input.branch_id).await?;
 
-    let exists: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM tables WHERE branch_id = $1 AND number = $2 LIMIT 1",
-    )
-    .bind(input.branch_id)
-    .bind(input.number)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM tables WHERE branch_id = $1 AND number = $2 LIMIT 1")
+            .bind(input.branch_id)
+            .bind(input.number)
+            .fetch_optional(&mut *tx)
+            .await?;
     if exists.is_some() {
         return Err(PosRepoError::Conflict(
             "يوجد طاولة بنفس الرقم في هذا الفرع بالفعل".to_string(),
@@ -1099,13 +1098,12 @@ pub async fn update_branch_table(
     }
 
     let mut tx = pool.begin().await?;
-    let current_status: Option<String> = sqlx::query_scalar(
-        "SELECT status FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE",
-    )
-    .bind(table_id)
-    .bind(input.branch_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let current_status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE")
+            .bind(table_id)
+            .bind(input.branch_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let Some(curr_status) = current_status else {
         return Err(PosRepoError::NotFound(
@@ -1162,13 +1160,12 @@ pub async fn delete_branch_table(
     table_id: i64,
 ) -> Result<i32, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let table_num: Option<i32> = sqlx::query_scalar(
-        "SELECT number FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE",
-    )
-    .bind(table_id)
-    .bind(branch_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let table_num: Option<i32> =
+        sqlx::query_scalar("SELECT number FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE")
+            .bind(table_id)
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let Some(num) = table_num else {
         return Err(PosRepoError::NotFound(
@@ -1289,8 +1286,9 @@ async fn resolve_branch_category_name(
     .fetch_optional(&mut *conn)
     .await?;
 
-    let name =
-        row.ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة أو غير متاحة لهذا الفرع".to_string()))?;
+    let name = row.ok_or_else(|| {
+        PosRepoError::NotFound("الفئة غير موجودة أو غير متاحة لهذا الفرع".to_string())
+    })?;
     Ok(Some(name))
 }
 
@@ -1456,9 +1454,8 @@ pub async fn update_branch_product(
             .bind(product_id)
             .fetch_optional(&mut *tx)
             .await?;
-            updated.ok_or_else(|| {
-                PosRepoError::NotFound("أحد أحجام الصنف غير موجود".to_string())
-            })?
+            updated
+                .ok_or_else(|| PosRepoError::NotFound("أحد أحجام الصنف غير موجود".to_string()))?
         } else {
             sqlx::query_scalar(
                 "INSERT INTO product_variants (product_id, size, price, cost_price)

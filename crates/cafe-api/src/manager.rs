@@ -17,10 +17,10 @@ use cafe_db::manager_repo::{
     reset_branch_staff_password as db_reset_staff_password, set_category_availability,
     set_product_availability, set_variant_availability,
     update_branch_product as db_update_branch_product,
-    update_branch_staff as db_update_branch_staff,
-    update_branch_table as db_update_branch_table, AdjustInventoryInput, BranchAvailabilityCatalog,
-    BranchOverview, BranchTableUpsertInput, CreateBranchStaffInput, InventoryAdjustMode,
-    InventoryHistoryRow, InventoryItemRow, StaffMemberRow, UpdateBranchStaffInput,
+    update_branch_staff as db_update_branch_staff, update_branch_table as db_update_branch_table,
+    AdjustInventoryInput, BranchAvailabilityCatalog, BranchOverview, BranchTableUpsertInput,
+    CreateBranchStaffInput, InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow,
+    StaffMemberRow, UpdateBranchStaffInput,
 };
 use cafe_db::owner_repo::{
     get_financial_report, FinancialReport, OwnerCatalog, OwnerProductRow, ProductUpsertInput,
@@ -522,11 +522,16 @@ pub async fn post_create_product(
         },
     )
     .await?;
-    let details = format!("إنشاء صنف للفرع #{branch_id}: {}", created.name);
+    let details = format!("إنشاء صنف فرع #{branch_id}: {}", created.name);
     let _ = log_activity(pool, auth.0.id, "إنشاء صنف فرع", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "availability_updated", created.id, Some("product"))
+        .publish(
+            branch_id,
+            "availability_updated",
+            created.id,
+            Some("product"),
+        )
         .await;
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -561,7 +566,12 @@ pub async fn post_update_product(
     let _ = log_activity(pool, auth.0.id, "تعديل صنف فرع", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "availability_updated", updated.id, Some("product"))
+        .publish(
+            branch_id,
+            "availability_updated",
+            updated.id,
+            Some("product"),
+        )
         .await;
     Ok(Json(updated))
 }
@@ -669,5 +679,7 @@ pub async fn get_report_csv(
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let (start_date, end_date) = resolve_report_dates(&query);
     let report = get_financial_report(pool, start_date, end_date, Some(branch_id)).await?;
-    Ok(build_financial_report_csv_response(&report, start_date, end_date))
+    Ok(build_financial_report_csv_response(
+        &report, start_date, end_date,
+    ))
 }

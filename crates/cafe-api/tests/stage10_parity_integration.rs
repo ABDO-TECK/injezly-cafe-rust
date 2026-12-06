@@ -114,10 +114,34 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         .unwrap();
 
     let staff_defs = [
-        ("stage10_mgr", "mgrPass#10", "branch_manager", "Stage10 Manager", "s10_mgr@example.com"),
-        ("stage10_cashier", "cashPass#10", "cashier", "Stage10 Cashier", "s10_cash@example.com"),
-        ("stage10_waiter", "waitPass#10", "waiter", "Stage10 Waiter", "s10_wait@example.com"),
-        ("stage10_kitchen", "kitchPass#10", "employee", "Stage10 Kitchen", "s10_kit@example.com"),
+        (
+            "stage10_mgr",
+            "mgrPass#10",
+            "branch_manager",
+            "Stage10 Manager",
+            "s10_mgr@example.com",
+        ),
+        (
+            "stage10_cashier",
+            "cashPass#10",
+            "cashier",
+            "Stage10 Cashier",
+            "s10_cash@example.com",
+        ),
+        (
+            "stage10_waiter",
+            "waitPass#10",
+            "waiter",
+            "Stage10 Waiter",
+            "s10_wait@example.com",
+        ),
+        (
+            "stage10_kitchen",
+            "kitchPass#10",
+            "employee",
+            "Stage10 Kitchen",
+            "s10_kit@example.com",
+        ),
     ];
     for (uname, pass, role, name, email) in staff_defs {
         let p_hash = hash_password(pass).unwrap();
@@ -346,12 +370,14 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     assert_eq!(upd_prod_resp.status(), StatusCode::OK);
 
     // Seed sufficient stock for the created variant in main branch
-    sqlx::query("UPDATE inventory SET quantity = 50 WHERE branch_id = $1 AND product_variant_id = $2")
-        .bind(seed.main_branch_id)
-        .bind(variant_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE inventory SET quantity = 50 WHERE branch_id = $1 AND product_variant_id = $2",
+    )
+    .bind(seed.main_branch_id)
+    .bind(variant_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     // 4. Waiter Merged Reservation + Order Item Qty Edit + 30m Cancel & Restore
     let res_start = (Utc::now() + Duration::minutes(40)).to_rfc3339();
@@ -421,7 +447,10 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     )
     .await;
     assert_eq!(kds_item_resp.status(), StatusCode::OK);
-    assert_eq!(body_json(kds_item_resp).await["items"][0]["status"], "ready");
+    assert_eq!(
+        body_json(kds_item_resp).await["items"][0]["status"],
+        "ready"
+    );
 
     // Cancel & Restore order within 30 minutes
     let cancel_ord_resp = api_call(
@@ -559,7 +588,12 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     )
     .await;
     assert_eq!(rpt_resp.status(), StatusCode::OK);
-    assert!(body_json(rpt_resp).await["invoices_count"].as_i64().unwrap() >= 1);
+    assert!(
+        body_json(rpt_resp).await["invoices_count"]
+            .as_i64()
+            .unwrap()
+            >= 1
+    );
 
     let csv_resp = api_call(
         &state,
