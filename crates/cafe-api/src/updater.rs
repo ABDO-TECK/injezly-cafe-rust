@@ -159,8 +159,9 @@ pub async fn post_config(
     let (mut cfg, last_checked_at) = load_feed_config(pool, state.version).await?;
 
     if let Some(ch_raw) = payload.channel {
-        let parsed = UpdateChannel::parse(&ch_raw)
-            .ok_or_else(|| ApiError::Unprocessable("قناة التحديث غير صالحة (beta أو stable)".into()))?;
+        let parsed = UpdateChannel::parse(&ch_raw).ok_or_else(|| {
+            ApiError::Unprocessable("قناة التحديث غير صالحة (beta أو stable)".into())
+        })?;
         cfg.channel = parsed;
         upsert_system_setting_value(
             pool,
@@ -386,7 +387,8 @@ pub async fn post_apply(
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
 
-    let relaunch_exe = std::env::current_exe().unwrap_or_else(|_| state.install_dir.join("InjezlyCafe.exe"));
+    let relaunch_exe =
+        std::env::current_exe().unwrap_or_else(|_| state.install_dir.join("InjezlyCafe.exe"));
     let launched = launch_staged_update(&state.install_dir, &state.updates_dir, &relaunch_exe)
         .map_err(map_updater_err)?;
 
@@ -394,7 +396,10 @@ pub async fn post_apply(
         pool,
         auth.0.id,
         "update_applied",
-        Some(&format!("بدء تطبيق التحديث إلى {}", launched.target_version)),
+        Some(&format!(
+            "بدء تطبيق التحديث إلى {}",
+            launched.target_version
+        )),
         None,
     )
     .await;

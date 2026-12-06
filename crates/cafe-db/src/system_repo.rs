@@ -127,12 +127,10 @@ pub async fn get_system_setting_value(
     pool: &PgPool,
     key: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT setting_value FROM system_settings WHERE setting_key = $1 LIMIT 1",
-    )
-    .bind(key)
-    .fetch_optional(pool)
-    .await
+    sqlx::query_scalar("SELECT setting_value FROM system_settings WHERE setting_key = $1 LIMIT 1")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
 }
 
 pub async fn upsert_system_setting_value(

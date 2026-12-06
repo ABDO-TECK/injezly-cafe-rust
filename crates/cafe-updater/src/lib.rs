@@ -38,8 +38,8 @@ mod tests {
         ArtifactInfo, DeltaArtifact, PatchOp, ReleaseManifest, TransferMode, UpdateChannel,
     };
     use crate::patch::{
-        apply_delta_patch_to_staging, create_app_bundle_zip, create_delta_patch, scan_app_directory,
-        sha256_file, sha256_hex, stage_app_bundle_diff,
+        apply_delta_patch_to_staging, create_app_bundle_zip, create_delta_patch,
+        scan_app_directory, sha256_file, sha256_hex, stage_app_bundle_diff,
     };
     use std::fs;
     use std::path::Path;
@@ -257,11 +257,8 @@ mod tests {
             github_token: String::new(),
             auto_check: true,
         };
-        let res_beta = resolve_channel_manifests(
-            "0.2.0-beta.4",
-            &beta_cfg,
-            vec![manifest_beta.clone()],
-        );
+        let res_beta =
+            resolve_channel_manifests("0.2.0-beta.4", &beta_cfg, vec![manifest_beta.clone()]);
         assert!(res_beta.update_available);
         assert_eq!(res_beta.transfer_mode, TransferMode::BinaryDelta);
         assert_eq!(res_beta.download_size, 1_100_000);
@@ -275,14 +272,20 @@ mod tests {
             vec![manifest_beta.clone(), manifest_stable.clone()],
         );
         assert!(res_with_stable.stable_migration_available);
-        assert_eq!(res_with_stable.latest_stable_version.as_deref(), Some("1.0.0"));
+        assert_eq!(
+            res_with_stable.latest_stable_version.as_deref(),
+            Some("1.0.0")
+        );
 
         let stable_cfg = UpdateFeedConfig {
             channel: UpdateChannel::Stable,
             ..beta_cfg
         };
-        let res_stable =
-            resolve_channel_manifests("0.2.0-beta.5", &stable_cfg, vec![manifest_beta, manifest_stable]);
+        let res_stable = resolve_channel_manifests(
+            "0.2.0-beta.5",
+            &stable_cfg,
+            vec![manifest_beta, manifest_stable],
+        );
         assert!(res_stable.update_available);
         assert_eq!(res_stable.latest_version.as_deref(), Some("1.0.0"));
         assert_eq!(res_stable.transfer_mode, TransferMode::AppFileDiff);

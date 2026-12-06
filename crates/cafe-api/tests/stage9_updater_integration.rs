@@ -27,7 +27,9 @@ async fn setup_test_db() -> Option<sqlx::PgPool> {
         .ok()?;
     cafe_db::run_migrations(&pool).await.ok()?;
     let admin_hash = hash_password("admin123").ok()?;
-    cafe_db::seed::seed_defaults(&pool, &admin_hash).await.ok()?;
+    cafe_db::seed::seed_defaults(&pool, &admin_hash)
+        .await
+        .ok()?;
     Some(pool)
 }
 
@@ -367,7 +369,9 @@ async fn stage9_updater_channels_binary_delta_and_local_patch() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/owner/updates/stage-local?filename={delta_name}"))
+                .uri(format!(
+                    "/api/v1/owner/updates/stage-local?filename={delta_name}"
+                ))
                 .header(AUTHORIZATION, format!("Bearer {owner_token}"))
                 .header(CONTENT_TYPE, "application/octet-stream")
                 .body(axum::body::Body::from(delta_bytes))

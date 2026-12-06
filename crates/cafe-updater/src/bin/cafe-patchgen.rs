@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2)
-        .find(|w| w[0] == flag)
-        .map(|w| w[1].clone())
+    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
 fn arg_values(args: &[String], flag: &str) -> Vec<String> {
@@ -46,9 +44,8 @@ fn run() -> Result<(), String> {
 
     match cmd {
         "bundle" => {
-            let app_dir = PathBuf::from(
-                arg_value(&args, "--app-dir").ok_or("--app-dir is required")?,
-            );
+            let app_dir =
+                PathBuf::from(arg_value(&args, "--app-dir").ok_or("--app-dir is required")?);
             let out = PathBuf::from(arg_value(&args, "--out").ok_or("--out is required")?);
             let digests = create_app_bundle_zip(&app_dir, &out).map_err(|e| e.to_string())?;
             let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
@@ -62,15 +59,15 @@ fn run() -> Result<(), String> {
         "delta" => {
             let old_dir = PathBuf::from(arg_value(&args, "--old").ok_or("--old is required")?);
             let new_dir = PathBuf::from(arg_value(&args, "--new").ok_or("--new is required")?);
-            let from_ver = arg_value(&args, "--from-version").ok_or("--from-version is required")?;
+            let from_ver =
+                arg_value(&args, "--from-version").ok_or("--from-version is required")?;
             let to_ver = arg_value(&args, "--to-version").ok_or("--to-version is required")?;
             let ch_raw = arg_value(&args, "--channel").unwrap_or_else(|| "beta".to_string());
             let channel =
                 UpdateChannel::parse(&ch_raw).ok_or_else(|| format!("invalid channel {ch_raw}"))?;
             let out = PathBuf::from(arg_value(&args, "--out").ok_or("--out is required")?);
-            let meta =
-                create_delta_patch(&old_dir, &new_dir, &from_ver, &to_ver, channel, &out)
-                    .map_err(|e| e.to_string())?;
+            let meta = create_delta_patch(&old_dir, &new_dir, &from_ver, &to_ver, channel, &out)
+                .map_err(|e| e.to_string())?;
             let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
             println!(
                 "Created binary delta {} ({} -> {}, {} entries, {} bytes)",
@@ -110,9 +107,8 @@ fn run() -> Result<(), String> {
             let ch_raw = arg_value(&args, "--channel").unwrap_or_else(|| "beta".to_string());
             let channel =
                 UpdateChannel::parse(&ch_raw).ok_or_else(|| format!("invalid channel {ch_raw}"))?;
-            let app_dir = PathBuf::from(
-                arg_value(&args, "--app-dir").ok_or("--app-dir is required")?,
-            );
+            let app_dir =
+                PathBuf::from(arg_value(&args, "--app-dir").ok_or("--app-dir is required")?);
             let out = PathBuf::from(arg_value(&args, "--out").ok_or("--out is required")?);
 
             let notes = match arg_value(&args, "--notes-file") {

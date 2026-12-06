@@ -119,7 +119,10 @@ pub fn scan_app_directory(root: &Path) -> Result<Vec<FileDigest>, UpdaterError> 
     Ok(map.into_values().collect())
 }
 
-pub fn create_app_bundle_zip(app_dir: &Path, out_zip: &Path) -> Result<Vec<FileDigest>, UpdaterError> {
+pub fn create_app_bundle_zip(
+    app_dir: &Path,
+    out_zip: &Path,
+) -> Result<Vec<FileDigest>, UpdaterError> {
     if let Some(parent) = out_zip.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -177,7 +180,8 @@ pub fn create_delta_patch(
                 continue;
             }
             let old_bytes = fs::read(old_dir.join(rel))?;
-            if old_bytes.len() >= MIN_BSDIFF_SOURCE_BYTES && new_bytes.len() >= MIN_BSDIFF_SOURCE_BYTES
+            if old_bytes.len() >= MIN_BSDIFF_SOURCE_BYTES
+                && new_bytes.len() >= MIN_BSDIFF_SOURCE_BYTES
             {
                 let mut diff_bytes = Vec::new();
                 Bsdiff::new(&old_bytes, &new_bytes)

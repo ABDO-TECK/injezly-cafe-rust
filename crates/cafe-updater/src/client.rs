@@ -127,10 +127,9 @@ pub fn resolve_channel_manifests(
         !cur_ver.pre.is_empty() && cfg.channel == UpdateChannel::Stable && target_ver >= cur_ver;
     let update_available = target_ver > cur_ver || cross_channel_switch;
 
-    let matching_delta: Option<&DeltaArtifact> = manifest
-        .deltas
-        .iter()
-        .find(|d| d.from_version.trim_start_matches('v') == current_version.trim_start_matches('v'));
+    let matching_delta: Option<&DeltaArtifact> = manifest.deltas.iter().find(|d| {
+        d.from_version.trim_start_matches('v') == current_version.trim_start_matches('v')
+    });
 
     let full_setup_size = manifest.full_setup.as_ref().map(|a| a.size).unwrap_or(0);
     let full_setup_filename = manifest.full_setup.as_ref().map(|a| a.filename.clone());
@@ -189,14 +188,14 @@ pub fn resolve_channel_manifests(
         (TransferMode::None, None, None, 0, None, 0, 0)
     };
 
-    let (saved_bytes, savings_percent) = if full_setup_size > 0 && download_size > 0 && full_setup_size > download_size
-    {
-        let saved = full_setup_size - download_size;
-        let pct = ((saved as f64 / full_setup_size as f64) * 1000.0).round() / 10.0;
-        (saved, pct)
-    } else {
-        (0, 0.0)
-    };
+    let (saved_bytes, savings_percent) =
+        if full_setup_size > 0 && download_size > 0 && full_setup_size > download_size {
+            let saved = full_setup_size - download_size;
+            let pct = ((saved as f64 / full_setup_size as f64) * 1000.0).round() / 10.0;
+            (saved, pct)
+        } else {
+            (0, 0.0)
+        };
 
     UpdateCheckResult {
         current_version: current_version.to_string(),
@@ -245,11 +244,7 @@ fn apply_auth(req: reqwest::RequestBuilder, token: &str) -> reqwest::RequestBuil
     }
 }
 
-fn rewrite_artifact_url(
-    info: &mut ArtifactInfo,
-    assets: &[GithubAsset],
-    use_api_asset_url: bool,
-) {
+fn rewrite_artifact_url(info: &mut ArtifactInfo, assets: &[GithubAsset], use_api_asset_url: bool) {
     if let Some(asset) = assets.iter().find(|a| a.name == info.filename) {
         info.download_url = Some(if use_api_asset_url {
             asset.url.clone()
@@ -331,10 +326,7 @@ pub async fn fetch_update_check(
         let mut manifests = Vec::new();
 
         for rel in releases.into_iter().filter(|r| !r.draft) {
-            let Some(manifest_asset) = rel
-                .assets
-                .iter()
-                .find(|a| a.name == "update-manifest.json")
+            let Some(manifest_asset) = rel.assets.iter().find(|a| a.name == "update-manifest.json")
             else {
                 continue;
             };
@@ -349,7 +341,10 @@ pub async fn fetch_update_check(
                 .send()
                 .await?
             } else {
-                client.get(&manifest_asset.browser_download_url).send().await?
+                client
+                    .get(&manifest_asset.browser_download_url)
+                    .send()
+                    .await?
             };
 
             if !manifest_resp.status().is_success() {
@@ -509,7 +504,9 @@ pub async fn download_and_stage_update(
         }
     }
 
-    if let (Some(bundle_name), Some(bundle_url)) = (&check.app_bundle_filename, &check.app_bundle_url) {
+    if let (Some(bundle_name), Some(bundle_url)) =
+        (&check.app_bundle_filename, &check.app_bundle_url)
+    {
         let bundle_path = downloads_dir.join(bundle_name);
         download_verified_file(
             &client,

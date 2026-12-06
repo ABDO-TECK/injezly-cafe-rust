@@ -138,7 +138,13 @@ pub fn launch_staged_update(
             let status = Command::new("powershell.exe")
                 .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::null())
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &launcher])
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    &launcher,
+                ])
                 .status()?;
             if !status.success() {
                 return Err(UpdaterError::Patch(
