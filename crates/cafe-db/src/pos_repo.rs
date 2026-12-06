@@ -1019,10 +1019,11 @@ pub async fn remove_item_from_order(
         ));
     }
 
-    let item_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM order_items WHERE order_id = $1")
-        .bind(locked.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let item_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM order_items WHERE order_id = $1")
+            .bind(locked.id)
+            .fetch_one(&mut *tx)
+            .await?;
 
     if item_count <= 1 {
         return Err(PosRepoError::Validation(
@@ -1060,13 +1061,11 @@ pub async fn remove_item_from_order(
 
         if let Some((inv_id, old_qty)) = inv {
             let new_qty = old_qty + qty;
-            sqlx::query(
-                "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
-            )
-            .bind(new_qty)
-            .bind(inv_id)
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
+                .bind(new_qty)
+                .bind(inv_id)
+                .execute(&mut *tx)
+                .await?;
 
             sqlx::query(
                 "INSERT INTO inventory_history

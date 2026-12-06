@@ -513,7 +513,8 @@ pub async fn update_table_status(
 
         if active_orders > 0 {
             return Err(PosRepoError::Conflict(
-                "لا يمكن تحرير الطاولة لوجود طلب قيد التحضير عليها؛ سلّم الطلب للكاشير أولاً".to_string(),
+                "لا يمكن تحرير الطاولة لوجود طلب قيد التحضير عليها؛ سلّم الطلب للكاشير أولاً"
+                    .to_string(),
             ));
         }
     }
