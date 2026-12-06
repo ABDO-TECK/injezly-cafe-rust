@@ -7,12 +7,13 @@ use axum::http::StatusCode;
 use axum::Json;
 use cafe_db::ops_repo::{
     create_reservation as db_create_reservation, create_table_request as db_create_table_request,
-    list_branch_cashiers, list_floor_tables, list_kds_queue, list_reservations as db_list_reservations,
-    list_table_requests as db_list_table_requests, respond_table_request as db_respond_table_req,
-    transition_order_status, update_reservation_status as db_update_reservation_status,
+    list_branch_cashiers, list_floor_tables, list_kds_queue,
+    list_reservations as db_list_reservations, list_table_requests as db_list_table_requests,
+    respond_table_request as db_respond_table_req, transition_order_status,
+    update_reservation_status as db_update_reservation_status,
     update_table_status as db_update_table_status, BranchCashierSummary, CreateReservationInput,
     CreateTableRequestInput, FloorTableSummary, KdsTicket, TableRequestDecision, TableRequestRow,
-    TableReservationRow,
+    TableReservationRow, TransitionOrderStatusInput,
 };
 use cafe_db::pos_repo::{OrderDetail, PosTable};
 use cafe_domain::{OrderStatus, ReservationStatus, TableStatus, UserRole};
@@ -83,13 +84,15 @@ pub async fn post_order_status(
     let release_table = payload.release_table.unwrap_or(false);
     let updated = transition_order_status(
         pool,
-        branch_id,
-        order_id,
-        auth.0.id,
-        payload.status,
-        payload.notes.as_deref(),
-        payload.cashier_id,
-        release_table,
+        TransitionOrderStatusInput {
+            branch_id,
+            order_id,
+            user_id: auth.0.id,
+            next_status: payload.status,
+            notes: payload.notes.as_deref(),
+            cashier_id: payload.cashier_id,
+            release_table,
+        },
     )
     .await?;
 

@@ -273,16 +273,28 @@ pub async fn list_branch_cashiers(
     Ok(rows)
 }
 
+#[derive(Debug, Clone)]
+pub struct TransitionOrderStatusInput<'a> {
+    pub branch_id: i64,
+    pub order_id: i64,
+    pub user_id: i64,
+    pub next_status: OrderStatus,
+    pub notes: Option<&'a str>,
+    pub cashier_id: Option<i64>,
+    pub release_table: bool,
+}
+
 pub async fn transition_order_status(
     pool: &PgPool,
-    branch_id: i64,
-    order_id: i64,
-    user_id: i64,
-    next_status: OrderStatus,
-    notes: Option<&str>,
-    cashier_id: Option<i64>,
-    release_table: bool,
+    input: TransitionOrderStatusInput<'_>,
 ) -> Result<OrderDetail, PosRepoError> {
+    let branch_id = input.branch_id;
+    let order_id = input.order_id;
+    let user_id = input.user_id;
+    let next_status = input.next_status;
+    let notes = input.notes;
+    let cashier_id = input.cashier_id;
+    let release_table = input.release_table;
     if next_status == OrderStatus::Completed {
         return Err(PosRepoError::Validation(
             "استخدم مسار تحصيل الفاتورة لإكمال الطلب".to_string(),
