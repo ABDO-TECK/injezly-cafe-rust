@@ -779,13 +779,12 @@ async fn validate_branch_table(
         return Ok(None);
     };
 
-    let status: Option<String> = sqlx::query_scalar(
-        "SELECT status FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE",
-    )
-    .bind(tid)
-    .bind(branch_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM tables WHERE id = $1 AND branch_id = $2 FOR UPDATE")
+            .bind(tid)
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let Some(tbl_status) = status else {
         return Err(PosRepoError::NotFound(
@@ -1201,13 +1200,9 @@ pub async fn edit_existing_order(
     let mut next_table_id = locked.table_id;
     let mut prev_table_to_notify = None;
     if locked.order_type == OrderType::DineIn.as_str() && input.table_id != locked.table_id {
-        next_table_id = validate_branch_table(
-            &mut tx,
-            input.branch_id,
-            OrderType::DineIn,
-            input.table_id,
-        )
-        .await?;
+        next_table_id =
+            validate_branch_table(&mut tx, input.branch_id, OrderType::DineIn, input.table_id)
+                .await?;
         if let Some(old_tid) = locked.table_id {
             refresh_table_status_if_free(&mut tx, old_tid, locked.id).await?;
             prev_table_to_notify = Some(old_tid);
@@ -1398,7 +1393,6 @@ pub async fn remove_item_from_order(
     Ok(detail)
 }
 
-
 pub async fn update_order_item(
     pool: &PgPool,
     input: UpdateOrderItemInput,
@@ -1537,7 +1531,6 @@ pub async fn update_order_item(
     tx.commit().await?;
     Ok(detail)
 }
-
 
 #[derive(Debug, FromRow)]
 struct RestorableOrderRow {
