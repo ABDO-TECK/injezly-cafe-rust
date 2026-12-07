@@ -89,6 +89,7 @@ impl From<PosRepoError> for ApiError {
             stock @ PosRepoError::InsufficientStock { .. } => {
                 Self::Unprocessable(stock.to_string())
             }
+            PosRepoError::Forbidden(msg) => Self::Forbidden(msg),
             PosRepoError::NotFound(msg) => Self::NotFound(msg),
             PosRepoError::Conflict(msg) => Self::Conflict(msg),
             PosRepoError::Database(e) => Self::from(e),

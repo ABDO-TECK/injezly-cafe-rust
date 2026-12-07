@@ -14,6 +14,8 @@ pub enum PosRepoError {
     #[error("{0}")]
     Validation(String),
     #[error("{0}")]
+    Forbidden(String),
+    #[error("{0}")]
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
@@ -1324,7 +1326,7 @@ pub async fn edit_existing_order(
         .await?;
     }
 
-    let edited_requires_barista = lines.iter().any(|l| l.requires_barista);
+    let edited_requires_barista = resolved.iter().any(|l| l.requires_barista);
     let edited_dismissed_now = if edited_requires_barista {
         None
     } else {

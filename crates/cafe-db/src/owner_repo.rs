@@ -274,6 +274,19 @@ pub struct WorkflowSettingsPayload {
     pub barista_auto_clear_minutes: i32,
 }
 
+impl Default for WorkflowSettingsPayload {
+    fn default() -> Self {
+        Self {
+            barista_workflow_mode: default_barista_workflow_mode(),
+            auto_print_customer_receipt: true,
+            auto_print_kitchen_ticket: true,
+            barista_enable_keyboard_bump: true,
+            barista_enable_double_tap_bump: true,
+            barista_auto_clear_minutes: default_auto_clear_minutes(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSettingsPayload {
     pub cafe_name: String,
