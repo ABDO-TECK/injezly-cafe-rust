@@ -72,7 +72,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
   const [previewDispatch, setPreviewDispatch] = useState<PrintDispatchPayload | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PrinterRecord | null>(null);
 
-  const canManage = userRole === 'owner' || userRole === 'branch_manager';
+  const canManage = userRole === 'cashier';
 
   const loadAll = useCallback(async () => {
     setLoading(true);

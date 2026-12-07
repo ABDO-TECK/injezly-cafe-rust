@@ -111,6 +111,7 @@ pub struct OwnerProductRow {
     pub cost_price: Option<Decimal>,
     pub use_variants: bool,
     pub availability: bool,
+    pub requires_barista: bool,
     pub branch_ids: Vec<i64>,
     pub variants: Vec<OwnerVariantRow>,
 }
@@ -146,6 +147,7 @@ pub struct ProductUpsertInput {
     pub cost_price: Option<Decimal>,
     pub use_variants: bool,
     pub availability: bool,
+    pub requires_barista: bool,
     pub branch_ids: Vec<i64>,
     pub variants: Vec<ProductVariantInput>,
 }
@@ -244,6 +246,34 @@ pub fn default_logo_size() -> String {
     "medium".to_string()
 }
 
+pub fn default_barista_workflow_mode() -> String {
+    "ticket_only".to_string()
+}
+
+pub fn default_true_flag() -> bool {
+    true
+}
+
+pub fn default_auto_clear_minutes() -> i32 {
+    30
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkflowSettingsPayload {
+    #[serde(default = "default_barista_workflow_mode")]
+    pub barista_workflow_mode: String,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_customer_receipt: bool,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_kitchen_ticket: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_keyboard_bump: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_double_tap_bump: bool,
+    #[serde(default = "default_auto_clear_minutes")]
+    pub barista_auto_clear_minutes: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSettingsPayload {
     pub cafe_name: String,
@@ -258,6 +288,18 @@ pub struct SystemSettingsPayload {
     pub time_format: String,
     pub show_kitchen_buttons: bool,
     pub show_financial_details: bool,
+    #[serde(default = "default_barista_workflow_mode")]
+    pub barista_workflow_mode: String,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_customer_receipt: bool,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_kitchen_ticket: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_keyboard_bump: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_double_tap_bump: bool,
+    #[serde(default = "default_auto_clear_minutes")]
+    pub barista_auto_clear_minutes: i32,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -354,6 +396,7 @@ struct OwnerProdDbRow {
     cost_price: Option<Decimal>,
     use_variants: bool,
     availability: bool,
+    requires_barista: bool,
 }
 
 #[derive(Debug, FromRow)]
@@ -846,7 +889,8 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
                 p.price,
                 p.cost_price,
                 p.use_variants,
-                p.availability
+                p.availability,
+                p.requires_barista
          FROM products p
          LEFT JOIN product_categories pc ON pc.id = p.category_id
          ORDER BY p.id ASC",
@@ -889,6 +933,7 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
                 cost_price: p.cost_price,
                 use_variants: p.use_variants,
                 availability: p.availability,
+                requires_barista: p.requires_barista,
                 branch_ids: prod_branches
                     .iter()
                     .filter(|(pid, _)| *pid == p.id)
@@ -1236,8 +1281,8 @@ pub async fn create_product(
 
     let prod_id: i64 = sqlx::query_scalar(
         "INSERT INTO products
-         (name, description, category, category_id, price, cost_price, use_variants, availability)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (name, description, category, category_id, price, cost_price, use_variants, availability, requires_barista)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id",
     )
     .bind(&name)
@@ -1248,6 +1293,7 @@ pub async fn create_product(
     .bind(base_cost)
     .bind(use_variants)
     .bind(input.availability)
+    .bind(input.requires_barista)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -1317,9 +1363,10 @@ pub async fn update_product(
              cost_price = $6,
              use_variants = $7,
              availability = $8,
+             requires_barista = $9,
              version = version + 1,
              updated_at = NOW()
-         WHERE id = $9",
+         WHERE id = $10",
     )
     .bind(&name)
     .bind(desc)
@@ -1329,6 +1376,7 @@ pub async fn update_product(
     .bind(base_cost)
     .bind(use_variants)
     .bind(input.availability)
+    .bind(input.requires_barista)
     .bind(product_id)
     .execute(&mut *tx)
     .await?;
@@ -1937,6 +1985,12 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         time_format: "12".to_string(),
         show_kitchen_buttons: true,
         show_financial_details: true,
+        barista_workflow_mode: "ticket_only".to_string(),
+        auto_print_customer_receipt: true,
+        auto_print_kitchen_ticket: true,
+        barista_enable_keyboard_bump: true,
+        barista_enable_double_tap_bump: true,
+        barista_auto_clear_minutes: 30,
     };
 
     for (k, v) in rows {
@@ -1957,11 +2011,50 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             "show_financial_details" => {
                 payload.show_financial_details = val == "1" || val == "true";
             }
+            "barista_workflow_mode"
+                if matches!(
+                    val.as_str(),
+                    "ticket_only" | "screen_only" | "screen_and_ticket"
+                ) =>
+            {
+                payload.barista_workflow_mode = val;
+            }
+            "auto_print_customer_receipt" => {
+                payload.auto_print_customer_receipt = val == "1" || val == "true";
+            }
+            "auto_print_kitchen_ticket" => {
+                payload.auto_print_kitchen_ticket = val == "1" || val == "true";
+            }
+            "barista_enable_keyboard_bump" => {
+                payload.barista_enable_keyboard_bump = val == "1" || val == "true";
+            }
+            "barista_enable_double_tap_bump" => {
+                payload.barista_enable_double_tap_bump = val == "1" || val == "true";
+            }
+            "barista_auto_clear_minutes" => {
+                if let Ok(mins) = val.trim().parse::<i32>() {
+                    payload.barista_auto_clear_minutes = mins.clamp(0, 720);
+                }
+            }
             _ => {}
         }
     }
 
     Ok(payload)
+}
+
+pub async fn get_workflow_settings(
+    pool: &PgPool,
+) -> Result<WorkflowSettingsPayload, PosRepoError> {
+    let full = get_owner_settings(pool).await?;
+    Ok(WorkflowSettingsPayload {
+        barista_workflow_mode: full.barista_workflow_mode,
+        auto_print_customer_receipt: full.auto_print_customer_receipt,
+        auto_print_kitchen_ticket: full.auto_print_kitchen_ticket,
+        barista_enable_keyboard_bump: full.barista_enable_keyboard_bump,
+        barista_enable_double_tap_bump: full.barista_enable_double_tap_bump,
+        barista_auto_clear_minutes: full.barista_auto_clear_minutes,
+    })
 }
 
 pub async fn update_owner_settings(
@@ -1991,6 +2084,17 @@ pub async fn update_owner_settings(
         "small" | "medium" | "large" => payload.logo_size.trim().to_string(),
         _ => "medium".to_string(),
     };
+    let workflow_mode = match payload.barista_workflow_mode.trim() {
+        "ticket_only" | "screen_only" | "screen_and_ticket" => {
+            payload.barista_workflow_mode.trim().to_string()
+        }
+        _ => {
+            return Err(PosRepoError::Validation(
+                "وضع تشغيل الباريستا غير صالح".to_string(),
+            ));
+        }
+    };
+    let auto_clear_mins = payload.barista_auto_clear_minutes.clamp(0, 720);
     let cafe_logo = payload.cafe_logo.trim().to_string();
     if cafe_logo.len() > 450_000 {
         return Err(PosRepoError::Validation(
@@ -2026,6 +2130,44 @@ pub async fn update_owner_settings(
             }
             .to_string(),
         ),
+        ("barista_workflow_mode", workflow_mode),
+        (
+            "auto_print_customer_receipt",
+            if payload.auto_print_customer_receipt {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "auto_print_kitchen_ticket",
+            if payload.auto_print_kitchen_ticket {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "barista_enable_keyboard_bump",
+            if payload.barista_enable_keyboard_bump {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "barista_enable_double_tap_bump",
+            if payload.barista_enable_double_tap_bump {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        ("barista_auto_clear_minutes", auto_clear_mins.to_string()),
     ];
 
     let mut tx = pool.begin().await?;

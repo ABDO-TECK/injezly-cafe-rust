@@ -29,6 +29,7 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { reconcileCartWithCatalog } from '../lib/cartSync';
 import { useRealtimeReload } from '../lib/realtime';
 
 interface CartEntry {
@@ -39,6 +40,7 @@ interface CartEntry {
   variantSize: string;
   unitPrice: number;
   stockQty: number | null;
+  requiresBarista: boolean;
   quantity: number;
 }
 
@@ -74,6 +76,8 @@ function orderStatusMeta(
   t: (ar: string, en: string) => string,
 ): { label: string; tone: 'good' | 'warn' | 'info' | 'bad' | 'accent' } {
   switch (status) {
+    case 'out_for_delivery':
+      return { label: t('مع الطيّار · للتوصيل', 'Out for Delivery'), tone: 'info' };
     case 'delivered':
       return { label: t('مسلّم للكاشير · جاهز للدفع', 'Delivered · Ready'), tone: 'good' };
     case 'ready':
@@ -125,7 +129,7 @@ export function CashierPosView({
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'all'>('all');
 
   const [cart, setCart] = useState<CartEntry[]>([]);
-  const [orderType, setOrderType] = useState<OrderType>('dine_in');
+  const [orderType, setOrderType] = useState<OrderType>('takeaway');
   const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -133,6 +137,8 @@ export function CashierPosView({
   const [orderNotes, setOrderNotes] = useState('');
   const [discountInput, setDiscountInput] = useState('0');
   const [discountReason, setDiscountReason] = useState('');
+  const [driverDrafts, setDriverDrafts] = useState<Record<number, string>>({});
+  const [lastIssuedReceipt, setLastIssuedReceipt] = useState<InvoiceReceipt | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -262,6 +268,24 @@ export function CashierPosView({
   );
 
   useEffect(() => {
+    if (!catalog?.products) return;
+    setCart((prev) => {
+      const res = reconcileCartWithCatalog(prev, catalog.products);
+      if (!res.changed) return prev;
+      if (res.priceChangedCount > 0 || res.removedCount > 0) {
+        pushToast(
+          t(
+            'تم تحديث أسعار أو توفر بعض أصناف السلة تلقائياً عبر البث اللحظي',
+            'Cart prices or availability synced live via WebSocket',
+          ),
+          'warn',
+        );
+      }
+      return res.nextLines;
+    });
+  }, [catalog?.products, pushToast, t]);
+
+  useEffect(() => {
     if (tab !== 'pos') return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'F2') {
@@ -328,6 +352,7 @@ export function CashierPosView({
           variantSize: sizeLabel,
           unitPrice,
           stockQty,
+          requiresBarista: product.requires_barista ?? true,
           quantity: 1,
         },
       ];
@@ -365,6 +390,7 @@ export function CashierPosView({
     const serviceCharge = round2((taxable * serviceRate) / 100);
     const finalTotal = round2(taxable + taxAmount + serviceCharge);
     const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+    const hasBaristaItems = cart.some((item) => item.requiresBarista);
     return {
       subtotal,
       discount,
@@ -374,6 +400,7 @@ export function CashierPosView({
       serviceCharge,
       finalTotal,
       itemCount,
+      hasBaristaItems,
     };
   }, [cart, discountInput, catalog]);
 
@@ -387,6 +414,12 @@ export function CashierPosView({
     return round2(taxable + round2((taxable * taxRate) / 100) + round2((taxable * serviceRate) / 100));
   }, [payingOrderTarget, totals.finalTotal, discountInput, catalog]);
 
+  const inlineCashChange = useMemo(() => {
+    const tendered = Number(cashTendered);
+    if (!Number.isFinite(tendered) || tendered <= 0) return 0;
+    return round2(tendered - totals.finalTotal);
+  }, [cashTendered, totals.finalTotal]);
+
   const changeAmount = useMemo(() => {
     const tendered = Number(cashTendered);
     if (!Number.isFinite(tendered) || tendered <= 0) return 0;
@@ -397,6 +430,7 @@ export function CashierPosView({
     setCart([]);
     setDiscountInput('0');
     setDiscountReason('');
+    setCashTendered('');
     setAuthorizedManager(null);
     setOrderNotes('');
     setCustomerName('');
@@ -425,13 +459,6 @@ export function CashierPosView({
     }, 250);
   }
 
-  function openCheckoutDialog() {
-    setPayingOrderTarget(null);
-    setPaymentMethod('cash');
-    setCashTendered(totals.finalTotal.toFixed(2));
-    setPaymentDialogOpen(true);
-  }
-
   function openPayOrderDialog(order: OrderDetail) {
     if (readOnly) return;
     setPayingOrderTarget(order);
@@ -443,17 +470,18 @@ export function CashierPosView({
     setPaymentDialogOpen(true);
   }
 
-  async function submitManagerAuth() {
+  async function submitManagerAuth(actionOverride?: 'discount' | 'cancel_invoice') {
     if (!branchId) return;
+    const action = actionOverride ?? mgrAuthAction;
     setMgrAuthBusy(true);
     try {
       const res = await apiClient.verifyManagerAuthorization({
         branch_id: branchId,
         username: mgrUsername.trim(),
         password: mgrPassword,
-        action: mgrAuthAction === 'discount' ? 'discount' : 'cancel_invoice',
+        action,
       });
-      if (mgrAuthAction === 'discount') {
+      if (action === 'discount') {
         const discVal = payingOrderTarget
           ? round2(Math.max(0, Number(discountInput) || 0)).toFixed(2)
           : totals.discount.toFixed(2);
@@ -546,9 +574,112 @@ export function CashierPosView({
       }
       setPaymentDialogOpen(false);
       setPayingOrderTarget(null);
-      setReceipt(issued);
+      setLastIssuedReceipt(issued);
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('فشل تحصيل الفاتورة', 'Payment failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleOneScreenDirectCheckout() {
+    if (!branchId || readOnly || cart.length === 0) return;
+    const discVal = totals.discount;
+    if (
+      discVal > 0 &&
+      userRole === 'cashier' &&
+      (!authorizedManager || authorizedManager.amount !== discVal.toFixed(2))
+    ) {
+      pushToast(
+        t('أدخل اعتماد المدير أسفل السلة للموافقة على الخصم أولاً', 'Authorize discount with manager credentials first'),
+        'warn',
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const issued = await apiClient.directPosCheckout({
+        branch_id: branchId,
+        order_type: orderType,
+        table_id: orderType === 'dine_in' ? selectedTableId : null,
+        customer_name: customerName.trim() || undefined,
+        customer_phone: customerPhone.trim() || undefined,
+        customer_address: customerAddress.trim() || undefined,
+        payment_method: paymentMethod,
+        discount: totals.discount.toFixed(2),
+        discount_reason: discountReason.trim() || undefined,
+        notes: orderNotes.trim() || undefined,
+        items: cart.map((entry) => ({
+          product_id: entry.productId,
+          variant_id: entry.variantId,
+          quantity: entry.quantity,
+        })),
+      });
+      setLastIssuedReceipt(issued);
+      pushToast(
+        orderType === 'takeaway' && totals.hasBaristaItems
+          ? t(
+              `تم التحصيل (#${issued.id}) وإرسال الطلب للباريستا`,
+              `Paid (#${issued.id}) & sent to Barista`,
+            )
+          : orderType === 'delivery'
+            ? t(
+                `تم إصدار فاتورة التوصيل المدفوعة مقدماً (#${issued.id}) وإرسالها للباريستا`,
+                `Prepaid delivery (#${issued.id}) sent to Barista`,
+              )
+            : t(`تم تحصيل وإغلاق الفاتورة #${issued.id}`, `Paid & closed Invoice #${issued.id}`),
+        'good',
+      );
+      resetCartState();
+      await Promise.all([loadCatalog(), loadOrdersAndInvoices()]);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل إتمام العملية', 'Checkout failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDispatchDelivery(order: OrderDetail) {
+    if (!branchId || readOnly) return;
+    const driver = (driverDrafts[order.id] ?? order.driver_name ?? '').trim();
+    if (!driver) {
+      pushToast(t('أدخل اسم الطيّار قبل التسليم للتوصيل', 'Enter driver name before dispatching'), 'warn');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const updated = await apiClient.dispatchDeliveryOrder(order.id, driver, branchId);
+      pushToast(
+        t(
+          `تم تسليم طلب التوصيل #${updated.daily_order_number ?? updated.id} للطيّار (${driver})`,
+          `Dispatched #${updated.daily_order_number ?? updated.id} with driver ${driver}`,
+        ),
+        'good',
+      );
+      await loadOrdersAndInvoices();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تسليم الطلب للطيّار', 'Dispatch failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCompletePrepaidDelivery(order: OrderDetail) {
+    if (!branchId || readOnly) return;
+    setSubmitting(true);
+    try {
+      const updated = await apiClient.completePrepaidDeliveryOrder(order.id, branchId);
+      pushToast(
+        t(
+          `تم إغلاق طلب التوصيل المدفوع مقدماً #${updated.daily_order_number ?? updated.id}`,
+          `Completed prepaid delivery #${updated.daily_order_number ?? updated.id}`,
+        ),
+        'good',
+      );
+      await loadOrdersAndInvoices();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر إغلاق طلب التوصيل', 'Complete failed'), 'bad');
     } finally {
       setSubmitting(false);
     }
@@ -650,23 +781,54 @@ export function CashierPosView({
     const rank: Record<string, number> = {
       delivered: 0,
       ready: 1,
+      out_for_delivery: 1,
       preparing: 2,
       pending: 3,
     };
     const q = orderSearchFilter.trim().toLowerCase();
     return orders
-      .filter((o) => o.status !== 'completed' && o.status !== 'cancelled')
+      .filter(
+        (o) =>
+          o.status !== 'completed' &&
+          o.status !== 'cancelled' &&
+          !(o.order_type === 'takeaway' && o.payment_status === 'paid'),
+      )
       .filter((o) => orderTypeFilter === 'all' || o.order_type === orderTypeFilter)
       .filter((o) => {
         if (!q) return true;
         const num = String(o.daily_order_number ?? o.id);
         const cust = (o.customer_name ?? '').toLowerCase();
+        const drv = (o.driver_name ?? '').toLowerCase();
         const tbl = String(o.table_number ?? '');
-        return num.includes(q) || cust.includes(q) || tbl.includes(q);
+        return num.includes(q) || cust.includes(q) || drv.includes(q) || tbl.includes(q);
       })
       .slice()
       .sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
   }, [orders, orderTypeFilter, orderSearchFilter]);
+
+  const openDeliveryOrders = useMemo(
+    () => openOrders.filter((o) => o.order_type === 'delivery'),
+    [openOrders],
+  );
+
+  const pendingTableBills = useMemo(
+    () => openOrders.filter((o) => o.order_type !== 'delivery'),
+    [openOrders],
+  );
+
+  const driverCashSummary = useMemo(() => {
+    const map = new Map<string, { count: number; total: number }>();
+    for (const o of openDeliveryOrders) {
+      if (o.payment_status !== 'paid' && o.status === 'out_for_delivery') {
+        const key = (o.driver_name ?? '').trim() || t('طيّار غير محدد', 'Unassigned Driver');
+        const cur = map.get(key) ?? { count: 0, total: 0 };
+        cur.count += 1;
+        cur.total = round2(cur.total + (Number(o.amount) || 0));
+        map.set(key, cur);
+      }
+    }
+    return Array.from(map.entries());
+  }, [openDeliveryOrders, t]);
 
   const filteredInvoices = useMemo(() => {
     const q = invSearch.trim().toLowerCase();
@@ -713,8 +875,6 @@ export function CashierPosView({
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-
-  const pendingTableBills = useMemo(() => openOrders, [openOrders]);
 
   const invoiceColumns: TableColumn<InvoiceSummary>[] = [
     {
@@ -859,9 +1019,21 @@ export function CashierPosView({
                   {t('استلام من الباريستا', 'Pickup from Barista')}
                 </Button>
               )}
-              <Button variant="primary" size="compact" icon="cash" onClick={() => openPayOrderDialog(row)}>
-                {t('تحصيل', 'Pay')}
-              </Button>
+              {row.payment_status === 'unpaid' ? (
+                <Button variant="primary" size="compact" icon="cash" onClick={() => openPayOrderDialog(row)}>
+                  {row.order_type === 'delivery' ? t('استلام الحساب', 'Settle COD') : t('تحصيل', 'Pay')}
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="compact"
+                  icon="check"
+                  disabled={submitting}
+                  onClick={() => void handleCompletePrepaidDelivery(row)}
+                >
+                  {t('تأكيد التسليم وإغلاق', 'Complete Delivery')}
+                </Button>
+              )}
               <Button variant="danger" size="compact" icon="trash" onClick={() => setCancelTarget(row)}>
                 {t('إلغاء', 'Cancel')}
               </Button>
@@ -892,6 +1064,16 @@ export function CashierPosView({
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {lastIssuedReceipt && (
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    icon="printer"
+                    onClick={() => setReceipt(lastIssuedReceipt)}
+                  >
+                    {t(`آخر فاتورة #${lastIssuedReceipt.id}`, `Last Receipt #${lastIssuedReceipt.id}`)}
+                  </Button>
+                )}
                 <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
                   {wsState === 'live'
                     ? t('مباشر · WS', 'Live · WS')
@@ -1016,6 +1198,117 @@ export function CashierPosView({
                           >
                             {t('تحصيل الفاتورة', 'Pay Bill')}
                           </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Surface>
+            )}
+
+            {openDeliveryOrders.length > 0 && (
+              <Surface
+                title={t(
+                  `طلبات التوصيل المفتوحة · حساب الطيارين (${openDeliveryOrders.length})`,
+                  `Open Delivery Orders · Driver Settlement (${openDeliveryOrders.length})`,
+                )}
+                subtitle={t(
+                  'تعيين الطيّار عند الخروج ثم استلام الحساب النقدي وإغلاق الطلب فور عودته',
+                  'Assign driver on dispatch, then settle COD cash and close when the driver returns',
+                )}
+              >
+                {driverCashSummary.length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                    {driverCashSummary.map(([driver, agg]) => (
+                      <Badge key={driver} tone="warn">
+                        {driver} ({agg.count}): {moneyFmt(agg.total)} {currencySymbol}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {openDeliveryOrders.map((ord) => {
+                    const meta = orderStatusMeta(ord.status, t);
+                    return (
+                      <div
+                        key={ord.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          border: '1px solid var(--ids-border)',
+                          background: 'var(--ids-raised)',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ display: 'grid', gap: 2 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <strong className="ids-num">#{ord.daily_order_number ?? ord.id}</strong>
+                            <span>{ord.customer_name || t('عميل توصيل', 'Delivery Customer')}</span>
+                            {ord.customer_phone && <span className="ids-muted ids-num">{ord.customer_phone}</span>}
+                            <Badge tone={meta.tone}>{meta.label}</Badge>
+                            <Badge tone={ord.payment_status === 'paid' ? 'good' : 'warn'}>
+                              {ord.payment_status === 'paid'
+                                ? t('مدفوع مقدماً', 'Prepaid')
+                                : t('تحصيل عند الاستلام', 'COD Unpaid')}
+                            </Badge>
+                            {ord.driver_name && <Badge tone="info">{t(`الطيّار: ${ord.driver_name}`, `Driver: ${ord.driver_name}`)}</Badge>}
+                          </div>
+                          <div className="ids-muted" style={{ fontSize: 12 }}>
+                            {ord.items.map((it) => `${it.quantity}× ${it.product_name}`).join(' · ')}
+                            {ord.customer_address ? ` · ${ord.customer_address}` : ''}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <strong className="ids-num">
+                            {moneyFmt(ord.amount)} {currencySymbol}
+                          </strong>
+                          {ord.status !== 'out_for_delivery' && (
+                            <>
+                              <input
+                                className="ids-input"
+                                style={{ width: 135, height: 32, fontSize: 12 }}
+                                placeholder={t('اسم الطيّار...', 'Driver name...')}
+                                value={driverDrafts[ord.id] ?? ord.driver_name ?? ''}
+                                onChange={(e) =>
+                                  setDriverDrafts((prev) => ({ ...prev, [ord.id]: e.target.value }))
+                                }
+                              />
+                              <Button
+                                variant="secondary"
+                                size="compact"
+                                icon="send"
+                                disabled={submitting}
+                                onClick={() => void handleDispatchDelivery(ord)}
+                              >
+                                {t('تسليم للطيّار', 'Dispatch Driver')}
+                              </Button>
+                            </>
+                          )}
+                          {ord.payment_status === 'unpaid' ? (
+                            <Button
+                              variant="primary"
+                              size="compact"
+                              icon="cash"
+                              onClick={() => openPayOrderDialog(ord)}
+                            >
+                              {t('استلام الحساب من الطيّار', 'Settle Driver Cash')}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="primary"
+                              size="compact"
+                              icon="check"
+                              disabled={submitting}
+                              onClick={() => void handleCompletePrepaidDelivery(ord)}
+                            >
+                              {t('تأكيد التسليم وإغلاق', 'Close Prepaid Delivery')}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1216,9 +1509,9 @@ export function CashierPosView({
               <div className="pos-order-types">
                 {(
                   [
-                    ['dine_in', 'dine', t('صالة', 'Dine-in')],
                     ['takeaway', 'bag', t('تيك أواي', 'Takeaway')],
                     ['delivery', 'delivery', t('توصيل', 'Delivery')],
+                    ['dine_in', 'dine', t('صالة', 'Dine-in')],
                   ] as const
                 ).map(([type, iconName, label]) => (
                   <button
@@ -1386,14 +1679,17 @@ export function CashierPosView({
             </div>
 
             <div className="pos-cart-bottom">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
                 <Input
                   label={t('خصم', 'Discount')}
                   type="number"
                   min="0"
                   step="0.5"
                   value={discountInput}
-                  onChange={(e) => setDiscountInput(e.target.value)}
+                  onChange={(e) => {
+                    setDiscountInput(e.target.value);
+                    setAuthorizedManager(null);
+                  }}
                   dir="ltr"
                   mono
                 />
@@ -1404,6 +1700,101 @@ export function CashierPosView({
                   placeholder={t('بدون سكر...', 'No sugar...')}
                 />
               </div>
+
+              {(orderType === 'takeaway' || orderType === 'delivery') && (
+                <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
+                  <div className="pos-methods-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+                    {(
+                      [
+                        ['cash', 'cash', t('نقدي', 'Cash')],
+                        ['credit_card', 'card', t('بطاقة', 'Card')],
+                        ['bank_transfer', 'arrow', t('تحويل', 'Transfer')],
+                        ['other', 'layers', t('أخرى', 'Other')],
+                      ] as const
+                    ).map(([method, iconName, label]) => (
+                      <button
+                        key={method}
+                        type="button"
+                        className={`pos-method-btn ${paymentMethod === method ? 'is-active' : ''}`}
+                        style={{ padding: '7px 6px', fontSize: 11.5 }}
+                        onClick={() => setPaymentMethod(method)}
+                      >
+                        <Icon name={iconName} size={14} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {paymentMethod === 'cash' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'end' }}>
+                      <Input
+                        label={t('المدفوع نقداً', 'Cash Tendered')}
+                        type="number"
+                        step="0.5"
+                        value={cashTendered}
+                        onChange={(e) => setCashTendered(e.target.value)}
+                        placeholder={totals.finalTotal.toFixed(2)}
+                        dir="ltr"
+                        mono
+                      />
+                      <div style={{ textAlign: 'end', paddingBottom: 6 }}>
+                        <div className="ids-muted" style={{ fontSize: 11 }}>{t('الباقي للعميل', 'Change')}</div>
+                        <strong
+                          className="ids-num"
+                          style={{ color: inlineCashChange < 0 ? 'var(--ids-danger)' : 'var(--ids-success)' }}
+                        >
+                          {moneyFmt(inlineCashChange)} {currencySymbol}
+                        </strong>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {totals.discount > 0 && (
+                <div style={{ display: 'grid', gap: 8, marginBottom: 10, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--ids-border)', background: 'var(--ids-raised)' }}>
+                  <Input
+                    label={t('سبب الخصم', 'Discount Reason')}
+                    value={discountReason}
+                    onChange={(e) => setDiscountReason(e.target.value)}
+                    placeholder={t('مثال: عميل دائم / تعويض', 'Reason for discount')}
+                  />
+                  {userRole === 'cashier' &&
+                    (!authorizedManager || authorizedManager.amount !== totals.discount.toFixed(2)) && (
+                      <div style={{ display: 'grid', gap: 6 }}>
+                        <div className="ids-muted" style={{ fontSize: 11.5 }}>
+                          {t('يتطلب اعتماد المدير أو المالك للخصم:', 'Manager authorization required for discount:')}
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, alignItems: 'end' }}>
+                          <Input
+                            label={t('المستخدم', 'Manager')}
+                            value={mgrUsername}
+                            onChange={(e) => setMgrUsername(e.target.value)}
+                          />
+                          <Input
+                            label={t('كلمة المرور', 'Password')}
+                            type="password"
+                            value={mgrPassword}
+                            onChange={(e) => setMgrPassword(e.target.value)}
+                          />
+                          <Button
+                            size="compact"
+                            variant="secondary"
+                            loading={mgrAuthBusy}
+                            onClick={() => void submitManagerAuth('discount')}
+                          >
+                            {t('اعتماد', 'Auth')}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  {authorizedManager && authorizedManager.amount === totals.discount.toFixed(2) && (
+                    <Badge tone="good">
+                      {t(`✓ معتمد بواسطة ${authorizedManager.name}`, `✓ Authorized by ${authorizedManager.name}`)}
+                    </Badge>
+                  )}
+                </div>
+              )}
 
               <div className="pos-summary-line">
                 <span>{t('المجموع الفرعي', 'Subtotal')}</span>
@@ -1446,36 +1837,58 @@ export function CashierPosView({
                 </span>
               </div>
 
-              <Button
-                variant="primary"
-                size="touch"
-                icon="cash"
-                fullWidth
-                disabled={cart.length === 0 || submitting}
-                onClick={openCheckoutDialog}
-              >
-                {t('تحصيل الدفع', 'Charge Payment')} · {moneyFmt(totals.finalTotal)}
-              </Button>
-
-              <div className="pos-secondary-actions">
+              {orderType === 'takeaway' ? (
                 <Button
-                  variant="secondary"
-                  icon="send"
+                  variant="primary"
+                  size="touch"
+                  icon="cash"
+                  fullWidth
                   loading={submitting}
-                  disabled={cart.length === 0}
+                  disabled={cart.length === 0 || submitting}
+                  onClick={() => void handleOneScreenDirectCheckout()}
+                >
+                  {totals.hasBaristaItems
+                    ? t('تحصيل وإرسال للباريستا', 'Collect & Send to Barista')
+                    : t('تحصيل فوري وإغلاق', 'Instant Pay & Close')}{' '}
+                  · {moneyFmt(totals.finalTotal)}
+                </Button>
+              ) : orderType === 'delivery' ? (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <Button
+                    variant="primary"
+                    size="touch"
+                    icon="send"
+                    fullWidth
+                    loading={submitting}
+                    disabled={cart.length === 0 || submitting}
+                    onClick={() => void handleSendToKitchen()}
+                  >
+                    {t('إرسال للباريستا · الدفع عند الاستلام', 'Send to Barista · Cash on Delivery')} · {moneyFmt(totals.finalTotal)}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    icon="cash"
+                    fullWidth
+                    loading={submitting}
+                    disabled={cart.length === 0 || submitting}
+                    onClick={() => void handleOneScreenDirectCheckout()}
+                  >
+                    {t('مدفوع مقدماً وإرسال للباريستا', 'Prepaid & Send to Barista')}
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="touch"
+                  icon="send"
+                  fullWidth
+                  loading={submitting}
+                  disabled={cart.length === 0 || submitting}
                   onClick={() => void handleSendToKitchen()}
                 >
-                  {t('إرسال للباريستا', 'Send to Barista')}
+                  {t('إرسال الطلب للطاولة / الباريستا', 'Send Table Order to Barista')} · {moneyFmt(totals.finalTotal)}
                 </Button>
-                <Button
-                  variant="secondary"
-                  icon="orders"
-                  disabled={submitting}
-                  onClick={() => void loadCatalog()}
-                >
-                  {t('تحديث الرصيد', 'Sync Stock')}
-                </Button>
-              </div>
+              )}
             </div>
           </aside>
         </div>

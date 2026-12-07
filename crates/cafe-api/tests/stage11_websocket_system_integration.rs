@@ -130,7 +130,7 @@ async fn stage11_full_system_websocket_rpc_and_realtime_sync() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.10",
+        "0.2.0-beta.11",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

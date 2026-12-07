@@ -151,6 +151,7 @@ export function OwnerWorkspaceView({
   const [prodPrice, setProdPrice] = useState('0');
   const [prodCost, setProdCost] = useState('');
   const [prodAvail, setProdAvail] = useState(true);
+  const [prodRequiresBarista, setProdRequiresBarista] = useState(true);
   const [prodBranchIds, setProdBranchIds] = useState<number[]>([]);
   const [prodVariants, setProdVariants] = useState<VariantDraft[]>([
     { id: null, size: 'قياسي', price: '50', cost_price: '' },
@@ -537,6 +538,7 @@ export function OwnerWorkspaceView({
     setProdPrice('50');
     setProdCost('');
     setProdAvail(true);
+    setProdRequiresBarista(true);
     setProdBranchIds([]);
     setProdVariants([{ id: null, size: 'قياسي', price: '50', cost_price: '' }]);
     setProdDialogOpen(true);
@@ -550,6 +552,7 @@ export function OwnerWorkspaceView({
     setProdPrice(p.price);
     setProdCost(p.cost_price ?? '');
     setProdAvail(p.availability);
+    setProdRequiresBarista(p.requires_barista ?? true);
     setProdBranchIds(p.branch_ids);
     setProdVariants(
       p.variants.length > 0
@@ -582,6 +585,7 @@ export function OwnerWorkspaceView({
         cost_price: variantsPayload[0]?.cost_price ?? (prodCost.trim() || null),
         use_variants: variantsPayload.length > 1,
         availability: prodAvail,
+        requires_barista: prodRequiresBarista,
         branch_ids: prodBranchIds,
         variants: variantsPayload,
       };
@@ -1786,6 +1790,83 @@ export function OwnerWorkspaceView({
                     onChange={(v) => setSettings({ ...settings, show_financial_details: v })}
                   />
                 </div>
+                <div
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    paddingTop: 14,
+                    marginTop: 6,
+                    display: 'grid',
+                    gap: 12,
+                  }}
+                >
+                  <div className="ids-label">
+                    {t('سير عمل الباريستا والطباعة التلقائية', 'Barista Workflow & Auto-Printing')}
+                  </div>
+                  <div className="own-form-2">
+                    <Select
+                      label={t('وضع تشغيل الباريستا', 'Barista Workflow Mode')}
+                      value={settings.barista_workflow_mode ?? 'ticket_only'}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          barista_workflow_mode: e.target.value as SystemSettingsPayload['barista_workflow_mode'],
+                        })
+                      }
+                      options={[
+                        {
+                          value: 'ticket_only',
+                          label: t('طباعة بون مطبخ تلقائياً (الافتراضي)', 'Ticket Only (Default)'),
+                        },
+                        {
+                          value: 'screen_only',
+                          label: t('شاشة الباريستا فقط بدون بون', 'Barista Screen Only'),
+                        },
+                        {
+                          value: 'screen_and_ticket',
+                          label: t('شاشة الباريستا + طباعة بون معاً', 'Screen + Kitchen Ticket'),
+                        },
+                      ]}
+                    />
+                    <Input
+                      label={t('مسح تلقائي للتيك أواي المدفوع (دقائق، 0 = معطل)', 'Auto-Clear Paid Takeaway (min, 0 = off)')}
+                      type="number"
+                      min="0"
+                      max="720"
+                      mono
+                      value={String(settings.barista_auto_clear_minutes ?? 30)}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          barista_auto_clear_minutes: Math.max(0, Math.min(720, Number(e.target.value) || 0)),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="own-form-2">
+                    <Switch
+                      checked={settings.auto_print_customer_receipt ?? true}
+                      label={t('طباعة فاتورة العميل تلقائياً عند الدفع', 'Auto-Print Customer Receipt on Payment')}
+                      onChange={(v) => setSettings({ ...settings, auto_print_customer_receipt: v })}
+                    />
+                    <Switch
+                      checked={settings.auto_print_kitchen_ticket ?? true}
+                      label={t('طباعة بون المطبخ/الباريستا تلقائياً للطلبات', 'Auto-Print Kitchen/Barista Ticket')}
+                      onChange={(v) => setSettings({ ...settings, auto_print_kitchen_ticket: v })}
+                    />
+                  </div>
+                  <div className="own-form-2">
+                    <Switch
+                      checked={settings.barista_enable_keyboard_bump ?? true}
+                      label={t('تفعيل لوحة الأرقام والمسطرة لإنهاء التيك أواي', 'Enable Multi-Digit Keypad & Space Bump')}
+                      onChange={(v) => setSettings({ ...settings, barista_enable_keyboard_bump: v })}
+                    />
+                    <Switch
+                      checked={settings.barista_enable_double_tap_bump ?? true}
+                      label={t('تفعيل النقر المزدوج باللمس على كارت التيك أواي', 'Enable Double-Tap Touch Bump')}
+                      onChange={(v) => setSettings({ ...settings, barista_enable_double_tap_bump: v })}
+                    />
+                  </div>
+                </div>
               </form>
             </Surface>
           )}
@@ -1984,7 +2065,14 @@ export function OwnerWorkspaceView({
             onChange={(e) => setProdCatId(e.target.value)}
           />
           <Input label={t('الوصف', 'Description')} value={prodDesc} onChange={(e) => setProdDesc(e.target.value)} />
-          <Switch checked={prodAvail} label={t('مفعل في النظام', 'Globally Active')} onChange={setProdAvail} />
+          <div className="own-form-2">
+            <Switch checked={prodAvail} label={t('مفعل في النظام', 'Globally Active')} onChange={setProdAvail} />
+            <Switch
+              checked={prodRequiresBarista}
+              label={t('يحتاج تحضير في شاشة/بون الباريستا', 'Requires Barista Prep')}
+              onChange={setProdRequiresBarista}
+            />
+          </div>
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>

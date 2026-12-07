@@ -75,6 +75,12 @@ export interface PosConfig {
   qr_code_url: string;
   currency_code: string;
   currency_symbol: string;
+  barista_workflow_mode: 'ticket_only' | 'screen_only' | 'screen_and_ticket';
+  auto_print_customer_receipt: boolean;
+  auto_print_kitchen_ticket: boolean;
+  barista_enable_keyboard_bump: boolean;
+  barista_enable_double_tap_bump: boolean;
+  barista_auto_clear_minutes: number;
 }
 
 export interface PosCategory {
@@ -101,6 +107,7 @@ export interface PosProduct {
   category_id: number | null;
   base_price: string;
   use_variants: boolean;
+  requires_barista: boolean;
   variants: PosVariant[];
 }
 
@@ -149,12 +156,16 @@ export interface OrderDetail {
   waiter_id: number;
   cashier_id: number | null;
   status: string;
+  payment_status: 'unpaid' | 'paid';
   order_type: OrderType;
   amount: string;
   notes: string | null;
   customer_name: string | null;
   customer_phone: string | null;
   customer_address: string | null;
+  driver_name: string | null;
+  requires_barista: boolean;
+  barista_dismissed_at: string | null;
   created_at: string;
   invoice_id: number | null;
   items: OrderItemDetail[];
@@ -249,7 +260,14 @@ export interface ShiftSummary {
   cancelled_orders: number;
 }
 
-export type OrderStatus = 'pending' | 'preparing' | 'ready' | 'delivered' | 'completed' | 'cancelled';
+export type OrderStatus =
+  | 'pending'
+  | 'preparing'
+  | 'ready'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'completed'
+  | 'cancelled';
 export type TableStatus = 'available' | 'occupied' | 'reserved';
 export type ReservationStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 
@@ -273,6 +291,9 @@ export interface KdsTicket {
   table_number: number | null;
   order_type: OrderType;
   status: OrderStatus;
+  payment_status: 'unpaid' | 'paid';
+  driver_name: string | null;
+  barista_dismissed_at: string | null;
   notes: string | null;
   customer_name: string | null;
   created_at: string;
@@ -538,6 +559,7 @@ export interface OwnerProduct {
   cost_price: string | null;
   use_variants: boolean;
   availability: boolean;
+  requires_barista: boolean;
   branch_ids: number[];
   variants: OwnerVariant[];
 }
@@ -612,6 +634,15 @@ export interface FinancialReport {
   staff_performance: StaffReportRow[];
 }
 
+export interface WorkflowSettingsPayload {
+  barista_workflow_mode: 'ticket_only' | 'screen_only' | 'screen_and_ticket';
+  auto_print_customer_receipt: boolean;
+  auto_print_kitchen_ticket: boolean;
+  barista_enable_keyboard_bump: boolean;
+  barista_enable_double_tap_bump: boolean;
+  barista_auto_clear_minutes: number;
+}
+
 export interface SystemSettingsPayload {
   cafe_name: string;
   tax_rate: string;
@@ -624,6 +655,12 @@ export interface SystemSettingsPayload {
   time_format: string;
   show_kitchen_buttons: boolean;
   show_financial_details: boolean;
+  barista_workflow_mode: 'ticket_only' | 'screen_only' | 'screen_and_ticket';
+  auto_print_customer_receipt: boolean;
+  auto_print_kitchen_ticket: boolean;
+  barista_enable_keyboard_bump: boolean;
+  barista_enable_double_tap_bump: boolean;
+  barista_auto_clear_minutes: number;
 }
 
 export interface BranchDetailStaffRow {
@@ -995,6 +1032,19 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
+  dispatchDeliveryOrder: (orderId: number, driverName?: string, branchId?: number | null) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/dispatch`, {
+      method: 'POST',
+      body: JSON.stringify({
+        branch_id: branchId ?? null,
+        driver_name: driverName ?? null,
+      }),
+    }),
+  completePrepaidDeliveryOrder: (orderId: number, branchId?: number | null) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/complete-delivery`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
   verifyManagerAuthorization: (payload: {
     branch_id?: number | null;
     username: string;
@@ -1053,10 +1103,30 @@ export const apiClient = {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<ShiftSummary>(`/api/v1/pos/shift-summary${qs}`);
   },
+  getWorkflowSettings: () => apiFetch<WorkflowSettingsPayload>('/api/v1/ops/workflow-settings'),
   getKdsQueue: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<KdsTicket[]>(`/api/v1/kds/queue${qs}`);
   },
+  getKdsRecent: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<KdsTicket[]>(`/api/v1/kds/recent${qs}`);
+  },
+  dismissBaristaTakeaway: (orderId: number, branchId?: number | null) =>
+    apiFetch<OrderDetail>(`/api/v1/kds/takeaway/${orderId}/dismiss`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
+  bumpBaristaTakeawayByNumber: (dailyOrderNumber: number, branchId?: number | null) =>
+    apiFetch<OrderDetail>('/api/v1/kds/takeaway/bump-by-number', {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null, daily_order_number: dailyOrderNumber }),
+    }),
+  undoBaristaTakeaway: (orderId: number, branchId?: number | null) =>
+    apiFetch<OrderDetail>(`/api/v1/kds/takeaway/${orderId}/undo`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
   transitionOrderStatus: (
     orderId: number,
     status: OrderStatus,
@@ -1185,6 +1255,7 @@ export const apiClient = {
     cost_price?: string | number | null;
     use_variants: boolean;
     availability: boolean;
+    requires_barista?: boolean;
     variants: Array<{ size: string; price: string | number; cost_price?: string | number | null }>;
   }) =>
     apiFetch<OwnerProduct>('/api/v1/manager/products', {
@@ -1202,6 +1273,7 @@ export const apiClient = {
       cost_price?: string | number | null;
       use_variants: boolean;
       availability: boolean;
+      requires_barista?: boolean;
       variants: Array<{ size: string; price: string | number; cost_price?: string | number | null }>;
     },
   ) =>
@@ -1442,6 +1514,7 @@ export const apiClient = {
     cost_price?: string | null;
     use_variants: boolean;
     availability: boolean;
+    requires_barista?: boolean;
     branch_ids: number[];
     variants: Array<{ id?: number | null; size: string; price: string; cost_price?: string | null }>;
   }) =>
@@ -1459,6 +1532,7 @@ export const apiClient = {
       cost_price?: string | null;
       use_variants: boolean;
       availability: boolean;
+      requires_barista?: boolean;
       branch_ids: number[];
       variants: Array<{ id?: number | null; size: string; price: string; cost_price?: string | null }>;
     },

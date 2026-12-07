@@ -88,13 +88,15 @@ export interface WaiterFloorViewProps {
   tab: 'floor' | 'orders' | 'requests';
   branchId: number | null;
   userRole: UserRole;
+  readOnly?: boolean;
 }
 
 type OrderFilterKey = 'all' | 'active' | 'ready' | 'delivered' | 'completed' | 'cancelled';
 
-export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProps) {
+export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFloorViewProps) {
   const { t } = useI18n();
   const { pushToast } = useToast();
+  const isReadOnly = Boolean(readOnly) || userRole !== 'waiter';
 
   const [tables, setTables] = useState<FloorTableSummary[]>([]);
   const [reservations, setReservations] = useState<TableReservation[]>([]);
@@ -669,7 +671,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
           <Button variant="secondary" size="compact" onClick={() => setInspectedOrder(r)}>
             {t('تفاصيل', 'Details')}
           </Button>
-          {r.status !== 'completed' && r.status !== 'cancelled' && (
+          {!isReadOnly && r.status !== 'completed' && r.status !== 'cancelled' && (
             <Button
               variant="secondary"
               size="compact"
@@ -680,7 +682,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
               {t('تعديل الطلب', 'Edit')}
             </Button>
           )}
-          {(r.status === 'pending' || r.status === 'preparing') && (
+          {!isReadOnly && (r.status === 'pending' || r.status === 'preparing') && (
             <Button
               variant="primary"
               size="compact"
@@ -691,7 +693,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
               {t('استلام من الباريستا', 'Pickup')}
             </Button>
           )}
-          {r.status === 'ready' && (
+          {!isReadOnly && r.status === 'ready' && (
             <Button
               variant="primary"
               size="compact"
@@ -702,7 +704,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
               {t('تم التسليم للعميل · للكاشير', 'Delivered · To Cashier')}
             </Button>
           )}
-          {r.status === 'cancelled' && (
+          {!isReadOnly && r.status === 'cancelled' && (
             <Button
               variant="secondary"
               size="compact"
@@ -741,7 +743,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
       key: 'actions',
       header: t('إجراء', 'Actions'),
       render: (r) =>
-        r.status === 'confirmed' || r.status === 'pending' ? (
+        !isReadOnly && (r.status === 'confirmed' || r.status === 'pending') ? (
           <div style={{ display: 'flex', gap: 6 }}>
             <Button
               variant="primary"
@@ -799,7 +801,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
   ];
 
   function renderOrderItemsBox(order: OrderDetail) {
-    const canModifyItems = order.status !== 'completed' && order.status !== 'cancelled';
+    const canModifyItems = !isReadOnly && order.status !== 'completed' && order.status !== 'cancelled';
     return (
       <div
         style={{
@@ -940,20 +942,29 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
           <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
             {wsState === 'live' ? t('مباشر', 'Live') : wsState === 'reconnecting' ? t('إعادة اتصال', 'Syncing') : t('منقطع', 'Offline')}
           </Badge>
-          <Button
-            variant="secondary"
-            size="compact"
-            icon="layers"
-            onClick={() => {
-              setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
-              setMergeResOpen(true);
-            }}
-          >
-            {t('حجز مدمج لعدة طاولات', 'Merged Reservation')}
-          </Button>
-          <Button variant="secondary" size="compact" icon="plus" onClick={() => setReqDialogOpen(true)}>
-            {t('طلب طاولة إضافية', 'Request Table')}
-          </Button>
+          {isReadOnly && (
+            <Badge tone="info">
+              {t('مشاهدة فقط · التنفيذ للنادل', 'Read-Only · Waiter Operates')}
+            </Badge>
+          )}
+          {!isReadOnly && (
+            <>
+              <Button
+                variant="secondary"
+                size="compact"
+                icon="layers"
+                onClick={() => {
+                  setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
+                  setMergeResOpen(true);
+                }}
+              >
+                {t('حجز مدمج لعدة طاولات', 'Merged Reservation')}
+              </Button>
+              <Button variant="secondary" size="compact" icon="plus" onClick={() => setReqDialogOpen(true)}>
+                {t('طلب طاولة إضافية', 'Request Table')}
+              </Button>
+            </>
+          )}
           <Button variant="secondary" size="compact" icon="refresh" loading={loading} onClick={() => void loadData()}>
             {t('تحديث', 'Refresh')}
           </Button>
@@ -1052,7 +1063,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                   </div>
 
                   <div className="ops-table-actions">
-                    {tb.status === 'reserved' ? (
+                    {!isReadOnly && tb.status === 'reserved' ? (
                       <>
                         {activeReservation ? (
                           <>
@@ -1087,7 +1098,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                       </>
                     ) : tb.active_order_id ? (
                       <>
-                        {tb.active_order_status !== 'completed' && tb.active_order_status !== 'cancelled' && (
+                        {!isReadOnly && tb.active_order_status !== 'completed' && tb.active_order_status !== 'cancelled' && (
                           <Button
                             variant="secondary"
                             size="compact"
@@ -1101,7 +1112,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                           </Button>
                         )}
 
-                        {(tb.active_order_status === 'pending' || tb.active_order_status === 'preparing') && (
+                        {!isReadOnly && (tb.active_order_status === 'pending' || tb.active_order_status === 'preparing') && (
                           <Button
                             variant="primary"
                             size="compact"
@@ -1113,7 +1124,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                           </Button>
                         )}
 
-                        {tb.active_order_status === 'ready' && (
+                        {!isReadOnly && tb.active_order_status === 'ready' && (
                           <Button
                             variant="primary"
                             size="compact"
@@ -1125,7 +1136,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                           </Button>
                         )}
 
-                        {tb.active_order_status === 'delivered' && (
+                        {!isReadOnly && tb.active_order_status === 'delivered' && (
                           <Button
                             variant="primary"
                             size="compact"
@@ -1147,7 +1158,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                           {t('التفاصيل', 'Details')}
                         </Button>
                       </>
-                    ) : (
+                    ) : !isReadOnly ? (
                       <>
                         <Button
                           variant="primary"
@@ -1184,7 +1195,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                           </Button>
                         )}
                       </>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               );
@@ -1239,17 +1250,19 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
           <Surface
             title={t('الحجوزات', 'Table Reservations')}
             action={
-              <Button
-                variant="secondary"
-                size="compact"
-                icon="layers"
-                onClick={() => {
-                  setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
-                  setMergeResOpen(true);
-                }}
-              >
-                {t('حجز مدمج', 'Merge Tables Booking')}
-              </Button>
+              !isReadOnly ? (
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="layers"
+                  onClick={() => {
+                    setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
+                    setMergeResOpen(true);
+                  }}
+                >
+                  {t('حجز مدمج', 'Merge Tables Booking')}
+                </Button>
+              ) : undefined
             }
             noPadding
           >
@@ -1292,7 +1305,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
               <Button variant="secondary" disabled={busy} onClick={() => setInspectedOrder(null)}>
                 {t('إغلاق', 'Close')}
               </Button>
-              {inspectedOrder.status !== 'completed' && inspectedOrder.status !== 'cancelled' && (
+              {!isReadOnly && inspectedOrder.status !== 'completed' && inspectedOrder.status !== 'cancelled' && (
                 <Button
                   variant="secondary"
                   icon="orders"
@@ -1302,7 +1315,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                   {t('تعديل الطلب', 'Edit Order')}
                 </Button>
               )}
-              {(inspectedOrder.status === 'pending' || inspectedOrder.status === 'preparing') && (
+              {!isReadOnly && (inspectedOrder.status === 'pending' || inspectedOrder.status === 'preparing') && (
                 <Button
                   variant="primary"
                   icon="check"
@@ -1312,7 +1325,7 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                   {t('استلام من الباريستا', 'Pickup from Barista')}
                 </Button>
               )}
-              {inspectedOrder.status === 'ready' && (
+              {!isReadOnly && inspectedOrder.status === 'ready' && (
                 <Button
                   variant="primary"
                   icon="send"
@@ -1322,10 +1335,11 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
                   {t('تم التسليم للعميل · للكاشير', 'Delivered · Send to Cashier')}
                 </Button>
               )}
-              {(inspectedOrder.status === 'pending' ||
-                inspectedOrder.status === 'preparing' ||
-                inspectedOrder.status === 'ready' ||
-                inspectedOrder.status === 'delivered') && (
+              {!isReadOnly &&
+                (inspectedOrder.status === 'pending' ||
+                  inspectedOrder.status === 'preparing' ||
+                  inspectedOrder.status === 'ready' ||
+                  inspectedOrder.status === 'delivered') && (
                 <Button
                   variant="danger"
                   icon="trash"

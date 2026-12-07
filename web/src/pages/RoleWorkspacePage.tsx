@@ -45,7 +45,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '9', version: 'v0.2.0-beta.7', nameAr: 'إدارة طلبات الطاولات والتحرير للكاشير وفصل صلاحيات الأدوار', nameEn: 'Table Order Flow, Cashier Release & Role Separation', state: 'done' },
   { id: '10', version: 'v0.2.0-beta.8', nameAr: 'استكمال التطابق، ترقيم الجداول، التقارير والملف الشخصي', nameEn: 'Parity Completion, Table Pagination, Branch Reports & Profile', state: 'done' },
   { id: '11', version: 'v0.2.0-beta.9', nameAr: 'تطوير واجهة النادل، محرر الطلبات، قراءة الباريستا، وضبط الحجوزات', nameEn: 'Waiter Touch UX, Full-Page Order Editor, Read-Only Barista & Reservation Guards', state: 'done' },
-  { id: '12', version: 'v0.2.0-beta.10', nameAr: 'تحويل النظام بالكامل إلى WebSocket الثنائي والمزامنة اللحظية الشاملة', nameEn: 'Full-System Bidirectional WebSocket Transport & Live Real-Time Sync', state: 'current' },
+  { id: '12', version: 'v0.2.0-beta.11', nameAr: 'تحويل النظام بالكامل إلى WebSocket الثنائي والمزامنة اللحظية الشاملة', nameEn: 'Full-System Bidirectional WebSocket Transport & Live Real-Time Sync', state: 'done' },
+  { id: '13', version: 'v0.2.0-beta.11', nameAr: 'إعادة هيكلة دورة البيع والتوصيل والباريستا ونقطة البيع ذات الشاشة الواحدة', nameEn: 'POS One-Screen Checkout, Delivery Drivers, Barista Keypad & Strict RBAC', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -59,7 +60,6 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
         { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
-        { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'updates', label: t('التحديثات', 'Updates'), icon: 'download' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
@@ -74,7 +74,6 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'requests', label: t('الحجوزات وطلبات الطاولات', 'Bookings & Requests'), icon: 'dine' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
         { id: 'reports', label: t('التقارير المالية', 'Financial Reports'), icon: 'orders' },
-        { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'cashier':
@@ -82,6 +81,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'overview', label: t('نقطة البيع والتحصيل', 'POS Terminal'), icon: 'pos' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
         { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
+        { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'waiter':
@@ -145,14 +145,13 @@ export function RoleWorkspacePage() {
       activeNav === 'tables' ||
       activeNav === 'reports');
   const isCashierPosView =
-    (user.role === 'cashier' && activeNav !== 'profile') ||
+    (user.role === 'cashier' && activeNav !== 'profile' && activeNav !== 'printers') ||
     ((user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'orders');
   const isWaiterFloorView =
     (user.role === 'waiter' && activeNav !== 'profile') ||
     (user.role === 'branch_manager' && (activeNav === 'floor' || activeNav === 'requests'));
   const isKitchenView = user.role === 'employee' && activeNav !== 'profile';
-  const isPrintersView =
-    (user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'printers';
+  const isPrintersView = user.role === 'cashier' && activeNav === 'printers';
   const isUpdatesView = user.role === 'owner' && activeNav === 'updates';
   const isProfileView = activeNav === 'profile';
   const hideOuterHead =
@@ -287,7 +286,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.10'}
+              {health?.version ?? 'v0.2.0-beta.11'}
             </Badge>
           </div>
         </div>
@@ -342,6 +341,7 @@ export function RoleWorkspacePage() {
           }
           branchId={posBranchId}
           userRole={user.role}
+          readOnly={user.role !== 'waiter'}
         />
       ) : isCashierPosView ? (
         <CashierPosView

@@ -143,6 +143,7 @@ export function BranchManagerView({
   const [prodCostPrice, setProdCostPrice] = useState('');
   const [prodUseVariants, setProdUseVariants] = useState(false);
   const [prodAvail, setProdAvail] = useState(true);
+  const [prodRequiresBarista, setProdRequiresBarista] = useState(true);
   const [prodVariants, setProdVariants] = useState<Array<{ size: string; price: string; cost_price: string }>>([
     { size: 'وسط', price: '0', cost_price: '' },
   ]);
@@ -708,6 +709,7 @@ export function BranchManagerView({
     setProdCostPrice('');
     setProdUseVariants(false);
     setProdAvail(true);
+    setProdRequiresBarista(true);
     setProdVariants([{ size: 'وسط', price: '0', cost_price: '' }]);
     setProdDialogOpen(true);
   }
@@ -726,6 +728,7 @@ export function BranchManagerView({
     setProdCostPrice(found.cost_price ?? '');
     setProdUseVariants(found.use_variants);
     setProdAvail(found.availability);
+    setProdRequiresBarista(found.requires_barista ?? true);
     setProdVariants(
       found.variants.length > 0
         ? found.variants.map((v) => ({
@@ -752,6 +755,7 @@ export function BranchManagerView({
         cost_price: prodCostPrice.trim() || null,
         use_variants: prodUseVariants,
         availability: prodAvail,
+        requires_barista: prodRequiresBarista,
         variants: prodUseVariants
           ? prodVariants.map((v) => ({
               size: v.size.trim(),
@@ -1712,7 +1716,7 @@ export function BranchManagerView({
               })) ?? []),
             ]}
           />
-          <div style={{ display: 'flex', gap: 16 }}>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
             <Switch
               checked={prodUseVariants}
               label={t('أحجام متعددة', 'Multiple Sizes')}
@@ -1722,6 +1726,11 @@ export function BranchManagerView({
               checked={prodAvail}
               label={t('متاح للطلب', 'Available')}
               onChange={(v) => setProdAvail(v)}
+            />
+            <Switch
+              checked={prodRequiresBarista}
+              label={t('يحتاج تحضير الباريستا', 'Requires Barista')}
+              onChange={(v) => setProdRequiresBarista(v)}
             />
           </div>
           {!prodUseVariants ? (

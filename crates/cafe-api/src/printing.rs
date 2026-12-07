@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::ops_repo::get_kds_ticket_by_order_id;
-use cafe_db::owner_repo::get_owner_settings;
+use cafe_db::owner_repo::{get_owner_settings, get_workflow_settings};
 use cafe_db::pos_repo::get_invoice_receipt;
 use cafe_db::printer_repo::{
     create_branch_printer, delete_branch_printer, get_branch_name, get_branch_printer,
@@ -40,18 +40,27 @@ fn default_true() -> bool {
 
 fn require_printer_admin(auth: &AuthenticatedUser) -> Result<(), ApiError> {
     match auth.0.role {
-        UserRole::Owner | UserRole::BranchManager => Ok(()),
+        UserRole::Cashier => Ok(()),
         _ => Err(ApiError::Forbidden(
-            "إدارة الطابعات متاحة للمالك ومدير الفرع فقط".to_string(),
+            "إدارة الطابعات متاحة لحساب الكاشير فقط".to_string(),
         )),
     }
 }
 
 fn require_pos_print_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
     match auth.0.role {
-        UserRole::Owner | UserRole::BranchManager | UserRole::Cashier => Ok(()),
+        UserRole::Cashier => Ok(()),
         _ => Err(ApiError::Forbidden(
-            "طباعة الفواتير وفتح الدرج مخصصة للكاشير ومدير الفرع والمالك".to_string(),
+            "طباعة الفواتير وفتح الدرج مخصصة لحساب الكاشير فقط".to_string(),
+        )),
+    }
+}
+
+fn require_kitchen_print_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Cashier | UserRole::Waiter => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "طباعة بون المطبخ متاحة للكاشير والنادل فقط".to_string(),
         )),
     }
 }
@@ -301,6 +310,7 @@ pub async fn get_printers(
     auth: AuthenticatedUser,
     Query(query): Query<BranchQuery>,
 ) -> Result<Json<Vec<PrinterRow>>, ApiError> {
+    require_printer_admin(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     Ok(Json(list_branch_printers(pool, branch_id).await?))
@@ -456,26 +466,17 @@ pub async fn post_test_printer(
     Ok(Json(res))
 }
 
-pub async fn post_print_receipt(
-    State(state): State<AppState>,
-    auth: AuthenticatedUser,
-    Path(invoice_id): Path<i64>,
-    body: Option<Json<PrintActionRequest>>,
-) -> Result<Json<PrintDispatchResponse>, ApiError> {
-    require_pos_print_operator(&auth)?;
-    let req = body.map(|Json(v)| v).unwrap_or_default();
-    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+async fn dispatch_receipt_with_printer(
+    state: &AppState,
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    user_id: i64,
+    invoice_id: i64,
+    printer: &PrinterRow,
+    open_drawer: bool,
+) -> Result<PrintDispatchResponse, ApiError> {
     let receipt = get_invoice_receipt(pool, branch_id, invoice_id).await?;
     let qr_url = get_qr_code_url(pool).await.unwrap_or_default();
-    let printer = resolve_target_printer(
-        pool,
-        branch_id,
-        req.printer_id,
-        "receipt",
-        "لا توجد طابعة فواتير مفعلة لهذا الفرع. أضف طابعة أولاً من شاشة الطابعات.",
-    )
-    .await?;
 
     let doc = ReceiptDocument {
         invoice_id: receipt.invoice.id,
@@ -510,44 +511,33 @@ pub async fn post_print_receipt(
             .collect(),
     };
 
-    let profile = to_profile(&printer);
-    let rendered = build_receipt_escpos(&doc, &profile, req.open_drawer);
-    let res = dispatch_and_log(
-        &state,
+    let profile = to_profile(printer);
+    let rendered = build_receipt_escpos(&doc, &profile, open_drawer);
+    dispatch_and_log(
+        state,
         pool,
         DispatchJobSpec {
             branch_id,
-            user_id: auth.0.id,
-            printer: &printer,
+            user_id,
+            printer,
             job_type: "receipt",
             reference_id: Some(invoice_id),
             rendered,
         },
     )
-    .await?;
-
-    Ok(Json(res))
+    .await
 }
 
-pub async fn post_print_kitchen(
-    State(state): State<AppState>,
-    auth: AuthenticatedUser,
-    Path(order_id): Path<i64>,
-    body: Option<Json<PrintActionRequest>>,
-) -> Result<Json<PrintDispatchResponse>, ApiError> {
-    let req = body.map(|Json(v)| v).unwrap_or_default();
-    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+async fn dispatch_kitchen_ticket_with_printer(
+    state: &AppState,
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    user_id: i64,
+    order_id: i64,
+    printer: &PrinterRow,
+) -> Result<PrintDispatchResponse, ApiError> {
     let ticket = get_kds_ticket_by_order_id(pool, branch_id, order_id).await?;
     let branch_name = get_branch_name(pool, branch_id).await?;
-    let printer = resolve_target_printer(
-        pool,
-        branch_id,
-        req.printer_id,
-        "kitchen",
-        "لا توجد طابعة مطبخ مفعلة لهذا الفرع. أضف طابعة أولاً من شاشة الطابعات.",
-    )
-    .await?;
 
     let doc = KitchenTicketDocument {
         order_id: ticket.order.id,
@@ -571,19 +561,141 @@ pub async fn post_print_kitchen(
             .collect(),
     };
 
-    let profile = to_profile(&printer);
+    let profile = to_profile(printer);
     let rendered = build_kitchen_ticket_escpos(&doc, &profile);
-    let res = dispatch_and_log(
-        &state,
+    dispatch_and_log(
+        state,
         pool,
         DispatchJobSpec {
             branch_id,
-            user_id: auth.0.id,
-            printer: &printer,
+            user_id,
+            printer,
             job_type: "kitchen_ticket",
             reference_id: Some(order_id),
             rendered,
         },
+    )
+    .await
+}
+
+pub(crate) async fn try_auto_print_receipt(
+    state: &AppState,
+    branch_id: i64,
+    user_id: i64,
+    invoice_id: i64,
+) {
+    let Some(pool) = state.db.as_ref() else {
+        return;
+    };
+    let settings = get_workflow_settings(pool).await.unwrap_or_default();
+    if !settings.auto_print_customer_receipt {
+        return;
+    }
+    if let Ok(Some(printer)) = resolve_default_printer(pool, branch_id, "receipt").await {
+        if printer.is_active {
+            let _ = dispatch_receipt_with_printer(
+                state,
+                pool,
+                branch_id,
+                user_id,
+                invoice_id,
+                &printer,
+                false,
+            )
+            .await;
+        }
+    }
+}
+
+pub(crate) async fn try_auto_print_kitchen_ticket(
+    state: &AppState,
+    branch_id: i64,
+    user_id: i64,
+    order_id: i64,
+) {
+    let Some(pool) = state.db.as_ref() else {
+        return;
+    };
+    let settings = get_workflow_settings(pool).await.unwrap_or_default();
+    if !settings.auto_print_kitchen_ticket || settings.barista_workflow_mode == "screen_only" {
+        return;
+    }
+    let needs_barista: bool = sqlx::query_scalar(
+        "SELECT COALESCE(requires_barista, TRUE) FROM orders WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(order_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false);
+    if !needs_barista {
+        return;
+    }
+    if let Ok(Some(printer)) = resolve_default_printer(pool, branch_id, "kitchen").await {
+        if printer.is_active {
+            let _ = dispatch_kitchen_ticket_with_printer(
+                state, pool, branch_id, user_id, order_id, &printer,
+            )
+            .await;
+        }
+    }
+}
+
+pub async fn post_print_receipt(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(invoice_id): Path<i64>,
+    body: Option<Json<PrintActionRequest>>,
+) -> Result<Json<PrintDispatchResponse>, ApiError> {
+    require_pos_print_operator(&auth)?;
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+    let printer = resolve_target_printer(
+        pool,
+        branch_id,
+        req.printer_id,
+        "receipt",
+        "لا توجد طابعة فواتير مفعلة لهذا الفرع. أضف طابعة أولاً من شاشة الطابعات.",
+    )
+    .await?;
+
+    let res = dispatch_receipt_with_printer(
+        &state,
+        pool,
+        branch_id,
+        auth.0.id,
+        invoice_id,
+        &printer,
+        req.open_drawer,
+    )
+    .await?;
+
+    Ok(Json(res))
+}
+
+pub async fn post_print_kitchen(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    body: Option<Json<PrintActionRequest>>,
+) -> Result<Json<PrintDispatchResponse>, ApiError> {
+    require_kitchen_print_operator(&auth)?;
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+    let printer = resolve_target_printer(
+        pool,
+        branch_id,
+        req.printer_id,
+        "kitchen",
+        "لا توجد طابعة مطبخ مفعلة لهذا الفرع. أضف طابعة أولاً من شاشة الطابعات.",
+    )
+    .await?;
+
+    let res = dispatch_kitchen_ticket_with_printer(
+        &state, pool, branch_id, auth.0.id, order_id, &printer,
     )
     .await?;
 

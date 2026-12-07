@@ -233,6 +233,11 @@ pub fn api_routes() -> Router<AppState> {
             post(pos::remove_order_item),
         )
         .route("/pos/orders/{id}/pay", post(pos::pay_order))
+        .route("/pos/orders/{id}/dispatch", post(pos::dispatch_delivery))
+        .route(
+            "/pos/orders/{id}/complete-delivery",
+            post(pos::complete_prepaid_delivery),
+        )
         .route("/pos/orders/{id}/cancel", post(pos::cancel_order))
         .route("/pos/orders/{id}/restore", post(pos::restore_order))
         .route(
@@ -245,7 +250,24 @@ pub fn api_routes() -> Router<AppState> {
         .route("/pos/invoices/{id}", get(pos::get_invoice))
         .route("/pos/invoices/{id}/cancel", post(pos::cancel_invoice))
         .route("/pos/shift-summary", get(pos::shift_summary))
+        .route(
+            "/ops/workflow-settings",
+            get(ops::get_workflow_settings_handler),
+        )
         .route("/kds/queue", get(ops::get_kds_queue))
+        .route("/kds/recent", get(ops::get_kds_recent))
+        .route(
+            "/kds/takeaway/{id}/dismiss",
+            post(ops::post_dismiss_barista_takeaway),
+        )
+        .route(
+            "/kds/takeaway/bump-by-number",
+            post(ops::post_bump_barista_takeaway_by_number),
+        )
+        .route(
+            "/kds/takeaway/{id}/undo",
+            post(ops::post_undo_barista_takeaway),
+        )
         .route("/orders/{id}/status", post(ops::post_order_status))
         .route(
             "/orders/{order_id}/items/{item_id}/status",
@@ -501,7 +523,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.10",
+                "0.2.0-beta.11",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -537,7 +559,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.10",
+                "0.2.0-beta.11",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -567,7 +589,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.10",
+                "0.2.0-beta.11",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -588,7 +610,7 @@ mod tests {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["user_roles"].as_array().unwrap().len(), 5);
-        assert_eq!(json["order_statuses"].as_array().unwrap().len(), 6);
+        assert_eq!(json["order_statuses"].as_array().unwrap().len(), 7);
     }
 
     #[tokio::test]
@@ -596,7 +618,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.10",
+                "0.2.0-beta.11",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

@@ -36,16 +36,18 @@ pub enum OrderStatus {
     Pending,
     Preparing,
     Ready,
+    OutForDelivery,
     Delivered,
     Completed,
     Cancelled,
 }
 
 impl OrderStatus {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Pending,
         Self::Preparing,
         Self::Ready,
+        Self::OutForDelivery,
         Self::Delivered,
         Self::Completed,
         Self::Cancelled,
@@ -56,6 +58,7 @@ impl OrderStatus {
             Self::Pending => "pending",
             Self::Preparing => "preparing",
             Self::Ready => "ready",
+            Self::OutForDelivery => "out_for_delivery",
             Self::Delivered => "delivered",
             Self::Completed => "completed",
             Self::Cancelled => "cancelled",
@@ -68,13 +71,16 @@ impl OrderStatus {
             (self, next),
             (
                 Self::Pending,
-                Self::Preparing | Self::Ready | Self::Delivered | Self::Cancelled
+                Self::Preparing | Self::Ready | Self::OutForDelivery | Self::Delivered | Self::Cancelled
             ) | (
                 Self::Preparing,
-                Self::Ready | Self::Delivered | Self::Cancelled
+                Self::Ready | Self::OutForDelivery | Self::Delivered | Self::Cancelled
             ) | (
                 Self::Ready,
-                Self::Completed | Self::Delivered | Self::Cancelled
+                Self::OutForDelivery | Self::Completed | Self::Delivered | Self::Cancelled
+            ) | (
+                Self::OutForDelivery,
+                Self::Delivered | Self::Completed | Self::Cancelled
             ) | (Self::Delivered, Self::Completed | Self::Cancelled)
         )
     }
@@ -258,7 +264,8 @@ mod tests {
     fn all_ten_enums_expose_expected_strings() {
         assert_eq!(UserRole::ALL.len(), 5);
         assert_eq!(UserRole::BranchManager.as_str(), "branch_manager");
-        assert_eq!(OrderStatus::ALL.len(), 6);
+        assert_eq!(OrderStatus::ALL.len(), 7);
+        assert_eq!(OrderStatus::OutForDelivery.as_str(), "out_for_delivery");
         assert_eq!(OrderType::ALL.len(), 3);
         assert_eq!(OrderType::DineIn.as_str(), "dine_in");
         assert_eq!(InvoiceStatus::ALL.len(), 2);

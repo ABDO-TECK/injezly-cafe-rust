@@ -1,3 +1,4 @@
+use crate::owner_repo::get_workflow_settings;
 use crate::pos_repo::{
     load_order_detail_conn, parse_order_status, OrderDetail, PosRepoError, PosTable,
 };
@@ -29,6 +30,9 @@ pub struct KdsOrderHeader {
     pub table_number: Option<i32>,
     pub order_type: String,
     pub status: String,
+    pub payment_status: String,
+    pub driver_name: Option<String>,
+    pub barista_dismissed_at: Option<DateTime<Utc>>,
     pub notes: Option<String>,
     pub customer_name: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -182,23 +186,10 @@ struct LockedTableRequestRow {
     status: String,
 }
 
-pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTicket>, PosRepoError> {
-    let mut conn = pool.acquire().await?;
-
-    let headers = sqlx::query_as::<_, KdsOrderHeader>(
-        "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
-                o.order_type, o.status, o.notes, o.customer_name, o.created_at
-         FROM orders o
-         LEFT JOIN tables t ON t.id = o.table_id
-         WHERE o.branch_id = $1
-           AND o.deleted_at IS NULL
-           AND o.status IN ('pending', 'preparing')
-         ORDER BY o.created_at ASC",
-    )
-    .bind(branch_id)
-    .fetch_all(&mut *conn)
-    .await?;
-
+async fn hydrate_kds_tickets(
+    conn: &mut PgConnection,
+    headers: Vec<KdsOrderHeader>,
+) -> Result<Vec<KdsTicket>, PosRepoError> {
     let mut out = Vec::with_capacity(headers.len());
     for header in headers {
         let items = sqlx::query_as::<_, KdsTicketItem>(
@@ -221,8 +212,79 @@ pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTick
             items,
         });
     }
-
     Ok(out)
+}
+
+pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTicket>, PosRepoError> {
+    let workflow = get_workflow_settings(pool).await.unwrap_or_default();
+    let auto_clear_mins = workflow.barista_auto_clear_minutes.max(0);
+    let mut conn = pool.acquire().await?;
+
+    let headers = sqlx::query_as::<_, KdsOrderHeader>(
+        "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                o.order_type, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
+                o.driver_name, o.barista_dismissed_at, o.notes, o.customer_name, o.created_at
+         FROM orders o
+         LEFT JOIN tables t ON t.id = o.table_id
+         WHERE o.branch_id = $1
+           AND o.deleted_at IS NULL
+           AND COALESCE(o.requires_barista, TRUE) = TRUE
+           AND o.barista_dismissed_at IS NULL
+           AND o.status IN ('pending', 'preparing')
+           AND NOT (
+             o.order_type = 'takeaway'
+             AND COALESCE(o.payment_status, 'unpaid') = 'paid'
+             AND $2 > 0
+             AND o.created_at < NOW() - ($2 * INTERVAL '1 minute')
+           )
+         ORDER BY o.created_at ASC",
+    )
+    .bind(branch_id)
+    .bind(auto_clear_mins)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    hydrate_kds_tickets(&mut conn, headers).await
+}
+
+pub async fn list_recent_dismissed_kds(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<Vec<KdsTicket>, PosRepoError> {
+    let workflow = get_workflow_settings(pool).await.unwrap_or_default();
+    let auto_clear_mins = workflow.barista_auto_clear_minutes.max(0);
+    let mut conn = pool.acquire().await?;
+
+    let headers = sqlx::query_as::<_, KdsOrderHeader>(
+        "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
+                o.order_type, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
+                o.driver_name, o.barista_dismissed_at, o.notes, o.customer_name, o.created_at
+         FROM orders o
+         LEFT JOIN tables t ON t.id = o.table_id
+         WHERE o.branch_id = $1
+           AND o.deleted_at IS NULL
+           AND o.status <> 'cancelled'
+           AND COALESCE(o.requires_barista, TRUE) = TRUE
+           AND o.order_type = 'takeaway'
+           AND COALESCE(o.payment_status, 'unpaid') = 'paid'
+           AND (
+             (o.barista_dismissed_at IS NOT NULL AND o.barista_dismissed_at >= NOW() - INTERVAL '60 minutes')
+             OR (
+               o.barista_dismissed_at IS NULL
+               AND $2 > 0
+               AND o.created_at < NOW() - ($2 * INTERVAL '1 minute')
+               AND o.created_at >= NOW() - INTERVAL '60 minutes'
+             )
+           )
+         ORDER BY COALESCE(o.barista_dismissed_at, o.created_at) DESC
+         LIMIT 50",
+    )
+    .bind(branch_id)
+    .bind(auto_clear_mins)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    hydrate_kds_tickets(&mut conn, headers).await
 }
 
 pub async fn get_kds_ticket_by_order_id(
@@ -234,7 +296,8 @@ pub async fn get_kds_ticket_by_order_id(
 
     let header = sqlx::query_as::<_, KdsOrderHeader>(
         "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
-                o.order_type, o.status, o.notes, o.customer_name, o.created_at
+                o.order_type, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
+                o.driver_name, o.barista_dismissed_at, o.notes, o.customer_name, o.created_at
          FROM orders o
          LEFT JOIN tables t ON t.id = o.table_id
          WHERE o.id = $1 AND o.branch_id = $2 AND o.deleted_at IS NULL
@@ -246,25 +309,8 @@ pub async fn get_kds_ticket_by_order_id(
     .await?
     .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
 
-    let items = sqlx::query_as::<_, KdsTicketItem>(
-        "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
-                COALESCE(pc.name_ar, pc.name, p.category, 'عام') AS category_name,
-                pv.size AS variant_size, oi.quantity, oi.notes, oi.status
-         FROM order_items oi
-         INNER JOIN products p ON p.id = oi.product_id
-         LEFT JOIN product_categories pc ON pc.id = p.category_id
-         LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
-         WHERE oi.order_id = $1
-         ORDER BY category_name ASC, oi.id ASC",
-    )
-    .bind(header.id)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    Ok(KdsTicket {
-        order: header,
-        items,
-    })
+    let mut tickets = hydrate_kds_tickets(&mut conn, vec![header]).await?;
+    Ok(tickets.remove(0))
 }
 
 pub async fn list_branch_cashiers(
@@ -404,6 +450,7 @@ pub async fn transition_order_status(
     let log_note = notes.unwrap_or(match next_status {
         OrderStatus::Preparing => "بدأ التحضير في المطبخ",
         OrderStatus::Ready => "الطلب جاهز للتسليم",
+        OrderStatus::OutForDelivery => "خرج الطلب مع الطيّار للتوصيل",
         OrderStatus::Delivered => "تم تسليم الطلب وإرسال الفاتورة للكاشير",
         _ => "تحديث حالة الطلب",
     });
@@ -1045,4 +1092,204 @@ pub async fn respond_table_request(
         request: req_row,
         created_table,
     })
+}
+
+async fn dismiss_barista_takeaway_conn(
+    tx: &mut PgConnection,
+    order_id: i64,
+    user_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let locked: Option<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT id, status, order_type, COALESCE(payment_status, 'unpaid')
+         FROM orders
+         WHERE id = $1 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((oid, current_status, order_type, pay_status)) = locked else {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    };
+
+    if order_type != "takeaway" || pay_status != "paid" {
+        return Err(PosRepoError::Forbidden(
+            "يمكن للباريستا تأكيد التسليم وإخفاء طلبات التيك أواي المدفوعة فقط".to_string(),
+        ));
+    }
+
+    if current_status == OrderStatus::Cancelled.as_str() {
+        return Err(PosRepoError::InvalidTransition(
+            "لا يمكن إخفاء طلب ملغي".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE orders
+         SET status = 'completed',
+             barista_dismissed_at = NOW(),
+             completed_at = COALESCE(completed_at, NOW()),
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(oid)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE order_items SET status = 'completed' WHERE order_id = $1")
+        .bind(oid)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, 'completed', 'تم تسليم طلب التيك أواي المدفوع من شاشة الباريستا')",
+    )
+    .bind(oid)
+    .bind(user_id)
+    .bind(&current_status)
+    .execute(&mut *tx)
+    .await?;
+
+    load_order_detail_conn(&mut *tx, oid).await
+}
+
+pub async fn dismiss_barista_takeaway(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    user_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let belongs: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM orders WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if belongs.is_none() {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    }
+
+    let detail = dismiss_barista_takeaway_conn(&mut tx, order_id, user_id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn bump_barista_takeaway_by_number(
+    pool: &PgPool,
+    branch_id: i64,
+    daily_order_number: i32,
+    user_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    if daily_order_number <= 0 {
+        return Err(PosRepoError::Validation(
+            "رقم الطلب يجب أن يكون أكبر من صفر".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let candidate_id: Option<i64> = sqlx::query_scalar(
+        "SELECT id
+         FROM orders
+         WHERE branch_id = $1
+           AND daily_order_number = $2
+           AND deleted_at IS NULL
+           AND order_type = 'takeaway'
+           AND COALESCE(payment_status, 'unpaid') = 'paid'
+           AND barista_dismissed_at IS NULL
+           AND status IN ('pending', 'preparing')
+         ORDER BY (order_date = CURRENT_DATE) DESC, created_at DESC
+         LIMIT 1",
+    )
+    .bind(branch_id)
+    .bind(daily_order_number)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(oid) = candidate_id else {
+        return Err(PosRepoError::NotFound(format!(
+            "لا يوجد طلب تيك أواي مدفوع نشط برقم #{daily_order_number}"
+        )));
+    };
+
+    let detail = dismiss_barista_takeaway_conn(&mut tx, oid, user_id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn undo_barista_takeaway(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    user_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let locked: Option<(i64, String, String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, order_type, COALESCE(payment_status, 'unpaid'), barista_dismissed_at
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL AND status <> 'cancelled'
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((oid, order_type, pay_status, dismissed_at)) = locked else {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    };
+
+    if order_type != "takeaway" || pay_status != "paid" {
+        return Err(PosRepoError::Forbidden(
+            "التراجع متاح فقط لطلبات التيك أواي المدفوعة".to_string(),
+        ));
+    }
+
+    if let Some(ts) = dismissed_at {
+        if (Utc::now() - ts).num_minutes() > 60 {
+            return Err(PosRepoError::Conflict(
+                "انتهت مدة التراجع (الحد الأقصى 60 دقيقة)".to_string(),
+            ));
+        }
+    }
+
+    sqlx::query(
+        "UPDATE orders
+         SET status = 'pending',
+             barista_dismissed_at = NULL,
+             completed_at = NULL,
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(oid)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE order_items SET status = 'pending' WHERE order_id = $1")
+        .bind(oid)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, 'completed', 'pending', 'تراجع الباريستا عن إخفاء الطلب وإعادته للشاشة')",
+    )
+    .bind(oid)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, oid).await?;
+    tx.commit().await?;
+    Ok(detail)
 }

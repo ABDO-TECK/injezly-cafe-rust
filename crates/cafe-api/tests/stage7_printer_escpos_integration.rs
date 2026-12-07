@@ -156,7 +156,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.10",
+        "0.2.0-beta.11",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )
@@ -179,38 +179,53 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
         .unwrap();
     assert_eq!(node_resp.status(), StatusCode::OK);
     let node_json = body_json(node_resp).await;
-    assert_eq!(node_json["version"], "0.2.0-beta.10");
+    assert_eq!(node_json["version"], "0.2.0-beta.11");
     assert_eq!(node_json["node_mode"], "desktop-master");
 
-    // 2. Cashier gets 403 trying to register a printer
-    let cashier_forbidden = build_router(state.clone(), None)
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/v1/printers")
-                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
-                .header(CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "name": "Unauthorized Printer",
-                        "role": "receipt",
-                        "connection_type": "preview_only"
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(cashier_forbidden.status(), StatusCode::FORBIDDEN);
+    // 2. Owner and Branch Manager get 403 trying to register or list printers (Cashier-only module)
+    for forbidden_token in [&owner_token, &b2_mgr_token] {
+        let forbidden_list = build_router(state.clone(), None)
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/printers?branch_id={}", seed.main_branch_id))
+                    .header(AUTHORIZATION, format!("Bearer {forbidden_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forbidden_list.status(), StatusCode::FORBIDDEN);
 
-    // 3. Owner creates TCP receipt printer (80mm, auto_cut, cash drawer) & preview-only kitchen printer
+        let forbidden_post = build_router(state.clone(), None)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/printers")
+                    .header(AUTHORIZATION, format!("Bearer {forbidden_token}"))
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "branch_id": seed.main_branch_id,
+                            "name": "Unauthorized Printer",
+                            "role": "receipt",
+                            "connection_type": "preview_only"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forbidden_post.status(), StatusCode::FORBIDDEN);
+    }
+
+    // 3. Cashier creates TCP receipt printer (80mm, auto_cut, cash drawer) & preview-only kitchen printer
     let create_receipt_resp = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
                 .method("POST")
                 .uri("/api/v1/printers")
-                .header(AUTHORIZATION, format!("Bearer {owner_token}"))
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -243,7 +258,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
             Request::builder()
                 .method("POST")
                 .uri("/api/v1/printers")
-                .header(AUTHORIZATION, format!("Bearer {owner_token}"))
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -397,7 +412,10 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
     let invoice_id = invoice_json["id"].as_i64().unwrap();
     let order_id = invoice_json["order_id"].as_i64().unwrap();
 
-    // Print receipt -> delivered over TCP with cash drawer kick + cut
+    // Auto-printing on checkout dispatches frame #2 (receipt) automatically
+    wait_for_frame_count(&captured_frames, 2).await;
+
+    // Print receipt manually -> delivered over TCP with cash drawer kick + cut (frame #3)
     let print_receipt_resp = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
@@ -415,12 +433,12 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
     assert_eq!(print_receipt_json["job"]["status"], "sent");
     assert_eq!(print_receipt_json["job"]["job_type"], "receipt");
 
-    wait_for_frame_count(&captured_frames, 2).await;
+    wait_for_frame_count(&captured_frames, 3).await;
     {
         let frames = captured_frames.lock().await;
-        assert_eq!(frames.len(), 2);
-        assert!(frames[1].windows(2).any(|w| w == [0x1B, 0x70]));
-        assert!(frames[1].windows(4).any(|w| w == [0x1D, 0x56, 0x42, 0x00]));
+        assert_eq!(frames.len(), 3);
+        assert!(frames[2].windows(2).any(|w| w == [0x1B, 0x70]));
+        assert!(frames[2].windows(4).any(|w| w == [0x1D, 0x56, 0x42, 0x00]));
     }
 
     // Print kitchen ticket -> previewed without drawer kick
@@ -445,7 +463,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
         .unwrap()
         .contains("KITCHEN #"));
 
-    // Trigger manual cash drawer pulse -> TCP frame #3
+    // Trigger manual cash drawer pulse -> TCP frame #4
     let drawer_resp = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
@@ -462,14 +480,14 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
     let drawer_json = body_json(drawer_resp).await;
     assert_eq!(drawer_json["job"]["job_type"], "drawer_kick");
 
-    wait_for_frame_count(&captured_frames, 3).await;
+    wait_for_frame_count(&captured_frames, 4).await;
     {
         let frames = captured_frames.lock().await;
-        assert_eq!(frames.len(), 3);
-        assert_eq!(frames[2], vec![0x1B, 0x40, 0x1B, 0x70, 0x00, 0x19, 0xFA]);
+        assert_eq!(frames.len(), 4);
+        assert_eq!(frames[3], vec![0x1B, 0x40, 0x1B, 0x70, 0x00, 0x19, 0xFA]);
     }
 
-    // 7. Verify audit log of print jobs
+    // 7. Verify audit log of print jobs (Cashier only)
     let jobs_resp = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
@@ -477,7 +495,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
                     "/api/v1/printers/jobs?branch_id={}&limit=20",
                     seed.main_branch_id
                 ))
-                .header(AUTHORIZATION, format!("Bearer {owner_token}"))
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -496,13 +514,13 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
     assert!(job_types.contains(&"kitchen_ticket"));
     assert!(job_types.contains(&"drawer_kick"));
 
-    // 8. Update & Delete test printers cleanly
+    // 8. Cashier updates & deletes test printers cleanly
     let update_resp = build_router(state.clone(), None)
         .oneshot(
             Request::builder()
                 .method("POST")
                 .uri(format!("/api/v1/printers/{kitchen_printer_id}/update"))
-                .header(AUTHORIZATION, format!("Bearer {owner_token}"))
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
@@ -536,7 +554,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
                         "/api/v1/printers/{pid}/delete?branch_id={}",
                         seed.main_branch_id
                     ))
-                    .header(AUTHORIZATION, format!("Bearer {owner_token}"))
+                    .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

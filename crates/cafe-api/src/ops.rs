@@ -6,11 +6,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use cafe_db::ops_repo::{
+    bump_barista_takeaway_by_number as db_bump_barista_takeaway_by_number,
     create_merged_reservations as db_create_merged_reservations,
     create_reservation as db_create_reservation, create_table_request as db_create_table_request,
-    list_branch_cashiers, list_floor_tables, list_kds_queue,
+    dismiss_barista_takeaway as db_dismiss_barista_takeaway, list_branch_cashiers,
+    list_floor_tables, list_kds_queue, list_recent_dismissed_kds,
     list_reservations as db_list_reservations, list_table_requests as db_list_table_requests,
     respond_table_request as db_respond_table_req, transition_order_status,
+    undo_barista_takeaway as db_undo_barista_takeaway,
     update_order_item_status as db_update_order_item_status,
     update_reservation_status as db_update_reservation_status,
     update_table_status as db_update_table_status, BranchCashierSummary,
@@ -18,18 +21,46 @@ use cafe_db::ops_repo::{
     FloorTableSummary, KdsTicket, TableRequestDecision, TableRequestRow, TableReservationRow,
     TransitionOrderStatusInput,
 };
+use cafe_db::owner_repo::{get_workflow_settings, WorkflowSettingsPayload};
 use cafe_db::pos_repo::{OrderDetail, PosTable};
 use cafe_domain::{OrderStatus, ReservationStatus, TableStatus, UserRole};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-fn ensure_floor_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+fn ensure_floor_reader(auth: &AuthenticatedUser) -> Result<(), ApiError> {
     match auth.0.role {
         UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter => Ok(()),
         UserRole::Employee => Err(ApiError::Forbidden(
-            "إدارة الطاولات غير متاحة لحساب المطبخ".to_string(),
+            "إدارة الطاولات غير متاحة لحساب الباريستا".to_string(),
         )),
     }
+}
+
+fn ensure_floor_writer(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Waiter => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "إدارة الطاولات والحجوزات مخصصة لحساب النادل فقط (يمكن للمدير المشاهدة فقط)".to_string(),
+        )),
+    }
+}
+
+fn ensure_barista_takeaway_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Employee | UserRole::Cashier | UserRole::Waiter => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "تأكيد تسليم التيك أواي متاح للباريستا والكاشير والنادل فقط".to_string(),
+        )),
+    }
+}
+
+pub async fn get_workflow_settings_handler(
+    State(state): State<AppState>,
+    _auth: AuthenticatedUser,
+) -> Result<Json<WorkflowSettingsPayload>, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let settings = get_workflow_settings(pool).await?;
+    Ok(Json(settings))
 }
 
 pub async fn get_kds_queue(
@@ -41,6 +72,107 @@ pub async fn get_kds_queue(
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let queue = list_kds_queue(pool, branch_id).await?;
     Ok(Json(queue))
+}
+
+pub async fn get_kds_recent(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<Vec<KdsTicket>>, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let recent = list_recent_dismissed_kds(pool, branch_id).await?;
+    Ok(Json(recent))
+}
+
+#[derive(Deserialize, Default)]
+pub struct BaristaTakeawayActionRequest {
+    pub branch_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct BumpByNumberRequest {
+    pub branch_id: Option<i64>,
+    pub daily_order_number: i32,
+}
+
+pub async fn post_dismiss_barista_takeaway(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    body: Option<Json<BaristaTakeawayActionRequest>>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    ensure_barista_takeaway_operator(&auth)?;
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+    let updated = db_dismiss_barista_takeaway(pool, branch_id, order_id, auth.0.id).await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            updated.order.id,
+            Some("completed"),
+        )
+        .await;
+
+    Ok(Json(updated))
+}
+
+pub async fn post_bump_barista_takeaway_by_number(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<BumpByNumberRequest>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    ensure_barista_takeaway_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated = db_bump_barista_takeaway_by_number(
+        pool,
+        branch_id,
+        payload.daily_order_number,
+        auth.0.id,
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            updated.order.id,
+            Some("completed"),
+        )
+        .await;
+
+    Ok(Json(updated))
+}
+
+pub async fn post_undo_barista_takeaway(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    body: Option<Json<BaristaTakeawayActionRequest>>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    ensure_barista_takeaway_operator(&auth)?;
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+    let updated = db_undo_barista_takeaway(pool, branch_id, order_id, auth.0.id).await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            updated.order.id,
+            Some("pending"),
+        )
+        .await;
+
+    Ok(Json(updated))
 }
 
 #[derive(Deserialize)]
@@ -58,34 +190,10 @@ pub async fn post_order_status(
     Path(order_id): Path<i64>,
     Json(payload): Json<TransitionOrderStatusRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    if auth.0.role == UserRole::Employee {
+    if !matches!(auth.0.role, UserRole::Cashier | UserRole::Waiter) {
         return Err(ApiError::Forbidden(
-            "شاشة الباريستا للعرض فقط ولا تملك صلاحية تغيير حالة الطلبات".to_string(),
+            "تغيير حالة الطلبات مخصص للنادل والكاشير فقط".to_string(),
         ));
-    }
-
-    match payload.status {
-        OrderStatus::Preparing | OrderStatus::Ready
-            if !matches!(
-                auth.0.role,
-                UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter
-            ) =>
-        {
-            return Err(ApiError::Forbidden(
-                "تحديث استلام الطلب وجاهزيته مخصص للنادل والكاشير وإدارة الفرع".to_string(),
-            ));
-        }
-        OrderStatus::Delivered
-            if !matches!(
-                auth.0.role,
-                UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter
-            ) =>
-        {
-            return Err(ApiError::Forbidden(
-                "تأكيد التسليم غير متاح لهذا الدور".to_string(),
-            ));
-        }
-        _ => {}
     }
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
@@ -131,7 +239,7 @@ pub async fn get_branch_cashiers(
     auth: AuthenticatedUser,
     Query(query): Query<BranchQuery>,
 ) -> Result<Json<Vec<BranchCashierSummary>>, ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_reader(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let cashiers = list_branch_cashiers(pool, branch_id).await?;
@@ -150,12 +258,9 @@ pub async fn post_order_item_status(
     Path((order_id, item_id)): Path<(i64, i64)>,
     Json(payload): Json<UpdateOrderItemStatusRequest>,
 ) -> Result<Json<KdsTicket>, ApiError> {
-    if !matches!(
-        auth.0.role,
-        UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter
-    ) {
+    if !matches!(auth.0.role, UserRole::Cashier | UserRole::Waiter) {
         return Err(ApiError::Forbidden(
-            "شاشة الباريستا للعرض فقط ولا تملك صلاحية تعديل حالة الأصناف".to_string(),
+            "تعديل حالة أصناف الطلبات مخصص للنادل والكاشير فقط".to_string(),
         ));
     }
 
@@ -194,7 +299,7 @@ pub async fn post_merged_reservation(
     auth: AuthenticatedUser,
     Json(payload): Json<CreateMergedReservationRequest>,
 ) -> Result<(StatusCode, Json<Vec<TableReservationRow>>), ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let created = db_create_merged_reservations(
@@ -250,7 +355,7 @@ pub async fn post_table_status(
     Path(table_id): Path<i64>,
     Json(payload): Json<UpdateTableStatusRequest>,
 ) -> Result<Json<PosTable>, ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let updated = db_update_table_status(pool, branch_id, table_id, payload.status).await?;
@@ -274,7 +379,7 @@ pub async fn get_reservations(
     auth: AuthenticatedUser,
     Query(query): Query<ReservationsQuery>,
 ) -> Result<Json<Vec<TableReservationRow>>, ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_reader(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let rows = db_list_reservations(pool, branch_id, query.active_only.unwrap_or(false)).await?;
@@ -298,7 +403,7 @@ pub async fn post_reservation(
     auth: AuthenticatedUser,
     Json(payload): Json<CreateReservationRequest>,
 ) -> Result<(StatusCode, Json<TableReservationRow>), ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let created = db_create_reservation(
@@ -346,7 +451,7 @@ pub async fn post_reservation_status(
     Path(reservation_id): Path<i64>,
     Json(payload): Json<UpdateReservationStatusRequest>,
 ) -> Result<Json<TableReservationRow>, ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let updated =
@@ -374,7 +479,7 @@ pub async fn get_table_requests(
     auth: AuthenticatedUser,
     Query(query): Query<BranchQuery>,
 ) -> Result<Json<Vec<TableRequestRow>>, ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_reader(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let rows = db_list_table_requests(pool, branch_id).await?;
@@ -394,7 +499,7 @@ pub async fn post_table_request(
     auth: AuthenticatedUser,
     Json(payload): Json<CreateTableRequestPayload>,
 ) -> Result<(StatusCode, Json<TableRequestRow>), ApiError> {
-    ensure_floor_operator(&auth)?;
+    ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let created = db_create_table_request(

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Alert, Badge, Button, Icon, Input, Surface, useToast } from '../components/iids';
 import {
   apiClient,
@@ -9,6 +9,7 @@ import {
   type PosProduct,
   type PosVariant,
 } from '../lib/api';
+import { reconcileCartWithCatalog } from '../lib/cartSync';
 import { useI18n } from '../lib/i18n';
 
 interface EditorCartLine {
@@ -86,6 +87,23 @@ export function WaiterOrderEditorView({
   const [submitting, setSubmitting] = useState(false);
 
   const currencySymbol = catalog.config.currency_symbol || 'ج.م';
+
+  useEffect(() => {
+    setCart((prev) => {
+      const res = reconcileCartWithCatalog(prev, catalog.products);
+      if (!res.changed) return prev;
+      if (res.priceChangedCount > 0 || res.removedCount > 0) {
+        pushToast(
+          t(
+            'تم تحديث أسعار أو توفر بعض أصناف السلة تلقائياً وفق آخر تعديل',
+            'Cart item prices or availability updated live via WebSocket',
+          ),
+          'warn',
+        );
+      }
+      return res.nextLines;
+    });
+  }, [catalog.products, pushToast, t]);
 
   const eligibleTables = useMemo(
     () =>

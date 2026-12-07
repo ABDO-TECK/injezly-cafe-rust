@@ -7,13 +7,21 @@ import {
   Surface,
   useToast,
 } from '../components/iids';
-import { apiClient, ApiError, type KdsTicket, type UserRole } from '../lib/api';
+import {
+  apiClient,
+  ApiError,
+  type KdsTicket,
+  type UserRole,
+  type WorkflowSettingsPayload,
+} from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
 
 function playKdsChime() {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -47,44 +55,85 @@ function formatElapsed(createdIso: string, nowMs: number): { label: string; minu
   };
 }
 
+function isEditableTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
+}
+
 export interface KitchenDisplayViewProps {
   branchId: number | null;
   userRole: UserRole;
 }
 
-export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
+type KdsTabFilter = 'all' | 'takeaway' | 'dine_in_delivery' | 'recent';
+
+export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewProps) {
   const { t } = useI18n();
   const { pushToast } = useToast();
 
   const [tickets, setTickets] = useState<KdsTicket[]>([]);
+  const [recentTickets, setRecentTickets] = useState<KdsTicket[]>([]);
+  const [workflow, setWorkflow] = useState<WorkflowSettingsPayload>({
+    barista_workflow_mode: 'ticket_only',
+    auto_print_customer_receipt: true,
+    auto_print_kitchen_ticket: true,
+    barista_enable_keyboard_bump: true,
+    barista_enable_double_tap_bump: true,
+    barista_auto_clear_minutes: 30,
+  });
+
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'pending' | 'preparing'>('all');
+  const [busyId, setBusyId] = useState<number | null>(null);
   const [printingId, setPrintingId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<KdsTabFilter>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Multi-digit daily order number keypad / barcode buffer
+  const [numberBuffer, setNumberBuffer] = useState('');
+  const [focusedTakeawayIdx, setFocusedTakeawayIdx] = useState<number>(0);
+  const [lastBumped, setLastBumped] = useState<{
+    orderId: number;
+    dailyNumber: number | null;
+    expiresAt: number;
+  } | null>(null);
+
   const seenTicketIdsRef = useRef<Set<number> | null>(null);
+  const bufferTimeoutRef = useRef<number | null>(null);
 
   const loadQueue = useCallback(async () => {
     if (!branchId) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await apiClient.getKdsQueue(branchId);
-      setTickets(data);
-      const pendingIds = data.filter((tk) => tk.status === 'pending').map((tk) => tk.id);
+      const [queueData, recentData, wfData] = await Promise.all([
+        apiClient.getKdsQueue(branchId),
+        apiClient.getKdsRecent(branchId),
+        apiClient.getWorkflowSettings(),
+      ]);
+      setTickets(queueData);
+      setRecentTickets(recentData);
+      setWorkflow(wfData);
+
+      const pendingIds = queueData.filter((tk) => tk.status === 'pending').map((tk) => tk.id);
       if (seenTicketIdsRef.current === null) {
-        seenTicketIdsRef.current = new Set(data.map((tk) => tk.id));
+        seenTicketIdsRef.current = new Set(queueData.map((tk) => tk.id));
       } else {
         const hasNew = pendingIds.some((id) => !seenTicketIdsRef.current?.has(id));
-        data.forEach((tk) => seenTicketIdsRef.current?.add(tk.id));
+        queueData.forEach((tk) => seenTicketIdsRef.current?.add(tk.id));
         if (hasNew && soundEnabled) {
           playKdsChime();
         }
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('تعذر تحميل قائمة المطبخ', 'Failed to load kitchen queue'));
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : t('تعذر تحميل قائمة الباريستا', 'Failed to load barista queue'),
+      );
     } finally {
       setLoading(false);
     }
@@ -124,6 +173,7 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
         ev.event === 'order_status_changed' ||
         ev.event === 'order_paid' ||
         ev.event === 'order_cancelled' ||
+        ev.event === 'settings_updated' ||
         ev.event === 'catalog_updated' ||
         ev.event === 'table_updated'),
     () => {
@@ -131,6 +181,235 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
     },
     150,
   );
+
+  const paidTakeawayTickets = useMemo(
+    () => tickets.filter((tk) => tk.order_type === 'takeaway' && tk.payment_status === 'paid'),
+    [tickets],
+  );
+
+  const serviceReadOnlyTickets = useMemo(
+    () => tickets.filter((tk) => !(tk.order_type === 'takeaway' && tk.payment_status === 'paid')),
+    [tickets],
+  );
+
+  const displayedTickets = useMemo(() => {
+    if (filter === 'recent') return recentTickets;
+    if (filter === 'takeaway') return paidTakeawayTickets;
+    if (filter === 'dine_in_delivery') return serviceReadOnlyTickets;
+    return tickets;
+  }, [filter, tickets, paidTakeawayTickets, serviceReadOnlyTickets, recentTickets]);
+
+  useEffect(() => {
+    setFocusedTakeawayIdx((prev) => {
+      if (paidTakeawayTickets.length === 0) return 0;
+      return Math.min(prev, paidTakeawayTickets.length - 1);
+    });
+  }, [paidTakeawayTickets.length]);
+
+  const clearBufferSoon = useCallback(() => {
+    if (bufferTimeoutRef.current) {
+      window.clearTimeout(bufferTimeoutRef.current);
+    }
+    bufferTimeoutRef.current = window.setTimeout(() => {
+      setNumberBuffer('');
+    }, 4500);
+  }, []);
+
+  const handleDismissTakeaway = useCallback(
+    async (ticket: KdsTicket) => {
+      if (!branchId) return;
+      setBusyId(ticket.id);
+      try {
+        const res = await apiClient.dismissBaristaTakeaway(ticket.id, branchId);
+        const dailyNumber = res.daily_order_number ?? ticket.daily_order_number;
+        setLastBumped({
+          orderId: res.id,
+          dailyNumber,
+          expiresAt: Date.now() + 60_000,
+        });
+        pushToast(
+          t(
+            `تم تسليم وإخفاء طلب التيك أواي #${dailyNumber ?? res.id}`,
+            `Completed Takeaway #${dailyNumber ?? res.id}`,
+          ),
+          'good',
+        );
+        await loadQueue();
+      } catch (err) {
+        pushToast(
+          err instanceof ApiError ? err.message : t('تعذر تسليم الطلب', 'Bump failed'),
+          'bad',
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [branchId, loadQueue, pushToast, t],
+  );
+
+  const handleBumpByNumber = useCallback(
+    async (rawNumber: string) => {
+      if (!branchId) return;
+      const parsed = Number.parseInt(rawNumber.trim(), 10);
+      setNumberBuffer('');
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        pushToast(t('أدخل رقم طلب صحيح أكبر من صفر', 'Enter a valid positive order number'), 'warn');
+        return;
+      }
+      setBusyId(-parsed);
+      try {
+        const res = await apiClient.bumpBaristaTakeawayByNumber(parsed, branchId);
+        setLastBumped({
+          orderId: res.id,
+          dailyNumber: res.daily_order_number ?? parsed,
+          expiresAt: Date.now() + 60_000,
+        });
+        pushToast(
+          t(
+            `تم تسليم الطلب #${res.daily_order_number ?? parsed} عبر لوحة الأرقام`,
+            `Bumped #${res.daily_order_number ?? parsed}`,
+          ),
+          'good',
+        );
+        await loadQueue();
+      } catch (err) {
+        pushToast(
+          err instanceof ApiError
+            ? err.message
+            : t(`لا يوجد طلب تيك أواي مدفوع برقم #${parsed}`, `No active paid takeaway #${parsed}`),
+          'bad',
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [branchId, loadQueue, pushToast, t],
+  );
+
+  const handleUndoTakeaway = useCallback(
+    async (orderId: number, dailyNumber?: number | null) => {
+      if (!branchId) return;
+      setBusyId(orderId);
+      try {
+        await apiClient.undoBaristaTakeaway(orderId, branchId);
+        setLastBumped(null);
+        pushToast(
+          t(
+            `تمت إعادة الطلب #${dailyNumber ?? orderId} إلى شاشة الباريستا`,
+            `Restored #${dailyNumber ?? orderId} to Barista display`,
+          ),
+          'info',
+        );
+        await loadQueue();
+      } catch (err) {
+        pushToast(
+          err instanceof ApiError ? err.message : t('تعذر التراجع عن الإخفاء', 'Undo failed'),
+          'bad',
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [branchId, loadQueue, pushToast, t],
+  );
+
+  // Multi-digit daily order number keypad / barcode scanner + Space + Arrow navigation + Undo
+  useEffect(() => {
+    if (!branchId || !workflow.barista_enable_keyboard_bump || filter === 'recent') return;
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (isEditableTarget(e.target)) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        if (lastBumped && lastBumped.expiresAt > Date.now()) {
+          e.preventDefault();
+          void handleUndoTakeaway(lastBumped.orderId, lastBumped.dailyNumber);
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (numberBuffer) {
+          e.preventDefault();
+          setNumberBuffer('');
+        }
+        return;
+      }
+
+      if (e.key === 'Backspace') {
+        if (numberBuffer.length > 0) {
+          e.preventDefault();
+          setNumberBuffer((prev) => prev.slice(0, -1));
+          clearBufferSoon();
+        } else if (lastBumped && lastBumped.expiresAt > Date.now()) {
+          e.preventDefault();
+          void handleUndoTakeaway(lastBumped.orderId, lastBumped.dailyNumber);
+        }
+        return;
+      }
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        setNumberBuffer((prev) => (prev.length >= 6 ? prev : `${prev}${e.key}`));
+        clearBufferSoon();
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        if (numberBuffer.length > 0) {
+          e.preventDefault();
+          void handleBumpByNumber(numberBuffer);
+          return;
+        }
+        const target = paidTakeawayTickets[focusedTakeawayIdx];
+        if (target) {
+          e.preventDefault();
+          void handleDismissTakeaway(target);
+        }
+        return;
+      }
+
+      if (e.key === ' ' && numberBuffer.length === 0) {
+        if (paidTakeawayTickets.length > 0) {
+          e.preventDefault();
+          void handleDismissTakeaway(paidTakeawayTickets[0]);
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        if (paidTakeawayTickets.length > 0) {
+          e.preventDefault();
+          setFocusedTakeawayIdx((prev) => (prev + 1) % paidTakeawayTickets.length);
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        if (paidTakeawayTickets.length > 0) {
+          e.preventDefault();
+          setFocusedTakeawayIdx((prev) =>
+            (prev - 1 + paidTakeawayTickets.length) % paidTakeawayTickets.length,
+          );
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    branchId,
+    workflow.barista_enable_keyboard_bump,
+    filter,
+    numberBuffer,
+    lastBumped,
+    paidTakeawayTickets,
+    focusedTakeawayIdx,
+    clearBufferSoon,
+    handleBumpByNumber,
+    handleDismissTakeaway,
+    handleUndoTakeaway,
+  ]);
 
   async function handlePrintTicket(ticket: KdsTicket) {
     if (!branchId) return;
@@ -153,20 +432,6 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
     }
   }
 
-  const filtered = useMemo(() => {
-    if (filter === 'all') return tickets;
-    return tickets.filter((item) => item.status === filter);
-  }, [tickets, filter]);
-
-  const counts = useMemo(
-    () => ({
-      total: tickets.length,
-      pending: tickets.filter((x) => x.status === 'pending').length,
-      preparing: tickets.filter((x) => x.status === 'preparing').length,
-    }),
-    [tickets],
-  );
-
   if (!branchId) {
     return (
       <Alert tone="warn" title={t('تحديد الفرع مطلوب', 'Branch Required')}>
@@ -178,19 +443,37 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
     );
   }
 
+  const workflowModeBanner =
+    workflow.barista_workflow_mode === 'ticket_only'
+      ? t(
+          'الوضع الحالي: طباعة بون المطبخ تلقائياً (ticket_only) — الشاشة تبقى متاحة للمتابعة اللحظية وإخفاء التيك أواي المدفوع.',
+          'Mode: Auto Kitchen Ticket (ticket_only) — Display stays live for monitoring and paid takeaway bump.',
+        )
+      : workflow.barista_workflow_mode === 'screen_only'
+        ? t(
+            'الوضع الحالي: شاشة الباريستا فقط بدون طابعة مطبخ (screen_only).',
+            'Mode: Barista Screen Only (screen_only).',
+          )
+        : t(
+            'الوضع الحالي: الشاشة + طابعة البون معاً (screen_and_ticket).',
+            'Mode: Screen + Kitchen Ticket (screen_and_ticket).',
+          );
+
+  const showUndoToast = lastBumped && lastBumped.expiresAt > nowMs;
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="ids-page-head">
         <div>
-          <div className="ids-eyebrow">{t('شاشة الباريستا · للعرض فقط', 'BARISTA DISPLAY · READ ONLY')}</div>
+          <div className="ids-eyebrow">{t('شاشة الباريستا · إدارة التيك أواي ومراقبة الصالة', 'BARISTA DISPLAY · TAKEAWAY BUMP & FLOOR MONITOR')}</div>
           <h1>
             {t('طلبات الباريستا الواردة', 'Incoming Barista Orders')}
             <span style={{ color: 'var(--ids-accent)' }}>.</span>
           </h1>
           <p>
             {t(
-              'تُعرض هنا الطلبات المرسلة من النادل أو الكاشير للتحضير فقط — يقوم النادل أو الكاشير بتأكيد الاستلام لتختفي التذكرة تلقائياً.',
-              'Monitor incoming orders sent by Waiter or Cashier. Tickets clear automatically once picked up.',
+              'طلبات التيك أواي المدفوعة فقط تُسلّم للعميل من الباريستا (زر التسليم / النقر المزدوج / اكتب رقم الطلب اليومي + Enter / Space لأقدم طلب). طلبات الصالة والتوصيل للعرض فقط.',
+              'Only paid takeaway orders bump here (Button / Double-tap / Type daily # + Enter / Space for oldest). Dine-in & Delivery stay Read-Only.',
             )}
           </p>
         </div>
@@ -226,14 +509,68 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
         </div>
       </div>
 
+      <Alert tone="info">{workflowModeBanner}</Alert>
+
+      {workflow.barista_enable_keyboard_bump && numberBuffer && (
+        <Alert
+          tone="info"
+          title={t(`رقم الطلب المدخل عبر لوحة المفاتيح: #${numberBuffer}`, `Typed Order Number: #${numberBuffer}`)}
+          action={
+            <div style={{ display: 'flex', gap: 6 }}>
+              <Button size="compact" variant="primary" onClick={() => void handleBumpByNumber(numberBuffer)}>
+                {t('تسليم الآن (Enter)', 'Bump Now (Enter)')}
+              </Button>
+              <Button size="compact" variant="secondary" onClick={() => setNumberBuffer('')}>
+                {t('مسح (Esc)', 'Clear')}
+              </Button>
+            </div>
+          }
+        >
+          {t(
+            'اضغط Enter لإتمام وتسليم طلب التيك أواي المدفوع بهذا الرقم الدقيق (يدعم أرقام 50، 100+ وقارئ الباركود).',
+            'Press Enter to complete the exact daily order number (supports 50, 100+ and barcode scanners).',
+          )}
+        </Alert>
+      )}
+
+      {showUndoToast && (
+        <Alert
+          tone="warn"
+          title={t(
+            `تم تسليم الطلب #${lastBumped.dailyNumber ?? lastBumped.orderId}`,
+            `Completed Order #${lastBumped.dailyNumber ?? lastBumped.orderId}`,
+          )}
+          action={
+            <Button
+              size="compact"
+              variant="secondary"
+              loading={busyId === lastBumped.orderId}
+              onClick={() => void handleUndoTakeaway(lastBumped.orderId, lastBumped.dailyNumber)}
+            >
+              {t('تراجع (Ctrl+Z / Backspace)', 'Undo')}
+            </Button>
+          }
+        >
+          {t('يمكنك التراجع فوراً وإعادة التذكرة للشاشة خلال 60 ثانية أو من تبويب «المنتهية خلال آخر ساعة».', 'Undo within 60s or restore from the Recent 1h tab.')}
+        </Alert>
+      )}
+
       <div className="ids-stat-grid">
-        <StatCard label={t('إجمالي الواردة', 'Incoming Queue')} value={<span className="ids-num">{counts.total}</span>} icon="kitchen" />
-        <StatCard label={t('طلبات جديدة', 'New Orders')} value={<span className="ids-num">{counts.pending}</span>} icon="orders" tone="info" />
-        <StatCard label={t('قيد التحضير', 'Preparing')} value={<span className="ids-num">{counts.preparing}</span>} icon="shift" tone="warn" />
+        <StatCard label={t('إجمالي الواردة', 'Incoming Queue')} value={<span className="ids-num">{tickets.length}</span>} icon="kitchen" />
+        <StatCard label={t('تيك أواي مدفوع (قابل للإنهاء)', 'Paid Takeaway (Bumpable)')} value={<span className="ids-num">{paidTakeawayTickets.length}</span>} icon="bag" tone="good" />
+        <StatCard label={t('صالة وتوصيل (للمتابعة)', 'Dine-in & Delivery')} value={<span className="ids-num">{serviceReadOnlyTickets.length}</span>} icon="dine" tone="info" />
+        <StatCard label={t('المنتهية آخر ساعة', 'Recent (1h)')} value={<span className="ids-num">{recentTickets.length}</span>} icon="orders" tone="warn" />
       </div>
 
       {error && (
-        <Alert tone="bad" action={<Button variant="secondary" size="compact" onClick={() => void loadQueue()}>{t('إعادة المحاولة', 'Retry')}</Button>}>
+        <Alert
+          tone="bad"
+          action={
+            <Button variant="secondary" size="compact" onClick={() => void loadQueue()}>
+              {t('إعادة المحاولة', 'Retry')}
+            </Button>
+          }
+        >
           {error}
         </Alert>
       )}
@@ -241,9 +578,10 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
       <div className="ids-tabs">
         {(
           [
-            ['all', t(`الكل (${counts.total})`, `All (${counts.total})`)],
-            ['pending', t(`جديد (${counts.pending})`, `New (${counts.pending})`)],
-            ['preparing', t(`قيد التحضير (${counts.preparing})`, `Preparing (${counts.preparing})`)],
+            ['all', t(`الكل (${tickets.length})`, `All (${tickets.length})`)],
+            ['takeaway', t(`تيك أواي مدفوع (${paidTakeawayTickets.length})`, `Paid Takeaway (${paidTakeawayTickets.length})`)],
+            ['dine_in_delivery', t(`صالة وتوصيل (${serviceReadOnlyTickets.length})`, `Dine-in & Delivery (${serviceReadOnlyTickets.length})`)],
+            ['recent', t(`المنتهية خلال آخر ساعة (${recentTickets.length})`, `Recent 1h (${recentTickets.length})`)],
           ] as const
         ).map(([key, label]) => (
           <Button
@@ -257,25 +595,37 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {displayedTickets.length === 0 ? (
         <Surface>
           <div className="ids-table-state">
-            <div style={{ fontSize: 15 }}>{t('لا توجد تذاكر مطبخ في هذه الحالة حالياً.', 'No kitchen tickets in this state right now.')}</div>
+            <div style={{ fontSize: 15 }}>
+              {filter === 'recent'
+                ? t('لا توجد طلبات تيك أواي منتهية خلال آخر ساعة.', 'No dismissed takeaways in the last hour.')
+                : t('لا توجد تذاكر في هذه القائمة حالياً.', 'No barista tickets in this view right now.')}
+            </div>
           </div>
         </Surface>
       ) : (
         <div className="ops-kds-grid">
-          {filtered.map((ticket) => {
+          {displayedTickets.map((ticket) => {
             const elapsed = formatElapsed(ticket.created_at, nowMs);
-            const isLate = ticket.status !== 'ready' && elapsed.minutes >= 15;
-            const ticketColor =
-              ticket.status === 'ready'
-                ? 'var(--ids-success)'
-                : isLate
-                  ? 'var(--ids-danger)'
-                  : ticket.status === 'preparing'
-                    ? 'var(--ids-warning)'
-                    : 'var(--ids-info)';
+            const isPaidTakeaway =
+              ticket.order_type === 'takeaway' && ticket.payment_status === 'paid';
+            const isRecentTab = filter === 'recent';
+            const isLate = !isRecentTab && ticket.status !== 'ready' && elapsed.minutes >= 15;
+
+            const takeawayFocusPos = isPaidTakeaway && !isRecentTab
+              ? paidTakeawayTickets.findIndex((x) => x.id === ticket.id)
+              : -1;
+            const isFocusedCard = takeawayFocusPos >= 0 && takeawayFocusPos === focusedTakeawayIdx;
+
+            const ticketColor = isRecentTab
+              ? 'var(--ids-muted)'
+              : isLate
+                ? 'var(--ids-danger)'
+                : isPaidTakeaway
+                  ? 'var(--ids-success)'
+                  : 'var(--ids-info)';
 
             const grouped = ticket.items.reduce<Record<string, typeof ticket.items>>((acc, item) => {
               const cat = item.category_name || t('عام', 'General');
@@ -288,44 +638,74 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
               ticket.order_type === 'dine_in'
                 ? t(`صالة · طاولة ${ticket.table_number ?? '—'}`, `Dine-in · T${ticket.table_number ?? '—'}`)
                 : ticket.order_type === 'delivery'
-                  ? t(`توصيل${ticket.customer_name ? ` · ${ticket.customer_name}` : ''}`, `Delivery`)
-                  : t('تيك أواي', 'Takeaway');
-
-            const statusText =
-              ticket.status === 'pending'
-                ? t('جديد', 'New')
-                : ticket.status === 'preparing'
-                  ? t('قيد التحضير', 'Preparing')
-                  : t('جاهز', 'Ready');
+                  ? t(
+                      `توصيل${ticket.customer_name ? ` · ${ticket.customer_name}` : ''}`,
+                      `Delivery${ticket.customer_name ? ` · ${ticket.customer_name}` : ''}`,
+                    )
+                  : t('تيك أواي · مدفوع', 'Takeaway · Paid');
 
             return (
               <article
                 key={ticket.id}
                 className="ops-ticket"
-                style={{ '--ticket-color': ticketColor } as CSSProperties}
+                onDoubleClick={() => {
+                  if (!isRecentTab && isPaidTakeaway && workflow.barista_enable_double_tap_bump) {
+                    void handleDismissTakeaway(ticket);
+                  }
+                }}
+                style={
+                  {
+                    '--ticket-color': ticketColor,
+                    outline: isFocusedCard ? '2px solid var(--ids-accent)' : undefined,
+                    outlineOffset: isFocusedCard ? 2 : undefined,
+                    cursor:
+                      !isRecentTab && isPaidTakeaway && workflow.barista_enable_double_tap_bump
+                        ? 'pointer'
+                        : undefined,
+                  } as CSSProperties
+                }
+                title={
+                  !isRecentTab && isPaidTakeaway && workflow.barista_enable_double_tap_bump
+                    ? t('انقر نقراً مزدوجاً أو اضغط تم التسليم للإنهاء', 'Double-tap or click Deliver to bump')
+                    : undefined
+                }
               >
                 <header className="ops-ticket-top">
                   <div>
-                    <strong className="ids-num">#{ticket.daily_order_number ?? ticket.id}</strong>
-                    <div className="ids-muted" style={{ fontSize: 12 }}>
+                    <strong className="ids-num" style={{ fontSize: 28, lineHeight: 1.1 }}>
+                      #{ticket.daily_order_number ?? ticket.id}
+                    </strong>
+                    <div className="ids-muted" style={{ fontSize: 12.5, marginTop: 4 }}>
                       {typeLabel}
                     </div>
                   </div>
                   <div style={{ textAlign: 'end', display: 'grid', gap: 4, justifyItems: 'end' }}>
                     <div className="ops-ticket-time ids-num">{elapsed.label}</div>
-                    <div style={{ fontSize: 11.5, color: ticketColor, fontWeight: 600 }}>
-                      {statusText}
-                      {isLate ? t(' · متأخر', ' · Late') : ''}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      icon="printer"
-                      loading={printingId === ticket.id}
-                      onClick={() => void handlePrintTicket(ticket)}
-                    >
-                      {t('طباعة', 'Print')}
-                    </Button>
+                    <Badge tone={isPaidTakeaway ? 'good' : 'info'}>
+                      {isRecentTab
+                        ? t('منتهٍ', 'Completed')
+                        : isPaidTakeaway
+                          ? t('تيك أواي مدفوع', 'Paid Takeaway')
+                          : ticket.order_type === 'delivery'
+                            ? t('توصيل (الكاشير/الطيّار)', 'Delivery (Driver/Cashier)')
+                            : t('صالة (مسؤولية النادل)', 'Dine-in (Waiter)')}
+                    </Badge>
+                    {isLate && (
+                      <span style={{ fontSize: 11.5, color: 'var(--ids-danger)', fontWeight: 700 }}>
+                        {t('متأخر', 'Late')}
+                      </span>
+                    )}
+                    {userRole !== 'employee' && (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        icon="printer"
+                        loading={printingId === ticket.id}
+                        onClick={() => void handlePrintTicket(ticket)}
+                      >
+                        {t('طباعة', 'Print')}
+                      </Button>
+                    )}
                   </div>
                 </header>
 
@@ -339,7 +719,9 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
                           <div style={{ minWidth: 0 }}>
                             <div>
                               {item.product_name}
-                              {item.variant_size && item.variant_size !== 'قياسي' ? ` (${item.variant_size})` : ''}
+                              {item.variant_size && item.variant_size !== 'قياسي'
+                                ? ` (${item.variant_size})`
+                                : ''}
                             </div>
                             {item.notes && <div className="ops-ticket-note">↳ {item.notes}</div>}
                           </div>
@@ -355,9 +737,35 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
                 </div>
 
                 <footer className="ops-ticket-footer">
-                  <Badge tone="info">
-                    {t('شاشة عرض فقط · بانتظار استلام النادل أو الكاشير', 'Read-only · Awaiting Waiter / Cashier pickup')}
-                  </Badge>
+                  {isRecentTab ? (
+                    <Button
+                      variant="secondary"
+                      size="compact"
+                      icon="refresh"
+                      fullWidth
+                      loading={busyId === ticket.id}
+                      onClick={() => void handleUndoTakeaway(ticket.id, ticket.daily_order_number)}
+                    >
+                      {t('إعادة للشاشة (تراجع)', 'Restore to Screen')}
+                    </Button>
+                  ) : isPaidTakeaway ? (
+                    <Button
+                      variant="primary"
+                      size="touch"
+                      icon="check"
+                      fullWidth
+                      loading={busyId === ticket.id}
+                      onClick={() => void handleDismissTakeaway(ticket)}
+                    >
+                      {t('تم التسليم للعميل · إخفاء', 'Delivered · Dismiss')}
+                    </Button>
+                  ) : (
+                    <Badge tone="info">
+                      {ticket.order_type === 'delivery'
+                        ? t('للعرض فقط · يتم التسليم عبر الكاشير والطيّار', 'Read-only · Handled by Cashier & Driver')
+                        : t('للعرض فقط · استلام الصالة عبر النادل', 'Read-only · Waiter handles table pickup')}
+                    </Badge>
+                  )}
                 </footer>
               </article>
             );

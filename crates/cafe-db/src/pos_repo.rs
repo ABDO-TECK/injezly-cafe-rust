@@ -59,6 +59,12 @@ pub struct PosConfig {
     pub qr_code_url: String,
     pub currency_code: String,
     pub currency_symbol: String,
+    pub barista_workflow_mode: String,
+    pub auto_print_customer_receipt: bool,
+    pub auto_print_kitchen_ticket: bool,
+    pub barista_enable_keyboard_bump: bool,
+    pub barista_enable_double_tap_bump: bool,
+    pub barista_auto_clear_minutes: i32,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -88,6 +94,7 @@ pub struct PosProduct {
     pub category_id: Option<i64>,
     pub base_price: Decimal,
     pub use_variants: bool,
+    pub requires_barista: bool,
     pub variants: Vec<PosVariant>,
 }
 
@@ -195,12 +202,16 @@ pub struct OrderHeaderRow {
     pub waiter_id: i64,
     pub cashier_id: Option<i64>,
     pub status: String,
+    pub payment_status: String,
     pub order_type: String,
     pub amount: Decimal,
     pub notes: Option<String>,
     pub customer_name: Option<String>,
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
+    pub requires_barista: bool,
+    pub barista_dismissed_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub invoice_id: Option<i64>,
 }
@@ -300,6 +311,7 @@ struct ProductRow {
     category_id: Option<i64>,
     price: Option<Decimal>,
     use_variants: bool,
+    requires_barista: bool,
 }
 
 #[derive(Debug, FromRow)]
@@ -320,6 +332,7 @@ struct ResolvedLine {
     unit_price: Decimal,
     quantity: i32,
     notes: Option<String>,
+    requires_barista: bool,
 }
 
 pub(crate) fn parse_order_status(status: &str) -> Option<OrderStatus> {
@@ -327,6 +340,7 @@ pub(crate) fn parse_order_status(status: &str) -> Option<OrderStatus> {
         "pending" => Some(OrderStatus::Pending),
         "preparing" => Some(OrderStatus::Preparing),
         "ready" => Some(OrderStatus::Ready),
+        "out_for_delivery" => Some(OrderStatus::OutForDelivery),
         "delivered" => Some(OrderStatus::Delivered),
         "completed" => Some(OrderStatus::Completed),
         "cancelled" => Some(OrderStatus::Cancelled),
@@ -340,11 +354,23 @@ fn parse_decimal_setting(raw: Option<String>, default: Decimal) -> Decimal {
         .unwrap_or(default)
 }
 
+fn parse_bool_setting(raw: Option<String>, default: bool) -> bool {
+    match raw.as_deref().map(str::trim) {
+        Some("true" | "1" | "yes" | "on") => true,
+        Some("false" | "0" | "no" | "off") => false,
+        _ => default,
+    }
+}
+
 async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosRepoError> {
     let settings_rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT setting_key, setting_value
          FROM system_settings
-         WHERE setting_key IN ('tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer', 'cafe_logo', 'logo_size', 'qr_code_url')",
+         WHERE setting_key IN (
+             'tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer', 'cafe_logo', 'logo_size', 'qr_code_url',
+             'barista_workflow_mode', 'auto_print_customer_receipt', 'auto_print_kitchen_ticket',
+             'barista_enable_keyboard_bump', 'barista_enable_double_tap_bump', 'barista_auto_clear_minutes'
+         )",
     )
     .fetch_all(&mut *conn)
     .await?;
@@ -356,6 +382,12 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
     let mut cafe_logo = String::new();
     let mut logo_size = "medium".to_string();
     let mut qr_code_url = String::new();
+    let mut barista_workflow_mode = "ticket_only".to_string();
+    let mut auto_print_customer_receipt = true;
+    let mut auto_print_kitchen_ticket = true;
+    let mut barista_enable_keyboard_bump = true;
+    let mut barista_enable_double_tap_bump = true;
+    let mut barista_auto_clear_minutes: i32 = 30;
 
     for (key, val) in settings_rows {
         match key.as_str() {
@@ -383,6 +415,30 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
             "qr_code_url" => {
                 qr_code_url = val.unwrap_or_default();
             }
+            "barista_workflow_mode" => {
+                if let Some(v) =
+                    val.filter(|s| matches!(s.as_str(), "ticket_only" | "screen_only" | "screen_and_ticket"))
+                {
+                    barista_workflow_mode = v;
+                }
+            }
+            "auto_print_customer_receipt" => {
+                auto_print_customer_receipt = parse_bool_setting(val, true);
+            }
+            "auto_print_kitchen_ticket" => {
+                auto_print_kitchen_ticket = parse_bool_setting(val, true);
+            }
+            "barista_enable_keyboard_bump" => {
+                barista_enable_keyboard_bump = parse_bool_setting(val, true);
+            }
+            "barista_enable_double_tap_bump" => {
+                barista_enable_double_tap_bump = parse_bool_setting(val, true);
+            }
+            "barista_auto_clear_minutes" => {
+                if let Some(m) = val.and_then(|s| s.trim().parse::<i32>().ok()) {
+                    barista_auto_clear_minutes = m.clamp(0, 720);
+                }
+            }
             _ => {}
         }
     }
@@ -409,6 +465,12 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
         qr_code_url,
         currency_code,
         currency_symbol,
+        barista_workflow_mode,
+        auto_print_customer_receipt,
+        auto_print_kitchen_ticket,
+        barista_enable_keyboard_bump,
+        barista_enable_double_tap_bump,
+        barista_auto_clear_minutes,
     })
 }
 
@@ -453,7 +515,8 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
     .await?;
 
     let product_rows = sqlx::query_as::<_, ProductRow>(
-        "SELECT p.id, p.name, p.description, p.category, p.category_id, p.price, p.use_variants
+        "SELECT p.id, p.name, p.description, p.category, p.category_id, p.price, p.use_variants,
+                COALESCE(p.requires_barista, TRUE) AS requires_barista
          FROM products p
          LEFT JOIN product_branch_availability pba
            ON pba.product_id = p.id AND pba.branch_id = $1
@@ -516,6 +579,7 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
             category_id: p.category_id,
             base_price,
             use_variants: p.use_variants,
+            requires_barista: p.requires_barista,
             variants,
         });
     }
@@ -544,6 +608,7 @@ struct ProductLookupRow {
     id: i64,
     name: String,
     price: Option<Decimal>,
+    requires_barista: bool,
     is_available: bool,
 }
 
@@ -578,6 +643,7 @@ async fn resolve_order_items_conn(
 
         let prod = sqlx::query_as::<_, ProductLookupRow>(
             "SELECT p.id, p.name, p.price,
+                    COALESCE(p.requires_barista, TRUE) AS requires_barista,
                     (p.availability
                      AND COALESCE(pba.is_available, TRUE)
                      AND COALESCE(cba.is_available, TRUE)) AS is_available
@@ -676,6 +742,7 @@ async fn resolve_order_items_conn(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
+            requires_barista: prod.requires_barista,
         });
     }
 
@@ -857,8 +924,11 @@ pub(crate) async fn load_order_detail_conn(
 ) -> Result<OrderDetail, PosRepoError> {
     let header = sqlx::query_as::<_, OrderHeaderRow>(
         "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
-                o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
-                o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                o.waiter_id, o.cashier_id, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
+                o.order_type, o.amount, o.notes,
+                o.customer_name, o.customer_phone, o.customer_address,
+                o.driver_name, COALESCE(o.requires_barista, TRUE) AS requires_barista,
+                o.barista_dismissed_at, o.created_at,
                 inv.id AS invoice_id
          FROM orders o
          LEFT JOIN tables t ON t.id = o.table_id
@@ -958,17 +1028,25 @@ pub async fn create_pos_order(
     let (lines, subtotal) =
         resolve_and_deduct_items(&mut tx, input.branch_id, input.user_id, &input.items).await?;
     let daily_num = next_daily_order_number(&mut tx, input.branch_id).await?;
+    let order_requires_barista = lines.iter().any(|l| l.requires_barista);
+    let dismissed_now = if order_requires_barista {
+        None
+    } else {
+        Some(Utc::now())
+    };
 
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, amount, notes, order_type, customer_name, customer_phone, customer_address)
-         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, 'pending', $5, $6, $7, $8, $9, $10)
+         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, payment_status, requires_barista, barista_dismissed_at, amount, notes, order_type, customer_name, customer_phone, customer_address)
+         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, 'pending', 'unpaid', $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING id",
     )
     .bind(daily_num)
     .bind(table_id)
     .bind(input.user_id)
     .bind(input.branch_id)
+    .bind(order_requires_barista)
+    .bind(dismissed_now)
     .bind(subtotal)
     .bind(input.notes.as_deref())
     .bind(input.order_type.as_str())
@@ -1079,10 +1157,13 @@ pub async fn add_items_to_order(
         .await?;
     }
 
+    let added_requires_barista = lines.iter().any(|l| l.requires_barista);
     let extra_note = notes.map(str::trim).filter(|s| !s.is_empty());
     sqlx::query(
         "UPDATE orders
          SET amount = COALESCE((SELECT SUM(price * quantity) FROM order_items WHERE order_id = $1), 0),
+             requires_barista = (COALESCE(requires_barista, FALSE) OR $3),
+             barista_dismissed_at = CASE WHEN $3 THEN NULL ELSE barista_dismissed_at END,
              notes = CASE
                  WHEN $2::TEXT IS NULL THEN notes
                  WHEN notes IS NULL OR BTRIM(notes) = '' THEN $2
@@ -1093,6 +1174,7 @@ pub async fn add_items_to_order(
     )
     .bind(locked.id)
     .bind(extra_note)
+    .bind(added_requires_barista)
     .execute(&mut *tx)
     .await?;
 
@@ -1242,6 +1324,12 @@ pub async fn edit_existing_order(
         .await?;
     }
 
+    let edited_requires_barista = lines.iter().any(|l| l.requires_barista);
+    let edited_dismissed_now = if edited_requires_barista {
+        None
+    } else {
+        Some(Utc::now())
+    };
     let clean_notes = input
         .notes
         .as_deref()
@@ -1252,6 +1340,8 @@ pub async fn edit_existing_order(
          SET amount = $1,
              table_id = $2,
              notes = $3,
+             requires_barista = $5,
+             barista_dismissed_at = $6,
              updated_at = NOW()
          WHERE id = $4",
     )
@@ -1259,6 +1349,8 @@ pub async fn edit_existing_order(
     .bind(next_table_id)
     .bind(clean_notes)
     .bind(locked.id)
+    .bind(edited_requires_barista)
+    .bind(edited_dismissed_now)
     .execute(&mut *tx)
     .await?;
 
@@ -1825,17 +1917,33 @@ pub async fn direct_checkout(
     )?;
 
     let daily_num = next_daily_order_number(&mut tx, input.branch_id).await?;
+    let order_requires_barista = lines.iter().any(|l| l.requires_barista);
+    let keeps_barista_queue = order_requires_barista
+        && matches!(input.order_type, OrderType::Takeaway | OrderType::Delivery);
+    let initial_status = if keeps_barista_queue {
+        OrderStatus::Pending.as_str()
+    } else {
+        OrderStatus::Completed.as_str()
+    };
+    let closed_now = if keeps_barista_queue {
+        None
+    } else {
+        Some(Utc::now())
+    };
 
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, amount, notes, order_type, customer_name, customer_phone, customer_address, completed_at)
-         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, 'completed', $5, $6, $7, $8, $9, $10, NOW())
+         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, payment_status, requires_barista, barista_dismissed_at, amount, notes, order_type, customer_name, customer_phone, customer_address, completed_at)
+         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, $5, 'paid', $6, $7, $8, $9, $10, $11, $12, $13, $7)
          RETURNING id",
     )
     .bind(daily_num)
     .bind(table_id)
     .bind(input.cashier_id)
     .bind(input.branch_id)
+    .bind(initial_status)
+    .bind(order_requires_barista)
+    .bind(closed_now)
     .bind(calc.subtotal)
     .bind(input.notes.as_deref())
     .bind(input.order_type.as_str())
@@ -1849,7 +1957,7 @@ pub async fn direct_checkout(
         sqlx::query(
             "INSERT INTO order_items
              (order_id, product_id, product_variant_id, quantity, price, notes, status)
-             VALUES ($1, $2, $3, $4, $5, $6, 'completed')",
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(order_id)
         .bind(line.product_id)
@@ -1857,6 +1965,7 @@ pub async fn direct_checkout(
         .bind(line.quantity)
         .bind(line.unit_price)
         .bind(line.notes.as_deref())
+        .bind(initial_status)
         .execute(&mut *tx)
         .await?;
     }
@@ -1930,6 +2039,7 @@ struct LockedOrderRow {
     id: i64,
     table_id: Option<i64>,
     status: String,
+    payment_status: String,
     amount: Decimal,
 }
 
@@ -1940,7 +2050,7 @@ pub async fn pay_existing_order(
     let mut tx = pool.begin().await?;
 
     let order = sqlx::query_as::<_, LockedOrderRow>(
-        "SELECT id, table_id, status, amount
+        "SELECT id, table_id, status, COALESCE(payment_status, 'unpaid') AS payment_status, amount
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -1964,7 +2074,10 @@ pub async fn pay_existing_order(
     .fetch_optional(&mut *tx)
     .await?;
 
-    if existing_invoice.is_some() || order.status == OrderStatus::Completed.as_str() {
+    if existing_invoice.is_some()
+        || order.payment_status == "paid"
+        || order.status == OrderStatus::Completed.as_str()
+    {
         return Err(PosRepoError::Conflict(
             "تم سداد هذا الطلب وإصدار فاتورته مسبقاً".to_string(),
         ));
@@ -2052,7 +2165,12 @@ pub async fn pay_existing_order(
 
     sqlx::query(
         "UPDATE orders
-         SET status = 'completed', cashier_id = $1, completed_at = NOW(), updated_at = NOW()
+         SET status = 'completed',
+             payment_status = 'paid',
+             cashier_id = $1,
+             barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
+             completed_at = NOW(),
+             updated_at = NOW()
          WHERE id = $2",
     )
     .bind(input.cashier_id)
@@ -2084,6 +2202,165 @@ pub async fn pay_existing_order(
     Ok(receipt)
 }
 
+pub async fn dispatch_delivery_order(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    cashier_id: i64,
+    driver_name: Option<&str>,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked: Option<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT id, status, order_type, COALESCE(payment_status, 'unpaid')
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((oid, current_status, order_type, _pay_status)) = locked else {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    };
+
+    if order_type != OrderType::Delivery.as_str() {
+        return Err(PosRepoError::Validation(
+            "يمكن تسليم طلبات التوصيل فقط إلى الطيّار".to_string(),
+        ));
+    }
+
+    let current = parse_order_status(&current_status)
+        .ok_or_else(|| PosRepoError::InvalidTransition("حالة الطلب غير معروفة".to_string()))?;
+    if !current.can_transition_to(OrderStatus::OutForDelivery) {
+        return Err(PosRepoError::InvalidTransition(format!(
+            "لا يمكن تسليم الطلب للطيّار وهو في حالة '{}'",
+            current.as_str()
+        )));
+    }
+
+    let clean_driver = driver_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    sqlx::query(
+        "UPDATE orders
+         SET status = 'out_for_delivery',
+             driver_name = COALESCE($1, driver_name),
+             cashier_id = $2,
+             barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
+             updated_at = NOW()
+         WHERE id = $3",
+    )
+    .bind(clean_driver.as_deref())
+    .bind(cashier_id)
+    .bind(oid)
+    .execute(&mut *tx)
+    .await?;
+
+    let log_note = clean_driver
+        .as_deref()
+        .map(|d| format!("تسليم طلب التوصيل إلى الطيّار: {d}"))
+        .unwrap_or_else(|| "خرج طلب التوصيل مع الطيّار".to_string());
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, 'out_for_delivery', $4)",
+    )
+    .bind(oid)
+    .bind(cashier_id)
+    .bind(&current_status)
+    .bind(log_note)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, oid).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+pub async fn complete_prepaid_delivery_order(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    cashier_id: i64,
+) -> Result<OrderDetail, PosRepoError> {
+    let mut tx = pool.begin().await?;
+
+    let locked: Option<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT id, status, order_type, COALESCE(payment_status, 'unpaid')
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((oid, current_status, order_type, pay_status)) = locked else {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    };
+
+    if order_type != OrderType::Delivery.as_str() {
+        return Err(PosRepoError::Validation(
+            "هذا الإجراء مخصص لطلبات التوصيل فقط".to_string(),
+        ));
+    }
+
+    if pay_status != "paid" {
+        return Err(PosRepoError::InvalidTransition(
+            "استخدم مسار تحصيل الفاتورة لاستلام حساب الطيّار أولاً".to_string(),
+        ));
+    }
+
+    if matches!(current_status.as_str(), "completed" | "cancelled") {
+        return Err(PosRepoError::InvalidTransition(
+            "الطلب مغلق أو ملغي بالفعل".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE orders
+         SET status = 'completed',
+             cashier_id = $1,
+             barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
+             completed_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $2",
+    )
+    .bind(cashier_id)
+    .bind(oid)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE order_items SET status = 'completed' WHERE order_id = $1")
+        .bind(oid)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+         VALUES ($1, $2, $3, 'completed', 'تأكيد إغلاق طلب التوصيل المدفوع مقدماً')",
+    )
+    .bind(oid)
+    .bind(cashier_id)
+    .bind(&current_status)
+    .execute(&mut *tx)
+    .await?;
+
+    let detail = load_order_detail_conn(&mut tx, oid).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
 pub async fn cancel_order(
     pool: &PgPool,
     branch_id: i64,
@@ -2094,7 +2371,7 @@ pub async fn cancel_order(
     let mut tx = pool.begin().await?;
 
     let order = sqlx::query_as::<_, LockedOrderRow>(
-        "SELECT id, table_id, status, amount
+        "SELECT id, table_id, status, COALESCE(payment_status, 'unpaid') AS payment_status, amount
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -2205,15 +2482,22 @@ pub async fn list_branch_orders(
     let headers = match status_filter {
         Some("open") => sqlx::query_as::<_, OrderHeaderRow>(
             "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
-                        o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
-                        o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                        o.waiter_id, o.cashier_id, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
+                        o.order_type, o.amount, o.notes,
+                        o.customer_name, o.customer_phone, o.customer_address,
+                        o.driver_name, COALESCE(o.requires_barista, TRUE) AS requires_barista,
+                        o.barista_dismissed_at, o.created_at,
                         inv.id AS invoice_id
                  FROM orders o
                  LEFT JOIN tables t ON t.id = o.table_id
                  LEFT JOIN invoices inv ON inv.order_id = o.id AND inv.deleted_at IS NULL
                  WHERE o.branch_id = $1
                    AND o.deleted_at IS NULL
-                   AND o.status IN ('pending', 'preparing', 'ready', 'delivered')
+                   AND o.status <> 'cancelled'
+                   AND (
+                     COALESCE(o.payment_status, 'unpaid') = 'unpaid'
+                     OR o.status IN ('pending', 'preparing', 'ready', 'out_for_delivery', 'delivered')
+                   )
                  ORDER BY o.created_at DESC
                  LIMIT $2",
         )
@@ -2226,8 +2510,11 @@ pub async fn list_branch_orders(
             OrderHeaderRow,
         >(
             "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
-                        o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
-                        o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                        o.waiter_id, o.cashier_id, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
+                        o.order_type, o.amount, o.notes,
+                        o.customer_name, o.customer_phone, o.customer_address,
+                        o.driver_name, COALESCE(o.requires_barista, TRUE) AS requires_barista,
+                        o.barista_dismissed_at, o.created_at,
                         inv.id AS invoice_id
                  FROM orders o
                  LEFT JOIN tables t ON t.id = o.table_id
@@ -2243,8 +2530,11 @@ pub async fn list_branch_orders(
         .await?,
         _ => sqlx::query_as::<_, OrderHeaderRow>(
             "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
-                        o.waiter_id, o.cashier_id, o.status, o.order_type, o.amount, o.notes,
-                        o.customer_name, o.customer_phone, o.customer_address, o.created_at,
+                        o.waiter_id, o.cashier_id, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
+                        o.order_type, o.amount, o.notes,
+                        o.customer_name, o.customer_phone, o.customer_address,
+                        o.driver_name, COALESCE(o.requires_barista, TRUE) AS requires_barista,
+                        o.barista_dismissed_at, o.created_at,
                         inv.id AS invoice_id
                  FROM orders o
                  LEFT JOIN tables t ON t.id = o.table_id
@@ -2349,7 +2639,7 @@ pub async fn get_shift_summary(
 
     let (open_orders, cancelled_orders): (i64, i64) = sqlx::query_as(
         "SELECT
-            COUNT(*) FILTER (WHERE status IN ('pending', 'preparing', 'ready', 'delivered'))::BIGINT,
+            COUNT(*) FILTER (WHERE status IN ('pending', 'preparing', 'ready', 'out_for_delivery', 'delivered'))::BIGINT,
             COUNT(*) FILTER (WHERE status = 'cancelled' AND created_at::DATE = CURRENT_DATE)::BIGINT
          FROM orders
          WHERE branch_id = $1 AND deleted_at IS NULL",

@@ -304,6 +304,8 @@ pub struct ProductPayload {
     pub use_variants: bool,
     #[serde(default = "default_true")]
     pub availability: bool,
+    #[serde(default = "default_true")]
+    pub requires_barista: bool,
     #[serde(default)]
     pub branch_ids: Vec<i64>,
     #[serde(default)]
@@ -327,6 +329,7 @@ pub async fn post_create_product(
             cost_price: payload.cost_price,
             use_variants: payload.use_variants,
             availability: payload.availability,
+            requires_barista: payload.requires_barista,
             branch_ids: payload.branch_ids,
             variants: payload.variants,
         },
@@ -361,6 +364,7 @@ pub async fn post_update_product(
             cost_price: payload.cost_price,
             use_variants: payload.use_variants,
             availability: payload.availability,
+            requires_barista: payload.requires_barista,
             branch_ids: payload.branch_ids,
             variants: payload.variants,
         },

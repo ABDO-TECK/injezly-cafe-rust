@@ -139,7 +139,7 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.10",
+        "0.2.0-beta.11",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

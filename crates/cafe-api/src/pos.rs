@@ -7,9 +7,10 @@ use axum::Json;
 use cafe_db::auth_repo::{find_active_user_by_username, log_activity};
 use cafe_db::pos_repo::{
     add_items_to_order, cancel_invoice as db_cancel_invoice, cancel_order as db_cancel_order,
-    create_pos_order, direct_checkout as db_direct_checkout, edit_existing_order,
-    get_branch_order_detail, get_invoice_receipt, get_shift_summary, list_branch_invoices,
-    list_branch_orders, list_pos_catalog, pay_existing_order, remove_item_from_order,
+    complete_prepaid_delivery_order, create_pos_order, direct_checkout as db_direct_checkout,
+    dispatch_delivery_order, edit_existing_order, get_branch_order_detail, get_invoice_receipt,
+    get_shift_summary, list_branch_invoices, list_branch_orders, list_pos_catalog,
+    pay_existing_order, remove_item_from_order,
     restore_cancelled_order as db_restore_cancelled_order,
     search_delivery_customers as db_search_delivery_customers,
     update_order_item as db_update_order_item, CreateOrderInput, DeliveryCustomerSuggestion,
@@ -56,6 +57,15 @@ fn require_floor_or_pos_operator(auth: &AuthenticatedUser) -> Result<(), ApiErro
         UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter => Ok(()),
         _ => Err(ApiError::Forbidden(
             "هذه العملية غير متاحة لهذا الدور".to_string(),
+        )),
+    }
+}
+
+fn require_floor_or_pos_writer(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Cashier | UserRole::Waiter => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "إدارة وتعديل الطلبات مخصصة للنادل والكاشير فقط (للمدير والمالك حق المشاهدة)".to_string(),
         )),
     }
 }
@@ -254,6 +264,17 @@ pub struct CustomerSearchQuery {
     pub q: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct DispatchDeliveryRequest {
+    pub branch_id: Option<i64>,
+    pub driver_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CompletePrepaidDeliveryRequest {
+    pub branch_id: Option<i64>,
+}
+
 pub async fn get_catalog(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
@@ -287,14 +308,7 @@ pub async fn create_order(
     auth: AuthenticatedUser,
     Json(payload): Json<CreateOrderRequest>,
 ) -> Result<(StatusCode, Json<OrderDetail>), ApiError> {
-    if !matches!(
-        auth.0.role,
-        UserRole::Owner | UserRole::BranchManager | UserRole::Cashier | UserRole::Waiter
-    ) {
-        return Err(ApiError::Forbidden(
-            "ليس لديك صلاحية إنشاء طلب جديد".to_string(),
-        ));
-    }
+    require_floor_or_pos_writer(&auth)?;
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
@@ -327,6 +341,10 @@ pub async fn create_order(
         state
             .realtime
             .publish(branch_id, "table_updated", tid, Some("occupied"))
+            .await;
+    }
+    if order.order.requires_barista {
+        crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, order.order.id)
             .await;
     }
 
@@ -367,6 +385,7 @@ pub async fn pay_order(
         .realtime
         .publish(branch_id, "table_updated", order_id, None)
         .await;
+    crate::printing::try_auto_print_receipt(&state, branch_id, auth.0.id, receipt.invoice.id).await;
 
     Ok(Json(receipt))
 }
@@ -390,7 +409,7 @@ pub async fn add_order_items(
     Path(order_id): Path<i64>,
     Json(payload): Json<AddOrderItemsRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    require_floor_or_pos_operator(&auth)?;
+    require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let detail = add_items_to_order(
@@ -428,7 +447,7 @@ pub async fn remove_order_item(
     Path((order_id, item_id)): Path<(i64, i64)>,
     payload: Option<Json<RemoveOrderItemRequest>>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    require_floor_or_pos_operator(&auth)?;
+    require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let requested_branch = payload.and_then(|p| p.0.branch_id);
     let branch_id = resolve_branch_scope(&auth, requested_branch)?;
@@ -457,7 +476,7 @@ pub async fn cancel_order(
     Path(order_id): Path<i64>,
     Json(payload): Json<CancelOrderRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    require_floor_or_pos_operator(&auth)?;
+    require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
 
@@ -515,15 +534,30 @@ pub async fn direct_checkout(
     .await?;
 
     if let Some(oid) = receipt.invoice.order_id {
+        let ord_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
+                .bind(oid)
+                .fetch_optional(pool)
+                .await?;
+        let status_str = ord_status.as_deref().unwrap_or("completed");
         state
             .realtime
-            .publish(branch_id, "order_paid", oid, Some("completed"))
+            .publish(branch_id, "order_paid", oid, Some(status_str))
             .await;
+        if status_str == "pending" {
+            state
+                .realtime
+                .publish(branch_id, "order_created", oid, Some("pending"))
+                .await;
+            crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, oid)
+                .await;
+        }
     }
     state
         .realtime
         .publish(branch_id, "inventory_updated", receipt.invoice.id, None)
         .await;
+    crate::printing::try_auto_print_receipt(&state, branch_id, auth.0.id, receipt.invoice.id).await;
 
     Ok((StatusCode::CREATED, Json(receipt)))
 }
@@ -571,7 +605,7 @@ pub async fn edit_order(
     Path(order_id): Path<i64>,
     Json(payload): Json<EditOrderRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    require_floor_or_pos_operator(&auth)?;
+    require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let (detail, prev_table_opt) = edit_existing_order(
@@ -622,7 +656,7 @@ pub async fn update_order_item(
     Path((order_id, item_id)): Path<(i64, i64)>,
     Json(payload): Json<UpdateOrderItemRequest>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    require_floor_or_pos_operator(&auth)?;
+    require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let detail = db_update_order_item(
@@ -661,7 +695,7 @@ pub async fn restore_order(
     Path(order_id): Path<i64>,
     payload: Option<Json<RestoreOrderRequest>>,
 ) -> Result<Json<OrderDetail>, ApiError> {
-    require_floor_or_pos_operator(&auth)?;
+    require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let requested_branch = payload.and_then(|p| p.0.branch_id);
     let branch_id = resolve_branch_scope(&auth, requested_branch)?;
@@ -761,6 +795,63 @@ pub async fn cancel_invoice(
         .await;
 
     Ok(Json(receipt))
+}
+
+pub async fn dispatch_delivery(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    body: Option<Json<DispatchDeliveryRequest>>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_cashier_only(&auth)?;
+    let req = body.map(|Json(v)| v).unwrap_or(DispatchDeliveryRequest {
+        branch_id: None,
+        driver_name: None,
+    });
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+    let detail = dispatch_delivery_order(
+        pool,
+        branch_id,
+        order_id,
+        auth.0.id,
+        req.driver_name.as_deref(),
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some("out_for_delivery"),
+        )
+        .await;
+
+    Ok(Json(detail))
+}
+
+pub async fn complete_prepaid_delivery(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    body: Option<Json<CompletePrepaidDeliveryRequest>>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_cashier_only(&auth)?;
+    let req = body
+        .map(|Json(v)| v)
+        .unwrap_or(CompletePrepaidDeliveryRequest { branch_id: None });
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+    let detail = complete_prepaid_delivery_order(pool, branch_id, order_id, auth.0.id).await?;
+
+    state
+        .realtime
+        .publish(branch_id, "order_status_changed", order_id, Some("completed"))
+        .await;
+
+    Ok(Json(detail))
 }
 
 pub async fn search_customers(

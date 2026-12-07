@@ -1314,8 +1314,8 @@ pub async fn create_branch_product(
 
     let prod_id: i64 = sqlx::query_scalar(
         "INSERT INTO products
-         (name, description, category, category_id, price, cost_price, use_variants, availability)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (name, description, category, category_id, price, cost_price, use_variants, availability, requires_barista)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id",
     )
     .bind(&name)
@@ -1326,6 +1326,7 @@ pub async fn create_branch_product(
     .bind(base_cost)
     .bind(use_variants)
     .bind(input.availability)
+    .bind(input.requires_barista)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -1422,9 +1423,10 @@ pub async fn update_branch_product(
              cost_price = $6,
              use_variants = $7,
              availability = $8,
+             requires_barista = $9,
              version = version + 1,
              updated_at = NOW()
-         WHERE id = $9",
+         WHERE id = $10",
     )
     .bind(&name)
     .bind(desc)
@@ -1434,6 +1436,7 @@ pub async fn update_branch_product(
     .bind(base_cost)
     .bind(use_variants)
     .bind(input.availability)
+    .bind(input.requires_barista)
     .bind(product_id)
     .execute(&mut *tx)
     .await?;
