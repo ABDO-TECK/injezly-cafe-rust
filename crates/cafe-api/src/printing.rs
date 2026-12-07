@@ -473,7 +473,7 @@ async fn dispatch_receipt_with_printer(
     user_id: i64,
     invoice_id: i64,
     printer: &PrinterRow,
-    open_drawer: bool,
+    open_drawer: Option<bool>,
 ) -> Result<PrintDispatchResponse, ApiError> {
     let receipt = get_invoice_receipt(pool, branch_id, invoice_id).await?;
     let qr_url = get_qr_code_url(pool).await.unwrap_or_default();
@@ -600,7 +600,7 @@ pub(crate) async fn try_auto_print_receipt(
                 user_id,
                 invoice_id,
                 &printer,
-                false,
+                None,
             )
             .await;
         }
