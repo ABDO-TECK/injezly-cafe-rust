@@ -234,6 +234,30 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     let ready_prod_id = p_ready_json["id"].as_i64().unwrap();
     let ready_var_id = p_ready_json["variants"][0]["id"].as_i64().unwrap();
 
+    for (vid, pid) in [(bar_var_id, bar_prod_id), (ready_var_id, ready_prod_id)] {
+        let updated_inv = sqlx::query(
+            "UPDATE inventory SET quantity = 50
+             WHERE branch_id = $1 AND product_variant_id = $2",
+        )
+        .bind(seed.main_branch_id)
+        .bind(vid)
+        .execute(&pool)
+        .await
+        .unwrap();
+        if updated_inv.rows_affected() == 0 {
+            sqlx::query(
+                "INSERT INTO inventory (branch_id, product_id, product_variant_id, quantity)
+                 VALUES ($1, $2, $3, 50)",
+            )
+            .bind(seed.main_branch_id)
+            .bind(pid)
+            .bind(vid)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
+
     // 3. Paid Takeaway (requires_barista = true) -> payment_status='paid', status='pending', enters Barista KDS & auto-prints both slips
     let chk_bar = api_call(
         &state,
@@ -484,7 +508,15 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     .await;
     assert_eq!(mgr_respond.status(), StatusCode::OK);
 
-    // Cleanup test printers and products
+    // Cleanup test orders, printers, and products
+    let _ = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/kds/takeaway/{bar_order_id}/dismiss"),
+        &barista_token,
+        Some(json!({})),
+    )
+    .await;
     for pid in [r_prn_id, k_prn_id] {
         let _ = api_call(
             &state,
