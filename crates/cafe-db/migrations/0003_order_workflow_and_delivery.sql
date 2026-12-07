@@ -46,7 +46,7 @@ WHERE status = 'completed' AND payment_status = 'unpaid';
 ALTER TABLE products
     ADD COLUMN IF NOT EXISTS requires_barista BOOLEAN NOT NULL DEFAULT TRUE;
 
-INSERT INTO system_settings (setting_key, setting_value, description)
+INSERT INTO system_settings (setting_key, setting_value, setting_description)
 VALUES
     ('barista_workflow_mode', 'ticket_only', 'طريقة تشغيل البار والمطبخ (ticket_only | screen_only | screen_and_ticket)'),
     ('auto_print_customer_receipt', 'true', 'طباعة فاتورة الزبون تلقائياً عند التحصيل'),
