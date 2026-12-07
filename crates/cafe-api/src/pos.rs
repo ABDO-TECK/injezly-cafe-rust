@@ -65,7 +65,8 @@ fn require_floor_or_pos_writer(auth: &AuthenticatedUser) -> Result<(), ApiError>
     match auth.0.role {
         UserRole::Cashier | UserRole::Waiter => Ok(()),
         _ => Err(ApiError::Forbidden(
-            "إدارة وتعديل الطلبات مخصصة للنادل والكاشير فقط (للمدير والمالك حق المشاهدة)".to_string(),
+            "إدارة وتعديل الطلبات مخصصة للنادل والكاشير فقط (للمدير والمالك حق المشاهدة)"
+                .to_string(),
         )),
     }
 }
@@ -344,8 +345,13 @@ pub async fn create_order(
             .await;
     }
     if order.order.requires_barista {
-        crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, order.order.id)
-            .await;
+        crate::printing::try_auto_print_kitchen_ticket(
+            &state,
+            branch_id,
+            auth.0.id,
+            order.order.id,
+        )
+        .await;
     }
 
     Ok((StatusCode::CREATED, Json(order)))
@@ -549,8 +555,7 @@ pub async fn direct_checkout(
                 .realtime
                 .publish(branch_id, "order_created", oid, Some("pending"))
                 .await;
-            crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, oid)
-                .await;
+            crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, oid).await;
         }
     }
     state
@@ -848,7 +853,12 @@ pub async fn complete_prepaid_delivery(
 
     state
         .realtime
-        .publish(branch_id, "order_status_changed", order_id, Some("completed"))
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some("completed"),
+        )
         .await;
 
     Ok(Json(detail))

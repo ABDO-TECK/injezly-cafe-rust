@@ -594,13 +594,7 @@ pub(crate) async fn try_auto_print_receipt(
     if let Ok(Some(printer)) = resolve_default_printer(pool, branch_id, "receipt").await {
         if printer.is_active {
             let _ = dispatch_receipt_with_printer(
-                state,
-                pool,
-                branch_id,
-                user_id,
-                invoice_id,
-                &printer,
-                None,
+                state, pool, branch_id, user_id, invoice_id, &printer, None,
             )
             .await;
         }

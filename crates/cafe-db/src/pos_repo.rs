@@ -418,9 +418,12 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
                 qr_code_url = val.unwrap_or_default();
             }
             "barista_workflow_mode" => {
-                if let Some(v) =
-                    val.filter(|s| matches!(s.as_str(), "ticket_only" | "screen_only" | "screen_and_ticket"))
-                {
+                if let Some(v) = val.filter(|s| {
+                    matches!(
+                        s.as_str(),
+                        "ticket_only" | "screen_only" | "screen_and_ticket"
+                    )
+                }) {
                     barista_workflow_mode = v;
                 }
             }

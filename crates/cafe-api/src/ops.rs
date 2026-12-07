@@ -129,13 +129,9 @@ pub async fn post_bump_barista_takeaway_by_number(
     ensure_barista_takeaway_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let updated = db_bump_barista_takeaway_by_number(
-        pool,
-        branch_id,
-        payload.daily_order_number,
-        auth.0.id,
-    )
-    .await?;
+    let updated =
+        db_bump_barista_takeaway_by_number(pool, branch_id, payload.daily_order_number, auth.0.id)
+            .await?;
 
     state
         .realtime

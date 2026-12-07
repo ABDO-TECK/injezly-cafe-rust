@@ -2056,9 +2056,7 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
     Ok(payload)
 }
 
-pub async fn get_workflow_settings(
-    pool: &PgPool,
-) -> Result<WorkflowSettingsPayload, PosRepoError> {
+pub async fn get_workflow_settings(pool: &PgPool) -> Result<WorkflowSettingsPayload, PosRepoError> {
     let full = get_owner_settings(pool).await?;
     Ok(WorkflowSettingsPayload {
         barista_workflow_mode: full.barista_workflow_mode,

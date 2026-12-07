@@ -86,10 +86,34 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
         .expect("activate system");
 
     let staff_defs = [
-        ("stage12_mgr", "mgrPass#12", "branch_manager", "Stage12 Manager", "s12_mgr@example.com"),
-        ("stage12_cashier", "cashPass#12", "cashier", "Stage12 Cashier", "s12_cash@example.com"),
-        ("stage12_waiter", "waitPass#12", "waiter", "Stage12 Waiter", "s12_wait@example.com"),
-        ("stage12_barista", "barPass#12", "employee", "Stage12 Barista", "s12_bar@example.com"),
+        (
+            "stage12_mgr",
+            "mgrPass#12",
+            "branch_manager",
+            "Stage12 Manager",
+            "s12_mgr@example.com",
+        ),
+        (
+            "stage12_cashier",
+            "cashPass#12",
+            "cashier",
+            "Stage12 Cashier",
+            "s12_cash@example.com",
+        ),
+        (
+            "stage12_waiter",
+            "waitPass#12",
+            "waiter",
+            "Stage12 Waiter",
+            "s12_wait@example.com",
+        ),
+        (
+            "stage12_barista",
+            "barPass#12",
+            "employee",
+            "Stage12 Barista",
+            "s12_bar@example.com",
+        ),
     ];
     for (uname, pass, role, name, email) in staff_defs {
         let p_hash = hash_password(pass).unwrap();
@@ -148,7 +172,14 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
         "screen_and_ticket"
     );
 
-    let wf_resp = api_call(&state, "GET", "/api/v1/ops/workflow-settings", &barista_token, None).await;
+    let wf_resp = api_call(
+        &state,
+        "GET",
+        "/api/v1/ops/workflow-settings",
+        &barista_token,
+        None,
+    )
+    .await;
     assert_eq!(wf_resp.status(), StatusCode::OK);
     let wf_json = body_json(wf_resp).await;
     assert_eq!(wf_json["barista_workflow_mode"], "screen_and_ticket");
