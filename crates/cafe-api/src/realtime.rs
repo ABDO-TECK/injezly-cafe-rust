@@ -12,7 +12,7 @@ use axum::response::Response;
 use axum::Router;
 use cafe_db::auth_repo::find_session_user;
 use cafe_db::system_repo::{is_system_activated, validate_and_update_monotonic_clock, ClockStatus};
-use cafe_domain::UserRole;
+use cafe_domain::{AuthUser, UserRole};
 use cafe_security::activation::{
     generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
 };
@@ -133,7 +133,7 @@ pub struct WsBranchQuery {
 async fn authenticate_ws_parts(
     parts: &mut Parts,
     state: &AppState,
-) -> Result<(WsBranchQuery, String, cafe_db::auth_repo::AuthenticatedDbUser), ApiError> {
+) -> Result<(WsBranchQuery, String, AuthUser), ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
 
     let fp = read_hardware_fingerprint();
