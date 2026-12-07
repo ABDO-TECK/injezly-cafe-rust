@@ -452,6 +452,16 @@ pub async fn post_update_profile(
     let profile = get_user_profile(pool, auth.0.id)
         .await?
         .ok_or_else(|| ApiError::Unauthorized("الحساب غير موجود أو غير نشط".to_string()))?;
+    state
+        .realtime
+        .publish_global("profile_updated", auth.0.id, Some("updated"))
+        .await;
+    if let Some(bid) = auth.0.branch_id {
+        state
+            .realtime
+            .publish(bid, "staff_updated", auth.0.id, Some("profile_updated"))
+            .await;
+    }
     Ok(Json(profile))
 }
 
@@ -503,6 +513,11 @@ pub async fn post_change_password(
         Some(&extract_client_key(&headers)),
     )
     .await;
+
+    state
+        .realtime
+        .publish_global("profile_updated", auth.0.id, Some("password_changed"))
+        .await;
 
     Ok(Json(ChangePasswordResponse { success: true }))
 }

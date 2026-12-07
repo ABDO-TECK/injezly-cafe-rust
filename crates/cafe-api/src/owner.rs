@@ -125,6 +125,10 @@ pub async fn post_create_branch(
 
     let details = format!("إنشاء فرع: {}", created.name);
     let _ = log_activity(pool, auth.0.id, "إضافة فرع جديد", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("branch_updated", created.id, Some("created"))
+        .await;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -150,6 +154,10 @@ pub async fn post_update_branch(
 
     let details = format!("تحديث بيانات الفرع: {}", updated.name);
     let _ = log_activity(pool, auth.0.id, "تحديث فرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("branch_updated", updated.id, Some("updated"))
+        .await;
     Ok(Json(updated))
 }
 
@@ -169,6 +177,10 @@ pub async fn post_delete_branch(
     let name = db_delete_branch(pool, branch_id).await?;
     let details = format!("حذف الفرع: {name}");
     let _ = log_activity(pool, auth.0.id, "حذف فرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("branch_updated", branch_id, Some("deleted"))
+        .await;
     Ok(Json(OwnerActionResponse {
         success: true,
         id: branch_id,
@@ -222,6 +234,10 @@ pub async fn post_create_category(
 
     let details = format!("إضافة فئة: {}", created.name);
     let _ = log_activity(pool, auth.0.id, "إضافة فئة قائمة", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", created.id, Some("category_created"))
+        .await;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -249,6 +265,10 @@ pub async fn post_update_category(
 
     let details = format!("تحديث الفئة: {}", updated.name);
     let _ = log_activity(pool, auth.0.id, "تحديث فئة قائمة", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", updated.id, Some("category_updated"))
+        .await;
     Ok(Json(updated))
 }
 
@@ -262,6 +282,10 @@ pub async fn post_delete_category(
     let name = db_delete_category(pool, category_id).await?;
     let details = format!("حذف الفئة: {name}");
     let _ = log_activity(pool, auth.0.id, "حذف فئة قائمة", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", category_id, Some("category_deleted"))
+        .await;
     Ok(Json(OwnerActionResponse {
         success: true,
         id: category_id,
@@ -311,6 +335,10 @@ pub async fn post_create_product(
 
     let details = format!("إضافة صنف: {}", created.name);
     let _ = log_activity(pool, auth.0.id, "إضافة صنف مركزي", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", created.id, Some("product_created"))
+        .await;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -341,6 +369,10 @@ pub async fn post_update_product(
 
     let details = format!("تحديث صنف: {}", updated.name);
     let _ = log_activity(pool, auth.0.id, "تحديث صنف مركزي", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", updated.id, Some("product_updated"))
+        .await;
     Ok(Json(updated))
 }
 
@@ -354,6 +386,10 @@ pub async fn post_delete_product(
     let name = db_delete_product(pool, product_id).await?;
     let details = format!("حذف صنف: {name}");
     let _ = log_activity(pool, auth.0.id, "حذف صنف مركزي", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", product_id, Some("product_deleted"))
+        .await;
     Ok(Json(OwnerActionResponse {
         success: true,
         id: product_id,
@@ -413,6 +449,16 @@ pub async fn post_create_user(
 
     let details = format!("إنشاء حساب {} ({})", created.name, created.role);
     let _ = log_activity(pool, auth.0.id, "إضافة مستخدم", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("user_updated", created.id, Some("created"))
+        .await;
+    if let Some(bid) = created.branch_id {
+        state
+            .realtime
+            .publish(bid, "staff_updated", created.id, Some("created"))
+            .await;
+    }
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -448,6 +494,16 @@ pub async fn post_update_user(
 
     let details = format!("تحديث حساب {} ({})", updated.name, updated.role);
     let _ = log_activity(pool, auth.0.id, "تحديث مستخدم", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("user_updated", updated.id, Some("updated"))
+        .await;
+    if let Some(bid) = updated.branch_id {
+        state
+            .realtime
+            .publish(bid, "staff_updated", updated.id, Some("updated"))
+            .await;
+    }
     Ok(Json(updated))
 }
 
@@ -484,6 +540,11 @@ pub async fn post_reset_user_password(
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("user_updated", user_id, Some("password_reset"))
+        .await;
+
     Ok(Json(OwnerActionResponse {
         success: true,
         id: user_id,
@@ -500,6 +561,10 @@ pub async fn post_delete_user(
     let name = db_delete_owner_user(pool, auth.0.id, user_id).await?;
     let details = format!("حذف المستخدم: {name}");
     let _ = log_activity(pool, auth.0.id, "حذف مستخدم", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("user_updated", user_id, Some("deleted"))
+        .await;
     Ok(Json(OwnerActionResponse {
         success: true,
         id: user_id,
@@ -627,6 +692,10 @@ pub async fn post_settings(
         None,
     )
     .await;
+    state
+        .realtime
+        .publish_global("settings_updated", 0, Some("updated"))
+        .await;
     Ok(Json(updated))
 }
 
@@ -670,6 +739,14 @@ pub async fn post_upsert_currency(
 
     let details = format!("{} ({}) = {}", row.name, row.code, row.exchange_rate);
     let _ = log_activity(pool, auth.0.id, "حفظ عملة", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global(
+            "currency_updated",
+            row.id,
+            Some(if is_create { "created" } else { "updated" }),
+        )
+        .await;
     Ok((
         if is_create {
             StatusCode::CREATED
@@ -697,6 +774,10 @@ pub async fn post_set_default_currency(
         None,
     )
     .await;
+    state
+        .realtime
+        .publish_global("currency_updated", row.id, Some("default_changed"))
+        .await;
     Ok(Json(row))
 }
 
@@ -710,6 +791,10 @@ pub async fn post_delete_currency(
     let code = db_delete_currency(pool, currency_id).await?;
     let details = format!("حذف العملة: {code}");
     let _ = log_activity(pool, auth.0.id, "حذف عملة", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("currency_updated", currency_id, Some("deleted"))
+        .await;
     Ok(Json(OwnerActionResponse {
         success: true,
         id: currency_id,
@@ -789,6 +874,11 @@ pub async fn post_create_backup(
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("backup_updated", rec.id, Some("created"))
+        .await;
+
     Ok((StatusCode::CREATED, Json(rec)))
 }
 
@@ -831,6 +921,15 @@ pub async fn post_verify_backup(
     let checksum_match = verify_sha256_constant_time(&bytes, &rec.checksum_sha256);
     let decrypt_ok = decrypt_backup_payload(&bytes, &resolve_backup_secret(&state)).is_ok();
     let valid = checksum_match && decrypt_ok;
+
+    state
+        .realtime
+        .publish_global(
+            "backup_updated",
+            rec.id,
+            Some(if valid { "verified" } else { "invalid" }),
+        )
+        .await;
 
     Ok(Json(BackupVerifyResponse {
         id: rec.id,
@@ -888,6 +987,10 @@ pub async fn post_delete_backup(
 
     let details = format!("حذف النسخة الاحتياطية: {filename}");
     let _ = log_activity(pool, auth.0.id, "حذف نسخة احتياطية", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("backup_updated", backup_id, Some("deleted"))
+        .await;
     Ok(Json(OwnerActionResponse {
         success: true,
         id: backup_id,

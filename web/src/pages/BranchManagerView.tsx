@@ -223,11 +223,19 @@ export function BranchManagerView({
       ev.event === 'order_status_changed' ||
       ev.event === 'order_paid' ||
       ev.event === 'order_cancelled' ||
+      ev.event === 'invoice_cancelled' ||
       ev.event === 'table_updated' ||
       ev.event === 'table_request_updated' ||
+      ev.event === 'reservation_updated' ||
       ev.event === 'inventory_updated' ||
       ev.event === 'availability_updated' ||
-      ev.event === 'staff_updated'
+      ev.event === 'staff_updated' ||
+      ev.event === 'catalog_updated' ||
+      ev.event === 'user_updated' ||
+      ev.event === 'settings_updated' ||
+      ev.event === 'currency_updated' ||
+      ev.event === 'branch_updated' ||
+      ev.event === 'profile_updated'
     ) {
       void loadData();
     }

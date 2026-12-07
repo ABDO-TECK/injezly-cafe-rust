@@ -160,7 +160,7 @@ export function ActivationPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('تحقق الزمن الثابت HMAC-SHA256', 'Constant-time HMAC-SHA256 verification')}</span>
-            <span className="ids-num">v0.2.0-beta.9</span>
+            <span className="ids-num">v0.2.0-beta.10</span>
           </footer>
         </section>
       </main>

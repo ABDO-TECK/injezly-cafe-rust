@@ -14,16 +14,16 @@ cafe-security.workspace = true
 cafe-updater.workspace = true
 chrono.workspace = true
 hex.workspace = true
+http-body-util = "0.1"
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 bcrypt.workspace = true
-http-body-util = "0.1"
-tower.workspace = true

@@ -520,6 +520,10 @@ pub async fn direct_checkout(
             .publish(branch_id, "order_paid", oid, Some("completed"))
             .await;
     }
+    state
+        .realtime
+        .publish(branch_id, "inventory_updated", receipt.invoice.id, None)
+        .await;
 
     Ok((StatusCode::CREATED, Json(receipt)))
 }

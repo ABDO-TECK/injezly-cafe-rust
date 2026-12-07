@@ -10,6 +10,7 @@ import {
 import {
   apiClient,
   ApiError,
+  getStoredToken,
   isTauriRuntime,
   setStoredToken,
   type ActivationStatusPayload,
@@ -17,6 +18,7 @@ import {
   type BranchSummary,
   type HealthPayload,
 } from './api';
+import { appRealtime } from './realtime';
 
 export type BootstrapPhase =
   | 'booting'
@@ -198,6 +200,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshBootstrap();
   }, [refreshBootstrap]);
 
+  useEffect(() => {
+    if (phase !== 'authenticated' || !user) {
+      appRealtime.disconnect();
+      return;
+    }
+    const token = getStoredToken();
+    if (token) {
+      appRealtime.connect(token, selectedBranchId);
+    }
+  }, [phase, user?.id]);
+
+  useEffect(() => {
+    if (phase === 'authenticated' && user) {
+      appRealtime.setBranch(selectedBranchId);
+    }
+  }, [phase, user?.id, selectedBranchId]);
+
+  useEffect(() => {
+    if (phase !== 'authenticated' || !user) return;
+    let timer: number | null = null;
+    const unsub = appRealtime.subscribeEvents((ev) => {
+      if (ev.event === 'branch_updated') {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          void loadBranchesForUser(user);
+        }, 120);
+      } else if (
+        (ev.event === 'profile_updated' || ev.event === 'user_updated') &&
+        ev.entity_id === user.id
+      ) {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(async () => {
+          try {
+            const me = await apiClient.getMe();
+            setUser(me.user);
+            setRedirectPath(me.redirect_path);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+              setStoredToken(null);
+              appRealtime.disconnect();
+              setUser(null);
+              setBranches([]);
+              setRedirectPath(null);
+              setPhase('unauthenticated');
+              syncHistoryPath('/login');
+            }
+          }
+        }, 120);
+      }
+    });
+    return () => {
+      unsub();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [phase, user, loadBranchesForUser]);
+
   const activate = useCallback(
     async (serialKey: string) => {
       const res = await apiClient.postActivate(serialKey.trim());
@@ -211,6 +269,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (username: string, password: string) => {
       const res = await apiClient.postLogin(username, password);
       setStoredToken(res.token);
+      appRealtime.connect(res.token, res.user.branch_id);
+      await appRealtime.waitUntilReady(600);
       setUser(res.user);
       setRedirectPath(res.redirect_path);
       await loadBranchesForUser(res.user);
@@ -226,6 +286,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore network errors on logout and still clear client session
     } finally {
+      appRealtime.disconnect();
       setStoredToken(null);
       setUser(null);
       setBranches([]);

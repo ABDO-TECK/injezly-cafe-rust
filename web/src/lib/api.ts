@@ -1,3 +1,5 @@
+import { appRealtime, WsTransportError } from './realtime';
+
 export type UserRole = 'owner' | 'branch_manager' | 'employee' | 'cashier' | 'waiter';
 
 export interface AuthUser {
@@ -746,13 +748,71 @@ export function setStoredToken(token: string | null): void {
 }
 
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const token = getStoredToken();
+  const isBootstrapPublicPath =
+    path === '/api/v1/health' ||
+    path === '/api/v1/system/activation' ||
+    path === '/api/v1/auth/login';
+  const hasStringOrEmptyBody = init.body === undefined || typeof init.body === 'string';
+
+  if (
+    path.startsWith('/api/v1/') &&
+    !isBootstrapPublicPath &&
+    Boolean(token) &&
+    hasStringOrEmptyBody &&
+    appRealtime.isLive()
+  ) {
+    let parsedBody: unknown = undefined;
+    if (typeof init.body === 'string' && init.body.trim().length > 0) {
+      try {
+        parsedBody = JSON.parse(init.body);
+      } catch {
+        parsedBody = init.body;
+      }
+    }
+
+    const timeoutMs =
+      path.includes('/owner/updates/') || path.includes('/owner/backups') ? 120_000 : 30_000;
+
+    try {
+      const res = await appRealtime.rpc<T>(method, path, parsedBody, timeoutMs);
+      if (res.status >= 400) {
+        let code = 'ws_rpc_error';
+        let message = `HTTP ${res.status}`;
+        const errBody = res.body as { error?: string; message?: string } | null;
+        if (errBody && typeof errBody === 'object') {
+          if (errBody.error) code = errBody.error;
+          if (errBody.message) message = errBody.message;
+        }
+        throw new ApiError(res.status, code, message);
+      }
+      return res.body;
+    } catch (err) {
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      if (err instanceof WsTransportError) {
+        if (err.stage !== 'not_open' && method !== 'GET') {
+          throw new ApiError(
+            0,
+            'ws_disconnected',
+            'انقطع اتصال WebSocket أثناء تنفيذ العملية، يرجى التحقق من السجل قبل إعادة المحاولة.',
+          );
+        }
+        // Safe HTTP fallback for GETs or if WS closed cleanly before send
+      } else {
+        throw err;
+      }
+    }
+  }
+
   const baseUrl = getApiBaseUrl();
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const token = getStoredToken();
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }

@@ -234,15 +234,21 @@ export function CashierPosView({
     }
   }, [tab, branchId, loadCatalog, loadOrdersAndInvoices, loadShiftSummary]);
 
-  useBranchRealtime(branchId, (ev) => {
+  const wsState = useBranchRealtime(branchId, (ev) => {
     if (
       ev.event === 'order_created' ||
       ev.event === 'order_status_changed' ||
       ev.event === 'order_paid' ||
       ev.event === 'order_cancelled' ||
+      ev.event === 'invoice_cancelled' ||
       ev.event === 'table_updated' ||
+      ev.event === 'reservation_updated' ||
       ev.event === 'inventory_updated' ||
-      ev.event === 'availability_updated'
+      ev.event === 'availability_updated' ||
+      ev.event === 'catalog_updated' ||
+      ev.event === 'settings_updated' ||
+      ev.event === 'currency_updated' ||
+      ev.event === 'branch_updated'
     ) {
       if (tab === 'pos') {
         void loadCatalog();
@@ -883,7 +889,14 @@ export function CashierPosView({
                   )}
                 </p>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
+                  {wsState === 'live'
+                    ? t('مباشر · WS', 'Live · WS')
+                    : wsState === 'reconnecting'
+                      ? t('مزامنة WS', 'Syncing')
+                      : t('منقطع', 'Offline')}
+                </Badge>
                 <Button
                   variant="secondary"
                   size="compact"

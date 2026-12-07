@@ -207,8 +207,14 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
       ev.event === 'order_status_changed' ||
       ev.event === 'order_paid' ||
       ev.event === 'order_cancelled' ||
+      ev.event === 'invoice_cancelled' ||
       ev.event === 'reservation_updated' ||
-      ev.event === 'table_request_updated'
+      ev.event === 'table_request_updated' ||
+      ev.event === 'catalog_updated' ||
+      ev.event === 'availability_updated' ||
+      ev.event === 'inventory_updated' ||
+      ev.event === 'settings_updated' ||
+      ev.event === 'currency_updated'
     ) {
       void loadData();
     }

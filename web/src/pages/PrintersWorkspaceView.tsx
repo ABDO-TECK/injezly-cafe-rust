@@ -98,7 +98,11 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
   }, [loadAll]);
 
   const wsState = useBranchRealtime(branchId, (ev) => {
-    if (ev.event === 'printers_updated' || ev.event === 'print_job_created') {
+    if (
+      ev.event === 'printers_updated' ||
+      ev.event === 'print_job_created' ||
+      ev.event === 'branch_updated'
+    ) {
       void loadAll();
     }
   });

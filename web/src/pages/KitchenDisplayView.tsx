@@ -122,7 +122,9 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
       ev.event === 'order_created' ||
       ev.event === 'order_status_changed' ||
       ev.event === 'order_paid' ||
-      ev.event === 'order_cancelled'
+      ev.event === 'order_cancelled' ||
+      ev.event === 'catalog_updated' ||
+      ev.event === 'table_updated'
     ) {
       void loadQueue();
     }

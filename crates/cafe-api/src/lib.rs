@@ -200,8 +200,8 @@ async fn meta_enums() -> Json<EnumsResponse> {
     })
 }
 
-pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
-    let api_routes = Router::new()
+pub fn api_routes() -> Router<AppState> {
+    Router::new()
         .route("/health", get(health))
         .route("/meta/enums", get(meta_enums))
         .route("/auth/login", post(auth::login))
@@ -443,11 +443,18 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/owner/updates/stage-local",
             post(updater::post_stage_local).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
-        .route("/owner/updates/apply", post(updater::post_apply));
+        .route("/owner/updates/apply", post(updater::post_apply))
+}
 
+pub fn build_api_router(state: AppState) -> Router {
+    Router::new().nest("/api/v1", api_routes()).with_state(state)
+}
+
+pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let mut router = Router::new()
-        .nest("/api/v1", api_routes)
+        .nest("/api/v1", api_routes())
         .route("/ws/branch", get(realtime::ws_branch_handler))
+        .route("/ws/app", get(realtime::ws_app_handler))
         .with_state(state);
 
     if let Some(dir) = static_dir.filter(|p| p.exists()) {
@@ -490,7 +497,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.9", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.10", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -521,7 +528,7 @@ mod tests {
     #[tokio::test]
     async fn health_includes_database_error_when_unconfigured() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.9", "INJEZLY_CAFE_2024".to_string(), false)
+            AppState::new(None, "0.2.0-beta.10", "INJEZLY_CAFE_2024".to_string(), false)
                 .with_db_error(Some("initdb exited with code 1".to_string())),
             None,
         );
@@ -546,7 +553,7 @@ mod tests {
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.9", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.10", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -570,7 +577,7 @@ mod tests {
     #[tokio::test]
     async fn cors_mirrors_tauri_origin_with_credentials() {
         let app = build_router(
-            AppState::new(None, "0.2.0-beta.9", "INJEZLY_CAFE_2024".to_string(), false),
+            AppState::new(None, "0.2.0-beta.10", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 

@@ -19,6 +19,7 @@ import {
   type UpdateConfigPayload,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { useRealtimeReload } from '../lib/realtime';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -88,6 +89,14 @@ export function UpdatesWorkspaceView() {
   useEffect(() => {
     void loadConfig();
   }, [loadConfig]);
+
+  useRealtimeReload(
+    (ev) => ev.event === 'updater_updated',
+    () => {
+      void loadConfig();
+    },
+    150,
+  );
 
   async function handleCheck(overrideChannel?: UpdateChannel) {
     const activeCh = overrideChannel ?? channel;

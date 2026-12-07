@@ -17,6 +17,7 @@ import {
 } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { useRealtimeReload } from '../lib/realtime';
 
 function roleLabel(role: UserRole, t: (ar: string, en: string) => string): string {
   switch (role) {
@@ -71,6 +72,17 @@ export function ProfileWorkspaceView() {
   useEffect(() => {
     void loadProfile();
   }, [loadProfile]);
+
+  useRealtimeReload(
+    (ev) => ev.event === 'profile_updated' || ev.event === 'user_updated',
+    () => {
+      void apiClient
+        .getUserProfile()
+        .then((data) => setProfile(data))
+        .catch(() => {});
+    },
+    150,
+  );
 
   async function handleSaveInfo(e: FormEvent) {
     e.preventDefault();

@@ -421,6 +421,11 @@ pub async fn post_reset_staff_password(
     )
     .await;
 
+    state
+        .realtime
+        .publish(branch_id, "staff_updated", staff_id, Some("password_reset"))
+        .await;
+
     Ok(Json(StaffActionResponse {
         success: true,
         id: staff_id,

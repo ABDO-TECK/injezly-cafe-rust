@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -36,7 +36,7 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { useBranchRealtime } from '../lib/realtime';
+import { useRealtimeReload } from '../lib/realtime';
 
 export type OwnerTab = 'overview' | 'branches' | 'catalog' | 'reports' | 'users' | 'settings';
 
@@ -252,17 +252,120 @@ export function OwnerWorkspaceView({
     void loadData();
   }, [loadData]);
 
-  const wsBranchTarget = selectedBranchId ?? branches[0]?.id ?? null;
-  const wsState = useBranchRealtime(tab === 'overview' ? wsBranchTarget : null, (ev) => {
-    if (
-      ev.event === 'order_created' ||
-      ev.event === 'order_paid' ||
-      ev.event === 'order_cancelled' ||
-      ev.event === 'order_status_changed'
-    ) {
-      void loadData();
+  const includeSettingsFormRef = useRef(false);
+
+  const refreshSettingsLive = useCallback(async (includeSettingsForm: boolean) => {
+    try {
+      const [cfg, cur, bks, logs] = await Promise.all([
+        includeSettingsForm ? apiClient.getOwnerSettings() : Promise.resolve(null),
+        apiClient.getOwnerCurrencies(),
+        apiClient.getOwnerBackups(),
+        apiClient.getOwnerActivityLog(40),
+      ]);
+      if (cfg) setSettings(cfg);
+      setCurrencies(cur);
+      setBackups(bks);
+      setActivityLogs(logs);
+    } catch {
+      // ignore transient live sync errors
     }
-  });
+  }, []);
+
+  const wsState = useRealtimeReload(
+    (ev) => {
+      const matchesBranch =
+        ev.branch_id === 0 || selectedBranchId === null || ev.branch_id === selectedBranchId;
+      if (!matchesBranch) return false;
+
+      if (ev.event === 'settings_updated') {
+        includeSettingsFormRef.current = true;
+      }
+
+      if (tab === 'overview') {
+        return (
+          ev.event === 'order_created' ||
+          ev.event === 'order_status_changed' ||
+          ev.event === 'order_paid' ||
+          ev.event === 'order_cancelled' ||
+          ev.event === 'invoice_cancelled' ||
+          ev.event === 'branch_updated' ||
+          ev.event === 'catalog_updated' ||
+          ev.event === 'user_updated' ||
+          ev.event === 'staff_updated' ||
+          ev.event === 'inventory_updated' ||
+          ev.event === 'availability_updated' ||
+          ev.event === 'settings_updated' ||
+          ev.event === 'currency_updated' ||
+          ev.event === 'table_updated'
+        );
+      }
+      if (tab === 'branches') {
+        return (
+          ev.event === 'branch_updated' ||
+          ev.event === 'user_updated' ||
+          ev.event === 'staff_updated' ||
+          ev.event === 'table_updated' ||
+          ev.event === 'order_paid' ||
+          ev.event === 'invoice_cancelled'
+        );
+      }
+      if (tab === 'catalog') {
+        return (
+          ev.event === 'catalog_updated' ||
+          ev.event === 'availability_updated' ||
+          ev.event === 'branch_updated' ||
+          ev.event === 'currency_updated'
+        );
+      }
+      if (tab === 'reports') {
+        return (
+          ev.event === 'order_paid' ||
+          ev.event === 'order_cancelled' ||
+          ev.event === 'invoice_cancelled' ||
+          ev.event === 'branch_updated' ||
+          ev.event === 'currency_updated'
+        );
+      }
+      if (tab === 'users') {
+        return (
+          ev.event === 'user_updated' ||
+          ev.event === 'staff_updated' ||
+          ev.event === 'profile_updated' ||
+          ev.event === 'branch_updated'
+        );
+      }
+      if (tab === 'settings') {
+        return (
+          ev.event === 'settings_updated' ||
+          ev.event === 'currency_updated' ||
+          ev.event === 'backup_updated' ||
+          ev.event === 'branch_updated' ||
+          ev.event === 'user_updated' ||
+          ev.event === 'catalog_updated' ||
+          ev.event === 'order_created' ||
+          ev.event === 'order_paid' ||
+          ev.event === 'order_cancelled' ||
+          ev.event === 'invoice_cancelled' ||
+          ev.event === 'updater_updated' ||
+          ev.event === 'profile_updated'
+        );
+      }
+      return false;
+    },
+    () => {
+      if (tab === 'settings') {
+        const withForm = includeSettingsFormRef.current;
+        includeSettingsFormRef.current = false;
+        void refreshSettingsLive(withForm);
+        return;
+      }
+      void loadData();
+      if (tab === 'branches' && branchDetailsOpen && branchDetails) {
+        void apiClient.getOwnerBranchDetails(branchDetails.branch.id).then(setBranchDetails).catch(() => {});
+      }
+    },
+    150,
+  );
 
   const maxDailySales = useMemo(() => {
     const pts = overview?.sales_last_7_days ?? [];

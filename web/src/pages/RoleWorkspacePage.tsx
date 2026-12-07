@@ -14,6 +14,7 @@ import {
 import { apiClient, ApiError, type UserRole } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { useRealtimeState } from '../lib/realtime';
 import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
 import { KitchenDisplayView } from './KitchenDisplayView';
@@ -43,7 +44,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '8', version: 'v0.2.0-beta.4', nameAr: 'تثبيت Beta، PostgreSQL المدمج وInno Setup الشامل', nameEn: 'Beta Hardening, Embedded DB & All-in-One Setup', state: 'done' },
   { id: '9', version: 'v0.2.0-beta.7', nameAr: 'إدارة طلبات الطاولات والتحرير للكاشير وفصل صلاحيات الأدوار', nameEn: 'Table Order Flow, Cashier Release & Role Separation', state: 'done' },
   { id: '10', version: 'v0.2.0-beta.8', nameAr: 'استكمال التطابق، ترقيم الجداول، التقارير والملف الشخصي', nameEn: 'Parity Completion, Table Pagination, Branch Reports & Profile', state: 'done' },
-  { id: '11', version: 'v0.2.0-beta.9', nameAr: 'تطوير واجهة النادل، محرر الطلبات، قراءة الباريستا، وضبط الحجوزات', nameEn: 'Waiter Touch UX, Full-Page Order Editor, Read-Only Barista & Reservation Guards', state: 'current' },
+  { id: '11', version: 'v0.2.0-beta.9', nameAr: 'تطوير واجهة النادل، محرر الطلبات، قراءة الباريستا، وضبط الحجوزات', nameEn: 'Waiter Touch UX, Full-Page Order Editor, Read-Only Barista & Reservation Guards', state: 'done' },
+  { id: '12', version: 'v0.2.0-beta.10', nameAr: 'تحويل النظام بالكامل إلى WebSocket الثنائي والمزامنة اللحظية الشاملة', nameEn: 'Full-System Bidirectional WebSocket Transport & Live Real-Time Sync', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -115,6 +117,7 @@ export function RoleWorkspacePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [guardCheckResult, setGuardCheckResult] = useState<string | null>(null);
   const [guardChecking, setGuardChecking] = useState(false);
+  const wsState = useRealtimeState();
 
   const navItems = useMemo(() => {
     if (!user) return [];
@@ -239,8 +242,22 @@ export function RoleWorkspacePage() {
       allBranchesLabel={
         user.role === 'owner' ? t('جميع الفروع', 'All Branches') : t('فرع غير محدد', 'Unassigned')
       }
-      connectionStatus={health?.database === 'connected' ? 'online' : 'degraded'}
-      connectionLabel={health?.database === 'connected' ? t('متصل', 'Online') : t('تحذير', 'Degraded')}
+      connectionStatus={
+        health?.database !== 'connected'
+          ? 'degraded'
+          : wsState === 'live'
+            ? 'online'
+            : 'degraded'
+      }
+      connectionLabel={
+        health?.database !== 'connected'
+          ? t('تحذير', 'Degraded')
+          : wsState === 'live'
+            ? t('مباشر · WS', 'Live · WS')
+            : wsState === 'reconnecting'
+              ? t('إعادة اتصال WS', 'Syncing WS')
+              : t('غير متصل', 'Offline')
+      }
       lang={lang}
       onToggleLang={toggleLang}
       onLogout={() => void handleLogout()}
@@ -270,7 +287,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.9'}
+              {health?.version ?? 'v0.2.0-beta.10'}
             </Badge>
           </div>
         </div>

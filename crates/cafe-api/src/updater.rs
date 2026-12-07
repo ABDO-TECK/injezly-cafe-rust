@@ -238,6 +238,11 @@ pub async fn post_config(
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("updater_updated", 0, Some("config"))
+        .await;
+
     Ok(Json(build_config_response(&state, &cfg, last_checked_at)))
 }
 
@@ -270,6 +275,11 @@ pub async fn post_check(
         "آخر وقت لفحص التحديثات",
     )
     .await;
+
+    state
+        .realtime
+        .publish_global("updater_updated", 0, Some("checked"))
+        .await;
 
     Ok(Json(check))
 }
@@ -316,6 +326,11 @@ pub async fn post_download(
         None,
     )
     .await;
+
+    state
+        .realtime
+        .publish_global("updater_updated", 0, Some("staged"))
+        .await;
 
     Ok(Json(staged))
 }
@@ -377,6 +392,11 @@ pub async fn post_stage_local(
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("updater_updated", 0, Some("staged_local"))
+        .await;
+
     Ok(Json(staged))
 }
 
@@ -403,6 +423,11 @@ pub async fn post_apply(
         None,
     )
     .await;
+
+    state
+        .realtime
+        .publish_global("updater_updated", 0, Some("applying"))
+        .await;
 
     if let Some(ref slot) = state.restart_tx {
         let slot_clone = slot.clone();
