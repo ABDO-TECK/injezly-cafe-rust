@@ -10,9 +10,9 @@ use axum::http::request::Parts;
 use axum::http::{Method, Request};
 use axum::response::Response;
 use axum::Router;
-use cafe_db::auth_repo::find_session_user;
+use cafe_db::auth_repo::{find_session_user, AuthUser};
 use cafe_db::system_repo::{is_system_activated, validate_and_update_monotonic_clock, ClockStatus};
-use cafe_domain::{AuthUser, UserRole};
+use cafe_domain::UserRole;
 use cafe_security::activation::{
     generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
 };
