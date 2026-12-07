@@ -244,6 +244,31 @@ async fn stage11_full_system_websocket_rpc_and_realtime_sync() {
     let var_id = prod_res.body["variants"][0]["id"].as_i64().unwrap();
     let _ = recv_matching_event(&mut global_rx, "catalog_updated").await;
 
+    let inv_res = execute_ws_rpc(
+        api_router.clone(),
+        &owner_token,
+        WsRpcRequest {
+            id: "ws-inv-1".to_string(),
+            method: "POST".to_string(),
+            path: "/api/v1/manager/inventory/adjust".to_string(),
+            body: Some(json!({
+                "branch_id": seed.main_branch_id,
+                "variant_id": var_id,
+                "mode": "add",
+                "amount": 20,
+                "notes": "WS Initial Stock"
+            })),
+        },
+    )
+    .await;
+    assert_eq!(inv_res.status, 200);
+    assert_eq!(
+        recv_matching_event(&mut branch_rx, "inventory_updated")
+            .await
+            .entity_id,
+        var_id
+    );
+
     let set_res = execute_ws_rpc(
         api_router.clone(),
         &owner_token,
