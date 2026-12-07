@@ -25,7 +25,7 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { useBranchRealtime } from '../lib/realtime';
+import { useRealtimeReload } from '../lib/realtime';
 
 export interface PrintersWorkspaceViewProps {
   branchId: number | null;
@@ -97,15 +97,17 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     void loadAll();
   }, [loadAll]);
 
-  const wsState = useBranchRealtime(branchId, (ev) => {
-    if (
-      ev.event === 'printers_updated' ||
-      ev.event === 'print_job_created' ||
-      ev.event === 'branch_updated'
-    ) {
+  const wsState = useRealtimeReload(
+    (ev) =>
+      (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) &&
+      (ev.event === 'printers_updated' ||
+        ev.event === 'print_job_created' ||
+        ev.event === 'branch_updated'),
+    () => {
       void loadAll();
-    }
-  });
+    },
+    150,
+  );
 
   async function handleDiscoverOsPrinters() {
     setDiscovering(true);

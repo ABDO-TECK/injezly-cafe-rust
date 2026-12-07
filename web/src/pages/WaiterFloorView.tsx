@@ -28,7 +28,7 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { useBranchRealtime } from '../lib/realtime';
+import { useRealtimeReload } from '../lib/realtime';
 import { WaiterOrderEditorView } from './WaiterOrderEditorView';
 
 function tableTone(status: TableStatus): 'good' | 'warn' | 'info' {
@@ -200,25 +200,27 @@ export function WaiterFloorView({ tab, branchId, userRole }: WaiterFloorViewProp
     }
   }, [branchOrders, inspectedOrder?.id]);
 
-  const wsState = useBranchRealtime(branchId, (ev) => {
-    if (
-      ev.event === 'table_updated' ||
-      ev.event === 'order_created' ||
-      ev.event === 'order_status_changed' ||
-      ev.event === 'order_paid' ||
-      ev.event === 'order_cancelled' ||
-      ev.event === 'invoice_cancelled' ||
-      ev.event === 'reservation_updated' ||
-      ev.event === 'table_request_updated' ||
-      ev.event === 'catalog_updated' ||
-      ev.event === 'availability_updated' ||
-      ev.event === 'inventory_updated' ||
-      ev.event === 'settings_updated' ||
-      ev.event === 'currency_updated'
-    ) {
+  const wsState = useRealtimeReload(
+    (ev) =>
+      (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) &&
+      (ev.event === 'table_updated' ||
+        ev.event === 'order_created' ||
+        ev.event === 'order_status_changed' ||
+        ev.event === 'order_paid' ||
+        ev.event === 'order_cancelled' ||
+        ev.event === 'invoice_cancelled' ||
+        ev.event === 'reservation_updated' ||
+        ev.event === 'table_request_updated' ||
+        ev.event === 'catalog_updated' ||
+        ev.event === 'availability_updated' ||
+        ev.event === 'inventory_updated' ||
+        ev.event === 'settings_updated' ||
+        ev.event === 'currency_updated'),
+    () => {
       void loadData();
-    }
-  });
+    },
+    150,
+  );
 
   const areas = useMemo(() => {
     const set = new Set<string>();

@@ -33,7 +33,7 @@ import {
   type TopProductReportRow,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { useBranchRealtime } from '../lib/realtime';
+import { useRealtimeReload } from '../lib/realtime';
 
 export type ManagerTab =
   | 'overview'
@@ -217,29 +217,31 @@ export function BranchManagerView({
     void loadData();
   }, [loadData]);
 
-  const wsState = useBranchRealtime(branchId, (ev) => {
-    if (
-      ev.event === 'order_created' ||
-      ev.event === 'order_status_changed' ||
-      ev.event === 'order_paid' ||
-      ev.event === 'order_cancelled' ||
-      ev.event === 'invoice_cancelled' ||
-      ev.event === 'table_updated' ||
-      ev.event === 'table_request_updated' ||
-      ev.event === 'reservation_updated' ||
-      ev.event === 'inventory_updated' ||
-      ev.event === 'availability_updated' ||
-      ev.event === 'staff_updated' ||
-      ev.event === 'catalog_updated' ||
-      ev.event === 'user_updated' ||
-      ev.event === 'settings_updated' ||
-      ev.event === 'currency_updated' ||
-      ev.event === 'branch_updated' ||
-      ev.event === 'profile_updated'
-    ) {
+  const wsState = useRealtimeReload(
+    (ev) =>
+      (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) &&
+      (ev.event === 'order_created' ||
+        ev.event === 'order_status_changed' ||
+        ev.event === 'order_paid' ||
+        ev.event === 'order_cancelled' ||
+        ev.event === 'invoice_cancelled' ||
+        ev.event === 'table_updated' ||
+        ev.event === 'table_request_updated' ||
+        ev.event === 'reservation_updated' ||
+        ev.event === 'inventory_updated' ||
+        ev.event === 'availability_updated' ||
+        ev.event === 'staff_updated' ||
+        ev.event === 'catalog_updated' ||
+        ev.event === 'user_updated' ||
+        ev.event === 'settings_updated' ||
+        ev.event === 'currency_updated' ||
+        ev.event === 'branch_updated' ||
+        ev.event === 'profile_updated'),
+    () => {
       void loadData();
-    }
-  });
+    },
+    150,
+  );
 
   const filteredInventory = useMemo(() => {
     const q = invSearch.trim().toLowerCase();

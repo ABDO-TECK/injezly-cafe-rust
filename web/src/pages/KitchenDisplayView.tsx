@@ -9,7 +9,7 @@ import {
 } from '../components/iids';
 import { apiClient, ApiError, type KdsTicket, type UserRole } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { useBranchRealtime } from '../lib/realtime';
+import { useRealtimeReload } from '../lib/realtime';
 
 function playKdsChime() {
   try {
@@ -117,18 +117,20 @@ export function KitchenDisplayView({ branchId }: KitchenDisplayViewProps) {
     return () => window.clearInterval(timer);
   }, []);
 
-  const wsState = useBranchRealtime(branchId, (ev) => {
-    if (
-      ev.event === 'order_created' ||
-      ev.event === 'order_status_changed' ||
-      ev.event === 'order_paid' ||
-      ev.event === 'order_cancelled' ||
-      ev.event === 'catalog_updated' ||
-      ev.event === 'table_updated'
-    ) {
+  const wsState = useRealtimeReload(
+    (ev) =>
+      (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) &&
+      (ev.event === 'order_created' ||
+        ev.event === 'order_status_changed' ||
+        ev.event === 'order_paid' ||
+        ev.event === 'order_cancelled' ||
+        ev.event === 'catalog_updated' ||
+        ev.event === 'table_updated'),
+    () => {
       void loadQueue();
-    }
-  });
+    },
+    150,
+  );
 
   async function handlePrintTicket(ticket: KdsTicket) {
     if (!branchId) return;

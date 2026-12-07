@@ -451,6 +451,8 @@ export function useBranchRealtime(
   debounceMs = 150,
 ): RealtimeConnectionState {
   const status = useRealtimeState();
+  const handlerRef = useRef(onEvent);
+  handlerRef.current = onEvent;
 
   useEffect(() => {
     const token = getStoredToken();
@@ -459,28 +461,36 @@ export function useBranchRealtime(
     }
   }, [branchId]);
 
-  useRealtimeReload(
-    (ev) => ev.branch_id === 0 || branchId === null || ev.branch_id === branchId,
-    () => {
-      // Wait for individual event when debounceMs <= 0, or fire coalesced reload
-      if (lastMatchedEventRef.current) {
-        handlerRef.current(lastMatchedEventRef.current);
-      }
-    },
-    debounceMs,
-  );
-
-  const handlerRef = useRef(onEvent);
-  handlerRef.current = onEvent;
-  const lastMatchedEventRef = useRef<RealtimeBranchEvent | null>(null);
-
   useEffect(() => {
-    return appRealtime.subscribeEvents((ev) => {
+    if (debounceMs <= 0) {
+      return appRealtime.subscribeEvents((ev) => {
+        if (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) {
+          handlerRef.current(ev);
+        }
+      });
+    }
+
+    let timer: number | null = null;
+    const queued = new Map<string, RealtimeBranchEvent>();
+
+    const unsub = appRealtime.subscribeEvents((ev) => {
       if (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) {
-        lastMatchedEventRef.current = ev;
+        queued.set(ev.event, ev);
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = null;
+          const batch = Array.from(queued.values());
+          queued.clear();
+          batch.forEach((item) => handlerRef.current(item));
+        }, debounceMs);
       }
     });
-  }, [branchId]);
+
+    return () => {
+      unsub();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [branchId, debounceMs]);
 
   return status;
 }

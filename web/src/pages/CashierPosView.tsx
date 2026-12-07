@@ -29,7 +29,7 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { useBranchRealtime } from '../lib/realtime';
+import { useRealtimeReload } from '../lib/realtime';
 
 interface CartEntry {
   key: string;
@@ -234,30 +234,32 @@ export function CashierPosView({
     }
   }, [tab, branchId, loadCatalog, loadOrdersAndInvoices, loadShiftSummary]);
 
-  const wsState = useBranchRealtime(branchId, (ev) => {
-    if (
-      ev.event === 'order_created' ||
-      ev.event === 'order_status_changed' ||
-      ev.event === 'order_paid' ||
-      ev.event === 'order_cancelled' ||
-      ev.event === 'invoice_cancelled' ||
-      ev.event === 'table_updated' ||
-      ev.event === 'reservation_updated' ||
-      ev.event === 'inventory_updated' ||
-      ev.event === 'availability_updated' ||
-      ev.event === 'catalog_updated' ||
-      ev.event === 'settings_updated' ||
-      ev.event === 'currency_updated' ||
-      ev.event === 'branch_updated'
-    ) {
+  const wsState = useRealtimeReload(
+    (ev) =>
+      (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) &&
+      (ev.event === 'order_created' ||
+        ev.event === 'order_status_changed' ||
+        ev.event === 'order_paid' ||
+        ev.event === 'order_cancelled' ||
+        ev.event === 'invoice_cancelled' ||
+        ev.event === 'table_updated' ||
+        ev.event === 'reservation_updated' ||
+        ev.event === 'inventory_updated' ||
+        ev.event === 'availability_updated' ||
+        ev.event === 'catalog_updated' ||
+        ev.event === 'settings_updated' ||
+        ev.event === 'currency_updated' ||
+        ev.event === 'branch_updated'),
+    () => {
       if (tab === 'pos') {
         void loadCatalog();
         void loadOrdersAndInvoices();
       }
       if (tab === 'orders') void loadOrdersAndInvoices();
       if (tab === 'shift') void loadShiftSummary();
-    }
-  });
+    },
+    150,
+  );
 
   useEffect(() => {
     if (tab !== 'pos') return;
