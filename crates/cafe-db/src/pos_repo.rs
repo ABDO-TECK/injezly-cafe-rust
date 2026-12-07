@@ -1121,7 +1121,7 @@ pub async fn add_items_to_order(
     let mut tx = pool.begin().await?;
 
     let locked = sqlx::query_as::<_, LockedOrderRow>(
-        "SELECT id, table_id, status, amount
+        "SELECT id, table_id, status, COALESCE(payment_status, 'unpaid') AS payment_status, amount
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -1381,7 +1381,7 @@ pub async fn remove_item_from_order(
     let mut tx = pool.begin().await?;
 
     let locked = sqlx::query_as::<_, LockedOrderRow>(
-        "SELECT id, table_id, status, amount
+        "SELECT id, table_id, status, COALESCE(payment_status, 'unpaid') AS payment_status, amount
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -1500,7 +1500,7 @@ pub async fn update_order_item(
     let mut tx = pool.begin().await?;
 
     let locked = sqlx::query_as::<_, LockedOrderRow>(
-        "SELECT id, table_id, status, amount
+        "SELECT id, table_id, status, COALESCE(payment_status, 'unpaid') AS payment_status, amount
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
