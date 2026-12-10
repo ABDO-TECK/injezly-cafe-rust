@@ -17,12 +17,13 @@ use cafe_db::printer_repo::{
 };
 use cafe_domain::UserRole;
 use cafe_printer::{
-    build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
-    build_test_slip_escpos, detect_lan_ipv4_addresses, discover_system_printers, dispatch_escpos,
-    KitchenTicketDocument, KitchenTicketLineItem, PrinterConnectionType, PrinterProfile,
+    build_cash_drawer_kick, build_kitchen_ticket_escpos, build_kitchen_ticket_html,
+    build_receipt_escpos, build_receipt_html, build_test_slip_escpos, detect_lan_ipv4_addresses,
+    discover_system_printers, dispatch_escpos, HtmlPrintRequest, KitchenTicketDocument,
+    KitchenTicketLineItem, PrinterConnectionType, PrinterError, PrinterPrintMode, PrinterProfile,
     ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
 };
-use chrono::Utc;
+use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
@@ -65,6 +66,36 @@ fn require_kitchen_print_operator(auth: &AuthenticatedUser) -> Result<(), ApiErr
     }
 }
 
+fn require_receipt_read_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Owner | UserRole::BranchManager | UserRole::Cashier => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "عرض الفاتورة متاح للمالك ومدير الفرع والكاشير فقط".to_string(),
+        )),
+    }
+}
+
+fn require_kitchen_read_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Owner
+        | UserRole::BranchManager
+        | UserRole::Cashier
+        | UserRole::Waiter
+        | UserRole::Kitchen => Ok(()),
+    }
+}
+
+fn format_time_for_receipt(dt: DateTime<Utc>, time_format: &str) -> (String, String) {
+    let local_dt = dt.with_timezone(&Local);
+    let date_str = local_dt.format("%Y-%m-%d").to_string();
+    let time_str = if time_format == "24" {
+        local_dt.format("%H:%M").to_string()
+    } else {
+        local_dt.format("%I:%M %p").to_string()
+    };
+    (date_str, time_str)
+}
+
 #[derive(Serialize)]
 pub struct NodeInfoResponse {
     pub version: &'static str,
@@ -75,6 +106,8 @@ pub struct NodeInfoResponse {
     pub lan_urls: Vec<String>,
     pub backup_dir: String,
     pub uptime_seconds: i64,
+    pub html_print_engine: &'static str,
+    pub html_print_available: bool,
 }
 
 #[derive(Serialize)]
@@ -88,10 +121,25 @@ pub struct PrintDispatchResponse {
     pub job: PrintJobRow,
     pub printer_name: String,
     pub connection_type: String,
+    pub print_mode: String,
     pub dispatched_hardware: bool,
     pub bytes_count: usize,
     pub escpos_hex_prefix: String,
     pub preview_text: String,
+    pub preview_html: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct PrintHtmlPreviewResponse {
+    pub html: String,
+    pub paper_width_mm: i32,
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+pub struct PrintHtmlQuery {
+    pub branch_id: Option<i64>,
+    pub paper_width_mm: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +148,8 @@ pub struct PrinterUpsertRequest {
     pub name: String,
     pub role: String,
     pub connection_type: String,
+    #[serde(default)]
+    pub print_mode: Option<String>,
     #[serde(default)]
     pub target: String,
     #[serde(default = "default_paper_width")]
@@ -122,10 +172,22 @@ pub struct PrinterUpsertRequest {
 
 impl From<PrinterUpsertRequest> for UpsertPrinterInput {
     fn from(r: PrinterUpsertRequest) -> Self {
+        let default_mode = match r.connection_type.trim() {
+            "network_tcp" | "raw_device" => "escpos_raw",
+            _ => "html_silent",
+        };
+        let print_mode = r
+            .print_mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_mode)
+            .to_string();
         Self {
             name: r.name,
             role: r.role,
             connection_type: r.connection_type,
+            print_mode,
             target: r.target,
             paper_width_mm: r.paper_width_mm,
             copies: r.copies,
@@ -193,6 +255,8 @@ struct DispatchJobSpec<'a> {
     job_type: &'a str,
     reference_id: Option<i64>,
     rendered: RenderedPrintJob,
+    open_drawer_after_html: bool,
+    document_title: String,
 }
 
 async fn dispatch_and_log(
@@ -202,18 +266,55 @@ async fn dispatch_and_log(
 ) -> Result<PrintDispatchResponse, ApiError> {
     let conn_type = PrinterConnectionType::from_str(&spec.printer.connection_type)
         .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
+    let print_mode = PrinterPrintMode::from_str(&spec.printer.print_mode)
+        .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
     let copies = u8::try_from(spec.printer.copies.clamp(1, 5)).unwrap_or(1);
     let prefix_len = spec.rendered.escpos_bytes.len().min(32);
     let hex_prefix = hex::encode(&spec.rendered.escpos_bytes[..prefix_len]);
 
-    match dispatch_escpos(
-        conn_type,
-        &spec.printer.target,
-        &spec.rendered.escpos_bytes,
-        copies,
-    )
-    .await
-    {
+    let dispatch_result = match (conn_type, print_mode, spec.rendered.html_document.as_deref()) {
+        (PrinterConnectionType::WindowsSpooler, PrinterPrintMode::HtmlSilent, Some(html))
+            if spec.job_type != "drawer_kick" =>
+        {
+            if let Some(backend) = state.html_printer.as_ref() {
+                let res = backend
+                    .print_html(HtmlPrintRequest {
+                        printer_name: spec.printer.target.clone(),
+                        html: html.to_string(),
+                        paper_width_mm: spec.printer.paper_width_mm,
+                        copies,
+                        document_title: spec.document_title.clone(),
+                    })
+                    .await;
+                if res.is_ok() && spec.open_drawer_after_html {
+                    let kick = build_cash_drawer_kick();
+                    let _ = dispatch_escpos(
+                        PrinterConnectionType::WindowsSpooler,
+                        &spec.printer.target,
+                        &kick.escpos_bytes,
+                        1,
+                    )
+                    .await;
+                }
+                res
+            } else {
+                Err(PrinterError::UnsupportedPlatform(
+                    "محرك الطباعة الصامت المدمج متاح عند تشغيل تطبيق سطح المكتب InjezlyCafe.exe فقط (أو بدّل وضع الطابعة إلى ESC/POS خام)".to_string(),
+                ))
+            }
+        }
+        _ => {
+            dispatch_escpos(
+                conn_type,
+                &spec.printer.target,
+                &spec.rendered.escpos_bytes,
+                copies,
+            )
+            .await
+        }
+    };
+
+    match dispatch_result {
         Ok(outcome) => {
             let status = if outcome.dispatched_hardware {
                 "sent"
@@ -245,10 +346,12 @@ async fn dispatch_and_log(
                 job,
                 printer_name: spec.printer.name.clone(),
                 connection_type: spec.printer.connection_type.clone(),
+                print_mode: print_mode.as_str().to_string(),
                 dispatched_hardware: outcome.dispatched_hardware,
                 bytes_count: outcome.bytes_sent,
                 escpos_hex_prefix: hex_prefix,
                 preview_text: spec.rendered.preview_text,
+                preview_html: spec.rendered.html_document,
             })
         }
         Err(err) => {
@@ -293,6 +396,12 @@ pub async fn get_node_info(
     }
 
     let uptime_seconds = (Utc::now() - state.started_at).num_seconds().max(0);
+    let html_print_engine = state
+        .html_printer
+        .as_ref()
+        .map(|b| b.backend_name())
+        .unwrap_or("none");
+    let html_print_available = state.html_printer.is_some();
     Ok(Json(NodeInfoResponse {
         version: state.version,
         node_mode: state.node_mode,
@@ -302,6 +411,8 @@ pub async fn get_node_info(
         lan_urls,
         backup_dir: state.backup_dir.to_string_lossy().to_string(),
         uptime_seconds,
+        html_print_engine,
+        html_print_available,
     }))
 }
 
@@ -460,41 +571,57 @@ pub async fn post_test_printer(
             job_type: "test_slip",
             reference_id: Some(printer.id),
             rendered,
+            open_drawer_after_html: false,
+            document_title: format!("Printer Test - {}", printer.name),
         },
     )
     .await?;
     Ok(Json(res))
 }
 
-async fn dispatch_receipt_with_printer(
-    state: &AppState,
+async fn build_receipt_document_from_db(
     pool: &sqlx::PgPool,
     branch_id: i64,
-    user_id: i64,
     invoice_id: i64,
-    printer: &PrinterRow,
-    open_drawer: Option<bool>,
-) -> Result<PrintDispatchResponse, ApiError> {
+) -> Result<ReceiptDocument, ApiError> {
     let receipt = get_invoice_receipt(pool, branch_id, invoice_id).await?;
     let qr_url = get_qr_code_url(pool).await.unwrap_or_default();
+    let (created_date_display, created_time_display) =
+        format_time_for_receipt(receipt.invoice.created_at, &receipt.time_format);
 
-    let doc = ReceiptDocument {
+    Ok(ReceiptDocument {
         invoice_id: receipt.invoice.id,
         daily_order_number: receipt.invoice.daily_order_number,
         cafe_name: receipt.cafe_name,
+        cafe_logo: receipt.cafe_logo,
+        logo_size: receipt.logo_size,
         branch_name: receipt.branch_name,
+        branch_address: receipt.branch_address,
+        branch_phone: receipt.branch_phone,
         cashier_name: receipt.invoice.cashier_name,
         payment_method: receipt.invoice.payment_method,
+        order_type: receipt.order_type,
+        table_number: receipt.table_number,
+        waiter_name: receipt.waiter_name,
+        customer_name: receipt.customer_name,
+        customer_phone: receipt.customer_phone,
+        customer_address: receipt.customer_address,
+        driver_name: receipt.driver_name,
+        is_manual_invoice: receipt.invoice.order_id.is_none(),
         created_at_display: receipt
             .invoice
             .created_at
+            .with_timezone(&Local)
             .format("%Y-%m-%d %H:%M")
             .to_string(),
+        created_date_display,
+        created_time_display,
         subtotal: receipt.invoice.amount,
         discount: receipt.invoice.discount,
         tax_rate: receipt.invoice.tax_rate,
         tax_amount: receipt.invoice.tax_amount,
         service_charge: receipt.invoice.service_charge,
+        service_charge_rate: receipt.invoice.service_charge_rate,
         final_amount: receipt.invoice.final_amount,
         currency_symbol: receipt.currency_symbol,
         receipt_footer: receipt.receipt_footer,
@@ -509,10 +636,105 @@ async fn dispatch_receipt_with_printer(
                 line_total: item.total,
             })
             .collect(),
+    })
+}
+
+async fn build_kitchen_document_from_db(
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    order_id: i64,
+) -> Result<KitchenTicketDocument, ApiError> {
+    let ticket = get_kds_ticket_by_order_id(pool, branch_id, order_id).await?;
+    let branch_name = get_branch_name(pool, branch_id).await?;
+    let settings = get_owner_settings(pool).await.ok();
+    let cafe_name = settings
+        .as_ref()
+        .map(|s| s.cafe_name.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "injezly cafe".to_string());
+    let receipt_footer = settings
+        .as_ref()
+        .map(|s| s.receipt_footer.clone())
+        .unwrap_or_default();
+    let time_format = settings
+        .as_ref()
+        .map(|s| s.time_format.as_str())
+        .unwrap_or("12");
+
+    let staff_names: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT w.name, c.name
+         FROM orders o
+         LEFT JOIN users w ON w.id = o.waiter_id
+         LEFT JOIN users c ON c.id = o.cashier_id
+         WHERE o.id = $1
+         LIMIT 1",
+    )
+    .bind(order_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(cafe_db::pos_repo::PosRepoError::Database)?;
+
+    let staff_name = match staff_names {
+        Some((waiter_name, cashier_name)) => {
+            if ticket.order.order_type == "dine_in" {
+                waiter_name.or(cashier_name)
+            } else {
+                cashier_name.or(waiter_name)
+            }
+        }
+        None => None,
     };
 
+    let (created_date_display, created_time_display) =
+        format_time_for_receipt(ticket.order.created_at, time_format);
+
+    Ok(KitchenTicketDocument {
+        order_id: ticket.order.id,
+        daily_order_number: ticket.order.daily_order_number,
+        cafe_name,
+        branch_name,
+        order_type: ticket.order.order_type,
+        order_status: ticket.order.status,
+        table_number: ticket.order.table_number,
+        staff_name,
+        customer_name: ticket.order.customer_name,
+        notes: ticket.order.notes,
+        receipt_footer,
+        created_at_display: ticket
+            .order
+            .created_at
+            .with_timezone(&Local)
+            .format("%H:%M:%S")
+            .to_string(),
+        created_date_display,
+        created_time_display,
+        items: ticket
+            .items
+            .into_iter()
+            .map(|item| KitchenTicketLineItem {
+                category_name: item.category_name,
+                product_name: item.product_name,
+                variant_size: item.variant_size,
+                quantity: item.quantity,
+                notes: item.notes,
+            })
+            .collect(),
+    })
+}
+
+async fn dispatch_receipt_with_printer(
+    state: &AppState,
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    user_id: i64,
+    invoice_id: i64,
+    printer: &PrinterRow,
+    open_drawer: Option<bool>,
+) -> Result<PrintDispatchResponse, ApiError> {
+    let doc = build_receipt_document_from_db(pool, branch_id, invoice_id).await?;
     let profile = to_profile(printer);
     let rendered = build_receipt_escpos(&doc, &profile, open_drawer);
+    let should_open_drawer = open_drawer.unwrap_or(printer.open_cash_drawer);
     dispatch_and_log(
         state,
         pool,
@@ -523,6 +745,8 @@ async fn dispatch_receipt_with_printer(
             job_type: "receipt",
             reference_id: Some(invoice_id),
             rendered,
+            open_drawer_after_html: should_open_drawer,
+            document_title: format!("فاتورة #{invoice_id}"),
         },
     )
     .await
@@ -536,31 +760,7 @@ async fn dispatch_kitchen_ticket_with_printer(
     order_id: i64,
     printer: &PrinterRow,
 ) -> Result<PrintDispatchResponse, ApiError> {
-    let ticket = get_kds_ticket_by_order_id(pool, branch_id, order_id).await?;
-    let branch_name = get_branch_name(pool, branch_id).await?;
-
-    let doc = KitchenTicketDocument {
-        order_id: ticket.order.id,
-        daily_order_number: ticket.order.daily_order_number,
-        branch_name,
-        order_type: ticket.order.order_type,
-        table_number: ticket.order.table_number,
-        customer_name: ticket.order.customer_name,
-        notes: ticket.order.notes,
-        created_at_display: ticket.order.created_at.format("%H:%M:%S").to_string(),
-        items: ticket
-            .items
-            .into_iter()
-            .map(|item| KitchenTicketLineItem {
-                category_name: item.category_name,
-                product_name: item.product_name,
-                variant_size: item.variant_size,
-                quantity: item.quantity,
-                notes: item.notes,
-            })
-            .collect(),
-    };
-
+    let doc = build_kitchen_document_from_db(pool, branch_id, order_id).await?;
     let profile = to_profile(printer);
     let rendered = build_kitchen_ticket_escpos(&doc, &profile);
     dispatch_and_log(
@@ -573,6 +773,8 @@ async fn dispatch_kitchen_ticket_with_printer(
             job_type: "kitchen_ticket",
             reference_id: Some(order_id),
             rendered,
+            open_drawer_after_html: false,
+            document_title: format!("طلب للمطبخ #{order_id}"),
         },
     )
     .await
@@ -725,6 +927,8 @@ pub async fn post_open_cash_drawer(
             job_type: "drawer_kick",
             reference_id: None,
             rendered,
+            open_drawer_after_html: false,
+            document_title: "Cash Drawer Kick".to_string(),
         },
     )
     .await?;
@@ -733,4 +937,55 @@ pub async fn post_open_cash_drawer(
     let _ = log_activity(pool, auth.0.id, "فتح درج النقدية", Some(&details), None).await;
 
     Ok(Json(res))
+}
+
+pub async fn get_receipt_print_html(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(invoice_id): Path<i64>,
+    Query(query): Query<PrintHtmlQuery>,
+) -> Result<Json<PrintHtmlPreviewResponse>, ApiError> {
+    require_receipt_read_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let doc = build_receipt_document_from_db(pool, branch_id, invoice_id).await?;
+    let paper_width_mm = match query.paper_width_mm {
+        Some(w) if matches!(w, 58 | 80) => w,
+        _ => resolve_default_printer(pool, branch_id, "receipt")
+            .await?
+            .map(|p| p.paper_width_mm)
+            .unwrap_or(80),
+    };
+    let html = build_receipt_html(&doc, paper_width_mm);
+    Ok(Json(PrintHtmlPreviewResponse {
+        html,
+        paper_width_mm,
+        title: format!("فاتورة #{invoice_id}"),
+    }))
+}
+
+pub async fn get_kitchen_print_html(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    Query(query): Query<PrintHtmlQuery>,
+) -> Result<Json<PrintHtmlPreviewResponse>, ApiError> {
+    require_kitchen_read_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let doc = build_kitchen_document_from_db(pool, branch_id, order_id).await?;
+    let paper_width_mm = match query.paper_width_mm {
+        Some(w) if matches!(w, 58 | 80) => w,
+        _ => resolve_default_printer(pool, branch_id, "kitchen")
+            .await?
+            .map(|p| p.paper_width_mm)
+            .unwrap_or(80),
+    };
+    let html = build_kitchen_ticket_html(&doc, paper_width_mm);
+    let title_num = doc.daily_order_number.map(i64::from).unwrap_or(order_id);
+    Ok(Json(PrintHtmlPreviewResponse {
+        html,
+        paper_width_mm,
+        title: format!("طلب للمطبخ #{title_num}"),
+    }))
 }

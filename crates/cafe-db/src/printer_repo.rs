@@ -10,6 +10,7 @@ pub struct PrinterRow {
     pub name: String,
     pub role: String,
     pub connection_type: String,
+    pub print_mode: String,
     pub target: String,
     pub paper_width_mm: i32,
     pub copies: i32,
@@ -43,6 +44,7 @@ pub struct UpsertPrinterInput {
     pub name: String,
     pub role: String,
     pub connection_type: String,
+    pub print_mode: String,
     pub target: String,
     pub paper_width_mm: i32,
     pub copies: i32,
@@ -83,6 +85,11 @@ fn validate_printer_input(input: &UpsertPrinterInput) -> Result<String, PosRepoE
     ) {
         return Err(PosRepoError::Validation("نوع الاتصال غير مدعوم".to_string()));
     }
+    if !matches!(input.print_mode.trim(), "html_silent" | "escpos_raw") {
+        return Err(PosRepoError::Validation(
+            "وضع الطباعة يجب أن يكون html_silent أو escpos_raw".to_string(),
+        ));
+    }
     if input.connection_type.trim() != "preview_only" && input.target.trim().is_empty() {
         return Err(PosRepoError::Validation(
             "هدف الاتصال (IP/Port أو اسم طابعة ويندوز أو مسار الجهاز) مطلوب".to_string(),
@@ -111,7 +118,7 @@ pub async fn list_branch_printers(
     branch_id: i64,
 ) -> Result<Vec<PrinterRow>, PosRepoError> {
     let rows = sqlx::query_as::<_, PrinterRow>(
-        "SELECT id, branch_id, name, role, connection_type, target,
+        "SELECT id, branch_id, name, role, connection_type, print_mode, target,
                 paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
                 is_default, is_active, codepage, created_at, updated_at
          FROM printers
@@ -130,7 +137,7 @@ pub async fn get_branch_printer(
     printer_id: i64,
 ) -> Result<PrinterRow, PosRepoError> {
     sqlx::query_as::<_, PrinterRow>(
-        "SELECT id, branch_id, name, role, connection_type, target,
+        "SELECT id, branch_id, name, role, connection_type, print_mode, target,
                 paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
                 is_default, is_active, codepage, created_at, updated_at
          FROM printers
@@ -150,7 +157,7 @@ pub async fn resolve_default_printer(
     desired_role: &str,
 ) -> Result<Option<PrinterRow>, PosRepoError> {
     let row = sqlx::query_as::<_, PrinterRow>(
-        "SELECT id, branch_id, name, role, connection_type, target,
+        "SELECT id, branch_id, name, role, connection_type, print_mode, target,
                 paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
                 is_default, is_active, codepage, created_at, updated_at
          FROM printers
@@ -175,6 +182,7 @@ pub async fn create_branch_printer(
     let name = validate_printer_input(&input)?;
     let role = input.role.trim();
     let conn_type = input.connection_type.trim();
+    let print_mode = input.print_mode.trim();
     let target = input.target.trim();
 
     let mut tx = pool.begin().await?;
@@ -193,12 +201,12 @@ pub async fn create_branch_printer(
 
     let inserted = sqlx::query_as::<_, PrinterRow>(
         "INSERT INTO printers (
-            branch_id, name, role, connection_type, target,
+            branch_id, name, role, connection_type, print_mode, target,
             paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
             is_default, is_active, codepage
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-         RETURNING id, branch_id, name, role, connection_type, target,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         RETURNING id, branch_id, name, role, connection_type, print_mode, target,
                    paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
                    is_default, is_active, codepage, created_at, updated_at",
     )
@@ -206,6 +214,7 @@ pub async fn create_branch_printer(
     .bind(&name)
     .bind(role)
     .bind(conn_type)
+    .bind(print_mode)
     .bind(target)
     .bind(input.paper_width_mm)
     .bind(input.copies)
@@ -241,6 +250,7 @@ pub async fn update_branch_printer(
     let name = validate_printer_input(&input)?;
     let role = input.role.trim();
     let conn_type = input.connection_type.trim();
+    let print_mode = input.print_mode.trim();
     let target = input.target.trim();
 
     let mut tx = pool.begin().await?;
@@ -276,24 +286,26 @@ pub async fn update_branch_printer(
          SET name = $1,
              role = $2,
              connection_type = $3,
-             target = $4,
-             paper_width_mm = $5,
-             copies = $6,
-             auto_cut = $7,
-             open_cash_drawer = $8,
-             auto_print = $9,
-             is_default = $10,
-             is_active = $11,
-             codepage = $12,
+             print_mode = $4,
+             target = $5,
+             paper_width_mm = $6,
+             copies = $7,
+             auto_cut = $8,
+             open_cash_drawer = $9,
+             auto_print = $10,
+             is_default = $11,
+             is_active = $12,
+             codepage = $13,
              updated_at = NOW()
-         WHERE id = $13 AND branch_id = $14
-         RETURNING id, branch_id, name, role, connection_type, target,
+         WHERE id = $14 AND branch_id = $15
+         RETURNING id, branch_id, name, role, connection_type, print_mode, target,
                    paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
                    is_default, is_active, codepage, created_at, updated_at",
     )
     .bind(&name)
     .bind(role)
     .bind(conn_type)
+    .bind(print_mode)
     .bind(target)
     .bind(input.paper_width_mm)
     .bind(input.copies)
@@ -403,4 +415,16 @@ pub async fn get_branch_name(pool: &PgPool, branch_id: i64) -> Result<String, Po
             .fetch_optional(pool)
             .await?;
     name.ok_or_else(|| PosRepoError::NotFound("الفرع غير موجود".to_string()))
+}
+
+pub async fn get_branch_contact_info(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<(String, String, Option<String>), PosRepoError> {
+    let info: Option<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT name, address, phone FROM branches WHERE id = $1 LIMIT 1")
+            .bind(branch_id)
+            .fetch_optional(pool)
+            .await?;
+    info.ok_or_else(|| PosRepoError::NotFound("الفرع غير موجود".to_string()))
 }

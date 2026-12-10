@@ -59,6 +59,7 @@ pub struct PosConfig {
     pub cafe_logo: String,
     pub logo_size: String,
     pub qr_code_url: String,
+    pub time_format: String,
     pub currency_code: String,
     pub currency_symbol: String,
     pub barista_workflow_mode: String,
@@ -272,6 +273,16 @@ pub struct InvoiceReceipt {
     pub currency_code: String,
     pub currency_symbol: String,
     pub branch_name: String,
+    pub branch_address: String,
+    pub branch_phone: Option<String>,
+    pub order_type: Option<String>,
+    pub table_number: Option<i32>,
+    pub waiter_name: Option<String>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
+    pub time_format: String,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -370,7 +381,7 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
          FROM system_settings
          WHERE setting_key IN (
              'tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer', 'cafe_logo', 'logo_size', 'qr_code_url',
-             'barista_workflow_mode', 'auto_print_customer_receipt', 'auto_print_kitchen_ticket',
+             'time_format', 'barista_workflow_mode', 'auto_print_customer_receipt', 'auto_print_kitchen_ticket',
              'barista_enable_keyboard_bump', 'barista_enable_double_tap_bump', 'barista_auto_clear_minutes'
          )",
     )
@@ -384,6 +395,7 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
     let mut cafe_logo = String::new();
     let mut logo_size = "medium".to_string();
     let mut qr_code_url = String::new();
+    let mut time_format = "12".to_string();
     let mut barista_workflow_mode = "ticket_only".to_string();
     let mut auto_print_customer_receipt = true;
     let mut auto_print_kitchen_ticket = true;
@@ -416,6 +428,11 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
             }
             "qr_code_url" => {
                 qr_code_url = val.unwrap_or_default();
+            }
+            "time_format" => {
+                if let Some(v) = val.filter(|s| matches!(s.as_str(), "12" | "24")) {
+                    time_format = v;
+                }
             }
             "barista_workflow_mode" => {
                 if let Some(v) = val.filter(|s| {
@@ -468,6 +485,7 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
         cafe_logo,
         logo_size,
         qr_code_url,
+        time_format,
         currency_code,
         currency_symbol,
         barista_workflow_mode,
@@ -1000,12 +1018,65 @@ async fn load_invoice_receipt_conn(
     .await?;
 
     let config = load_pos_config_conn(&mut *conn).await?;
-    let branch_name: String = sqlx::query_scalar("SELECT name FROM branches WHERE id = $1")
-        .bind(branch_id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let (branch_name, branch_address, branch_phone): (String, String, Option<String>) =
+        sqlx::query_as("SELECT name, address, phone FROM branches WHERE id = $1")
+            .bind(branch_id)
+            .fetch_one(&mut *conn)
+            .await?;
 
-    let qr_code_svg = render_qr_svg(&config.qr_code_url);
+    type OrderReceiptMeta = (
+        String,
+        Option<i32>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+
+    let order_meta: Option<OrderReceiptMeta> = if let Some(oid) = summary.order_id {
+        sqlx::query_as(
+            "SELECT o.order_type, t.number, w.name, o.customer_name, o.customer_phone,
+                    o.customer_address, o.driver_name
+             FROM orders o
+             LEFT JOIN tables t ON t.id = o.table_id
+             LEFT JOIN users w ON w.id = o.waiter_id
+             WHERE o.id = $1
+             LIMIT 1",
+        )
+        .bind(oid)
+        .fetch_optional(&mut *conn)
+        .await?
+    } else {
+        None
+    };
+
+    let (
+        order_type,
+        table_number,
+        waiter_name,
+        customer_name,
+        customer_phone,
+        customer_address,
+        driver_name,
+    ) = match order_meta {
+        Some((ot, tbl, wname, cname, cphone, caddr, dname)) => {
+            (Some(ot), tbl, wname, cname, cphone, caddr, dname)
+        }
+        None => (None, None, None, None, None, None, None),
+    };
+
+    let qr_payload = if config.qr_code_url.trim().is_empty() {
+        format!(
+            "Invoice:{}|Date:{}|Amount:{:.2}",
+            summary.id,
+            summary.created_at.format("%Y-%m-%d"),
+            summary.final_amount
+        )
+    } else {
+        config.qr_code_url.clone()
+    };
+    let qr_code_svg = render_qr_svg(&qr_payload);
 
     Ok(InvoiceReceipt {
         invoice: summary,
@@ -1019,6 +1090,16 @@ async fn load_invoice_receipt_conn(
         currency_code: config.currency_code,
         currency_symbol: config.currency_symbol,
         branch_name,
+        branch_address,
+        branch_phone,
+        order_type,
+        table_number,
+        waiter_name,
+        customer_name,
+        customer_phone,
+        customer_address,
+        driver_name,
+        time_format: config.time_format,
     })
 }
 

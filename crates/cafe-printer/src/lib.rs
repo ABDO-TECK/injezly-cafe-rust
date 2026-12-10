@@ -1,8 +1,10 @@
 pub mod escpos;
+pub mod html_templates;
 pub mod templates;
 pub mod transport;
 
 pub use escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
+pub use html_templates::{build_kitchen_ticket_html, build_receipt_html, build_test_slip_html};
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
     build_test_slip_escpos, KitchenTicketDocument, KitchenTicketLineItem, PrinterProfile,
@@ -10,7 +12,8 @@ pub use templates::{
 };
 pub use transport::{
     detect_lan_ipv4_addresses, discover_system_printers, dispatch_escpos, DispatchOutcome,
-    PrinterConnectionType, PrinterError,
+    HtmlPrintBackend, HtmlPrintFuture, HtmlPrintRequest, PrinterConnectionType, PrinterError,
+    PrinterPrintMode,
 };
 
 #[cfg(test)]
@@ -47,15 +50,30 @@ mod tests {
             invoice_id: 42,
             daily_order_number: Some(7),
             cafe_name: "Injezly Industrial".to_string(),
+            cafe_logo: String::new(),
+            logo_size: "small".to_string(),
             branch_name: "Main Branch".to_string(),
+            branch_address: "123 Nile St".to_string(),
+            branch_phone: Some("01000000000".to_string()),
             cashier_name: "Omar".to_string(),
             payment_method: "cash".to_string(),
-            created_at_display: "12:30".to_string(),
+            order_type: Some("dine_in".to_string()),
+            table_number: Some(4),
+            waiter_name: Some("Ali".to_string()),
+            customer_name: None,
+            customer_phone: None,
+            customer_address: None,
+            driver_name: None,
+            is_manual_invoice: false,
+            created_at_display: "2026-12-10 12:30".to_string(),
+            created_date_display: "2026-12-10".to_string(),
+            created_time_display: "12:30 PM".to_string(),
             subtotal: dec!(100.00),
             discount: dec!(10.00),
             tax_rate: dec!(14.00),
             tax_amount: dec!(12.60),
             service_charge: dec!(0.00),
+            service_charge_rate: dec!(0.00),
             final_amount: dec!(102.60),
             currency_symbol: "EGP".to_string(),
             receipt_footer: "Thank you!".to_string(),
@@ -80,6 +98,12 @@ mod tests {
         assert!(r80.preview_text.contains("Flat White"));
         assert!(r80.preview_text.contains("102.60 EGP"));
         assert!(r80.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
+        let html80 = r80.html_document.as_deref().unwrap();
+        assert!(html80.contains("dir=\"rtl\""));
+        assert!(html80.contains("size: 80mm auto;"));
+        assert!(html80.contains("1.5pt solid #000000"));
+        assert!(html80.contains("powered by injezly"));
+        assert!(html80.contains("<svg"));
 
         let mut profile58 = profile80;
         profile58.paper_width_mm = 58;
@@ -89,6 +113,8 @@ mod tests {
             .preview_text
             .contains("--------------------------------"));
         assert!(!r58.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
+        let html58 = r58.html_document.as_deref().unwrap();
+        assert!(html58.contains("size: 58mm auto;"));
     }
 
     #[test]
@@ -96,12 +122,18 @@ mod tests {
         let doc = KitchenTicketDocument {
             order_id: 99,
             daily_order_number: Some(15),
+            cafe_name: "Injezly Industrial".to_string(),
             branch_name: "Main Branch".to_string(),
             order_type: "dine_in".to_string(),
+            order_status: "pending".to_string(),
             table_number: Some(4),
+            staff_name: Some("Waiter Ali".to_string()),
             customer_name: None,
             notes: Some("Serve together".to_string()),
+            receipt_footer: "Thank you!".to_string(),
             created_at_display: "12:35".to_string(),
+            created_date_display: "2026-12-10".to_string(),
+            created_time_display: "12:35 PM".to_string(),
             items: vec![
                 KitchenTicketLineItem {
                     category_name: "Coffee".to_string(),
@@ -133,6 +165,10 @@ mod tests {
         assert!(rendered.preview_text.contains("[Food]"));
         assert!(rendered.preview_text.contains("Extra hot"));
         assert!(!rendered.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
+        let html = rendered.html_document.as_deref().unwrap();
+        assert!(html.contains("طلب مؤقت للمطبخ"));
+        assert!(html.contains("Espresso - Double"));
+        assert!(html.contains("Serve together"));
     }
 
     #[tokio::test]

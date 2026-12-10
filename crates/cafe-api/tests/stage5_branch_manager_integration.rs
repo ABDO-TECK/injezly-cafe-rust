@@ -104,7 +104,7 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.11",
+        "0.2.0-beta.12",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

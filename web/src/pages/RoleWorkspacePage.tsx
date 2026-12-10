@@ -45,8 +45,9 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '9', version: 'v0.2.0-beta.7', nameAr: 'إدارة طلبات الطاولات والتحرير للكاشير وفصل صلاحيات الأدوار', nameEn: 'Table Order Flow, Cashier Release & Role Separation', state: 'done' },
   { id: '10', version: 'v0.2.0-beta.8', nameAr: 'استكمال التطابق، ترقيم الجداول، التقارير والملف الشخصي', nameEn: 'Parity Completion, Table Pagination, Branch Reports & Profile', state: 'done' },
   { id: '11', version: 'v0.2.0-beta.9', nameAr: 'تطوير واجهة النادل، محرر الطلبات، قراءة الباريستا، وضبط الحجوزات', nameEn: 'Waiter Touch UX, Full-Page Order Editor, Read-Only Barista & Reservation Guards', state: 'done' },
-  { id: '12', version: 'v0.2.0-beta.11', nameAr: 'تحويل النظام بالكامل إلى WebSocket الثنائي والمزامنة اللحظية الشاملة', nameEn: 'Full-System Bidirectional WebSocket Transport & Live Real-Time Sync', state: 'done' },
-  { id: '13', version: 'v0.2.0-beta.11', nameAr: 'إعادة هيكلة دورة البيع والتوصيل والباريستا ونقطة البيع ذات الشاشة الواحدة', nameEn: 'POS One-Screen Checkout, Delivery Drivers, Barista Keypad & Strict RBAC', state: 'current' },
+  { id: '12', version: 'v0.2.0-beta.10', nameAr: 'تحويل النظام بالكامل إلى WebSocket الثنائي والمزامنة اللحظية الشاملة', nameEn: 'Full-System Bidirectional WebSocket Transport & Live Real-Time Sync', state: 'done' },
+  { id: '13', version: 'v0.2.0-beta.11', nameAr: 'إعادة هيكلة دورة البيع والتوصيل والباريستا ونقطة البيع ذات الشاشة الواحدة', nameEn: 'POS One-Screen Checkout, Delivery Drivers, Barista Keypad & Strict RBAC', state: 'done' },
+  { id: '14', version: 'v0.2.0-beta.12', nameAr: 'محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة والمطبخ المطابقة', nameEn: 'Embedded WebView2 Silent Print Engine & Legacy Receipt / Kitchen Ticket Parity', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -286,7 +287,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.11'}
+              {health?.version ?? 'v0.2.0-beta.12'}
             </Badge>
           </div>
         </div>

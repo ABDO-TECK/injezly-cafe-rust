@@ -6,6 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+qrcode.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 thiserror.workspace = true

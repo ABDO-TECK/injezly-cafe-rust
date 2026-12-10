@@ -148,6 +148,18 @@ export function CashierPosView({
   const [cashTendered, setCashTendered] = useState('');
   const [cancelTarget, setCancelTarget] = useState<OrderDetail | null>(null);
   const [receipt, setReceipt] = useState<InvoiceReceipt | null>(null);
+  const [receiptHtml, setReceiptHtml] = useState<string | null>(null);
+  const [receiptPaperWidth, setReceiptPaperWidth] = useState(80);
+  const [receiptHtmlLoading, setReceiptHtmlLoading] = useState(false);
+  const receiptIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [kitchenPreview, setKitchenPreview] = useState<{
+    orderId: number;
+    label: string;
+    html: string;
+    paperWidth: number;
+  } | null>(null);
+  const [kitchenPrintBusy, setKitchenPrintBusy] = useState(false);
+  const kitchenIframeRef = useRef<HTMLIFrameElement | null>(null);
   const [thermalBusy, setThermalBusy] = useState(false);
   const [drawerBusy, setDrawerBusy] = useState(false);
 
@@ -764,6 +776,73 @@ export function CashierPosView({
     }
   }
 
+  useEffect(() => {
+    let active = true;
+    if (!receipt || !branchId) {
+      setReceiptHtml(null);
+      return;
+    }
+    setReceiptHtmlLoading(true);
+    void apiClient
+      .getReceiptPrintHtml(receipt.id, branchId)
+      .then((res) => {
+        if (!active) return;
+        setReceiptHtml(res.html);
+        setReceiptPaperWidth(res.paper_width_mm);
+      })
+      .catch(() => {
+        if (active) setReceiptHtml(null);
+      })
+      .finally(() => {
+        if (active) setReceiptHtmlLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [receipt, branchId]);
+
+  async function handlePrintKitchenOrder(orderId: number) {
+    if (!branchId) return;
+    setKitchenPrintBusy(true);
+    try {
+      const res = await apiClient.printKitchenTicket(orderId, { branch_id: branchId });
+      pushToast(
+        res.dispatched_hardware
+          ? t(`تمت طباعة بون المطبخ (${res.printer_name})`, `Kitchen ticket printed (${res.printer_name})`)
+          : t(`تم تجهيز معاينة بون المطبخ (${res.printer_name})`, `Prepared kitchen preview (${res.printer_name})`),
+        'good',
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر طباعة بون المطبخ', 'Kitchen print failed'),
+        'bad',
+      );
+    } finally {
+      setKitchenPrintBusy(false);
+    }
+  }
+
+  async function handlePreviewKitchenOrder(order: OrderDetail) {
+    if (!branchId) return;
+    setKitchenPrintBusy(true);
+    try {
+      const res = await apiClient.getKitchenPrintHtml(order.id, branchId);
+      setKitchenPreview({
+        orderId: order.id,
+        label: `#${order.daily_order_number ?? order.id}`,
+        html: res.html,
+        paperWidth: res.paper_width_mm,
+      });
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر تحميل معاينة بون المطبخ', 'Failed to load kitchen ticket'),
+        'bad',
+      );
+    } finally {
+      setKitchenPrintBusy(false);
+    }
+  }
+
   if (!branchId) {
     return (
       <Alert tone="warn" title={t('تحديد الفرع مطلوب', 'Branch Selection Required')}>
@@ -1006,6 +1085,17 @@ export function CashierPosView({
           >
             {t('التفاصيل', 'Details')}
           </Button>
+          {!readOnly && (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="printer"
+              disabled={kitchenPrintBusy}
+              onClick={() => void handlePrintKitchenOrder(row.id)}
+            >
+              {t('بون المطبخ', 'Kitchen Slip')}
+            </Button>
+          )}
           {!readOnly && (
             <>
               {(row.status === 'pending' || row.status === 'preparing') && (
@@ -2257,43 +2347,72 @@ export function CashierPosView({
             <Button variant="secondary" onClick={() => setReceipt(null)}>
               {t('إغلاق', 'Close')}
             </Button>
-            <Button variant="secondary" icon="orders" onClick={() => window.print()}>
-              {t('طباعة المتصفح', 'Browser Print')}
-            </Button>
             <Button
-              variant="primary"
-              icon="printer"
-              loading={thermalBusy}
-              onClick={async () => {
-                if (!receipt || !branchId) return;
-                setThermalBusy(true);
-                try {
-                  const res = await apiClient.printInvoiceReceipt(receipt.id, {
-                    branch_id: branchId,
-                  });
-                  pushToast(
-                    res.dispatched_hardware
-                      ? t(`تمت الطباعة الحرارية (${res.printer_name})`, `Thermal slip sent (${res.printer_name})`)
-                      : t(`تم تجهيز معاينة الطابعة (${res.printer_name})`, `Prepared preview (${res.printer_name})`),
-                    'good',
-                  );
-                } catch (err) {
-                  pushToast(
-                    err instanceof ApiError ? err.message : t('تعذر الإرسال للطابعة الحرارية', 'Thermal print failed'),
-                    'bad',
-                  );
-                } finally {
-                  setThermalBusy(false);
+              variant="secondary"
+              icon="orders"
+              onClick={() => {
+                const win = receiptIframeRef.current?.contentWindow;
+                if (win) {
+                  win.focus();
+                  win.print();
+                } else {
+                  window.print();
                 }
               }}
             >
-              {t('طباعة حرارية ESC/POS', 'Thermal Print')}
+              {t('طباعة المتصفح', 'Browser Print')}
             </Button>
+            {!readOnly && (
+              <Button
+                variant="primary"
+                icon="printer"
+                loading={thermalBusy}
+                onClick={async () => {
+                  if (!receipt || !branchId) return;
+                  setThermalBusy(true);
+                  try {
+                    const res = await apiClient.printInvoiceReceipt(receipt.id, {
+                      branch_id: branchId,
+                    });
+                    pushToast(
+                      res.dispatched_hardware
+                        ? t(`تمت الطباعة الفورية (${res.printer_name})`, `Silent print sent (${res.printer_name})`)
+                        : t(`تم تجهيز معاينة الطابعة (${res.printer_name})`, `Prepared preview (${res.printer_name})`),
+                      'good',
+                    );
+                  } catch (err) {
+                    pushToast(
+                      err instanceof ApiError ? err.message : t('تعذر الإرسال للطابعة', 'Print failed'),
+                      'bad',
+                    );
+                  } finally {
+                    setThermalBusy(false);
+                  }
+                }}
+              >
+                {t('طباعة فورية (المحرك المدمج)', 'Instant Silent Print')}
+              </Button>
+            )}
           </>
         }
       >
-        {receipt && (
+        {receipt && receiptHtml ? (
+          <div className="prn-html-frame-wrap">
+            <iframe
+              ref={receiptIframeRef}
+              title={`Receipt #${receipt.id}`}
+              className="prn-html-frame"
+              style={{ width: receiptPaperWidth <= 58 ? 240 : 320 }}
+              srcDoc={receiptHtml}
+            />
+          </div>
+        ) : receipt && (
           <div className="pos-receipt-sheet">
+            {receiptHtmlLoading && (
+              <div className="ids-muted" style={{ textAlign: 'center', fontSize: 12, marginBottom: 8 }}>
+                {t('جاري تحميل قالب الطباعة...', 'Loading print template...')}
+              </div>
+            )}
             <div style={{ textAlign: 'center', borderBottom: '1px dashed var(--ids-border-strong)', paddingBottom: 10 }}>
               {receipt.cafe_logo && (
                 <img
@@ -2400,9 +2519,31 @@ export function CashierPosView({
             : ''
         }
         footer={
-          <Button variant="secondary" onClick={() => setOrderDetailsTarget(null)}>
-            {t('إغلاق', 'Close')}
-          </Button>
+          orderDetailsTarget ? (
+            <>
+              <Button variant="secondary" onClick={() => setOrderDetailsTarget(null)}>
+                {t('إغلاق', 'Close')}
+              </Button>
+              <Button
+                variant="secondary"
+                icon="orders"
+                loading={kitchenPrintBusy}
+                onClick={() => void handlePreviewKitchenOrder(orderDetailsTarget)}
+              >
+                {t('معاينة بون المطبخ', 'Preview Kitchen Slip')}
+              </Button>
+              {!readOnly && (
+                <Button
+                  variant="primary"
+                  icon="printer"
+                  loading={kitchenPrintBusy}
+                  onClick={() => void handlePrintKitchenOrder(orderDetailsTarget.id)}
+                >
+                  {t('طباعة بون المطبخ', 'Print Kitchen Slip')}
+                </Button>
+              )}
+            </>
+          ) : null
         }
       >
         {orderDetailsTarget && (
@@ -2445,6 +2586,61 @@ export function CashierPosView({
                 {moneyFmt(orderDetailsTarget.amount)} {currencySymbol}
               </span>
             </div>
+          </div>
+        )}
+      </Dialog>
+
+      {/* Kitchen Ticket Preview & Print Dialog */}
+      <Dialog
+        open={Boolean(kitchenPreview)}
+        onClose={() => setKitchenPreview(null)}
+        title={
+          kitchenPreview
+            ? t(`بون المطبخ ${kitchenPreview.label}`, `Kitchen Ticket ${kitchenPreview.label}`)
+            : ''
+        }
+        footer={
+          kitchenPreview ? (
+            <>
+              <Button variant="secondary" onClick={() => setKitchenPreview(null)}>
+                {t('إغلاق', 'Close')}
+              </Button>
+              <Button
+                variant="secondary"
+                icon="orders"
+                onClick={() => {
+                  const win = kitchenIframeRef.current?.contentWindow;
+                  if (win) {
+                    win.focus();
+                    win.print();
+                  }
+                }}
+              >
+                {t('طباعة المتصفح', 'Browser Print')}
+              </Button>
+              {!readOnly && (
+                <Button
+                  variant="primary"
+                  icon="printer"
+                  loading={kitchenPrintBusy}
+                  onClick={() => void handlePrintKitchenOrder(kitchenPreview.orderId)}
+                >
+                  {t('طباعة فورية (المحرك المدمج)', 'Instant Silent Print')}
+                </Button>
+              )}
+            </>
+          ) : null
+        }
+      >
+        {kitchenPreview && (
+          <div className="prn-html-frame-wrap">
+            <iframe
+              ref={kitchenIframeRef}
+              title={`Kitchen Ticket ${kitchenPreview.label}`}
+              className="prn-html-frame"
+              style={{ width: kitchenPreview.paperWidth <= 58 ? 240 : 320 }}
+              srcDoc={kitchenPreview.html}
+            />
           </div>
         )}
       </Dialog>

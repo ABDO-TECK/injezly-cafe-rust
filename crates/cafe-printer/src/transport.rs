@@ -1,13 +1,62 @@
 //! Native thermal printer transports (TCP/9100, Windows Print Spooler RAW, raw device, preview)
 //! and OS printer + LAN IPv4 discovery helpers.
 
+use std::future::Future;
 use std::net::UdpSocket;
+use std::pin::Pin;
 use std::str::FromStr;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrinterPrintMode {
+    HtmlSilent,
+    EscPosRaw,
+}
+
+impl PrinterPrintMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::HtmlSilent => "html_silent",
+            Self::EscPosRaw => "escpos_raw",
+        }
+    }
+}
+
+impl FromStr for PrinterPrintMode {
+    type Err = PrinterError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim() {
+            "html_silent" => Ok(Self::HtmlSilent),
+            "escpos_raw" => Ok(Self::EscPosRaw),
+            other => Err(PrinterError::InvalidTarget(format!(
+                "وضع الطباعة غير معروف: {other}"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HtmlPrintRequest {
+    pub printer_name: String,
+    pub html: String,
+    pub paper_width_mm: i32,
+    pub copies: u8,
+    pub document_title: String,
+}
+
+pub type HtmlPrintFuture =
+    Pin<Box<dyn Future<Output = Result<DispatchOutcome, PrinterError>> + Send>>;
+
+/// Platform-provided silent HTML printer engine (embedded WebView2 on Windows desktop).
+pub trait HtmlPrintBackend: Send + Sync {
+    fn print_html(&self, request: HtmlPrintRequest) -> HtmlPrintFuture;
+    fn backend_name(&self) -> &'static str;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrinterConnectionType {

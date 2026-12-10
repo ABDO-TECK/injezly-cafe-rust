@@ -339,6 +339,27 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
     }
   }
 
+  async function handlePrintKitchenTicket(orderId: number) {
+    if (!branchId) return;
+    setBusy(true);
+    try {
+      const res = await apiClient.printKitchenTicket(orderId, { branch_id: branchId });
+      pushToast(
+        res.dispatched_hardware
+          ? t(`تمت طباعة بون المطبخ (${res.printer_name})`, `Kitchen ticket printed (${res.printer_name})`)
+          : t(`تم تجهيز معاينة بون المطبخ (${res.printer_name})`, `Prepared kitchen preview (${res.printer_name})`),
+        'good',
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر طباعة بون المطبخ', 'Kitchen print failed'),
+        'bad',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleRemoveOrderItem(orderId: number, itemId: number) {
     if (!branchId) return;
     setBusy(true);
@@ -671,6 +692,17 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
           <Button variant="secondary" size="compact" onClick={() => setInspectedOrder(r)}>
             {t('تفاصيل', 'Details')}
           </Button>
+          {!isReadOnly && r.status !== 'cancelled' && (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="printer"
+              disabled={busy}
+              onClick={() => void handlePrintKitchenTicket(r.id)}
+            >
+              {t('بون المطبخ', 'Kitchen Slip')}
+            </Button>
+          )}
           {!isReadOnly && r.status !== 'completed' && r.status !== 'cancelled' && (
             <Button
               variant="secondary"
@@ -1157,6 +1189,17 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
                         >
                           {t('التفاصيل', 'Details')}
                         </Button>
+                        {!isReadOnly && (
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            icon="printer"
+                            disabled={busy}
+                            onClick={() => void handlePrintKitchenTicket(tb.active_order_id!)}
+                          >
+                            {t('بون المطبخ', 'Kitchen Slip')}
+                          </Button>
+                        )}
                       </>
                     ) : !isReadOnly ? (
                       <>
@@ -1305,6 +1348,16 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
               <Button variant="secondary" disabled={busy} onClick={() => setInspectedOrder(null)}>
                 {t('إغلاق', 'Close')}
               </Button>
+              {!isReadOnly && inspectedOrder.status !== 'cancelled' && (
+                <Button
+                  variant="secondary"
+                  icon="printer"
+                  disabled={busy}
+                  onClick={() => void handlePrintKitchenTicket(inspectedOrder.id)}
+                >
+                  {t('طباعة بون المطبخ', 'Print Kitchen Slip')}
+                </Button>
+              )}
               {!isReadOnly && inspectedOrder.status !== 'completed' && inspectedOrder.status !== 'cancelled' && (
                 <Button
                   variant="secondary"

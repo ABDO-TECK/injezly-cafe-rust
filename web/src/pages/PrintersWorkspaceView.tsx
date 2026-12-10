@@ -20,6 +20,7 @@ import {
   type PrintDispatchPayload,
   type PrintJobRecord,
   type PrinterConnectionType,
+  type PrinterPrintMode,
   type PrinterRecord,
   type PrinterRole,
   type UserRole,
@@ -58,7 +59,8 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
   const [editing, setEditing] = useState<PrinterRecord | null>(null);
   const [name, setName] = useState('');
   const [role, setRole] = useState<PrinterRole>('receipt');
-  const [connType, setConnType] = useState<PrinterConnectionType>('network_tcp');
+  const [connType, setConnType] = useState<PrinterConnectionType>('windows_spooler');
+  const [printMode, setPrintMode] = useState<PrinterPrintMode>('html_silent');
   const [target, setTarget] = useState('');
   const [paperWidth, setPaperWidth] = useState('80');
   const [copies, setCopies] = useState('1');
@@ -138,6 +140,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       setName(item.name);
       setRole(item.role);
       setConnType(item.connection_type);
+      setPrintMode(item.print_mode ?? 'html_silent');
       setTarget(item.target);
       setPaperWidth(String(item.paper_width_mm));
       setCopies(String(item.copies));
@@ -150,8 +153,9 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     } else {
       setName('');
       setRole('receipt');
-      setConnType('network_tcp');
-      setTarget('192.168.1.200:9100');
+      setConnType('windows_spooler');
+      setPrintMode('html_silent');
+      setTarget('');
       setPaperWidth('80');
       setCopies('1');
       setCodepage('0');
@@ -174,6 +178,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
         name: name.trim(),
         role,
         connection_type: connType,
+        print_mode: printMode,
         target: connType === 'preview_only' ? '' : target.trim(),
         paper_width_mm: Number(paperWidth) || 80,
         copies: Number(copies) || 1,
@@ -281,11 +286,16 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     },
     {
       key: 'transport',
-      header: t('البروتوكول', 'Transport'),
+      header: t('البروتوكول والوضع', 'Transport & Mode'),
       render: (row) => (
-        <span className="ids-mono" style={{ fontSize: 12 }}>
-          {row.connection_type} · {row.paper_width_mm}mm
-        </span>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className="ids-mono" style={{ fontSize: 12 }}>
+            {row.connection_type} · {row.paper_width_mm}mm
+          </span>
+          <Badge tone={row.print_mode === 'html_silent' ? 'accent' : 'neutral'}>
+            {row.print_mode === 'html_silent' ? t('HTML صامت', 'Silent HTML') : 'ESC/POS'}
+          </Badge>
+        </div>
       ),
     },
     {
@@ -390,7 +400,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     <div className="prn-wrap">
       <header className="prn-head">
         <div>
-          <div className="ids-eyebrow">{t('المرحلة 7 · الطباعة الحرارية وتغليف التثبيت', 'STAGE 7 · NATIVE ESC/POS & MASTER NODE')}</div>
+          <div className="ids-eyebrow">{t('المرحلة 14 · محرك الطباعة الصامت المدمج (بديل QZ Tray)', 'STAGE 14 · EMBEDDED SILENT HTML PRINT ENGINE')}</div>
           <h1>{t('الطابعات الحرارية وعقدة سطح المكتب', 'Thermal Printers & Master Node')}</h1>
         </div>
 
@@ -462,6 +472,21 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
               icon="printer"
               tone="good"
             />
+            <StatCard
+              label={t('محرك الطباعة المدمج', 'Embedded Print Engine')}
+              value={
+                nodeInfo.html_print_available
+                  ? t('نشط (تطبيق واحد)', 'Active (Single App)')
+                  : t('خادم LAN فقط', 'LAN Server Only')
+              }
+              hint={
+                nodeInfo.html_print_available
+                  ? t('WebView2 الصامت بدون QZ Tray', 'WebView2 Silent · No QZ Tray')
+                  : t('شغّل InjezlyCafe.exe للطباعة الصامتة', 'Run InjezlyCafe.exe for silent HTML')
+              }
+              icon="check"
+              tone={nodeInfo.html_print_available ? 'good' : 'warn'}
+            />
           </div>
 
           <div className="prn-lan-chips">
@@ -506,6 +531,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   setName(q);
                   setRole('receipt');
                   setConnType('windows_spooler');
+                  setPrintMode('html_silent');
                   setTarget(q);
                   setPaperWidth('80');
                   setCopies('1');
@@ -527,7 +553,10 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
 
       <Surface
         title={t('الطابعات الحرارية المسجلة للفرع', 'Branch Thermal Printers')}
-        subtitle={t('إرسال مباشر بأوامر ESC/POS عبر الشبكة TCP/9100 أو Windows Spooler RAW بدون QZ Tray', 'Native ESC/POS over TCP/9100, Windows Spooler RAW, or raw device without QZ Tray')}
+        subtitle={t(
+          'طباعة صامتة مدمجة بتصميم الفاتورة الكامل (WebView2) أو أوامر ESC/POS خام عبر TCP/9100 بدون أي برامج خارجية مثل QZ Tray',
+          'Built-in silent HTML receipt/ticket printing (WebView2) or raw ESC/POS over TCP/9100 — zero external QZ Tray required',
+        )}
         noPadding
       >
         <DataTable
@@ -593,15 +622,42 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
             <Select
               label={t('طريقة الاتصال', 'Connection Type')}
               options={[
+                { value: 'windows_spooler', label: t('طابعة ويندوز المدمجة (Windows Spooler)', 'Windows Spooler (Recommended)') },
                 { value: 'network_tcp', label: 'TCP/IP LAN (Port 9100)' },
-                { value: 'windows_spooler', label: 'Windows Spooler RAW' },
                 { value: 'raw_device', label: 'USB / Serial Device Path' },
                 { value: 'preview_only', label: t('معاينة / محاكاة فقط', 'Preview Only (Dry Run)') },
               ]}
               value={connType}
-              onChange={(e) => setConnType(e.target.value as PrinterConnectionType)}
+              onChange={(e) => {
+                const nextConn = e.target.value as PrinterConnectionType;
+                setConnType(nextConn);
+                setPrintMode(
+                  nextConn === 'windows_spooler' || nextConn === 'preview_only'
+                    ? 'html_silent'
+                    : 'escpos_raw',
+                );
+              }}
             />
           </div>
+
+          <Select
+            label={t('وضع الطباعة والتنسيق', 'Print Mode & Layout')}
+            options={[
+              {
+                value: 'html_silent',
+                label: t(
+                  'طباعة HTML صامتة مدمجة (تصميم الفاتورة والمطبخ الكامل · بديل QZ Tray)',
+                  'Embedded Silent HTML (Legacy Full Receipt & Kitchen Layout · No QZ Tray)',
+                ),
+              },
+              {
+                value: 'escpos_raw',
+                label: t('أوامر ESC/POS خام (لطابعات TCP/9100 أو Raw USB)', 'Raw ESC/POS Bytes (TCP/9100 or Raw USB)'),
+              },
+            ]}
+            value={printMode}
+            onChange={(e) => setPrintMode(e.target.value as PrinterPrintMode)}
+          />
 
           {connType !== 'preview_only' && (
             <Input
@@ -643,12 +699,14 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 value={copies}
                 onChange={(e) => setCopies(e.target.value)}
               />
-              <Input
-                label="Codepage"
-                mono
-                value={codepage}
-                onChange={(e) => setCodepage(e.target.value)}
-              />
+              {printMode === 'escpos_raw' && (
+                <Input
+                  label="Codepage"
+                  mono
+                  value={codepage}
+                  onChange={(e) => setCodepage(e.target.value)}
+                />
+              )}
             </div>
           </div>
 
@@ -705,7 +763,18 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 {previewDispatch.connection_type} · {previewDispatch.bytes_count} B
               </Badge>
             </div>
-            <pre className="prn-paper-preview">{previewDispatch.preview_text || '(Cash drawer pulse)'}</pre>
+            {previewDispatch.preview_html ? (
+              <div className="prn-html-frame-wrap">
+                <iframe
+                  title="Print Slip Preview"
+                  className="prn-html-frame"
+                  style={{ width: previewDispatch.preview_html.includes('size: 58mm') ? 240 : 320 }}
+                  srcDoc={previewDispatch.preview_html}
+                />
+              </div>
+            ) : (
+              <pre className="prn-paper-preview">{previewDispatch.preview_text || '(Cash drawer pulse)'}</pre>
+            )}
             <div className="prn-hex-box">ESC/POS Header Hex: {previewDispatch.escpos_hex_prefix}</div>
           </div>
         )}

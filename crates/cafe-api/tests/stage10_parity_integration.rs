@@ -164,7 +164,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.11",
+        "0.2.0-beta.12",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

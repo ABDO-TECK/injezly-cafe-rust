@@ -1,6 +1,7 @@
 //! ESC/POS slip and ticket templates for receipts, kitchen display tickets, and test prints.
 
 use crate::escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
+use crate::html_templates::{build_kitchen_ticket_html, build_receipt_html, build_test_slip_html};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 
@@ -18,6 +19,7 @@ pub struct PrinterProfile {
 pub struct RenderedPrintJob {
     pub escpos_bytes: Vec<u8>,
     pub preview_text: String,
+    pub html_document: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,15 +35,30 @@ pub struct ReceiptDocument {
     pub invoice_id: i64,
     pub daily_order_number: Option<i32>,
     pub cafe_name: String,
+    pub cafe_logo: String,
+    pub logo_size: String,
     pub branch_name: String,
+    pub branch_address: String,
+    pub branch_phone: Option<String>,
     pub cashier_name: String,
     pub payment_method: String,
+    pub order_type: Option<String>,
+    pub table_number: Option<i32>,
+    pub waiter_name: Option<String>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
+    pub is_manual_invoice: bool,
     pub created_at_display: String,
+    pub created_date_display: String,
+    pub created_time_display: String,
     pub subtotal: Decimal,
     pub discount: Decimal,
     pub tax_rate: Decimal,
     pub tax_amount: Decimal,
     pub service_charge: Decimal,
+    pub service_charge_rate: Decimal,
     pub final_amount: Decimal,
     pub currency_symbol: String,
     pub receipt_footer: String,
@@ -62,12 +79,18 @@ pub struct KitchenTicketLineItem {
 pub struct KitchenTicketDocument {
     pub order_id: i64,
     pub daily_order_number: Option<i32>,
+    pub cafe_name: String,
     pub branch_name: String,
     pub order_type: String,
+    pub order_status: String,
     pub table_number: Option<i32>,
+    pub staff_name: Option<String>,
     pub customer_name: Option<String>,
     pub notes: Option<String>,
+    pub receipt_footer: String,
     pub created_at_display: String,
+    pub created_date_display: String,
+    pub created_time_display: String,
     pub items: Vec<KitchenTicketLineItem>,
 }
 
@@ -179,9 +202,11 @@ pub fn build_receipt_escpos(
     }
 
     let (escpos_bytes, preview_text) = b.into_parts();
+    let html_document = Some(build_receipt_html(doc, profile.paper_width_mm));
     RenderedPrintJob {
         escpos_bytes,
         preview_text,
+        html_document,
     }
 }
 
@@ -269,9 +294,11 @@ pub fn build_kitchen_ticket_escpos(
     }
 
     let (escpos_bytes, preview_text) = b.into_parts();
+    let html_document = Some(build_kitchen_ticket_html(doc, profile.paper_width_mm));
     RenderedPrintJob {
         escpos_bytes,
         preview_text,
+        html_document,
     }
 }
 
@@ -319,9 +346,17 @@ pub fn build_test_slip_escpos(
     }
 
     let (escpos_bytes, preview_text) = b.into_parts();
+    let html_document = Some(build_test_slip_html(
+        profile,
+        connection_label,
+        cafe_name,
+        branch_name,
+        timestamp_display,
+    ));
     RenderedPrintJob {
         escpos_bytes,
         preview_text,
+        html_document,
     }
 }
 
@@ -333,5 +368,6 @@ pub fn build_cash_drawer_kick() -> RenderedPrintJob {
     RenderedPrintJob {
         escpos_bytes,
         preview_text,
+        html_document: None,
     }
 }

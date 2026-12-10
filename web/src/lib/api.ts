@@ -1690,11 +1690,29 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getReceiptPrintHtml: (invoiceId: number, branchId?: number | null, paperWidthMm?: number) => {
+    const qs = new URLSearchParams();
+    if (branchId) qs.set('branch_id', String(branchId));
+    if (paperWidthMm) qs.set('paper_width_mm', String(paperWidthMm));
+    const q = qs.toString();
+    return apiFetch<PrintHtmlPreviewPayload>(
+      `/api/v1/print/receipt/${invoiceId}/html${q ? `?${q}` : ''}`,
+    );
+  },
   printKitchenTicket: (orderId: number, payload: PrintActionPayload = {}) =>
     apiFetch<PrintDispatchPayload>(`/api/v1/print/kitchen/${orderId}`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getKitchenPrintHtml: (orderId: number, branchId?: number | null, paperWidthMm?: number) => {
+    const qs = new URLSearchParams();
+    if (branchId) qs.set('branch_id', String(branchId));
+    if (paperWidthMm) qs.set('paper_width_mm', String(paperWidthMm));
+    const q = qs.toString();
+    return apiFetch<PrintHtmlPreviewPayload>(
+      `/api/v1/print/kitchen/${orderId}/html${q ? `?${q}` : ''}`,
+    );
+  },
   openCashDrawer: (payload: PrintActionPayload = {}) =>
     apiFetch<PrintDispatchPayload>('/api/v1/print/cash-drawer', {
       method: 'POST',
@@ -1739,6 +1757,7 @@ export type PrinterConnectionType =
   | 'windows_spooler'
   | 'raw_device'
   | 'preview_only';
+export type PrinterPrintMode = 'html_silent' | 'escpos_raw';
 
 export interface NodeInfoPayload {
   version: string;
@@ -1749,6 +1768,8 @@ export interface NodeInfoPayload {
   lan_urls: string[];
   backup_dir: string;
   uptime_seconds: number;
+  html_print_engine: string;
+  html_print_available: boolean;
 }
 
 export interface SystemPrintersPayload {
@@ -1762,6 +1783,7 @@ export interface PrinterRecord {
   name: string;
   role: PrinterRole;
   connection_type: PrinterConnectionType;
+  print_mode: PrinterPrintMode;
   target: string;
   paper_width_mm: number;
   copies: number;
@@ -1780,6 +1802,7 @@ export interface PrinterUpsertPayload {
   name: string;
   role: PrinterRole;
   connection_type: PrinterConnectionType;
+  print_mode?: PrinterPrintMode;
   target: string;
   paper_width_mm: number;
   copies: number;
@@ -1809,10 +1832,18 @@ export interface PrintDispatchPayload {
   job: PrintJobRecord;
   printer_name: string;
   connection_type: string;
+  print_mode?: string;
   dispatched_hardware: boolean;
   bytes_count: number;
   escpos_hex_prefix: string;
   preview_text: string;
+  preview_html?: string | null;
+}
+
+export interface PrintHtmlPreviewPayload {
+  html: string;
+  paper_width_mm: number;
+  title: string;
 }
 
 export interface PrintActionPayload {

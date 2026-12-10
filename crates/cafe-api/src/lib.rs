@@ -45,6 +45,7 @@ pub struct AppState {
     pub install_dir: PathBuf,
     pub updates_dir: PathBuf,
     pub restart_tx: Option<Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>>,
+    pub html_printer: Option<Arc<dyn cafe_printer::HtmlPrintBackend>>,
     pub node_mode: &'static str,
     pub bind_host: String,
     pub bind_port: u16,
@@ -80,6 +81,7 @@ impl AppState {
             install_dir,
             updates_dir,
             restart_tx: None,
+            html_printer: None,
             node_mode: "lan-server",
             bind_host: "0.0.0.0".to_string(),
             bind_port: 8080,
@@ -108,6 +110,14 @@ impl AppState {
         tx: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
     ) -> Self {
         self.restart_tx = Some(tx);
+        self
+    }
+
+    pub fn with_html_printer(
+        mut self,
+        backend: Arc<dyn cafe_printer::HtmlPrintBackend>,
+    ) -> Self {
+        self.html_printer = Some(backend);
         self
     }
 
@@ -451,8 +461,16 @@ pub fn api_routes() -> Router<AppState> {
             post(printing::post_print_receipt),
         )
         .route(
+            "/print/receipt/{invoice_id}/html",
+            get(printing::get_receipt_print_html),
+        )
+        .route(
             "/print/kitchen/{order_id}",
             post(printing::post_print_kitchen),
+        )
+        .route(
+            "/print/kitchen/{order_id}/html",
+            get(printing::get_kitchen_print_html),
         )
         .route("/print/cash-drawer", post(printing::post_open_cash_drawer))
         .route(
@@ -523,7 +541,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.11",
+                "0.2.0-beta.12",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -559,7 +577,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.11",
+                "0.2.0-beta.12",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -589,7 +607,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.11",
+                "0.2.0-beta.12",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -618,7 +636,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.11",
+                "0.2.0-beta.12",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

@@ -1,9 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod embedded_pg;
+mod silent_print;
 
 use cafe_api::AppState;
-use cafe_printer::{detect_lan_ipv4_addresses, dispatch_escpos, PrinterConnectionType};
+use cafe_printer::{
+    detect_lan_ipv4_addresses, dispatch_escpos, HtmlPrintBackend, PrinterConnectionType,
+};
+use silent_print::{start_silent_print_worker, DesktopSilentPrintBackend, PRINT_WORKER_LABEL};
 use cafe_security::activation::{
     generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
 };
@@ -17,7 +21,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tokio::sync::oneshot;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -164,6 +168,7 @@ fn spawn_embedded_server(
     pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>>,
     shutdown_rx: oneshot::Receiver<()>,
     restart_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    html_printer: Arc<dyn HtmlPrintBackend>,
 ) {
     std::thread::spawn(move || {
         let mut effective_db_url = std::env::var("DATABASE_URL")
@@ -277,6 +282,7 @@ fn spawn_embedded_server(
             .with_backup_dir(runtime.backup_dir.clone())
             .with_update_paths(install_dir, runtime.data_dir.join("updates"))
             .with_restart_trigger(restart_tx_slot)
+            .with_html_printer(html_printer)
             .with_node_meta(
                 "desktop-master",
                 runtime.bind_host.clone(),
@@ -416,6 +422,9 @@ fn main() {
         }
     });
 
+    let (silent_printer_backend, silent_print_rx) = DesktopSilentPrintBackend::new();
+    let html_printer: Arc<dyn HtmlPrintBackend> = Arc::new(silent_printer_backend);
+
     spawn_embedded_server(
         is_production,
         activation_salt,
@@ -424,28 +433,42 @@ fn main() {
         pg_handle_slot.clone(),
         shutdown_rx,
         restart_tx_slot,
+        html_printer,
     );
 
     let shutdown_for_window = shutdown_once.clone();
     let tx_for_window = shutdown_tx_slot.clone();
     let pg_for_window = pg_handle_slot.clone();
     let data_for_window = app_data_dir.clone();
+    let mut print_rx_slot = Some(silent_print_rx);
 
     let app = tauri::Builder::default()
         .manage(runtime)
+        .setup(move |app| {
+            if let Some(rx) = print_rx_slot.take() {
+                start_silent_print_worker(app.handle().clone(), rx);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             desktop_node_info,
             list_system_printers,
             dispatch_raw_escpos_bytes
         ])
-        .on_window_event(move |_window, event| {
+        .on_window_event(move |window, event| {
             if let WindowEvent::CloseRequested { .. } = event {
-                perform_clean_shutdown(
-                    &shutdown_for_window,
-                    &tx_for_window,
-                    &pg_for_window,
-                    &data_for_window,
-                );
+                if window.label() == "main" {
+                    if let Some(worker) = window.app_handle().get_webview_window(PRINT_WORKER_LABEL) {
+                        let _ = worker.destroy();
+                    }
+                    perform_clean_shutdown(
+                        &shutdown_for_window,
+                        &tx_for_window,
+                        &pg_for_window,
+                        &data_for_window,
+                    );
+                    window.app_handle().exit(0);
+                }
             }
         })
         .build(tauri::generate_context!())
