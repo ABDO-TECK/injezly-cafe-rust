@@ -400,7 +400,7 @@ fn main() {
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let shutdown_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>> =
         Arc::new(Mutex::new(Some(shutdown_tx)));
-    let (restart_tx, mut restart_rx) = oneshot::channel::<()>();
+    let (restart_tx, restart_rx) = oneshot::channel::<()>();
     let restart_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>> =
         Arc::new(Mutex::new(Some(restart_tx)));
     let shutdown_once = Arc::new(AtomicBool::new(false));

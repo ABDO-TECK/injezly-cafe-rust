@@ -216,7 +216,7 @@ async fn execute_print_job(
 
     worker
         .with_webview(move |webview| {
-            let start_res: Result<(), PrinterError> = unsafe {
+            let start_res: Result<(), PrinterError> = (|| unsafe {
                 let controller = webview.controller();
                 let core = controller.CoreWebView2().map_err(|e| {
                     PrinterError::Io(format!("تعذر الوصول إلى CoreWebView2: {e}"))
@@ -289,7 +289,7 @@ async fn execute_print_job(
                 webview16
                     .Print(&settings, &handler)
                     .map_err(|e| PrinterError::Io(format!("فشل تشغيل الطباعة الصامتة: {e}")))
-            };
+            })();
 
             if let Err(e) = start_res {
                 tracing::error!("silent print setup failed: {e}");

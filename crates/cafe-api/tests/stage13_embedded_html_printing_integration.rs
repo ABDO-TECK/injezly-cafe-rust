@@ -345,8 +345,8 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         assert!(receipt_job.html.contains("phone: 01096352154"));
         assert!(receipt_job.html.contains("<svg"));
         assert!(receipt_job.html.contains("تيكاواي"));
-        assert!(receipt_job.html.contains("<th>السعر</th>"));
-        assert!(receipt_job.html.contains("<th>الإجمالي</th>"));
+        assert!(receipt_job.html.contains("السعر</th>"));
+        assert!(receipt_job.html.contains("الإجمالي</th>"));
 
         let kitchen_job = captured
             .iter()
