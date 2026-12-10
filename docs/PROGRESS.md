@@ -1,17 +1,17 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.11` (Pre-release منشور على GitHub — واكتملت تعديلات `v0.2.0-beta.12` على `main` والوسم `v0.2.0-beta.12` مرفوع بعد نجاح `CI` Run `48611330191`، بانتظار إعادة تشغيل `Release Build` بعد معالجة حد فوترة/دقائق GitHub Actions)
-- **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.12` (`Pre-release` منشور على GitHub عبر `Release Build` Run `48613035943`)
+- **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 14 (`v0.2.0-beta.12` — Issue `#6`) — محرك الطباعة الصامت المدمج (`WebView2`) وقوالب الفاتورة وبون المطبخ المطابقة للنظام القديم
-- **الخطوة القادمة:** معالجة حد الفوترة/الدقائق على GitHub Actions وإعادة تشغيل `Release Build` للوسم `v0.2.0-beta.12` ثم إغلاق التذكرة `#6`
+- **المرحلة الحالية:** المرحلة 14 (`v0.2.0-beta.12` — Issue `#6`) مكتملة ومنشورة — محرك الطباعة الصامت المدمج (`WebView2`) وقوالب الفاتورة وبون المطبخ المطابقة للنظام القديم
+- **الخطوة القادمة:** اختبار الطباعة الصامتة ميدانياً على الطابعة الحرارية، وبناء التحديثات القادمة (مثل نقل `INJEZLY_ACTIVATION_SALT` إلى `GitHub Secrets` قبل الإصدار المستقر)
 
 ---
 
 ## سجل المراحل
 
-### محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة وبون المطبخ (`v0.2.0-beta.12` · Issue `#6`) 🔄 بانتظار نشر الإصدار
+### محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة وبون المطبخ (`v0.2.0-beta.12` · Issue `#6`) ✅
 - **ما تم تنفيذه:**
   - **توسعة قاعدة البيانات والمستودعات (`0004_printer_html_mode.sql`, `printer_repo.rs`, `pos_repo.rs`):**
     - إضافة عمود `print_mode` (`html_silent` / `escpos_raw`) لجدول `printers` مع تعيين افتراضي ذكي (`html_silent` لطابعات `windows_spooler`/`preview_only` و`escpos_raw` لطابعات `network_tcp`/`raw_device`).
@@ -25,9 +25,13 @@
     - إضافة مسارات `GET /api/v1/print/receipt/{invoice_id}/html` و`GET /api/v1/print/kitchen/{order_id}/html`، ودعم اختيار `print_mode` في إعدادات الطابعات ومؤشر جاهزية المحرك المدمج، ومعاينة الفاتورة وبون المطبخ بالـ `iframe` وطباعتهما مباشرة من الكاشير والنادل.
 - **نتائج الاختبارات والبناء على GitHub:**
   - `CI` Run `48611330191` (على Commit `85afbbf`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في 16ث، `Tauri v2 Desktop Check (Windows)` في 7د42ث، `Rust Workspace + PostgreSQL Tests` في 5د46ث شاملة `clippy -D warnings` وجميع اختبارات التكامل `stage1`–`stage13` شاملة `stage13_embedded_html_printing_integration` و`cargo fmt --all -- --check`).
-  - `Release Build (Alpha / Beta / Stable)` Run `48613035943` للوسم `v0.2.0-beta.12`: لم يبدأ التنفيذ على مشغّل GitHub بسبب تعليق/تجاوز حد الفوترة على حساب GitHub Actions.
+  - `Release Build (Alpha / Beta / Stable)` Run `48613035943` للوسم `v0.2.0-beta.12`: نجح (`9m31s`) مع توليد والتحقق من ملف الفرق الثنائي `v0.2.0-beta.11 → v0.2.0-beta.12`، ونُشر على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.12`:
+    - `Injezly-Cafe-delta-0.2.0-beta.11-to-0.2.0-beta.12.injzpatch` (**3.79 MB** / `3,971,514` بايت)
+    - `Injezly-Cafe-0.2.0-beta.12-app-files.zip` (**13.64 MB** / `14,305,848` بايت)
+    - `Injezly-Cafe-0.2.0-beta.12-Windows-x64-Setup.exe` (**48.14 MB** / `50,483,548` بايت)
+    - `update-manifest.json` (`3,634` بايت) و`SHA256SUMS.txt` (`439` بايت)
 - **أين توقفنا:**
-  - الكود مدمج ومتحقق منه عبر `CI` والوسم `v0.2.0-beta.12` مرفوع، والتذكرة `#6` تبقى مفتوحة لحين إعادة تشغيل `Release Build` بنجاح.
+  - التذكرة `#6` مغلقة بالإصدار `v0.2.0-beta.12`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### دورة التحصيل والتوصيل وشاشة الكاشير الواحدة ولوحة الباريستا وضبط الصلاحيات (`v0.2.0-beta.11` · Issue `#5`) ✅
 - **ما تم تنفيذه:**
