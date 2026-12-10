@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub const PRINT_WORKER_LABEL: &str = "injezly-print-worker";
 
-struct SilentPrintJob {
+pub struct SilentPrintJob {
     request: HtmlPrintRequest,
     reply_tx: oneshot::Sender<Result<DispatchOutcome, PrinterError>>,
 }
@@ -30,9 +30,8 @@ impl HtmlPrintBackend for DesktopSilentPrintBackend {
         let tx = self.tx.clone();
         Box::pin(async move {
             let (reply_tx, reply_rx) = oneshot::channel();
-            tx.send(SilentPrintJob { request, reply_tx }).map_err(|_| {
-                PrinterError::Io("محرك الطباعة المدمج غير متاح حالياً".to_string())
-            })?;
+            tx.send(SilentPrintJob { request, reply_tx })
+                .map_err(|_| PrinterError::Io("محرك الطباعة المدمج غير متاح حالياً".to_string()))?;
             reply_rx.await.map_err(|_| {
                 PrinterError::Io("انقطع اتصال محرك الطباعة المدمج قبل اكتمال المهمة".to_string())
             })?
@@ -144,11 +143,14 @@ async fn execute_print_job(
                             if let Ok(mut t_guard) = token_slot_for_nav.lock() {
                                 *t_guard = Some(token);
                             }
-                            let wide_html: Vec<u16> =
-                                html_to_load.encode_utf16().chain(std::iter::once(0)).collect();
-                            core.NavigateToString(PCWSTR(wide_html.as_ptr())).map_err(|e| {
-                                PrinterError::Io(format!("تعذر تحميل HTML للطباعة: {e}"))
-                            })
+                            let wide_html: Vec<u16> = html_to_load
+                                .encode_utf16()
+                                .chain(std::iter::once(0))
+                                .collect();
+                            core.NavigateToString(PCWSTR(wide_html.as_ptr()))
+                                .map_err(|e| {
+                                    PrinterError::Io(format!("تعذر تحميل HTML للطباعة: {e}"))
+                                })
                         }
                     }
                     Err(e) => Err(PrinterError::Io(format!(
@@ -218,21 +220,22 @@ async fn execute_print_job(
         .with_webview(move |webview| {
             let start_res: Result<(), PrinterError> = (|| unsafe {
                 let controller = webview.controller();
-                let core = controller.CoreWebView2().map_err(|e| {
-                    PrinterError::Io(format!("تعذر الوصول إلى CoreWebView2: {e}"))
-                })?;
+                let core = controller
+                    .CoreWebView2()
+                    .map_err(|e| PrinterError::Io(format!("تعذر الوصول إلى CoreWebView2: {e}")))?;
                 let webview16: ICoreWebView2_16 = core.cast().map_err(|_| {
                     PrinterError::Io(
                         "إصدار WebView2 Runtime لا يدعم الطباعة الصامتة (يتطلب >= 1.0.1518.46)"
                             .to_string(),
                     )
                 })?;
-                let env6: ICoreWebView2Environment6 = webview.environment().cast().map_err(|e| {
-                    PrinterError::Io(format!("تعذر تهيئة بيئة إعدادات الطباعة: {e}"))
-                })?;
-                let settings = env6.CreatePrintSettings().map_err(|e| {
-                    PrinterError::Io(format!("تعذر إنشاء إعدادات الطباعة: {e}"))
-                })?;
+                let env6: ICoreWebView2Environment6 =
+                    webview.environment().cast().map_err(|e| {
+                        PrinterError::Io(format!("تعذر تهيئة بيئة إعدادات الطباعة: {e}"))
+                    })?;
+                let settings = env6
+                    .CreatePrintSettings()
+                    .map_err(|e| PrinterError::Io(format!("تعذر إنشاء إعدادات الطباعة: {e}")))?;
 
                 let _ = settings.SetOrientation(COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT);
                 let _ = settings.SetScaleFactor(1.0);

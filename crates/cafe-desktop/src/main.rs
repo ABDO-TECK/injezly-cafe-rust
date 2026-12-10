@@ -7,7 +7,6 @@ use cafe_api::AppState;
 use cafe_printer::{
     detect_lan_ipv4_addresses, dispatch_escpos, HtmlPrintBackend, PrinterConnectionType,
 };
-use silent_print::{start_silent_print_worker, DesktopSilentPrintBackend, PRINT_WORKER_LABEL};
 use cafe_security::activation::{
     generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
 };
@@ -15,6 +14,7 @@ use cafe_security::password::hash_password;
 use cafe_security::production::assert_safe_production_config;
 use embedded_pg::{EmbeddedPgOutcome, ManagedPgHandle};
 use serde::Serialize;
+use silent_print::{start_silent_print_worker, DesktopSilentPrintBackend, PRINT_WORKER_LABEL};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -458,7 +458,8 @@ fn main() {
         .on_window_event(move |window, event| {
             if let WindowEvent::CloseRequested { .. } = event {
                 if window.label() == "main" {
-                    if let Some(worker) = window.app_handle().get_webview_window(PRINT_WORKER_LABEL) {
+                    if let Some(worker) = window.app_handle().get_webview_window(PRINT_WORKER_LABEL)
+                    {
                         let _ = worker.destroy();
                     }
                     perform_clean_shutdown(

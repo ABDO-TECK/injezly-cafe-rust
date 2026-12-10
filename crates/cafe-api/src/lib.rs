@@ -113,10 +113,7 @@ impl AppState {
         self
     }
 
-    pub fn with_html_printer(
-        mut self,
-        backend: Arc<dyn cafe_printer::HtmlPrintBackend>,
-    ) -> Self {
+    pub fn with_html_printer(mut self, backend: Arc<dyn cafe_printer::HtmlPrintBackend>) -> Self {
         self.html_printer = Some(backend);
         self
     }

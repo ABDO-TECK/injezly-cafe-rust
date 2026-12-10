@@ -176,7 +176,14 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     let waiter_token = login_as(&state, "stage13_waiter", "waiterPass#13", "10.0.13.2").await;
 
     // 1. Node info exposes embedded HTML silent print engine availability
-    let node_resp = api_call(&state, "GET", "/api/v1/system/node-info", &cashier_token, None).await;
+    let node_resp = api_call(
+        &state,
+        "GET",
+        "/api/v1/system/node-info",
+        &cashier_token,
+        None,
+    )
+    .await;
     assert_eq!(node_resp.status(), StatusCode::OK);
     let node_json = body_json(node_resp).await;
     assert_eq!(node_json["html_print_available"], true);
@@ -356,9 +363,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         assert!(kitchen_job.html.contains("<th>الملاحظات</th>"));
         assert!(kitchen_job.html.contains("رغوة زيادة"));
         assert!(kitchen_job.html.contains("بدون سكر"));
-        assert!(kitchen_job
-            .html
-            .contains("ملاحظة: هذا ليس إيصالاً نهائياً"));
+        assert!(kitchen_job.html.contains("ملاحظة: هذا ليس إيصالاً نهائياً"));
     }
 
     // 6. HTML preview endpoints (80mm & 58mm) for Cashier and Waiter

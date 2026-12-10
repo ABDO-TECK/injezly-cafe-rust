@@ -371,7 +371,11 @@ pub fn build_receipt_html(doc: &ReceiptDocument, paper_width_mm: i32) -> String 
             body.push_str(
                 "        <div class=\"info-row\"><span>نوع الطلب:</span><span>دليفري</span></div>\n",
             );
-            if let Some(cname) = doc.customer_name.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(cname) = doc
+                .customer_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 let _ = writeln!(
                     body,
                     "        <div class=\"info-row\"><span>اسم العميل:</span><span>{}</span></div>",
@@ -412,7 +416,11 @@ pub fn build_receipt_html(doc: &ReceiptDocument, paper_width_mm: i32) -> String 
             body.push_str(
                 "        <div class=\"info-row\"><span>نوع الطلب:</span><span>تيكاواي</span></div>\n",
             );
-            if let Some(cname) = doc.customer_name.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(cname) = doc
+                .customer_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
                 let _ = writeln!(
                     body,
                     "        <div class=\"info-row\"><span>اسم العميل:</span><span>{}</span></div>",
@@ -590,11 +598,7 @@ pub fn build_receipt_html(doc: &ReceiptDocument, paper_width_mm: i32) -> String 
                 escape_html(&doc.branch_address)
             );
         }
-        if let Some(phone) = doc
-            .branch_phone
-            .as_deref()
-            .filter(|p| !p.trim().is_empty())
-        {
+        if let Some(phone) = doc.branch_phone.as_deref().filter(|p| !p.trim().is_empty()) {
             let _ = writeln!(
                 body,
                 "      <p><strong>الهاتف:</strong> {}</p>",
@@ -612,7 +616,9 @@ pub fn build_receipt_html(doc: &ReceiptDocument, paper_width_mm: i32) -> String 
     let _ = writeln!(body, "    <p>{}</p>", escape_html_nl2br(footer_msg));
     body.push_str("  </div>\n");
 
-    body.push_str("  <div class=\"footer-text\">powered by injezly<br />phone: 01096352154</div>\n");
+    body.push_str(
+        "  <div class=\"footer-text\">powered by injezly<br />phone: 01096352154</div>\n",
+    );
     body.push_str("</div>\n");
 
     format!(

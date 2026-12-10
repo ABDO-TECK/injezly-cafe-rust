@@ -272,7 +272,11 @@ async fn dispatch_and_log(
     let prefix_len = spec.rendered.escpos_bytes.len().min(32);
     let hex_prefix = hex::encode(&spec.rendered.escpos_bytes[..prefix_len]);
 
-    let dispatch_result = match (conn_type, print_mode, spec.rendered.html_document.as_deref()) {
+    let dispatch_result = match (
+        conn_type,
+        print_mode,
+        spec.rendered.html_document.as_deref(),
+    ) {
         (PrinterConnectionType::WindowsSpooler, PrinterPrintMode::HtmlSilent, Some(html))
             if spec.job_type != "drawer_kick" =>
         {
