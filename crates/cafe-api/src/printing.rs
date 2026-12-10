@@ -81,7 +81,7 @@ fn require_kitchen_read_operator(auth: &AuthenticatedUser) -> Result<(), ApiErro
         | UserRole::BranchManager
         | UserRole::Cashier
         | UserRole::Waiter
-        | UserRole::Kitchen => Ok(()),
+        | UserRole::Employee => Ok(()),
     }
 }
 
