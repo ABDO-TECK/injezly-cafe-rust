@@ -1,15 +1,33 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار الحالي:** `v0.2.0-beta.11` (Pre-release منشور على GitHub — إعادة هيكلة دورة التحصيل والتحضير، نقطة البيع ذات الشاشة الواحدة، دورة توصيل الطيارين، شاشة الباريستا متعددة الأرقام والمؤقت التلقائي، تقييد الطابعات للكاشير، وقراءة مدير الفرع لصالة النادل، مع تحديث تفاضلي `2.77 MB` من `beta.10`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.11` (Pre-release منشور على GitHub — واكتملت تعديلات `v0.2.0-beta.12` على `main` والوسم `v0.2.0-beta.12` مرفوع بعد نجاح `CI` Run `48611330191`، بانتظار إعادة تشغيل `Release Build` بعد معالجة حد فوترة/دقائق GitHub Actions)
 - **المستودع الخاص:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة المكتملة:** المرحلة 13 (`v0.2.0-beta.11` — Issue `#5`) — دورة البيع والتوصيل والباريستا، الشاشة الواحدة للكاشير، مزامنة السلة، وضبط الصلاحيات
-- **الخطوة القادمة:** اختبار الترقية الحية إلى `v0.2.0-beta.11` تمهيداً لإطلاق نسخة `Stable`
+- **المرحلة الحالية:** المرحلة 14 (`v0.2.0-beta.12` — Issue `#6`) — محرك الطباعة الصامت المدمج (`WebView2`) وقوالب الفاتورة وبون المطبخ المطابقة للنظام القديم
+- **الخطوة القادمة:** معالجة حد الفوترة/الدقائق على GitHub Actions وإعادة تشغيل `Release Build` للوسم `v0.2.0-beta.12` ثم إغلاق التذكرة `#6`
 
 ---
 
 ## سجل المراحل
+
+### محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة وبون المطبخ (`v0.2.0-beta.12` · Issue `#6`) 🔄 بانتظار نشر الإصدار
+- **ما تم تنفيذه:**
+  - **توسعة قاعدة البيانات والمستودعات (`0004_printer_html_mode.sql`, `printer_repo.rs`, `pos_repo.rs`):**
+    - إضافة عمود `print_mode` (`html_silent` / `escpos_raw`) لجدول `printers` مع تعيين افتراضي ذكي (`html_silent` لطابعات `windows_spooler`/`preview_only` و`escpos_raw` لطابعات `network_tcp`/`raw_device`).
+    - إثراء `InvoiceReceipt` و`PosConfig` ببيانات الفرع (`address`, `phone`) وبيانات الطلب (`order_type`, `table_number`, `waiter_name`, `customer_*`, `driver_name`) وتنسيق الوقت (`time_format`) و`QR SVG` التلقائي عند خلو رابط `qr_code_url`.
+  - **قوالب الفاتورة وبون المطبخ المطابقة للنظام القديم (`crates/cafe-printer/src/html_templates.rs`, `templates.rs`, `transport.rs`):**
+    - بناء قوالب HTML/CSS مطابقة بالكامل لتصميم وقياسات النظام القديم (`80mm` و`58mm`، حدود `1.5pt solid #000000`، أحجام الخطوط `5mm`/`4.5mm`/`3.5mm`، أحجام الشعار `15mm`/`19mm`/`25mm`، جدول الفاتورة ذو 5 أعمدة، جدول بون المطبخ/الباريستا ذو 4 أعمدة، `QR Code` SVG `20mm×20mm`، وتذييل `powered by injezly` / `phone: 01096352154`).
+    - إضافة واجهة `HtmlPrintBackend` ومضاعفة الإخراج بحيث يولّد `RenderedPrintJob` كلاً من بايتات `ESC/POS` ومستند `HTML` الكامل معاً.
+  - **محرك الطباعة الصامت المدمج داخل تطبيق سطح المكتب (`crates/cafe-desktop/src/silent_print.rs`, `main.rs`, `Cargo.toml`):**
+    - دمج محرك طباعة HTML صامت متسلسل داخل `InjezlyCafe.exe` بدون أي تطبيق خارجي (بديل QZ Tray) باستخدام واجهات `WebView2` الأصلية (`ICoreWebView2_16::Print` + `ICoreWebView2PrintSettings2`) على نافذة خفية `injezly-print-worker` مع قياس الارتفاع الفعلي للرول وإرسال نبضة فتح درج النقدية عند الطباعة الصامتة للفواتير وإغلاق النظيف للنافذة الخفية عند إغلاق التطبيق.
+  - **مسارات المعاينة والطباعة والواجهة (`printing.rs`, `lib.rs`, `stage13_embedded_html_printing_integration.rs`, `PrintersWorkspaceView.tsx`, `CashierPosView.tsx`, `WaiterFloorView.tsx`):**
+    - إضافة مسارات `GET /api/v1/print/receipt/{invoice_id}/html` و`GET /api/v1/print/kitchen/{order_id}/html`، ودعم اختيار `print_mode` في إعدادات الطابعات ومؤشر جاهزية المحرك المدمج، ومعاينة الفاتورة وبون المطبخ بالـ `iframe` وطباعتهما مباشرة من الكاشير والنادل.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `48611330191` (على Commit `85afbbf`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في 16ث، `Tauri v2 Desktop Check (Windows)` في 7د42ث، `Rust Workspace + PostgreSQL Tests` في 5د46ث شاملة `clippy -D warnings` وجميع اختبارات التكامل `stage1`–`stage13` شاملة `stage13_embedded_html_printing_integration` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `48613035943` للوسم `v0.2.0-beta.12`: لم يبدأ التنفيذ على مشغّل GitHub بسبب تعليق/تجاوز حد الفوترة على حساب GitHub Actions.
+- **أين توقفنا:**
+  - الكود مدمج ومتحقق منه عبر `CI` والوسم `v0.2.0-beta.12` مرفوع، والتذكرة `#6` تبقى مفتوحة لحين إعادة تشغيل `Release Build` بنجاح.
 
 ### دورة التحصيل والتوصيل وشاشة الكاشير الواحدة ولوحة الباريستا وضبط الصلاحيات (`v0.2.0-beta.11` · Issue `#5`) ✅
 - **ما تم تنفيذه:**
