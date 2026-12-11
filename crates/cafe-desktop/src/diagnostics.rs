@@ -187,7 +187,8 @@ impl DiagnosticsStore {
             Err(poisoned) => poisoned.into_inner().clone(),
         };
         let data_path = Path::new(&snap.data_dir);
-        snap.boot_log_tail = crate::embedded_pg::read_log_tail_lines(&data_path.join("boot.log"), 30);
+        snap.boot_log_tail =
+            crate::embedded_pg::read_log_tail_lines(&data_path.join("boot.log"), 30);
         snap.pg_log_tail = crate::embedded_pg::read_log_tail_lines(&data_path.join("pg.log"), 20);
         snap
     }
