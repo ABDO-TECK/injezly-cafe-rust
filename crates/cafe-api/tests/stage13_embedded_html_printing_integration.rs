@@ -165,7 +165,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     let mock_engine = Arc::new(MockHtmlPrintEngine::default());
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.12",
+        "0.2.0-beta.13",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )
@@ -402,7 +402,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     // 7. Failing backend records a failed print_job and returns 422
     let failing_state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.12",
+        "0.2.0-beta.13",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

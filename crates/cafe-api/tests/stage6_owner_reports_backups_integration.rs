@@ -109,7 +109,7 @@ async fn stage6_owner_branches_catalog_reports_settings_currencies_and_encrypted
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.12",
+        "0.2.0-beta.13",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

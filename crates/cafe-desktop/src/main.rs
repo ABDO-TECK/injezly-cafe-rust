@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod diagnostics;
 mod embedded_pg;
 mod silent_print;
 
@@ -12,7 +13,8 @@ use cafe_security::activation::{
 };
 use cafe_security::password::hash_password;
 use cafe_security::production::assert_safe_production_config;
-use embedded_pg::{EmbeddedPgOutcome, ManagedPgHandle};
+use diagnostics::{classify_db_diagnosis, DesktopDiagnostics, DiagnosticsStore};
+use embedded_pg::{mask_database_url, EmbeddedPgOutcome, ManagedPgHandle};
 use serde::Serialize;
 use silent_print::{start_silent_print_worker, DesktopSilentPrintBackend, PRINT_WORKER_LABEL};
 use std::net::SocketAddr;
@@ -66,6 +68,11 @@ fn desktop_node_info(state: tauri::State<'_, DesktopRuntimeState>) -> DesktopNod
         data_dir: state.data_dir.to_string_lossy().to_string(),
         backup_dir: state.backup_dir.to_string_lossy().to_string(),
     }
+}
+
+#[tauri::command]
+fn get_desktop_diagnostics(state: tauri::State<'_, DiagnosticsStore>) -> DesktopDiagnostics {
+    state.snapshot_with_logs()
 }
 
 #[tauri::command]
@@ -169,53 +176,93 @@ fn spawn_embedded_server(
     shutdown_rx: oneshot::Receiver<()>,
     restart_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     html_printer: Arc<dyn HtmlPrintBackend>,
+    initial_db_source: String,
+    diagnostics: DiagnosticsStore,
 ) {
     std::thread::spawn(move || {
+        diagnostics.set_stage("starting_postgres");
+
         let mut effective_db_url = std::env::var("DATABASE_URL")
             .ok()
             .filter(|s| !s.trim().is_empty());
         let mut db_error: Option<String> = None;
+        let mut db_error_code: Option<String> = None;
+        let mut is_external_db = false;
+        let mut diag_source = initial_db_source.clone();
 
-        match embedded_pg::ensure_embedded_postgres(&runtime.data_dir) {
+        match embedded_pg::ensure_embedded_postgres(&runtime.data_dir, &initial_db_source) {
             EmbeddedPgOutcome::Managed { url, handle } => {
                 if let Ok(mut guard) = pg_handle_slot.lock() {
                     *guard = Some(handle);
                 }
+                diag_source = "bundled-postgres".to_string();
+                diagnostics.set_database_source(
+                    "embedded",
+                    diag_source.clone(),
+                    Some(mask_database_url(&url)),
+                );
                 effective_db_url = Some(url);
             }
-            EmbeddedPgOutcome::ExternalUrl => {}
-            EmbeddedPgOutcome::Failed(err) => {
-                db_error = Some(err);
+            EmbeddedPgOutcome::ExternalUrl => {
+                is_external_db = true;
+                diagnostics.set_database_source(
+                    "external",
+                    diag_source.clone(),
+                    effective_db_url.as_deref().map(mask_database_url),
+                );
+            }
+            EmbeddedPgOutcome::Failed { code, message } => {
+                diag_source = "bundled-postgres".to_string();
+                diagnostics.set_database_source("embedded", diag_source.clone(), None);
+                diagnostics.set_database_failure(code, message.clone(), false);
+                db_error_code = Some(code.to_string());
+                db_error = Some(message);
             }
         }
 
         let rt = tokio::runtime::Runtime::new().expect("create Tokio runtime");
         rt.block_on(async {
+            diagnostics.set_stage("connecting_db");
+            let masked_url = effective_db_url.as_deref().map(mask_database_url);
+
             let db = match effective_db_url {
                 Some(url) => {
+                    let max_attempts: usize = if is_external_db { 2 } else { 4 };
                     let mut pool_result = Err("not attempted".to_string());
-                    for attempt in 0..6 {
+                    for attempt in 0..max_attempts {
                         match cafe_db::create_pool(&url).await {
                             Ok(pool) => {
                                 pool_result = Ok(pool);
                                 break;
                             }
                             Err(err) => {
-                                pool_result = Err(err.to_string());
-                                if attempt < 5 {
-                                    tokio::time::sleep(Duration::from_millis(500)).await;
+                                let err_text = err.to_string();
+                                let lower = err_text.to_ascii_lowercase();
+                                let fast_fail = is_external_db
+                                    && (lower.contains("refused") || lower.contains("10061"));
+                                pool_result = Err(err_text);
+                                if fast_fail || attempt + 1 >= max_attempts {
+                                    break;
                                 }
+                                tokio::time::sleep(Duration::from_millis(350)).await;
                             }
                         }
                     }
 
                     match pool_result {
                         Ok(pool) => {
+                            diagnostics.set_stage("running_migrations");
                             if let Err(err) = cafe_db::run_migrations(&pool).await {
                                 let msg = format!("PostgreSQL migration error: {err}");
                                 embedded_pg::append_boot_log(&runtime.data_dir, &msg);
                                 tracing::error!("{msg}");
-                                db_error = Some(msg);
+                                db_error_code = Some("DB_MIGRATION_FAILED".to_string());
+                                db_error = Some(msg.clone());
+                                diagnostics.set_database_failure(
+                                    "DB_MIGRATION_FAILED",
+                                    msg,
+                                    is_external_db,
+                                );
                             } else {
                                 let pwd_plain = admin_pwd
                                     .as_deref()
@@ -240,24 +287,34 @@ fn spawn_embedded_server(
                                     )
                                     .await;
                                 }
+                                diagnostics.set_database_connected(masked_url.clone());
                             }
                             Some(pool)
                         }
                         Err(err) => {
+                            let code = if is_external_db {
+                                "EXTERNAL_DB_UNREACHABLE"
+                            } else {
+                                "DB_CONNECTION_FAILED"
+                            };
                             let msg = format!("PostgreSQL connection error: {err}");
                             embedded_pg::append_boot_log(&runtime.data_dir, &msg);
                             tracing::warn!("{msg}");
-                            db_error = Some(msg);
+                            db_error_code = Some(code.to_string());
+                            db_error = Some(msg.clone());
+                            diagnostics.set_database_failure(code, msg, is_external_db);
                             None
                         }
                     }
                 }
                 None => {
                     if db_error.is_none() {
-                        db_error = Some(
+                        let msg =
                             "DATABASE_URL is not configured and bundled PostgreSQL could not start."
-                                .to_string(),
-                        );
+                                .to_string();
+                        db_error_code = Some("DB_UNCONFIGURED".to_string());
+                        db_error = Some(msg.clone());
+                        diagnostics.set_database_failure("DB_UNCONFIGURED", msg, false);
                     }
                     None
                 }
@@ -272,13 +329,13 @@ fn spawn_embedded_server(
                 .and_then(|p| p.parent().map(PathBuf::from))
                 .unwrap_or_else(|| runtime.data_dir.clone());
 
-            let app_state = AppState::new(
+            let mut app_state = AppState::new(
                 db,
                 env!("CARGO_PKG_VERSION"),
                 activation_salt,
                 is_production,
             )
-            .with_db_error(db_error)
+            .with_db_error(db_error.clone())
             .with_backup_dir(runtime.backup_dir.clone())
             .with_update_paths(install_dir, runtime.data_dir.join("updates"))
             .with_restart_trigger(restart_tx_slot)
@@ -289,10 +346,30 @@ fn spawn_embedded_server(
                 runtime.bind_port,
             );
 
+            if db_error.is_some() {
+                let code = db_error_code
+                    .clone()
+                    .unwrap_or_else(|| "DB_CONNECTION_FAILED".to_string());
+                let (_, _, fix_ar, fix_en) =
+                    classify_db_diagnosis(&code, &diag_source, masked_url.as_deref());
+                app_state = app_state.with_db_diagnostic(
+                    Some(code),
+                    Some(diag_source.clone()),
+                    Some(fix_ar),
+                    Some(fix_en),
+                );
+            }
+
             let app = cafe_api::build_router(app_state, resolve_static_dir());
 
+            diagnostics.set_stage("binding_server");
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
+                    embedded_pg::append_boot_log(
+                        &runtime.data_dir,
+                        &format!("Embedded LAN server listening on http://{addr}"),
+                    );
+                    diagnostics.set_server_listening();
                     tracing::info!("embedded LAN server listening on http://{addr}");
                     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
                         let _ = shutdown_rx.await;
@@ -302,6 +379,11 @@ fn spawn_embedded_server(
                     }
                 }
                 Err(err) => {
+                    embedded_pg::append_boot_log(
+                        &runtime.data_dir,
+                        &format!("Failed to bind embedded LAN server on {addr}: {err}"),
+                    );
+                    diagnostics.set_bind_failure(&err);
                     tracing::error!("failed to bind embedded LAN server on {addr}: {err}");
                 }
             }
@@ -335,10 +417,45 @@ fn perform_clean_shutdown(
 }
 
 fn main() {
-    dotenvy::dotenv().ok();
+    let mut db_source = if std::env::var("DATABASE_URL")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        "env:DATABASE_URL".to_string()
+    } else {
+        "none".to_string()
+    };
+
+    if db_source == "none" {
+        dotenvy::dotenv().ok();
+        if std::env::var("DATABASE_URL")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+        {
+            db_source = "file:.env (working-dir)".to_string();
+        }
+    } else {
+        dotenvy::dotenv().ok();
+    }
+
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            let _ = dotenvy::from_path(parent.join(".env"));
+            let exe_env = parent.join(".env");
+            if exe_env.is_file() {
+                let _ = dotenvy::from_path(&exe_env);
+                if db_source == "none"
+                    && std::env::var("DATABASE_URL")
+                        .ok()
+                        .is_some_and(|v| !v.trim().is_empty())
+                {
+                    db_source = format!("file:{}", exe_env.display());
+                }
+            }
         }
     }
 
@@ -350,12 +467,34 @@ fn main() {
         .unwrap_or_else(|| data_dir.join("backups"));
     let _ = std::fs::create_dir_all(&data_dir);
     let _ = std::fs::create_dir_all(&backup_dir);
-    let _ = dotenvy::from_path(data_dir.join(".env"));
+
+    let data_env = data_dir.join(".env");
+    if data_env.is_file() {
+        let _ = dotenvy::from_path(&data_env);
+        if db_source == "none"
+            && std::env::var("DATABASE_URL")
+                .ok()
+                .is_some_and(|v| !v.trim().is_empty())
+        {
+            db_source = format!("file:{}", data_env.display());
+        }
+    }
+
+    let mut legacy_env_detected: Option<String> = None;
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         if !local.trim().is_empty() {
-            let legacy_env = PathBuf::from(local).join("InjezlyCafe").join(".env");
-            if legacy_env.is_file() {
-                let _ = dotenvy::from_path(legacy_env);
+            let legacy_dir = PathBuf::from(local).join("InjezlyCafe");
+            let legacy_env = legacy_dir.join(".env");
+            if legacy_dir != data_dir && legacy_env.is_file() {
+                let path_str = legacy_env.display().to_string();
+                embedded_pg::append_boot_log(
+                    &data_dir,
+                    &format!(
+                        "Ignored stale legacy .env at {path_str} because active data_dir is {}.",
+                        data_dir.display()
+                    ),
+                );
+                legacy_env_detected = Some(path_str);
             }
         }
     }
@@ -396,6 +535,13 @@ fn main() {
         backup_dir,
     };
 
+    let diagnostics_store = DiagnosticsStore::new(
+        format!("{}:{}", runtime.bind_host, runtime.bind_port),
+        &runtime.data_dir,
+        &install_dir,
+        legacy_env_detected,
+    );
+
     let pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>> = Arc::new(Mutex::new(None));
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let shutdown_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>> =
@@ -434,6 +580,8 @@ fn main() {
         shutdown_rx,
         restart_tx_slot,
         html_printer,
+        db_source,
+        diagnostics_store.clone(),
     );
 
     let shutdown_for_window = shutdown_once.clone();
@@ -444,6 +592,7 @@ fn main() {
 
     let app = tauri::Builder::default()
         .manage(runtime)
+        .manage(diagnostics_store)
         .setup(move |app| {
             if let Some(rx) = print_rx_slot.take() {
                 start_silent_print_worker(app.handle().clone(), rx);
@@ -452,6 +601,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_node_info,
+            get_desktop_diagnostics,
             list_system_printers,
             dispatch_raw_escpos_bytes
         ])

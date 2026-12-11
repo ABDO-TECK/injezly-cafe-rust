@@ -16,15 +16,23 @@ async fn main() {
             let _ = dotenvy::from_path(parent.join(".env"));
         }
     }
-    if let Ok(program_data) = std::env::var("PROGRAMDATA") {
-        if !program_data.trim().is_empty() {
-            let _ =
-                dotenvy::from_path(PathBuf::from(program_data).join("InjezlyCafe").join(".env"));
-        }
+    let program_data_dir = std::env::var("PROGRAMDATA")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| PathBuf::from(s).join("InjezlyCafe"));
+    if let Some(ref pd) = program_data_dir {
+        let _ = dotenvy::from_path(pd.join(".env"));
     }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.trim().is_empty() {
-            let _ = dotenvy::from_path(PathBuf::from(local).join("InjezlyCafe").join(".env"));
+    let has_program_data_dir = program_data_dir
+        .as_ref()
+        .map(|p| p.exists())
+        .unwrap_or(false);
+    if !has_program_data_dir {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.trim().is_empty() {
+                let _ = dotenvy::from_path(PathBuf::from(local).join("InjezlyCafe").join(".env"));
+            }
         }
     }
 
@@ -52,6 +60,9 @@ async fn main() {
     .expect("safe production security configuration");
 
     let mut db_error: Option<String> = None;
+    let mut db_error_code: Option<String> = None;
+    let mut db_fix_ar: Option<String> = None;
+    let mut db_fix_en: Option<String> = None;
     let db = match std::env::var("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => match cafe_db::create_pool(&url).await {
             Ok(pool) => {
@@ -87,6 +98,14 @@ async fn main() {
             Err(err) => {
                 tracing::warn!("PostgreSQL unavailable at startup: {err}");
                 db_error = Some(format!("PostgreSQL connection error: {err}"));
+                db_error_code = Some("EXTERNAL_DB_UNREACHABLE".to_string());
+                db_fix_ar = Some(
+                    "تأكد من تشغيل خدمة PostgreSQL وصحة DATABASE_URL في ملف .env.".to_string(),
+                );
+                db_fix_en = Some(
+                    "Verify the PostgreSQL service is running and DATABASE_URL in .env is valid."
+                        .to_string(),
+                );
                 None
             }
         },
@@ -94,6 +113,10 @@ async fn main() {
             tracing::warn!("DATABASE_URL is not configured; running in unconfigured DB mode");
             db_error =
                 Some("DATABASE_URL environment variable or .env file is missing.".to_string());
+            db_error_code = Some("DB_UNCONFIGURED".to_string());
+            db_fix_ar = Some("أضف DATABASE_URL صالح إلى ملف .env ثم أعد تشغيل الخادم.".to_string());
+            db_fix_en =
+                Some("Configure a valid DATABASE_URL in .env and restart the server.".to_string());
             None
         }
     };
@@ -128,6 +151,12 @@ async fn main() {
             is_production,
         )
         .with_db_error(db_error)
+        .with_db_diagnostic(
+            db_error_code,
+            Some("lan-server-env".to_string()),
+            db_fix_ar,
+            db_fix_en,
+        )
         .with_node_meta("lan-server", host.clone(), port),
         Some(static_dir),
     );

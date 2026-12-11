@@ -26,6 +26,35 @@ export interface HealthPayload {
   engine: string;
   database: string;
   database_error?: string;
+  database_error_code?: string;
+  database_source?: string;
+  suggested_fix_ar?: string;
+  suggested_fix_en?: string;
+}
+
+export interface DesktopDiagnosticsPayload {
+  version: string;
+  stage: string;
+  server_listening: boolean;
+  bind_address: string;
+  bind_error: string | null;
+  database_mode: string;
+  database_source: string;
+  database_url_masked: string | null;
+  database_connected: boolean;
+  database_error: string | null;
+  error_code: string | null;
+  summary_ar: string | null;
+  summary_en: string | null;
+  suggested_fix_ar: string | null;
+  suggested_fix_en: string | null;
+  data_dir: string;
+  install_dir: string;
+  boot_log_path: string;
+  boot_log_tail: string[];
+  pg_log_tail: string[];
+  legacy_env_detected: string | null;
+  updated_at: string;
 }
 
 export interface ActivationStatusPayload {
@@ -755,6 +784,26 @@ export function isTauriRuntime(): boolean {
   );
 }
 
+interface TauriInternalsBridge {
+  invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+export async function getDesktopDiagnostics(): Promise<DesktopDiagnosticsPayload | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const internals = (window as Window & { __TAURI_INTERNALS__?: TauriInternalsBridge })
+    .__TAURI_INTERNALS__;
+  if (!internals?.invoke) {
+    return null;
+  }
+  try {
+    return await internals.invoke<DesktopDiagnosticsPayload>('get_desktop_diagnostics');
+  } catch {
+    return null;
+  }
+}
+
 export function getApiBaseUrl(): string {
   const custom = window.localStorage.getItem(API_BASE_STORAGE_KEY)?.trim();
   if (custom) {
@@ -854,15 +903,23 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
+  const targetUrl = `${baseUrl}${path}`;
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    response = await fetch(targetUrl, {
       ...init,
       headers,
       credentials: 'include',
     });
-  } catch {
-    throw new ApiError(0, 'network_error', 'تعذر الاتصال بخادم Rust المحلي.');
+  } catch (err) {
+    const detail = err instanceof Error && err.message ? err.message : '';
+    const displayTarget = baseUrl || window.location.origin;
+    const suffix = detail ? ` — ${detail}` : '';
+    throw new ApiError(
+      0,
+      'network_error',
+      `تعذر الاتصال بخادم Rust المحلي (${displayTarget}${suffix})`,
+    );
   }
 
   if (!response.ok) {

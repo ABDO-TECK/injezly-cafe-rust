@@ -36,6 +36,10 @@ use tower_http::{
 pub struct AppState {
     pub db: Option<PgPool>,
     pub db_error: Option<String>,
+    pub db_error_code: Option<String>,
+    pub db_source: Option<String>,
+    pub db_fix_ar: Option<String>,
+    pub db_fix_en: Option<String>,
     pub version: &'static str,
     pub activation_salt: String,
     pub is_production: bool,
@@ -72,6 +76,10 @@ impl AppState {
         Self {
             db,
             db_error: None,
+            db_error_code: None,
+            db_source: None,
+            db_fix_ar: None,
+            db_fix_en: None,
             version,
             activation_salt,
             is_production,
@@ -91,6 +99,20 @@ impl AppState {
 
     pub fn with_db_error(mut self, err: Option<String>) -> Self {
         self.db_error = err;
+        self
+    }
+
+    pub fn with_db_diagnostic(
+        mut self,
+        code: Option<String>,
+        source: Option<String>,
+        fix_ar: Option<String>,
+        fix_en: Option<String>,
+    ) -> Self {
+        self.db_error_code = code;
+        self.db_source = source;
+        self.db_fix_ar = fix_ar;
+        self.db_fix_en = fix_en;
         self
     }
 
@@ -135,6 +157,14 @@ pub struct HealthResponse {
     pub database: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database_error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_fix_ar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_fix_en: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -166,11 +196,18 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthRespon
         StatusCode::OK
     };
 
-    let database_error = if db_status == "connected" {
-        None
-    } else {
-        state.db_error.clone()
-    };
+    let (database_error, database_error_code, database_source, suggested_fix_ar, suggested_fix_en) =
+        if db_status == "connected" {
+            (None, None, None, None, None)
+        } else {
+            (
+                state.db_error.clone(),
+                state.db_error_code.clone(),
+                state.db_source.clone(),
+                state.db_fix_ar.clone(),
+                state.db_fix_en.clone(),
+            )
+        };
 
     (
         code,
@@ -185,6 +222,10 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthRespon
             engine: "postgresql",
             database: db_status,
             database_error,
+            database_error_code,
+            database_source,
+            suggested_fix_ar,
+            suggested_fix_en,
         }),
     )
 }
@@ -538,7 +579,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.12",
+                "0.2.0-beta.13",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -574,7 +615,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.12",
+                "0.2.0-beta.13",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -600,11 +641,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn health_includes_diagnostic_metadata_when_present() {
+        let app = build_router(
+            AppState::new(
+                None,
+                "0.2.0-beta.13",
+                "INJEZLY_CAFE_2024".to_string(),
+                false,
+            )
+            .with_db_error(Some("pool timed out".to_string()))
+            .with_db_diagnostic(
+                Some("EXTERNAL_DB_UNREACHABLE".to_string()),
+                Some("file:.env".to_string()),
+                Some("احذف DATABASE_URL من .env".to_string()),
+                Some("Remove DATABASE_URL from .env".to_string()),
+            ),
+            None,
+        );
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["database_error_code"], "EXTERNAL_DB_UNREACHABLE");
+        assert_eq!(json["database_source"], "file:.env");
+        assert_eq!(json["suggested_fix_ar"], "احذف DATABASE_URL من .env");
+        assert_eq!(json["suggested_fix_en"], "Remove DATABASE_URL from .env");
+    }
+
+    #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.12",
+                "0.2.0-beta.13",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -633,7 +712,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.12",
+                "0.2.0-beta.13",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

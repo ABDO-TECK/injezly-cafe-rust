@@ -14,6 +14,7 @@ cafe-api.workspace = true
 cafe-db.workspace = true
 cafe-printer.workspace = true
 cafe-security.workspace = true
+chrono.workspace = true
 dotenvy.workspace = true
 serde.workspace = true
 tauri = { version = "2", features = [] }

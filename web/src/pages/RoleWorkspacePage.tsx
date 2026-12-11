@@ -47,7 +47,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '11', version: 'v0.2.0-beta.9', nameAr: 'تطوير واجهة النادل، محرر الطلبات، قراءة الباريستا، وضبط الحجوزات', nameEn: 'Waiter Touch UX, Full-Page Order Editor, Read-Only Barista & Reservation Guards', state: 'done' },
   { id: '12', version: 'v0.2.0-beta.10', nameAr: 'تحويل النظام بالكامل إلى WebSocket الثنائي والمزامنة اللحظية الشاملة', nameEn: 'Full-System Bidirectional WebSocket Transport & Live Real-Time Sync', state: 'done' },
   { id: '13', version: 'v0.2.0-beta.11', nameAr: 'إعادة هيكلة دورة البيع والتوصيل والباريستا ونقطة البيع ذات الشاشة الواحدة', nameEn: 'POS One-Screen Checkout, Delivery Drivers, Barista Keypad & Strict RBAC', state: 'done' },
-  { id: '14', version: 'v0.2.0-beta.12', nameAr: 'محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة والمطبخ المطابقة', nameEn: 'Embedded WebView2 Silent Print Engine & Legacy Receipt / Kitchen Ticket Parity', state: 'current' },
+  { id: '14', version: 'v0.2.0-beta.12', nameAr: 'محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة والمطبخ المطابقة', nameEn: 'Embedded WebView2 Silent Print Engine & Legacy Receipt / Kitchen Ticket Parity', state: 'done' },
+  { id: '15', version: 'v0.2.0-beta.13', nameAr: 'إصلاح تعذر تشغيل الخادم المحلي ونظام التشخيص التلقائي للأخطاء', nameEn: 'Embedded DB Startup Fix & Live Auto-Diagnostics System', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -287,7 +288,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.12'}
+              {health?.version ?? 'v0.2.0-beta.13'}
             </Badge>
           </div>
         </div>

@@ -29,7 +29,10 @@ pub enum EmbeddedPgOutcome {
         url: String,
         handle: ManagedPgHandle,
     },
-    Failed(String),
+    Failed {
+        code: &'static str,
+        message: String,
+    },
 }
 
 fn new_cmd(program: &Path) -> Command {
@@ -50,12 +53,60 @@ fn exe_name(base: &str) -> String {
     }
 }
 
+pub fn mask_database_url(url: &str) -> String {
+    let trimmed = url.trim();
+    let Some(scheme_pos) = trimmed.find("://") else {
+        return trimmed.to_string();
+    };
+    let after_scheme = scheme_pos + 3;
+    let Some(at_rel) = trimmed[after_scheme..].find('@') else {
+        return trimmed.to_string();
+    };
+    let at_pos = after_scheme + at_rel;
+    let user_info = &trimmed[after_scheme..at_pos];
+    if let Some(colon_rel) = user_info.find(':') {
+        let colon_pos = after_scheme + colon_rel;
+        format!("{}:***@{}", &trimmed[..colon_pos], &trimmed[at_pos + 1..])
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub fn append_boot_log(app_data_dir: &Path, message: &str) {
     let _ = fs::create_dir_all(app_data_dir);
     let log_path = app_data_dir.join("boot.log");
+    let ts = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC");
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path) {
-        let _ = writeln!(f, "{message}");
+        let _ = writeln!(f, "[{ts}] {message}");
     }
+}
+
+pub fn read_log_tail_lines(path: &Path, max_lines: usize) -> Vec<String> {
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .map(|line| {
+            if line.len() <= 300 {
+                line.to_string()
+            } else {
+                let mut end = 300;
+                while !line.is_char_boundary(end) && end > 0 {
+                    end -= 1;
+                }
+                format!("{}...", &line[..end])
+            }
+        })
+        .collect();
+    if lines.len() > max_lines {
+        let drain_count = lines.len() - max_lines;
+        lines.drain(0..drain_count);
+    }
+    lines
 }
 
 fn tail_file(path: &Path, max_chars: usize) -> String {
@@ -174,7 +225,7 @@ fn write_managed_env_file(app_data_dir: &Path, db_url: &str) {
 /// Ensures bundled PostgreSQL 16 is initialized and running when no external `DATABASE_URL`
 /// overrides it. Uses safe bindable ports outside Windows TCP exclusion ranges and pipe-free
 /// `pg_ctl.exe` logging so local Administrator accounts and fresh Windows installs work reliably.
-pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
+pub fn ensure_embedded_postgres(app_data_dir: &Path, db_source: &str) -> EmbeddedPgOutcome {
     append_boot_log(
         app_data_dir,
         &format!(
@@ -188,9 +239,12 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
         let trimmed = existing.trim();
         let is_managed = trimmed.starts_with("postgres://postgres:injezly_local@127.0.0.1:");
         if !trimmed.is_empty() && !is_managed {
+            let masked = mask_database_url(trimmed);
             append_boot_log(
                 app_data_dir,
-                "External DATABASE_URL detected; skipping bundled PostgreSQL.",
+                &format!(
+                    "External DATABASE_URL detected from {db_source} ({masked}); skipping bundled PostgreSQL."
+                ),
             );
             return EmbeddedPgOutcome::ExternalUrl;
         }
@@ -215,7 +269,10 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
             );
             append_boot_log(app_data_dir, &msg);
             tracing::error!("{msg}");
-            return EmbeddedPgOutcome::Failed(msg);
+            return EmbeddedPgOutcome::Failed {
+                code: "PG_BIN_MISSING",
+                message: msg,
+            };
         }
     };
 
@@ -229,7 +286,10 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
             tmp_dir.display()
         );
         append_boot_log(app_data_dir, &msg);
-        return EmbeddedPgOutcome::Failed(msg);
+        return EmbeddedPgOutcome::Failed {
+            code: "PG_DATA_DIR_FAILED",
+            message: msg,
+        };
     }
 
     if !data_dir.join("PG_VERSION").is_file() {
@@ -241,7 +301,10 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
             let msg = format!("Failed writing PostgreSQL initdb password file: {err}");
             append_boot_log(app_data_dir, &msg);
             tracing::error!("{msg}");
-            return EmbeddedPgOutcome::Failed(msg);
+            return EmbeddedPgOutcome::Failed {
+                code: "PG_INITDB_FAILED",
+                message: msg,
+            };
         }
 
         let initdb = bin_dir.join(exe_name("initdb"));
@@ -276,13 +339,19 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
                 );
                 append_boot_log(app_data_dir, &msg);
                 tracing::error!("{msg}");
-                return EmbeddedPgOutcome::Failed(msg.chars().take(420).collect());
+                return EmbeddedPgOutcome::Failed {
+                    code: "PG_INITDB_FAILED",
+                    message: msg.chars().take(420).collect(),
+                };
             }
             Err(err) => {
                 let msg = format!("Failed executing initdb.exe (missing MSVC runtime?): {err}");
                 append_boot_log(app_data_dir, &msg);
                 tracing::error!("{msg}");
-                return EmbeddedPgOutcome::Failed(msg);
+                return EmbeddedPgOutcome::Failed {
+                    code: "PG_INITDB_FAILED",
+                    message: msg,
+                };
             }
         }
     }
@@ -305,7 +374,10 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
                 "No bindable TCP loopback port found on 127.0.0.1 for PostgreSQL.".to_string();
             append_boot_log(app_data_dir, &msg);
             tracing::error!("{msg}");
-            return EmbeddedPgOutcome::Failed(msg);
+            return EmbeddedPgOutcome::Failed {
+                code: "PG_NO_PORT",
+                message: msg,
+            };
         }
 
         let pg_ctl = bin_dir.join(exe_name("pg_ctl"));
@@ -380,7 +452,10 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
 
         if active_port.is_none() {
             tracing::error!("{last_error}");
-            return EmbeddedPgOutcome::Failed(last_error.chars().take(420).collect());
+            return EmbeddedPgOutcome::Failed {
+                code: "PG_START_FAILED",
+                message: last_error.chars().take(420).collect(),
+            };
         }
     }
 
@@ -438,13 +513,19 @@ pub fn ensure_embedded_postgres(app_data_dir: &Path) -> EmbeddedPgOutcome {
                 let msg = format!("createdb failed ({}): {err_txt}", out.status);
                 append_boot_log(app_data_dir, &msg);
                 tracing::error!("{msg}");
-                return EmbeddedPgOutcome::Failed(msg.chars().take(420).collect());
+                return EmbeddedPgOutcome::Failed {
+                    code: "PG_CREATEDB_FAILED",
+                    message: msg.chars().take(420).collect(),
+                };
             }
             Err(err) => {
                 let msg = format!("Failed invoking createdb.exe: {err}");
                 append_boot_log(app_data_dir, &msg);
                 tracing::error!("{msg}");
-                return EmbeddedPgOutcome::Failed(msg);
+                return EmbeddedPgOutcome::Failed {
+                    code: "PG_CREATEDB_FAILED",
+                    message: msg,
+                };
             }
         }
     }

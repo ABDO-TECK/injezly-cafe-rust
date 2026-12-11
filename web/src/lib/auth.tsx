@@ -10,12 +10,14 @@ import {
 import {
   apiClient,
   ApiError,
+  getDesktopDiagnostics,
   getStoredToken,
   isTauriRuntime,
   setStoredToken,
   type ActivationStatusPayload,
   type AuthUser,
   type BranchSummary,
+  type DesktopDiagnosticsPayload,
   type HealthPayload,
 } from './api';
 import { appRealtime } from './realtime';
@@ -32,6 +34,7 @@ export type BootstrapPhase =
 interface AuthContextValue {
   phase: BootstrapPhase;
   health: HealthPayload | null;
+  diagnostics: DesktopDiagnosticsPayload | null;
   activation: ActivationStatusPayload | null;
   user: AuthUser | null;
   redirectPath: string | null;
@@ -58,6 +61,7 @@ function syncHistoryPath(targetPath: string) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<BootstrapPhase>('booting');
   const [health, setHealth] = useState<HealthPayload | null>(null);
+  const [diagnostics, setDiagnostics] = useState<DesktopDiagnosticsPayload | null>(null);
   const [activation, setActivation] = useState<ActivationStatusPayload | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [redirectPath, setRedirectPath] = useState<string | null>(null);
@@ -101,16 +105,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const shouldRetryColdBoot = isInitialBootRef.current;
     isInitialBootRef.current = false;
 
-    const maxAttempts = shouldRetryColdBoot ? 45 : 1;
+    const inTauri = isTauriRuntime();
+    const activeBootStages = new Set([
+      'initializing',
+      'starting_postgres',
+      'connecting_db',
+      'running_migrations',
+      'binding_server',
+    ]);
+
+    let maxAttempts = shouldRetryColdBoot ? (inTauri ? 75 : 45) : 1;
     let nextHealth: HealthPayload | null = null;
     let lastHealthErr: unknown = null;
 
+    if (inTauri) {
+      const initialDiag = await getDesktopDiagnostics();
+      if (initialDiag) {
+        setDiagnostics(initialDiag);
+      }
+    }
+
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (inTauri && attempt > 0 && attempt % 2 === 0) {
+        const diag = await getDesktopDiagnostics();
+        if (diag) {
+          setDiagnostics(diag);
+          if (diag.stage === 'error' && !diag.server_listening) {
+            break;
+          }
+          if (shouldRetryColdBoot && !activeBootStages.has(diag.stage) && maxAttempts > 12) {
+            maxAttempts = Math.min(maxAttempts, attempt + 6);
+          }
+        }
+      }
+
       try {
         const candidate = await apiClient.getHealth();
         if (
           shouldRetryColdBoot &&
-          isTauriRuntime() &&
+          inTauri &&
           candidate.database !== 'connected' &&
           !candidate.database_error &&
           attempt < maxAttempts - 1
@@ -123,6 +156,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         break;
       } catch (err) {
         lastHealthErr = err;
+        if (inTauri && attempt % 2 === 1) {
+          const diag = await getDesktopDiagnostics();
+          if (diag) {
+            setDiagnostics(diag);
+            if (diag.stage === 'error' && !diag.server_listening) {
+              break;
+            }
+          }
+        }
         if (attempt < maxAttempts - 1) {
           await new Promise((resolve) => window.setTimeout(resolve, 600));
         }
@@ -130,6 +172,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     if (!nextHealth) {
+      if (inTauri) {
+        setDiagnostics(await getDesktopDiagnostics());
+      }
       setHealth(null);
       setUser(null);
       setPhase('offline');
@@ -140,6 +185,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setHealth(nextHealth);
 
     if (nextHealth.database !== 'connected') {
+      if (inTauri) {
+        setDiagnostics(await getDesktopDiagnostics());
+      }
       setUser(null);
       setPhase('db_unconfigured');
       return;
@@ -301,6 +349,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         phase,
         health,
+        diagnostics,
         activation,
         user,
         redirectPath,
