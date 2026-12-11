@@ -1,15 +1,36 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.12` (`Pre-release` منشور على GitHub عبر `Release Build` Run `48613035943`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.13` (`Pre-release` منشور على GitHub عبر `Release Build` Run `48678866503`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 14 (`v0.2.0-beta.12` — Issue `#6`) مكتملة ومنشورة — محرك الطباعة الصامت المدمج (`WebView2`) وقوالب الفاتورة وبون المطبخ المطابقة للنظام القديم
-- **الخطوة القادمة:** اختبار الطباعة الصامتة ميدانياً على الطابعة الحرارية، وبناء التحديثات القادمة (مثل نقل `INJEZLY_ACTIVATION_SALT` إلى `GitHub Secrets` قبل الإصدار المستقر)
+- **المرحلة الحالية:** المرحلة 15 (`v0.2.0-beta.13` — Issue `#7`) مكتملة ومنشورة — إصلاح تعذر تشغيل الخادم المحلي وإضافة نظام التشخيص التلقائي الحي للأخطاء
+- **الخطوة القادمة:** تثبيت أو التحديث إلى `v0.2.0-beta.13` واختبار التشغيل التلقائي لـ PostgreSQL المدمج ونظام التشخيص التلقائي والطباعة الصامتة ميدانياً، وتأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### إصلاح تعذر تشغيل الخادم المحلي ونظام التشخيص التلقائي للأخطاء (`v0.2.0-beta.13` · Issue `#7`) ✅
+- **ما تم تنفيذه:**
+  - **إصلاح تجاوز قاعدة البيانات المدمجة عبر ملف `.env` قديم ومهلة البدء (`crates/cafe-desktop/src/main.rs`, `embedded_pg.rs`, `crates/cafe-server/src/main.rs`):**
+    - منع تحميل `%LOCALAPPDATA%\InjezlyCafe\.env` عند استخدام مسار البيانات الأساسي `C:\ProgramData\InjezlyCafe` مع تسجيل تحذير وتوثيق مسار الملف المُتجاهَل في `boot.log` والتقرير التشخيصي، لمنع حقن `DATABASE_URL` قديم يعطّل تشغيل PostgreSQL 16 المدمج.
+    - تقليص محاولات اتصال `create_pool` قبل ربط خادم HTTP والخروج الفوري عند `Connection refused` للروابط الخارجية حتى يرتبط خادم Rust على `0.0.0.0:8080` فوراً ويُظهر الخطأ الدقيق عبر `/api/v1/health` بدلاً من مهلة `OFFLINE`.
+    - إضافة طوابع زمنية UTC في `boot.log` وحجب كلمة مرور قاعدة البيانات (`mask_database_url`) في جميع السجلات والتقارير.
+  - **محرك التشخيص التلقائي عبر Tauri IPC ومسار الصحة (`crates/cafe-desktop/src/diagnostics.rs`, `crates/cafe-api/src/lib.rs`):**
+    - إضافة أمر `get_desktop_diagnostics` وواجهة `DiagnosticsStore` لتتبع مراحل الإقلاع الحية (`initializing` → `starting_postgres` → `connecting_db` → `running_migrations` → `binding_server` → `ready`/`db_error`/`error`) وتصنيف الأعطال بأكواد واضحة (`PORT_IN_USE`, `EXTERNAL_DB_UNREACHABLE`, `PG_START_FAILED`, `PG_INITDB_FAILED`, `PG_BIN_MISSING`, `DB_CONNECTION_FAILED`, إلخ) مع سبب وخطوة حل مقترحة بالعربية والإنجليزية.
+    - توسيع `HealthResponse` بحقول `database_error_code` و`database_source` و`suggested_fix_ar` و`suggested_fix_en`.
+  - **شاشة التشخيص التلقائي ومعاينة السجلات (`web/src/lib/api.ts`, `web/src/lib/auth.tsx`, `web/src/pages/ConnectionStatusPage.tsx`, `RoleWorkspacePage.tsx`):**
+    - قراءة التشخيص الحي من النواة حتى عند تعذّر HTTP، وإظهار كود العطل والسبب الدقيق والحل المقترح وتفاصيل المنافذ وقاعدة البيانات وعارض سجلات `boot.log` و`pg.log` الحية وزر **نسخ تقرير التشخيص** بضغطة واحدة.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `48678338669` (على Commit `487f5b7`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في 9ث، `Tauri v2 Desktop Check (Windows)` في 1د46ث، `Rust Workspace + PostgreSQL Tests` في 3د2ث شاملة `clippy -D warnings` واختبارات التكامل والتوحيد و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `48678866503` للوسم `v0.2.0-beta.13`: نجح (`15m26s`) مع توليد والتحقق من ملف الفرق الثنائي `v0.2.0-beta.12 → v0.2.0-beta.13`، ونُشر على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.13`:
+    - `Injezly-Cafe-delta-0.2.0-beta.12-to-0.2.0-beta.13.injzpatch` (**3.55 MB** / `3,723,322` بايت)
+    - `Injezly-Cafe-0.2.0-beta.13-app-files.zip` (**13.73 MB** / `14,395,934` بايت)
+    - `Injezly-Cafe-0.2.0-beta.13-Windows-x64-Setup.exe` (**48.16 MB** / `50,502,382` بايت)
+    - `update-manifest.json` (`3,642` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#7` مغلقة بالإصدار `v0.2.0-beta.13`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة وبون المطبخ (`v0.2.0-beta.12` · Issue `#6`) ✅
 - **ما تم تنفيذه:**
