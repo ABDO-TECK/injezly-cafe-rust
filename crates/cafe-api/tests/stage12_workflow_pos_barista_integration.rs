@@ -446,7 +446,15 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
 
     // Barista STILL gets 403 attempting to dismiss a Dine-in order
     let tables_for_check = api_call(&state, "GET", "/api/v1/floor/tables", &waiter_token, None).await;
-    let dine_tbl_id = body_json(tables_for_check).await[0]["id"].as_i64().unwrap();
+    let tables_arr = body_json(tables_for_check).await;
+    let dine_tbl_id = tables_arr
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["status"] == "available")
+        .unwrap_or(&tables_arr.as_array().unwrap()[0])["id"]
+        .as_i64()
+        .unwrap();
     let dine_create = api_call(
         &state,
         "POST",
@@ -470,6 +478,16 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     )
     .await;
     assert_eq!(bar_dine_forb.status(), StatusCode::FORBIDDEN);
+
+    let cancel_dine = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/pos/orders/{dine_ord_id}/cancel"),
+        &cashier_token,
+        Some(json!({ "reason": "cleanup after barista dine_in forbid check" })),
+    )
+    .await;
+    assert_eq!(cancel_dine.status(), StatusCode::OK);
 
     let dispatch_resp = api_call(
         &state,
