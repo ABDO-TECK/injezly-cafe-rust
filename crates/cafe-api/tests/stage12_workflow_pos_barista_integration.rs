@@ -419,7 +419,8 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     assert!(bumped_del_json["barista_dismissed_at"].is_string());
 
     // Delivery order disappears from KDS queue
-    let kds_after_del_bump = api_call(&state, "GET", "/api/v1/kds/queue", &barista_token, None).await;
+    let kds_after_del_bump =
+        api_call(&state, "GET", "/api/v1/kds/queue", &barista_token, None).await;
     assert_eq!(kds_after_del_bump.status(), StatusCode::OK);
     assert!(!body_json(kds_after_del_bump)
         .await
@@ -440,12 +441,23 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     assert_eq!(cashier_ord_check.status(), StatusCode::OK);
     assert_eq!(body_json(cashier_ord_check).await["status"], "ready");
     assert_eq!(
-        body_json(api_call(&state, "GET", &format!("/api/v1/pos/orders/{del_ord_id}"), &cashier_token, None).await).await["payment_status"],
+        body_json(
+            api_call(
+                &state,
+                "GET",
+                &format!("/api/v1/pos/orders/{del_ord_id}"),
+                &cashier_token,
+                None
+            )
+            .await
+        )
+        .await["payment_status"],
         "unpaid"
     );
 
     // Barista STILL gets 403 attempting to dismiss a Dine-in order
-    let tables_for_check = api_call(&state, "GET", "/api/v1/floor/tables", &waiter_token, None).await;
+    let tables_for_check =
+        api_call(&state, "GET", "/api/v1/floor/tables", &waiter_token, None).await;
     let tables_arr = body_json(tables_for_check).await;
     let dine_tbl_id = tables_arr
         .as_array()

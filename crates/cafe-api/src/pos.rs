@@ -949,8 +949,7 @@ pub async fn create_driver(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let created =
-        db_create_delivery_driver(pool, branch_id, &payload.name, payload.phone.as_deref())
-            .await?;
+        db_create_delivery_driver(pool, branch_id, &payload.name, payload.phone.as_deref()).await?;
 
     state
         .realtime
@@ -1101,8 +1100,7 @@ pub async fn list_shifts(
         None
     };
     let rows =
-        db_list_cashier_shifts(pool, branch_id, cashier_filter, query.limit.unwrap_or(40))
-            .await?;
+        db_list_cashier_shifts(pool, branch_id, cashier_filter, query.limit.unwrap_or(40)).await?;
     Ok(Json(rows))
 }
 

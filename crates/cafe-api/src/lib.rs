@@ -287,7 +287,10 @@ pub fn api_routes() -> Router<AppState> {
             post(pos::complete_prepaid_delivery),
         )
         .route("/pos/orders/{id}/driver", post(pos::update_order_driver))
-        .route("/pos/drivers", get(pos::list_drivers).post(pos::create_driver))
+        .route(
+            "/pos/drivers",
+            get(pos::list_drivers).post(pos::create_driver),
+        )
         .route(
             "/pos/drivers/{id}",
             axum::routing::delete(pos::delete_driver),

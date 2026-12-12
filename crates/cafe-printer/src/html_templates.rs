@@ -1207,7 +1207,9 @@ fn render_shift_report_thermal_html(
 
     if !doc.top_products.is_empty() {
         body.push_str("  <table class=\"table\">\n");
-        body.push_str("    <thead><tr><th>الصنف</th><th>كمية</th><th>إجمالي</th></tr></thead>\n    <tbody>\n");
+        body.push_str(
+            "    <thead><tr><th>الصنف</th><th>كمية</th><th>إجمالي</th></tr></thead>\n    <tbody>\n",
+        );
         for item in doc.top_products.iter().take(20) {
             let _ = writeln!(
                 body,
@@ -1568,10 +1570,18 @@ th {
     if doc.opening_notes.is_some() || doc.closing_notes.is_some() {
         body.push_str("  <div class=\"notes-box\">\n");
         if let Some(n) = doc.opening_notes.as_deref() {
-            let _ = writeln!(body, "    <div><strong>ملاحظات الفتح:</strong> {}</div>", escape_html(n));
+            let _ = writeln!(
+                body,
+                "    <div><strong>ملاحظات الفتح:</strong> {}</div>",
+                escape_html(n)
+            );
         }
         if let Some(n) = doc.closing_notes.as_deref() {
-            let _ = writeln!(body, "    <div><strong>ملاحظات الإغلاق:</strong> {}</div>", escape_html(n));
+            let _ = writeln!(
+                body,
+                "    <div><strong>ملاحظات الإغلاق:</strong> {}</div>",
+                escape_html(n)
+            );
         }
         body.push_str("  </div>\n");
     }

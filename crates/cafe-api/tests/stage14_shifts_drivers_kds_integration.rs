@@ -132,7 +132,14 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
     let barista_token = login_as(&state, "stage14_barista", "barPass#14", "10.0.14.3").await;
 
     // 1. Ensure no pre-existing open shift blocks stage14_cashier, then open a shift with 500 opening cash
-    let active_init = api_call(&state, "GET", "/api/v1/pos/shifts/active", &cashier_token, None).await;
+    let active_init = api_call(
+        &state,
+        "GET",
+        "/api/v1/pos/shifts/active",
+        &cashier_token,
+        None,
+    )
+    .await;
     assert_eq!(active_init.status(), StatusCode::OK);
     if let Some(existing_id) = body_json(active_init).await["active_shift"]["id"].as_i64() {
         let _ = api_call(
@@ -189,7 +196,10 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
         })),
     )
     .await;
-    assert!(matches!(r_prn.status(), StatusCode::CREATED | StatusCode::OK));
+    assert!(matches!(
+        r_prn.status(),
+        StatusCode::CREATED | StatusCode::OK
+    ));
 
     let prod_resp = api_call(
         &state,
@@ -317,11 +327,23 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
     assert_eq!(chk.status(), StatusCode::CREATED);
 
     // 5. Inspect live shift report -> expected_cash > opening_cash, drivers_summary populated
-    let active_live = api_call(&state, "GET", "/api/v1/pos/shifts/active", &cashier_token, None).await;
+    let active_live = api_call(
+        &state,
+        "GET",
+        "/api/v1/pos/shifts/active",
+        &cashier_token,
+        None,
+    )
+    .await;
     assert_eq!(active_live.status(), StatusCode::OK);
     let live_json = body_json(active_live).await;
     assert_eq!(live_json["active_shift"]["id"], shift_id);
-    assert!(live_json["live_report"]["completed_invoices"].as_i64().unwrap() >= 2);
+    assert!(
+        live_json["live_report"]["completed_invoices"]
+            .as_i64()
+            .unwrap()
+            >= 2
+    );
     assert!(!live_json["live_report"]["drivers_summary"]
         .as_array()
         .unwrap()

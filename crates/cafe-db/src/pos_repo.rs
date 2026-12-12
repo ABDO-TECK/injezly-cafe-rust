@@ -2166,7 +2166,8 @@ pub async fn direct_checkout(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let active_shift_id = find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
+    let active_shift_id =
+        find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
 
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
@@ -2365,7 +2366,8 @@ pub async fn pay_existing_order(
         svc_rate_or_val,
     )?;
 
-    let active_shift_id = find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
+    let active_shift_id =
+        find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
 
     let invoice_id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices
