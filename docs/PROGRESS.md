@@ -1,15 +1,35 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.13` (`Pre-release` منشور على GitHub عبر `Release Build` Run `48678866503`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.14` (`Pre-release` منشور على GitHub عبر `Release Build` Run `49019770823`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 15 (`v0.2.0-beta.13` — Issue `#7`) مكتملة ومنشورة — إصلاح تعذر تشغيل الخادم المحلي وإضافة نظام التشخيص التلقائي الحي للأخطاء
-- **الخطوة القادمة:** تثبيت أو التحديث إلى `v0.2.0-beta.13` واختبار التشغيل التلقائي لـ PostgreSQL المدمج ونظام التشخيص التلقائي والطباعة الصامتة ميدانياً، وتأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 16 (`v0.2.0-beta.14` — Issue `#8`) مكتملة ومنشورة — الضبط الذكي لحجم الطباعة عبر تعريف الطابعة والتحكم اليدوي الكامل وتبسيط شاشة الإعدادات
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.14` ميدانياً على الطابعة الحرارية والتحقق من دقة المقاسات التلقائية واليدوية، وتأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### الضبط الذكي لحجم الطباعة عبر التعريف والتحكم اليدوي وتبسيط الإعدادات (`v0.2.0-beta.14` · Issue `#8`) ✅
+- **ما تم تنفيذه:**
+  - **محرك التعرف الذكي على تعريفات طابعات ويندوز ومعايرتها (`crates/cafe-printer/src/driver_profile.rs`, `transport.rs`):**
+    - إضافة فاحص تفصيلي لطابعات ويندوز (`Get-Printer` + `Get-PrintConfiguration` + `Win32_Printer`) يقرأ اسم الطابعة والتعريف ومقاس الورق ودقة الطباعة `DPI` ويصنّفها تلقائياً إلى `thermal_80` أو `thermal_58` أو `a4_office` أو `pdf_virtual` مع اقتراح القيم المثلى للمقاسات وقص الورق وفتح الدرج.
+  - **إصلاح مشكلة تضخم الطباعة وإتاحة التخصيص الكامل (`0005_printer_layout_settings.sql`, `printer_repo.rs`, `html_templates.rs`, `silent_print.rs`):**
+    - استبدال المقاسات الكبيرة الثابتة (`5mm`/`1.5pt`) بقيم متناسبة دقيقة مبنية على منطقة الطباعة الفعلية (`72mm` لرول `80mm`، و`48mm` لرول `58mm`)، وتطبيق `SetScaleFactor` وحجم الصفحة الحقيقي داخل `WebView2`، وقياس ارتفاع `.invoice-container` الفعلي دون احتساب ارتفاع النافذة الخفية.
+    - حفظ 10 خصائص معايرة لكل طابعة (`driver_name`, `printer_kind`, `auto_layout`, `printable_width_mm`, `font_size_px`, `font_weight`, `border_width_pt`, `margin_mm`, `print_scale`, `line_height_pct`).
+  - **مسار المعاينة الفورية وتبسيط واجهة الكاشير (`printing.rs`, `stage13_embedded_html_printing_integration.rs`, `PrintersWorkspaceView.tsx`, `printers.css`, `Dialog.tsx`):**
+    - إضافة مسار `POST /api/v1/printers/preview-layout` لعرض معاينة حية فورية لفاتورة العميل وبون المطبخ مع تغيّر المنزلقات.
+    - إعادة تصميم شاشة الطابعات بلغة عربية مبسطة وبطاقات اختيار فوري للطابعات المتصلة (استخدام للكاشير / استخدام للمطبخ بضغطة واحدة) ونافذة مزدوجة العمود تضم التبديل بين **الضبط التلقائي الذكي** و**التحكم اليدوي الكامل** مع معاينة فورية، مع طي الخيارات المتقدمة والشبكية.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `49019413256` (على Commit `655aad0`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في 11ث، `Tauri v2 Desktop Check (Windows)` في 1د49ث، `Rust Workspace + PostgreSQL Tests` في 3د2ث شاملة `clippy -D warnings` وترحيل `0005` وجميع اختبارات التكامل `stage1`–`stage13` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `49019770823` للوسم `v0.2.0-beta.14`: نجح (`12m33s`) مع توليد والتحقق من ملف الفرق الثنائي `v0.2.0-beta.13 → v0.2.0-beta.14`، ونُشر على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.14`:
+    - `Injezly-Cafe-delta-0.2.0-beta.13-to-0.2.0-beta.14.injzpatch` (**3.71 MB** / `3,886,353` بايت)
+    - `Injezly-Cafe-0.2.0-beta.14-app-files.zip` (**13.80 MB** / `14,468,995` بايت)
+    - `Injezly-Cafe-0.2.0-beta.14-Windows-x64-Setup.exe` (**48.19 MB** / `50,534,766` بايت)
+    - `update-manifest.json` (`3,564` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#8` مغلقة بالإصدار `v0.2.0-beta.14`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### إصلاح تعذر تشغيل الخادم المحلي ونظام التشخيص التلقائي للأخطاء (`v0.2.0-beta.13` · Issue `#7`) ✅
 - **ما تم تنفيذه:**
