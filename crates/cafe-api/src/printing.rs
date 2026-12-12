@@ -1127,7 +1127,12 @@ pub async fn post_preview_printer_layout(
         .await
         .unwrap_or_else(|_| "الفرع الرئيسي".to_string());
 
-    let printer_name = payload.printer_name.as_deref().unwrap_or("").trim().to_string();
+    let printer_name = payload
+        .printer_name
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let driver_metrics = probe_driver_for_name(&printer_name).await;
     let effective_layout = if payload.auto_layout {
         if let Some(ref metrics) = driver_metrics {

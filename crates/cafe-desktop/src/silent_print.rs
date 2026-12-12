@@ -88,7 +88,9 @@ pub fn start_silent_print_worker(
 
 #[cfg(windows)]
 mod win_engine {
-    use cafe_printer::{probe_system_printer_driver_metrics, DriverPaperMetrics, HtmlPrintRequest, PrinterError};
+    use cafe_printer::{
+        probe_system_printer_driver_metrics, DriverPaperMetrics, HtmlPrintRequest, PrinterError,
+    };
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -130,34 +132,39 @@ mod win_engine {
         driver_metrics: Option<&DriverPaperMetrics>,
     ) -> ResolvedPrintGeometry {
         let scale_factor = f64::from(req.print_scale.clamp(50, 150)) / 100.0;
-        let (page_width_mm, hardware_left_mm, hardware_right_mm, hardware_top_mm, fixed_sheet_height_mm) =
-            if let Some(m) = driver_metrics {
-                let sheet_h = if !m.is_roll_paper {
-                    Some(m.physical_height_mm.clamp(80.0, 420.0))
-                } else {
-                    None
-                };
-                (
-                    m.physical_width_mm.clamp(40.0, 300.0),
-                    m.offset_x_mm.clamp(0.0, 25.0),
-                    m.right_offset_mm.clamp(0.0, 25.0),
-                    m.offset_y_mm.clamp(0.0, 25.0),
-                    sheet_h,
-                )
+        let (
+            page_width_mm,
+            hardware_left_mm,
+            hardware_right_mm,
+            hardware_top_mm,
+            fixed_sheet_height_mm,
+        ) = if let Some(m) = driver_metrics {
+            let sheet_h = if !m.is_roll_paper {
+                Some(m.physical_height_mm.clamp(80.0, 420.0))
             } else {
-                let sheet_h = if req.paper_width_mm >= 140 {
-                    Some(297.0)
-                } else {
-                    None
-                };
-                (
-                    f64::from(req.paper_width_mm.clamp(40, 250)),
-                    0.0,
-                    0.0,
-                    0.0,
-                    sheet_h,
-                )
+                None
             };
+            (
+                m.physical_width_mm.clamp(40.0, 300.0),
+                m.offset_x_mm.clamp(0.0, 25.0),
+                m.right_offset_mm.clamp(0.0, 25.0),
+                m.offset_y_mm.clamp(0.0, 25.0),
+                sheet_h,
+            )
+        } else {
+            let sheet_h = if req.paper_width_mm >= 140 {
+                Some(297.0)
+            } else {
+                None
+            };
+            (
+                f64::from(req.paper_width_mm.clamp(40, 250)),
+                0.0,
+                0.0,
+                0.0,
+                sheet_h,
+            )
+        };
 
         let viewport_mm = (page_width_mm - hardware_left_mm - hardware_right_mm).max(32.0);
         let layout_width_px = ((viewport_mm / scale_factor) * 96.0 / 25.4)
@@ -466,7 +473,9 @@ mod win_engine {
         tokio::time::timeout(Duration::from_secs(20), done_rx)
             .await
             .map_err(|_| {
-                PrinterError::ConnectionTimeout("انتهت مهلة انتظار استجابة محرك WebView2".to_string())
+                PrinterError::ConnectionTimeout(
+                    "انتهت مهلة انتظار استجابة محرك WebView2".to_string(),
+                )
             })?
             .map_err(|_| PrinterError::Io("تعذر استلام نتيجة محرك الطباعة المدمج".to_string()))?
     }

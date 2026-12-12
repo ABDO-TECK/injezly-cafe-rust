@@ -349,7 +349,9 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
             .find(|r| r.html.contains("powered by injezly") && r.html.contains("طريقة الدفع"))
             .expect("receipt HTML job captured");
         assert!(receipt_job.html.contains("dir=\"rtl\""));
-        assert!(receipt_job.html.contains("injezly-paper-mm\" content=\"80\""));
+        assert!(receipt_job
+            .html
+            .contains("injezly-paper-mm\" content=\"80\""));
         assert!(receipt_job.html.contains("margin: 0 !important;"));
         assert!(receipt_job.html.contains("width: 72mm !important;"));
         assert!(receipt_job.html.contains("font-size: 14.52px !important;"));
