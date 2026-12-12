@@ -165,7 +165,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     let mock_engine = Arc::new(MockHtmlPrintEngine::default());
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.13",
+        "0.2.0-beta.14",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )
@@ -345,10 +345,11 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
             .expect("receipt HTML job captured");
         assert!(receipt_job.html.contains("dir=\"rtl\""));
         assert!(receipt_job.html.contains("size: 80mm auto;"));
-        assert!(receipt_job.html.contains("font-size: 5mm !important;"));
-        assert!(receipt_job.html.contains("font-size: 4.5mm !important;"));
-        assert!(receipt_job.html.contains("font-size: 3.5mm !important;"));
-        assert!(receipt_job.html.contains("1.5pt solid #000000"));
+        assert!(receipt_job.html.contains("width: 72mm !important;"));
+        assert!(receipt_job.html.contains("font-size: 14.52px !important;"));
+        assert!(receipt_job.html.contains("font-size: 12.65px !important;"));
+        assert!(receipt_job.html.contains("font-size: 10.45px !important;"));
+        assert!(receipt_job.html.contains("1.00pt solid #000000"));
         assert!(receipt_job.html.contains("phone: 01096352154"));
         assert!(receipt_job.html.contains("<svg"));
         assert!(receipt_job.html.contains("تيكاواي"));
@@ -399,10 +400,102 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         .unwrap()
         .contains("طلب للمطبخ"));
 
+    // 6b. Detailed system printer discovery & live layout calibration preview + manual override
+    let sys_resp = api_call(&state, "GET", "/api/v1/printers/system", &cashier_token, None).await;
+    assert_eq!(sys_resp.status(), StatusCode::OK);
+    let sys_json = body_json(sys_resp).await;
+    assert!(sys_json["detailed"].is_array());
+
+    for sample_type in ["receipt", "kitchen"] {
+        let preview_resp = api_call(
+            &state,
+            "POST",
+            "/api/v1/printers/preview-layout",
+            &cashier_token,
+            Some(json!({
+                "branch_id": seed.main_branch_id,
+                "sample_type": sample_type,
+                "layout": {
+                    "paper_width_mm": 80,
+                    "printable_width_mm": 68,
+                    "font_size_px": 10,
+                    "font_weight": 700,
+                    "border_width_pt": 0.75,
+                    "margin_mm": 2,
+                    "print_scale": 90,
+                    "line_height_pct": 120
+                }
+            })),
+        )
+        .await;
+        assert_eq!(preview_resp.status(), StatusCode::OK);
+        let preview_json = body_json(preview_resp).await;
+        let preview_html = preview_json["html"].as_str().unwrap();
+        assert!(preview_html.contains("width: 68mm !important;"));
+        assert!(preview_html.contains("0.75pt solid #000000"));
+        assert!(preview_html.contains("zoom: 90%;"));
+    }
+
+    let update_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/printers/{printer_id}/update"),
+        &cashier_token,
+        Some(json!({
+            "branch_id": seed.main_branch_id,
+            "name": "EPSON Virtual Thermal",
+            "role": "both",
+            "connection_type": "windows_spooler",
+            "print_mode": "html_silent",
+            "target": "EPSON-TM-T20III-MOCK",
+            "paper_width_mm": 80,
+            "copies": 1,
+            "auto_cut": true,
+            "open_cash_drawer": false,
+            "auto_print": true,
+            "is_default": true,
+            "is_active": true,
+            "driver_name": "EPSON TM-T20III Receipt",
+            "printer_kind": "thermal_80",
+            "auto_layout": false,
+            "printable_width_mm": 68,
+            "font_size_px": 9,
+            "font_weight": 700,
+            "border_width_pt": 0.75,
+            "margin_mm": 2,
+            "print_scale": 88,
+            "line_height_pct": 115
+        })),
+    )
+    .await;
+    assert_eq!(update_resp.status(), StatusCode::OK);
+    let updated_prn = body_json(update_resp).await;
+    assert_eq!(updated_prn["auto_layout"], false);
+    assert_eq!(updated_prn["printable_width_mm"], 68);
+    assert_eq!(updated_prn["print_scale"], 88);
+
+    let custom_print_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/print/receipt/{invoice_id}"),
+        &cashier_token,
+        Some(json!({ "printer_id": printer_id })),
+    )
+    .await;
+    assert_eq!(custom_print_resp.status(), StatusCode::OK);
+    {
+        let captured = mock_engine.captured.lock().await;
+        let last_req = captured.last().expect("custom print captured");
+        assert_eq!(last_req.printable_width_mm, 68);
+        assert_eq!(last_req.print_scale, 88);
+        assert!(last_req.html.contains("width: 68mm !important;"));
+        assert!(last_req.html.contains("0.75pt solid #000000"));
+    }
+
     // 7. Failing backend records a failed print_job and returns 422
     let failing_state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.13",
+        "0.2.0-beta.14",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

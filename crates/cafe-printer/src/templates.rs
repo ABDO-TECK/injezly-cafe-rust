@@ -1,7 +1,10 @@
 //! ESC/POS slip and ticket templates for receipts, kitchen display tickets, and test prints.
 
+use crate::driver_profile::PrinterLayoutSettings;
 use crate::escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
-use crate::html_templates::{build_kitchen_ticket_html, build_receipt_html, build_test_slip_html};
+use crate::html_templates::{
+    build_kitchen_ticket_html_with_layout, build_receipt_html_with_layout, build_test_slip_html,
+};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 
@@ -13,6 +16,22 @@ pub struct PrinterProfile {
     pub open_cash_drawer: bool,
     pub codepage: u8,
     pub copies: u8,
+    pub layout: PrinterLayoutSettings,
+}
+
+impl PrinterProfile {
+    pub fn default_for_width(name: &str, paper_width_mm: i32) -> Self {
+        let layout = PrinterLayoutSettings::for_paper_width(paper_width_mm);
+        Self {
+            name: name.to_string(),
+            paper_width_mm: layout.paper_width_mm,
+            auto_cut: true,
+            open_cash_drawer: false,
+            codepage: 0,
+            copies: 1,
+            layout,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -202,7 +221,7 @@ pub fn build_receipt_escpos(
     }
 
     let (escpos_bytes, preview_text) = b.into_parts();
-    let html_document = Some(build_receipt_html(doc, profile.paper_width_mm));
+    let html_document = Some(build_receipt_html_with_layout(doc, &profile.layout));
     RenderedPrintJob {
         escpos_bytes,
         preview_text,
@@ -294,7 +313,7 @@ pub fn build_kitchen_ticket_escpos(
     }
 
     let (escpos_bytes, preview_text) = b.into_parts();
-    let html_document = Some(build_kitchen_ticket_html(doc, profile.paper_width_mm));
+    let html_document = Some(build_kitchen_ticket_html_with_layout(doc, &profile.layout));
     RenderedPrintJob {
         escpos_bytes,
         preview_text,

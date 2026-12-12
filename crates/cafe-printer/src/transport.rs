@@ -1,6 +1,7 @@
 //! Native thermal printer transports (TCP/9100, Windows Print Spooler RAW, raw device, preview)
 //! and OS printer + LAN IPv4 discovery helpers.
 
+use crate::driver_profile::{classify_driver_profile, DetectedSystemPrinter};
 use std::future::Future;
 use std::net::UdpSocket;
 use std::pin::Pin;
@@ -45,6 +46,8 @@ pub struct HtmlPrintRequest {
     pub printer_name: String,
     pub html: String,
     pub paper_width_mm: i32,
+    pub printable_width_mm: i32,
+    pub print_scale: i32,
     pub copies: u8,
     pub document_title: String,
 }
@@ -359,6 +362,78 @@ mod win_spooler {
         names.dedup();
         names
     }
+
+    pub fn discover_printers_detailed() -> Vec<super::DetectedSystemPrinter> {
+        let script = r#"$ErrorActionPreference='SilentlyContinue'; $printers = Get-Printer; $wmiAll = Get-CimInstance Win32_Printer; $result = foreach ($p in $printers) { $cfg = Get-PrintConfiguration -PrinterName $p.Name; $wmi = $wmiAll | Where-Object { $_.Name -eq $p.Name } | Select-Object -First 1; [PSCustomObject]@{ name = [string]$p.Name; driver = [string]$p.DriverName; port = [string]$p.PortName; status = [string]$p.PrinterStatus; paper_size = [string]$cfg.PaperSize; horizontal_dpi = if ($wmi -and $wmi.HorizontalResolution) { [int]$wmi.HorizontalResolution } else { $null }; vertical_dpi = if ($wmi -and $wmi.VerticalResolution) { [int]$wmi.VerticalResolution } else { $null }; is_default = if ($wmi) { [bool]$wmi.Default } else { $false } } }; @($result) | ConvertTo-Json -Depth 3 -Compress"#;
+
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        let mut list: Vec<super::DetectedSystemPrinter> = Vec::new();
+        if let Ok(out) = output {
+            if out.status.success() {
+                let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !raw.is_empty() {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        let items: Vec<serde_json::Value> = match val {
+                            serde_json::Value::Array(arr) => arr,
+                            obj @ serde_json::Value::Object(_) => vec![obj],
+                            _ => Vec::new(),
+                        };
+                        for item in items {
+                            let name = item["name"].as_str().unwrap_or("").trim();
+                            if name.is_empty() {
+                                continue;
+                            }
+                            let driver = item["driver"].as_str().unwrap_or("");
+                            let port = item["port"].as_str().unwrap_or("");
+                            let status = item["status"].as_str().unwrap_or("Normal");
+                            let paper_size = item["paper_size"].as_str().unwrap_or("");
+                            let h_dpi = item["horizontal_dpi"].as_i64().map(|v| v as i32);
+                            let v_dpi = item["vertical_dpi"].as_i64().map(|v| v as i32);
+                            let is_default = item["is_default"].as_bool().unwrap_or(false);
+                            list.push(super::classify_driver_profile(
+                                name, driver, port, status, paper_size, h_dpi, v_dpi, is_default,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        if list.is_empty() {
+            for name in discover_printers() {
+                list.push(super::classify_driver_profile(
+                    &name, "", "", "Normal", "", None, None, false,
+                ));
+            }
+        }
+
+        list.sort_by(|a, b| {
+            let a_rank = if a.printer_kind.starts_with("thermal") {
+                0
+            } else if a.printer_kind == "a4_office" {
+                1
+            } else {
+                2
+            };
+            let b_rank = if b.printer_kind.starts_with("thermal") {
+                0
+            } else if b.printer_kind == "a4_office" {
+                1
+            } else {
+                2
+            };
+            a_rank
+                .cmp(&b_rank)
+                .then_with(|| b.is_os_default.cmp(&a.is_os_default))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
+        list
+    }
 }
 
 #[cfg(windows)]
@@ -384,6 +459,18 @@ pub fn discover_system_printers() -> Vec<String> {
     #[cfg(windows)]
     {
         win_spooler::discover_printers()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Lists installed OS printers with driver metadata and auto-detected layout calibration profiles.
+pub fn discover_system_printers_detailed() -> Vec<DetectedSystemPrinter> {
+    #[cfg(windows)]
+    {
+        win_spooler::discover_printers_detailed()
     }
     #[cfg(not(windows))]
     {

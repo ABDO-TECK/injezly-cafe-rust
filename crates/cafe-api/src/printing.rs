@@ -17,11 +17,12 @@ use cafe_db::printer_repo::{
 };
 use cafe_domain::UserRole;
 use cafe_printer::{
-    build_cash_drawer_kick, build_kitchen_ticket_escpos, build_kitchen_ticket_html,
-    build_receipt_escpos, build_receipt_html, build_test_slip_escpos, detect_lan_ipv4_addresses,
-    discover_system_printers, dispatch_escpos, HtmlPrintRequest, KitchenTicketDocument,
-    KitchenTicketLineItem, PrinterConnectionType, PrinterError, PrinterPrintMode, PrinterProfile,
-    ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
+    build_cash_drawer_kick, build_kitchen_ticket_escpos, build_kitchen_ticket_html_with_layout,
+    build_receipt_escpos, build_receipt_html_with_layout, build_sample_preview_html,
+    build_test_slip_escpos, detect_lan_ipv4_addresses, discover_system_printers_detailed,
+    dispatch_escpos, DetectedSystemPrinter, HtmlPrintRequest, KitchenTicketDocument,
+    KitchenTicketLineItem, PrinterConnectionType, PrinterError, PrinterLayoutSettings,
+    PrinterPrintMode, PrinterProfile, ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
 };
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,7 @@ pub struct NodeInfoResponse {
 pub struct SystemPrintersResponse {
     pub platform: &'static str,
     pub printers: Vec<String>,
+    pub detailed: Vec<DetectedSystemPrinter>,
 }
 
 #[derive(Serialize)]
@@ -168,6 +170,26 @@ pub struct PrinterUpsertRequest {
     pub is_active: bool,
     #[serde(default)]
     pub codepage: i32,
+    #[serde(default)]
+    pub driver_name: Option<String>,
+    #[serde(default)]
+    pub printer_kind: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_layout: bool,
+    #[serde(default)]
+    pub printable_width_mm: Option<i32>,
+    #[serde(default)]
+    pub font_size_px: Option<i32>,
+    #[serde(default)]
+    pub font_weight: Option<i32>,
+    #[serde(default)]
+    pub border_width_pt: Option<f64>,
+    #[serde(default)]
+    pub margin_mm: Option<i32>,
+    #[serde(default)]
+    pub print_scale: Option<i32>,
+    #[serde(default)]
+    pub line_height_pct: Option<i32>,
 }
 
 impl From<PrinterUpsertRequest> for UpsertPrinterInput {
@@ -183,6 +205,31 @@ impl From<PrinterUpsertRequest> for UpsertPrinterInput {
             .filter(|s| !s.is_empty())
             .unwrap_or(default_mode)
             .to_string();
+
+        let printer_kind = r
+            .printer_kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| {
+                if r.paper_width_mm <= 58 {
+                    "thermal_58".to_string()
+                } else if r.paper_width_mm >= 200 {
+                    "a4_office".to_string()
+                } else {
+                    "thermal_80".to_string()
+                }
+            });
+
+        let kind_defaults = PrinterLayoutSettings::for_kind(&printer_kind);
+        let paper_defaults = PrinterLayoutSettings::for_paper_width(r.paper_width_mm);
+        let defaults = if r.printer_kind.is_some() {
+            kind_defaults
+        } else {
+            paper_defaults
+        };
+
         Self {
             name: r.name,
             role: r.role,
@@ -197,8 +244,30 @@ impl From<PrinterUpsertRequest> for UpsertPrinterInput {
             is_default: r.is_default,
             is_active: r.is_active,
             codepage: r.codepage,
+            driver_name: r.driver_name.unwrap_or_default().trim().to_string(),
+            printer_kind,
+            auto_layout: r.auto_layout,
+            printable_width_mm: r.printable_width_mm.unwrap_or(defaults.printable_width_mm),
+            font_size_px: r.font_size_px.unwrap_or(defaults.font_size_px),
+            font_weight: r.font_weight.unwrap_or(defaults.font_weight),
+            border_width_pt: r.border_width_pt.unwrap_or(defaults.border_width_pt),
+            margin_mm: r.margin_mm.unwrap_or(defaults.margin_mm),
+            print_scale: r.print_scale.unwrap_or(defaults.print_scale),
+            line_height_pct: r.line_height_pct.unwrap_or(defaults.line_height_pct),
         }
     }
+}
+
+#[derive(Deserialize)]
+pub struct PreviewLayoutRequest {
+    pub branch_id: Option<i64>,
+    #[serde(default = "default_sample_type")]
+    pub sample_type: String,
+    pub layout: PrinterLayoutSettings,
+}
+
+fn default_sample_type() -> String {
+    "receipt".to_string()
 }
 
 #[derive(Deserialize)]
@@ -214,14 +283,30 @@ pub struct PrintActionRequest {
     pub open_drawer: Option<bool>,
 }
 
+fn to_layout_settings(printer: &PrinterRow) -> PrinterLayoutSettings {
+    PrinterLayoutSettings {
+        paper_width_mm: printer.paper_width_mm,
+        printable_width_mm: printer.printable_width_mm,
+        font_size_px: printer.font_size_px,
+        font_weight: printer.font_weight,
+        border_width_pt: printer.border_width_pt,
+        margin_mm: printer.margin_mm,
+        print_scale: printer.print_scale,
+        line_height_pct: printer.line_height_pct,
+    }
+    .sanitized()
+}
+
 fn to_profile(printer: &PrinterRow) -> PrinterProfile {
+    let layout = to_layout_settings(printer);
     PrinterProfile {
         name: printer.name.clone(),
-        paper_width_mm: printer.paper_width_mm,
+        paper_width_mm: layout.paper_width_mm,
         auto_cut: printer.auto_cut,
         open_cash_drawer: printer.open_cash_drawer,
         codepage: u8::try_from(printer.codepage.clamp(0, 255)).unwrap_or(0),
         copies: u8::try_from(printer.copies.clamp(1, 5)).unwrap_or(1),
+        layout,
     }
 }
 
@@ -286,6 +371,8 @@ async fn dispatch_and_log(
                         printer_name: spec.printer.target.clone(),
                         html: html.to_string(),
                         paper_width_mm: spec.printer.paper_width_mm,
+                        printable_width_mm: spec.printer.printable_width_mm,
+                        print_scale: spec.printer.print_scale,
                         copies,
                         document_title: spec.document_title.clone(),
                     })
@@ -435,12 +522,14 @@ pub async fn get_system_printers(
     auth: AuthenticatedUser,
 ) -> Result<Json<SystemPrintersResponse>, ApiError> {
     require_printer_admin(&auth)?;
-    let printers = tokio::task::spawn_blocking(discover_system_printers)
+    let detailed = tokio::task::spawn_blocking(discover_system_printers_detailed)
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let printers: Vec<String> = detailed.iter().map(|d| d.name.clone()).collect();
     Ok(Json(SystemPrintersResponse {
         platform: std::env::consts::OS,
         printers,
+        detailed,
     }))
 }
 
@@ -943,6 +1032,35 @@ pub async fn post_open_cash_drawer(
     Ok(Json(res))
 }
 
+pub async fn post_preview_printer_layout(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<PreviewLayoutRequest>,
+) -> Result<Json<PrintHtmlPreviewResponse>, ApiError> {
+    require_printer_admin(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let cafe_name = get_owner_settings(pool)
+        .await
+        .map(|s| s.cafe_name)
+        .unwrap_or_else(|_| "injezly cafe".to_string());
+    let branch_name = get_branch_name(pool, branch_id)
+        .await
+        .unwrap_or_else(|_| "الفرع الرئيسي".to_string());
+    let clean_layout = payload.layout.sanitized();
+    let html = build_sample_preview_html(&payload.sample_type, &clean_layout, &cafe_name, &branch_name);
+    let title = if payload.sample_type.trim() == "kitchen" {
+        "معاينة بون المطبخ / الباريستا".to_string()
+    } else {
+        "معاينة فاتورة العميل".to_string()
+    };
+    Ok(Json(PrintHtmlPreviewResponse {
+        html,
+        paper_width_mm: clean_layout.paper_width_mm,
+        title,
+    }))
+}
+
 pub async fn get_receipt_print_html(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
@@ -953,14 +1071,16 @@ pub async fn get_receipt_print_html(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let doc = build_receipt_document_from_db(pool, branch_id, invoice_id).await?;
-    let paper_width_mm = match query.paper_width_mm {
-        Some(w) if matches!(w, 58 | 80) => w,
-        _ => resolve_default_printer(pool, branch_id, "receipt")
-            .await?
-            .map(|p| p.paper_width_mm)
-            .unwrap_or(80),
+    let default_printer = resolve_default_printer(pool, branch_id, "receipt").await?;
+    let layout = match query.paper_width_mm {
+        Some(w) if matches!(w, 58 | 80 | 210) => PrinterLayoutSettings::for_paper_width(w),
+        _ => default_printer
+            .as_ref()
+            .map(to_layout_settings)
+            .unwrap_or_else(|| PrinterLayoutSettings::for_paper_width(80)),
     };
-    let html = build_receipt_html(&doc, paper_width_mm);
+    let paper_width_mm = layout.paper_width_mm;
+    let html = build_receipt_html_with_layout(&doc, &layout);
     Ok(Json(PrintHtmlPreviewResponse {
         html,
         paper_width_mm,
@@ -978,14 +1098,16 @@ pub async fn get_kitchen_print_html(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let doc = build_kitchen_document_from_db(pool, branch_id, order_id).await?;
-    let paper_width_mm = match query.paper_width_mm {
-        Some(w) if matches!(w, 58 | 80) => w,
-        _ => resolve_default_printer(pool, branch_id, "kitchen")
-            .await?
-            .map(|p| p.paper_width_mm)
-            .unwrap_or(80),
+    let default_printer = resolve_default_printer(pool, branch_id, "kitchen").await?;
+    let layout = match query.paper_width_mm {
+        Some(w) if matches!(w, 58 | 80 | 210) => PrinterLayoutSettings::for_paper_width(w),
+        _ => default_printer
+            .as_ref()
+            .map(to_layout_settings)
+            .unwrap_or_else(|| PrinterLayoutSettings::for_paper_width(80)),
     };
-    let html = build_kitchen_ticket_html(&doc, paper_width_mm);
+    let paper_width_mm = layout.paper_width_mm;
+    let html = build_kitchen_ticket_html_with_layout(&doc, &layout);
     let title_num = doc.daily_order_number.map(i64::from).unwrap_or(order_id);
     Ok(Json(PrintHtmlPreviewResponse {
         html,

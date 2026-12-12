@@ -1,7 +1,10 @@
 //! Faithful HTML/CSS receipt and kitchen ticket templates matching the legacy Injezly Cafe layout
 //! and exact millimeter print measurements (80mm and 58mm thermal rolls).
 
-use crate::templates::{KitchenTicketDocument, PrinterProfile, ReceiptDocument};
+use crate::driver_profile::PrinterLayoutSettings;
+use crate::templates::{
+    KitchenTicketDocument, KitchenTicketLineItem, PrinterProfile, ReceiptDocument, ReceiptLineItem,
+};
 use rust_decimal::Decimal;
 use std::fmt::Write as _;
 
@@ -97,24 +100,52 @@ fn render_qr_svg(payload: &str) -> Option<String> {
     })
 }
 
-fn legacy_thermal_css(paper_width_mm: i32, logo_height: &str) -> String {
-    let is_58 = paper_width_mm <= 58;
-    let roll_mm = if is_58 { 58 } else { 80 };
-    let h2_size = if is_58 { "4.2mm" } else { "5mm" };
-    let title_size = if is_58 { "3.8mm" } else { "4.5mm" };
-    let info_size = if is_58 { "2.8mm" } else { "3.5mm" };
-    let cell_size = if is_58 { "2.7mm" } else { "3.5mm" };
-    let cell_pad = if is_58 { "1mm" } else { "1.5mm" };
-    let footer_size = if is_58 { "2.9mm" } else { "3.5mm" };
-    let brand_size = if is_58 { "3.2mm" } else { "4mm" };
-    let qr_size = if is_58 { "16mm" } else { "20mm" };
+fn render_thermal_css(layout: &PrinterLayoutSettings, logo_height: &str) -> String {
+    let l = layout.sanitized();
+    let is_compact = l.printable_width_mm <= 54 || l.paper_width_mm <= 58;
+    let is_a4 = l.paper_width_mm >= 200;
+
+    let base = f64::from(l.font_size_px);
+    let h2_px = format!("{:.2}px", base * 1.32);
+    let title_px = format!("{:.2}px", base * 1.15);
+    let info_px = format!("{:.2}px", base * 0.95);
+    let cell_px = format!("{:.2}px", base * 0.92);
+    let footer_px = format!("{:.2}px", base * 0.92);
+    let brand_px = format!("{:.2}px", base * 0.98);
+    let body_weight = l.font_weight;
+    let strong_weight = (l.font_weight + 100).min(900);
+    let border_rule = format!("{:.2}pt solid #000000", l.border_width_pt);
+    let line_height = format!("{:.2}", f64::from(l.line_height_pct) / 100.0);
+    let cell_pad = if is_compact { "0.6mm" } else { "0.85mm" };
+    let qr_size = if is_compact { "15mm" } else { "18mm" };
+    let printable_mm = l.printable_width_mm;
+    let margin_mm = l.margin_mm;
+    let scale_pct = l.print_scale;
+
+    let page_rule = if is_a4 {
+        format!(
+            "@page {{\n    size: A4 portrait;\n    margin: {margin_mm}mm !important;\n}}"
+        )
+    } else {
+        format!(
+            "@page {{\n    size: {}mm auto;\n    margin: 0 !important;\n    padding: 0 !important;\n}}",
+            l.paper_width_mm
+        )
+    };
+
+    let body_width_css = if is_a4 {
+        "100%".to_string()
+    } else {
+        format!("{}mm", l.paper_width_mm)
+    };
+    let container_padding = if is_a4 {
+        "1.5mm".to_string()
+    } else {
+        format!("1mm {margin_mm}mm")
+    };
 
     format!(
-        r#"@page {{
-    size: {roll_mm}mm auto;
-    margin: 0 !important;
-    padding: 0 !important;
-}}
+        r#"{page_rule}
 * {{
     margin: 0 !important;
     padding: 0 !important;
@@ -122,26 +153,33 @@ fn legacy_thermal_css(paper_width_mm: i32, logo_height: &str) -> String {
 }}
 html, body {{
     font-family: Arial, 'Tahoma', 'DejaVu Sans', sans-serif !important;
-    font-size: 10px !important;
-    font-weight: 900 !important;
-    line-height: 1.3 !important;
+    font-size: {base:.2}px !important;
+    font-weight: {body_weight} !important;
+    line-height: {line_height} !important;
     color: #000000 !important;
     background: #ffffff !important;
-    width: 100% !important;
+    width: {body_width_css} !important;
     direction: rtl !important;
     unicode-bidi: embed !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
 }}
+@media screen {{
+    body {{
+        zoom: {scale_pct}%;
+    }}
+}}
 .invoice-container {{
-    width: 100% !important;
-    padding: 1mm !important;
+    width: {printable_mm}mm !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: {container_padding} !important;
     background: #ffffff !important;
 }}
 .invoice-header {{
     text-align: center !important;
-    margin-bottom: 4mm !important;
-    padding-bottom: 3mm !important;
+    margin-bottom: 2.5mm !important;
+    padding-bottom: 1.5mm !important;
 }}
 .invoice-header img,
 .logo-image {{
@@ -151,41 +189,41 @@ html, body {{
     height: auto !important;
     object-fit: contain !important;
     display: block !important;
-    margin: 0 auto 2mm auto !important;
+    margin: 0 auto 1.5mm auto !important;
 }}
 .invoice-header h2 {{
-    font-size: {h2_size} !important;
-    font-weight: 900 !important;
-    margin: 2mm 0 !important;
+    font-size: {h2_px} !important;
+    font-weight: {strong_weight} !important;
+    margin: 1mm 0 !important;
     font-family: Arial, 'Tahoma', 'DejaVu Sans', sans-serif !important;
     direction: rtl !important;
     color: #000000 !important;
 }}
 .invoice-header p {{
-    font-size: {info_size} !important;
-    margin: 1mm 0 !important;
+    font-size: {info_px} !important;
+    margin: 0.5mm 0 !important;
     font-family: Arial, 'Tahoma', 'DejaVu Sans', sans-serif !important;
-    font-weight: 900 !important;
+    font-weight: {body_weight} !important;
     direction: rtl !important;
     color: #000000 !important;
 }}
 .invoice-title {{
-    font-size: {title_size} !important;
-    font-weight: 900 !important;
-    margin: 2mm 0 !important;
+    font-size: {title_px} !important;
+    font-weight: {strong_weight} !important;
+    margin: 1mm 0 !important;
     text-align: center !important;
     direction: rtl !important;
     font-family: Arial, 'Tahoma', 'DejaVu Sans', sans-serif !important;
     color: #000000 !important;
 }}
 .invoice-details {{
-    margin: 2mm 0 !important;
-    padding-bottom: 2mm !important;
+    margin: 1.5mm 0 !important;
+    padding-bottom: 1mm !important;
 }}
 .invoice-details .row {{
     display: grid !important;
     grid-template-columns: 1fr 1fr !important;
-    gap: 2mm !important;
+    gap: 1.5mm !important;
     margin: 0 !important;
     padding: 0 !important;
 }}
@@ -197,36 +235,41 @@ html, body {{
     display: flex !important;
     justify-content: flex-start !important;
     align-items: center !important;
-    gap: 2mm !important;
-    margin: 1mm 0 !important;
-    font-size: {info_size} !important;
+    gap: 1mm !important;
+    margin: 0.6mm 0 !important;
+    font-size: {info_px} !important;
     direction: rtl !important;
     text-align: right !important;
 }}
 .info-row span:first-child {{
-    font-weight: 800 !important;
+    font-weight: {strong_weight} !important;
     color: #000000 !important;
 }}
 .table {{
     width: 100% !important;
+    table-layout: fixed !important;
     border-collapse: collapse !important;
-    margin: 2mm 0 !important;
+    margin: 1.5mm 0 !important;
+    word-wrap: break-word !important;
+    overflow-wrap: break-word !important;
 }}
 .table th, .table td {{
     padding: {cell_pad} !important;
-    font-size: {cell_size} !important;
-    border: 1.5pt solid #000000 !important;
+    font-size: {cell_px} !important;
+    border: {border_rule} !important;
     text-align: center !important;
     vertical-align: middle !important;
     font-family: Arial, 'Tahoma', 'DejaVu Sans', sans-serif !important;
-    font-weight: 700 !important;
+    font-weight: {body_weight} !important;
     direction: rtl !important;
     color: #000000 !important;
     background-color: #ffffff !important;
+    word-wrap: break-word !important;
+    overflow-wrap: break-word !important;
 }}
 .table th {{
     background-color: #ffffff !important;
-    font-weight: 900 !important;
+    font-weight: {strong_weight} !important;
     color: #000000 !important;
 }}
 .text-start {{
@@ -236,48 +279,48 @@ html, body {{
     text-align: center !important;
 }}
 .fw-bold {{
-    font-weight: 900 !important;
+    font-weight: {strong_weight} !important;
 }}
 .order-notes-box {{
-    margin: 2mm 0 !important;
-    padding: 2mm !important;
-    border: 1.5pt solid #000000 !important;
-    font-size: {info_size} !important;
-    font-weight: 700 !important;
+    margin: 1.5mm 0 !important;
+    padding: 1.5mm !important;
+    border: {border_rule} !important;
+    font-size: {info_px} !important;
+    font-weight: {body_weight} !important;
     color: #000000 !important;
     direction: rtl !important;
     text-align: right !important;
     background: #ffffff !important;
 }}
 .order-notes-box h6 {{
-    font-size: {info_size} !important;
-    font-weight: 900 !important;
-    margin-bottom: 1mm !important;
+    font-size: {info_px} !important;
+    font-weight: {strong_weight} !important;
+    margin-bottom: 0.8mm !important;
 }}
 .invoice-footer {{
     text-align: center !important;
-    margin: 3mm 0 !important;
-    padding: 2mm 0 !important;
-    font-size: {footer_size} !important;
-    font-weight: 700 !important;
+    margin: 2mm 0 !important;
+    padding: 1.5mm 0 !important;
+    font-size: {footer_px} !important;
+    font-weight: {body_weight} !important;
     color: #000000 !important;
 }}
 .branch-info {{
-    margin-bottom: 3mm !important;
-    padding-bottom: 2mm !important;
+    margin-bottom: 2mm !important;
+    padding-bottom: 1.5mm !important;
 }}
 .branch-info p {{
-    margin: 0.5mm 0 !important;
+    margin: 0.4mm 0 !important;
     padding: 0 !important;
 }}
 .invoice-footer > p {{
-    margin: 2mm 0 !important;
-    padding: 1mm 0 !important;
+    margin: 1.2mm 0 !important;
+    padding: 0.5mm 0 !important;
 }}
 .qr-code {{
     text-align: center !important;
-    margin: 4mm 0 !important;
-    padding: 2mm 0 !important;
+    margin: 2.5mm 0 !important;
+    padding: 1mm 0 !important;
 }}
 .qr-code svg,
 .qr-code img {{
@@ -289,29 +332,32 @@ html, body {{
     display: block !important;
 }}
 .qr-code p {{
-    font-size: {footer_size} !important;
-    font-weight: 700 !important;
+    font-size: {footer_px} !important;
+    font-weight: {body_weight} !important;
     color: #000000 !important;
-    margin-top: 1mm !important;
+    margin-top: 0.8mm !important;
 }}
 .footer-text {{
     width: 100% !important;
     text-align: center !important;
-    font-size: {brand_size} !important;
-    font-weight: 700 !important;
+    font-size: {brand_px} !important;
+    font-weight: {body_weight} !important;
     color: #000000 !important;
-    margin-top: 3mm !important;
-    padding: 3mm 0 !important;
+    margin-top: 2mm !important;
+    padding: 2mm 0 !important;
     background: #ffffff !important;
 }}"#
     )
 }
 
-/// Renders the exact legacy customer receipt HTML/CSS document for 80mm or 58mm thermal rolls.
-pub fn build_receipt_html(doc: &ReceiptDocument, paper_width_mm: i32) -> String {
-    let is_58 = paper_width_mm <= 58;
+/// Renders the exact customer receipt HTML/CSS document using full layout calibration settings.
+pub fn build_receipt_html_with_layout(
+    doc: &ReceiptDocument,
+    layout: &PrinterLayoutSettings,
+) -> String {
+    let is_58 = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
     let logo_h = logo_height_mm(&doc.logo_size, is_58);
-    let css = legacy_thermal_css(paper_width_mm, logo_h);
+    let css = render_thermal_css(layout, logo_h);
 
     let mut body = String::with_capacity(4096);
     body.push_str("<div class=\"invoice-container\">\n");
@@ -627,10 +673,18 @@ pub fn build_receipt_html(doc: &ReceiptDocument, paper_width_mm: i32) -> String 
     )
 }
 
-/// Renders the exact legacy kitchen/barista ticket HTML/CSS document for 80mm or 58mm thermal rolls.
-pub fn build_kitchen_ticket_html(doc: &KitchenTicketDocument, paper_width_mm: i32) -> String {
-    let is_58 = paper_width_mm <= 58;
-    let css = legacy_thermal_css(paper_width_mm, logo_height_mm("small", is_58));
+/// Renders customer receipt HTML/CSS with default calibration for the given roll width.
+pub fn build_receipt_html(doc: &ReceiptDocument, paper_width_mm: i32) -> String {
+    build_receipt_html_with_layout(doc, &PrinterLayoutSettings::for_paper_width(paper_width_mm))
+}
+
+/// Renders kitchen/barista ticket HTML/CSS using full layout calibration settings.
+pub fn build_kitchen_ticket_html_with_layout(
+    doc: &KitchenTicketDocument,
+    layout: &PrinterLayoutSettings,
+) -> String {
+    let is_58 = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
+    let css = render_thermal_css(layout, logo_height_mm("small", is_58));
 
     let ticket_num = doc
         .daily_order_number
@@ -807,6 +861,107 @@ pub fn build_kitchen_ticket_html(doc: &KitchenTicketDocument, paper_width_mm: i3
     )
 }
 
+/// Renders kitchen/barista ticket HTML/CSS with default calibration for the given roll width.
+pub fn build_kitchen_ticket_html(doc: &KitchenTicketDocument, paper_width_mm: i32) -> String {
+    build_kitchen_ticket_html_with_layout(
+        doc,
+        &PrinterLayoutSettings::for_paper_width(paper_width_mm),
+    )
+}
+
+/// Renders a realistic Arabic receipt or kitchen ticket for instant live calibration preview.
+pub fn build_sample_preview_html(
+    sample_type: &str,
+    layout: &PrinterLayoutSettings,
+    cafe_name: &str,
+    branch_name: &str,
+) -> String {
+    if sample_type.trim() == "kitchen" {
+        let doc = KitchenTicketDocument {
+            order_id: 108,
+            daily_order_number: Some(24),
+            cafe_name: cafe_name.to_string(),
+            branch_name: branch_name.to_string(),
+            order_type: "dine_in".to_string(),
+            order_status: "pending".to_string(),
+            table_number: Some(5),
+            staff_name: Some("أحمد".to_string()),
+            customer_name: None,
+            notes: Some("تحضير سريع مع تقليل السكر".to_string()),
+            receipt_footer: "شكراً لزيارتكم".to_string(),
+            created_at_display: "09:42 PM".to_string(),
+            created_date_display: "2026-12-12".to_string(),
+            created_time_display: "09:42 PM".to_string(),
+            items: vec![
+                KitchenTicketLineItem {
+                    category_name: "قهوة مختصة".to_string(),
+                    product_name: "فلات وايت".to_string(),
+                    variant_size: Some("كبير".to_string()),
+                    quantity: 2,
+                    notes: Some("حليب قليل الدسم".to_string()),
+                },
+                KitchenTicketLineItem {
+                    category_name: "مخبوزات".to_string(),
+                    product_name: "كرواسون شوكولاتة".to_string(),
+                    variant_size: None,
+                    quantity: 1,
+                    notes: None,
+                },
+            ],
+        };
+        build_kitchen_ticket_html_with_layout(&doc, layout)
+    } else {
+        let doc = ReceiptDocument {
+            invoice_id: 1042,
+            daily_order_number: Some(24),
+            cafe_name: cafe_name.to_string(),
+            cafe_logo: String::new(),
+            logo_size: "small".to_string(),
+            branch_name: branch_name.to_string(),
+            branch_address: "شارع التحرير الرئيسي".to_string(),
+            branch_phone: Some("01000000000".to_string()),
+            cashier_name: "كاشير النظام".to_string(),
+            payment_method: "cash".to_string(),
+            order_type: Some("dine_in".to_string()),
+            table_number: Some(5),
+            waiter_name: Some("أحمد".to_string()),
+            customer_name: None,
+            customer_phone: None,
+            customer_address: None,
+            driver_name: None,
+            is_manual_invoice: false,
+            created_at_display: "2026-12-12 09:42 PM".to_string(),
+            created_date_display: "2026-12-12".to_string(),
+            created_time_display: "09:42 PM".to_string(),
+            subtotal: Decimal::new(15000, 2),
+            discount: Decimal::new(0, 2),
+            tax_rate: Decimal::new(1400, 2),
+            tax_amount: Decimal::new(2100, 2),
+            service_charge: Decimal::new(0, 2),
+            service_charge_rate: Decimal::new(0, 2),
+            final_amount: Decimal::new(17100, 2),
+            currency_symbol: "ج.م".to_string(),
+            receipt_footer: "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً".to_string(),
+            qr_code_url: "Invoice:1042|Total:171.00".to_string(),
+            items: vec![
+                ReceiptLineItem {
+                    product_name: "فلات وايت - كبير".to_string(),
+                    quantity: 2,
+                    unit_price: Decimal::new(5000, 2),
+                    line_total: Decimal::new(10000, 2),
+                },
+                ReceiptLineItem {
+                    product_name: "كرواسون شوكولاتة".to_string(),
+                    quantity: 1,
+                    unit_price: Decimal::new(5000, 2),
+                    line_total: Decimal::new(5000, 2),
+                },
+            ],
+        };
+        build_receipt_html_with_layout(&doc, layout)
+    }
+}
+
 /// Renders an Arabic/English thermal calibration slip using the embedded HTML engine.
 pub fn build_test_slip_html(
     profile: &PrinterProfile,
@@ -815,21 +970,33 @@ pub fn build_test_slip_html(
     branch_name: &str,
     timestamp_display: &str,
 ) -> String {
-    let is_58 = profile.paper_width_mm <= 58;
-    let css = legacy_thermal_css(profile.paper_width_mm, logo_height_mm("small", is_58));
-    let width_label = if is_58 { "58mm" } else { "80mm" };
+    let layout = profile.layout.sanitized();
+    let is_compact = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
+    let css = render_thermal_css(&layout, logo_height_mm("small", is_compact));
+    let width_label = format!(
+        "{}mm (فعلي {}mm)",
+        layout.paper_width_mm, layout.printable_width_mm
+    );
+    let typography_label = format!(
+        "{}px · سمك {} · حدود {:.2}pt",
+        layout.font_size_px, layout.font_weight, layout.border_width_pt
+    );
+    let scale_label = format!(
+        "{}% · هوامش {}mm",
+        layout.print_scale, layout.margin_mm
+    );
 
     let body = format!(
         r#"<div class="invoice-container">
   <div class="invoice-header">
     <h2>{cafe}</h2>
-    <div class="invoice-title">اختبار محرك الطباعة المدمج<br />{printer}</div>
+    <div class="invoice-title">اختبار معايرة الطباعة الذكية<br />{printer}</div>
   </div>
   <div class="invoice-details">
     <div class="row">
       <div class="col-6">
         <div class="info-row"><span>الفرع:</span><span>{branch}</span></div>
-        <div class="info-row"><span>عرض الرول:</span><span style="direction: ltr;">{width_label}</span></div>
+        <div class="info-row"><span>المقاس:</span><span style="direction: ltr;">{width_label}</span></div>
       </div>
       <div class="col-6">
         <div class="info-row"><span>الاتصال:</span><span style="direction: ltr;">{conn}</span></div>
@@ -840,26 +1007,27 @@ pub fn build_test_slip_html(
   <table class="table">
     <thead>
       <tr>
-        <th>#</th>
         <th>البند</th>
-        <th>النتيجة</th>
+        <th>الإعداد الفعلي</th>
       </tr>
     </thead>
     <tbody>
-      <tr><td>1</td><td>دعم اللغة العربية (RTL)</td><td>ممتاز ✓</td></tr>
-      <tr><td>2</td><td>الخطوط والحدود الحرارية</td><td>1.5pt ✓</td></tr>
-      <tr><td>3</td><td>النسخ المرسلة</td><td>{copies}</td></tr>
+      <tr><td>العربية والاتجاه</td><td>RTL مطابق ✓</td></tr>
+      <tr><td>الخط والحدود</td><td style="direction: ltr;">{typography_label}</td></tr>
+      <tr><td>التكبير والنسخ</td><td style="direction: ltr;">{scale_label} · ×{copies}</td></tr>
     </tbody>
   </table>
   <div class="invoice-footer">
-    <p>تمت المعايرة بنجاح عبر المحرك الصامت المدمج (بديل QZ Tray)</p>
+    <p>تمت المعايرة عبر محرك الطباعة المدمج في Injezly Cafe</p>
   </div>
   <div class="footer-text">powered by injezly<br />phone: 01096352154</div>
 </div>"#,
         cafe = escape_html(cafe_name),
         printer = escape_html(&profile.name),
         branch = escape_html(branch_name),
-        width_label = width_label,
+        width_label = escape_html(&width_label),
+        typography_label = escape_html(&typography_label),
+        scale_label = escape_html(&scale_label),
         conn = escape_html(connection_label),
         ts = escape_html(timestamp_display),
         copies = profile.copies.max(1)

@@ -20,6 +20,16 @@ pub struct PrinterRow {
     pub is_default: bool,
     pub is_active: bool,
     pub codepage: i32,
+    pub driver_name: String,
+    pub printer_kind: String,
+    pub auto_layout: bool,
+    pub printable_width_mm: i32,
+    pub font_size_px: i32,
+    pub font_weight: i32,
+    pub border_width_pt: f64,
+    pub margin_mm: i32,
+    pub print_scale: i32,
+    pub line_height_pct: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -54,6 +64,16 @@ pub struct UpsertPrinterInput {
     pub is_default: bool,
     pub is_active: bool,
     pub codepage: i32,
+    pub driver_name: String,
+    pub printer_kind: String,
+    pub auto_layout: bool,
+    pub printable_width_mm: i32,
+    pub font_size_px: i32,
+    pub font_weight: i32,
+    pub border_width_pt: f64,
+    pub margin_mm: i32,
+    pub print_scale: i32,
+    pub line_height_pct: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -95,9 +115,52 @@ fn validate_printer_input(input: &UpsertPrinterInput) -> Result<String, PosRepoE
             "هدف الاتصال (IP/Port أو اسم طابعة ويندوز أو مسار الجهاز) مطلوب".to_string(),
         ));
     }
-    if !matches!(input.paper_width_mm, 58 | 80) {
+    if !matches!(input.paper_width_mm, 58 | 80 | 210) {
         return Err(PosRepoError::Validation(
-            "عرض الورق يجب أن يكون 58 أو 80 مم".to_string(),
+            "عرض الورق يجب أن يكون 58 أو 80 أو 210 مم".to_string(),
+        ));
+    }
+    if !matches!(
+        input.printer_kind.trim(),
+        "thermal_80" | "thermal_58" | "a4_office" | "pdf_virtual"
+    ) {
+        return Err(PosRepoError::Validation(
+            "تصنيف الطابعة غير مدعوم".to_string(),
+        ));
+    }
+    if !(40..=210).contains(&input.printable_width_mm) {
+        return Err(PosRepoError::Validation(
+            "عرض منطقة الطباعة الفعلي يجب أن يكون بين 40 و210 مم".to_string(),
+        ));
+    }
+    if !(7..=20).contains(&input.font_size_px) {
+        return Err(PosRepoError::Validation(
+            "حجم الخط يجب أن يكون بين 7 و20 بكسل".to_string(),
+        ));
+    }
+    if !matches!(input.font_weight, 400 | 500 | 600 | 700 | 800 | 900) {
+        return Err(PosRepoError::Validation(
+            "سمك الخط يجب أن يكون بين 400 و900".to_string(),
+        ));
+    }
+    if !(0.25..=3.0).contains(&input.border_width_pt) {
+        return Err(PosRepoError::Validation(
+            "سمك الحدود يجب أن يكون بين 0.25 و3.0 نقطة".to_string(),
+        ));
+    }
+    if !(0..=15).contains(&input.margin_mm) {
+        return Err(PosRepoError::Validation(
+            "الهوامش يجب أن تكون بين 0 و15 مم".to_string(),
+        ));
+    }
+    if !(50..=150).contains(&input.print_scale) {
+        return Err(PosRepoError::Validation(
+            "نسبة حجم الطباعة يجب أن تكون بين 50% و150%".to_string(),
+        ));
+    }
+    if !(100..=180).contains(&input.line_height_pct) {
+        return Err(PosRepoError::Validation(
+            "تباعد الأسطر يجب أن يكون بين 100% و180%".to_string(),
         ));
     }
     if !(1..=5).contains(&input.copies) {
@@ -120,7 +183,9 @@ pub async fn list_branch_printers(
     let rows = sqlx::query_as::<_, PrinterRow>(
         "SELECT id, branch_id, name, role, connection_type, print_mode, target,
                 paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
-                is_default, is_active, codepage, created_at, updated_at
+                is_default, is_active, codepage, driver_name, printer_kind, auto_layout,
+                printable_width_mm, font_size_px, font_weight, border_width_pt,
+                margin_mm, print_scale, line_height_pct, created_at, updated_at
          FROM printers
          WHERE branch_id = $1
          ORDER BY is_default DESC, id ASC",
@@ -139,7 +204,9 @@ pub async fn get_branch_printer(
     sqlx::query_as::<_, PrinterRow>(
         "SELECT id, branch_id, name, role, connection_type, print_mode, target,
                 paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
-                is_default, is_active, codepage, created_at, updated_at
+                is_default, is_active, codepage, driver_name, printer_kind, auto_layout,
+                printable_width_mm, font_size_px, font_weight, border_width_pt,
+                margin_mm, print_scale, line_height_pct, created_at, updated_at
          FROM printers
          WHERE id = $1 AND branch_id = $2
          LIMIT 1",
@@ -159,7 +226,9 @@ pub async fn resolve_default_printer(
     let row = sqlx::query_as::<_, PrinterRow>(
         "SELECT id, branch_id, name, role, connection_type, print_mode, target,
                 paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
-                is_default, is_active, codepage, created_at, updated_at
+                is_default, is_active, codepage, driver_name, printer_kind, auto_layout,
+                printable_width_mm, font_size_px, font_weight, border_width_pt,
+                margin_mm, print_scale, line_height_pct, created_at, updated_at
          FROM printers
          WHERE branch_id = $1
            AND is_active = TRUE
@@ -184,6 +253,8 @@ pub async fn create_branch_printer(
     let conn_type = input.connection_type.trim();
     let print_mode = input.print_mode.trim();
     let target = input.target.trim();
+    let driver_name = input.driver_name.trim();
+    let printer_kind = input.printer_kind.trim();
 
     let mut tx = pool.begin().await?;
 
@@ -203,12 +274,22 @@ pub async fn create_branch_printer(
         "INSERT INTO printers (
             branch_id, name, role, connection_type, print_mode, target,
             paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
-            is_default, is_active, codepage
+            is_default, is_active, codepage, driver_name, printer_kind, auto_layout,
+            printable_width_mm, font_size_px, font_weight, border_width_pt,
+            margin_mm, print_scale, line_height_pct
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         VALUES (
+            $1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10, $11,
+            $12, $13, $14, $15, $16, $17,
+            $18, $19, $20, $21,
+            $22, $23, $24
+         )
          RETURNING id, branch_id, name, role, connection_type, print_mode, target,
                    paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
-                   is_default, is_active, codepage, created_at, updated_at",
+                   is_default, is_active, codepage, driver_name, printer_kind, auto_layout,
+                   printable_width_mm, font_size_px, font_weight, border_width_pt,
+                   margin_mm, print_scale, line_height_pct, created_at, updated_at",
     )
     .bind(branch_id)
     .bind(&name)
@@ -224,6 +305,16 @@ pub async fn create_branch_printer(
     .bind(input.is_default)
     .bind(input.is_active)
     .bind(input.codepage)
+    .bind(driver_name)
+    .bind(printer_kind)
+    .bind(input.auto_layout)
+    .bind(input.printable_width_mm)
+    .bind(input.font_size_px)
+    .bind(input.font_weight)
+    .bind(input.border_width_pt)
+    .bind(input.margin_mm)
+    .bind(input.print_scale)
+    .bind(input.line_height_pct)
     .fetch_one(&mut *tx)
     .await;
 
@@ -252,6 +343,8 @@ pub async fn update_branch_printer(
     let conn_type = input.connection_type.trim();
     let print_mode = input.print_mode.trim();
     let target = input.target.trim();
+    let driver_name = input.driver_name.trim();
+    let printer_kind = input.printer_kind.trim();
 
     let mut tx = pool.begin().await?;
 
@@ -296,11 +389,23 @@ pub async fn update_branch_printer(
              is_default = $11,
              is_active = $12,
              codepage = $13,
+             driver_name = $14,
+             printer_kind = $15,
+             auto_layout = $16,
+             printable_width_mm = $17,
+             font_size_px = $18,
+             font_weight = $19,
+             border_width_pt = $20,
+             margin_mm = $21,
+             print_scale = $22,
+             line_height_pct = $23,
              updated_at = NOW()
-         WHERE id = $14 AND branch_id = $15
+         WHERE id = $24 AND branch_id = $25
          RETURNING id, branch_id, name, role, connection_type, print_mode, target,
                    paper_width_mm, copies, auto_cut, open_cash_drawer, auto_print,
-                   is_default, is_active, codepage, created_at, updated_at",
+                   is_default, is_active, codepage, driver_name, printer_kind, auto_layout,
+                   printable_width_mm, font_size_px, font_weight, border_width_pt,
+                   margin_mm, print_scale, line_height_pct, created_at, updated_at",
     )
     .bind(&name)
     .bind(role)
@@ -315,6 +420,16 @@ pub async fn update_branch_printer(
     .bind(input.is_default)
     .bind(input.is_active)
     .bind(input.codepage)
+    .bind(driver_name)
+    .bind(printer_kind)
+    .bind(input.auto_layout)
+    .bind(input.printable_width_mm)
+    .bind(input.font_size_px)
+    .bind(input.font_weight)
+    .bind(input.border_width_pt)
+    .bind(input.margin_mm)
+    .bind(input.print_scale)
+    .bind(input.line_height_pct)
     .bind(printer_id)
     .bind(branch_id)
     .fetch_one(&mut *tx)

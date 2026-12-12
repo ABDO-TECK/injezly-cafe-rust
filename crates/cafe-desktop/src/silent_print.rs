@@ -84,11 +84,8 @@ async fn execute_print_job(
         ));
     }
 
-    let roll_width_px = if req.paper_width_mm <= 58 {
-        219.0
-    } else {
-        302.0
-    };
+    let scale_factor = (f64::from(req.print_scale.clamp(50, 150))) / 100.0;
+    let roll_width_px = (f64::from(req.paper_width_mm.clamp(48, 210)) * 96.0 / 25.4).round();
 
     let worker = if let Some(existing) = app_handle.get_webview_window(PRINT_WORKER_LABEL) {
         let _ = existing.set_size(tauri::LogicalSize::new(roll_width_px, 600.0));
@@ -181,16 +178,16 @@ async fn execute_print_job(
     // Small settle delay for inline SVG/image layout before measuring height
     tokio::time::sleep(Duration::from_millis(60)).await;
 
-    // 2. Measure exact rendered document height in CSS pixels
+    // 2. Measure exact rendered receipt/ticket container height in CSS pixels
     let (h_tx, h_rx) = oneshot::channel::<f64>();
     let _ = worker.with_webview(move |webview| unsafe {
         if let Ok(core) = webview.controller().CoreWebView2() {
-            let script = "String(Math.ceil(Math.max(document.documentElement ? document.documentElement.scrollHeight : 0, document.body ? document.body.scrollHeight : 0)))";
+            let script = "String(Math.ceil((document.querySelector('.invoice-container') ? document.querySelector('.invoice-container').getBoundingClientRect().height : 0) || (document.body ? document.body.scrollHeight : 0)))";
             let wide_script: Vec<u16> =
                 script.encode_utf16().chain(std::iter::once(0)).collect();
             let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_hr, json_res| {
                 let trimmed = json_res.trim().trim_matches('"');
-                let px = trimmed.parse::<f64>().unwrap_or(900.0);
+                let px = trimmed.parse::<f64>().unwrap_or(720.0);
                 let _ = h_tx.send(px);
                 Ok(())
             }));
@@ -202,11 +199,16 @@ async fn execute_print_job(
         .await
         .ok()
         .and_then(|r| r.ok())
-        .unwrap_or(900.0);
+        .unwrap_or(720.0);
 
-    let page_width_in = (req.paper_width_mm as f64) / 25.4;
-    let height_mm = ((measured_px * 25.4 / 96.0).ceil() + 14.0).clamp(55.0, 2000.0);
-    let page_height_in = height_mm / 25.4;
+    let (page_width_in, page_height_in) = if req.paper_width_mm >= 200 {
+        // A4 portrait (210mm x 297mm)
+        (8.27, 11.69)
+    } else {
+        let w_in = (f64::from(req.paper_width_mm.clamp(48, 120))) / 25.4;
+        let h_mm = ((measured_px * scale_factor * 25.4 / 96.0).ceil() + 10.0).clamp(45.0, 2000.0);
+        (w_in, h_mm / 25.4)
+    };
     let copies = i32::from(req.copies.clamp(1, 5));
     let bytes_len = req.html.len();
 
@@ -238,7 +240,7 @@ async fn execute_print_job(
                     .map_err(|e| PrinterError::Io(format!("تعذر إنشاء إعدادات الطباعة: {e}")))?;
 
                 let _ = settings.SetOrientation(COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT);
-                let _ = settings.SetScaleFactor(1.0);
+                let _ = settings.SetScaleFactor(scale_factor);
                 let _ = settings.SetPageWidth(page_width_in);
                 let _ = settings.SetPageHeight(page_height_in);
                 let _ = settings.SetMarginTop(0.0);

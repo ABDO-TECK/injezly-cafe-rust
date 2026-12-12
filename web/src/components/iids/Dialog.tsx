@@ -7,6 +7,7 @@ export interface DialogProps {
   children: ReactNode;
   footer?: ReactNode;
   closeLabel?: string;
+  className?: string;
 }
 
 export function Dialog({
@@ -16,6 +17,7 @@ export function Dialog({
   children,
   footer,
   closeLabel = '✕',
+  className,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -32,7 +34,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className="ids-dialog"
+      className={`ids-dialog${className ? ` ${className}` : ''}`}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

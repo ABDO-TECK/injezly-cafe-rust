@@ -490,6 +490,10 @@ pub fn api_routes() -> Router<AppState> {
             get(printing::get_printers).post(printing::post_create_printer),
         )
         .route("/printers/system", get(printing::get_system_printers))
+        .route(
+            "/printers/preview-layout",
+            post(printing::post_preview_printer_layout),
+        )
         .route("/printers/jobs", get(printing::get_print_jobs))
         .route("/printers/{id}/update", post(printing::post_update_printer))
         .route("/printers/{id}/delete", post(printing::post_delete_printer))
@@ -579,7 +583,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.13",
+                "0.2.0-beta.14",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -615,7 +619,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.13",
+                "0.2.0-beta.14",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -645,7 +649,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.13",
+                "0.2.0-beta.14",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -683,7 +687,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.13",
+                "0.2.0-beta.14",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -712,7 +716,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.13",
+                "0.2.0-beta.14",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

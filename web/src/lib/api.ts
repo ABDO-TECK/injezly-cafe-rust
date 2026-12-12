@@ -1716,6 +1716,15 @@ export const apiClient = {
     return apiFetch<PrinterRecord[]>(`/api/v1/printers${qs}`);
   },
   discoverSystemPrinters: () => apiFetch<SystemPrintersPayload>('/api/v1/printers/system'),
+  previewPrinterLayout: (payload: {
+    branch_id?: number | null;
+    sample_type: 'receipt' | 'kitchen';
+    layout: PrinterLayoutSettings;
+  }) =>
+    apiFetch<PrintHtmlPreviewPayload>('/api/v1/printers/preview-layout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createPrinter: (payload: PrinterUpsertPayload) =>
     apiFetch<PrinterRecord>('/api/v1/printers', {
       method: 'POST',
@@ -1815,6 +1824,37 @@ export type PrinterConnectionType =
   | 'raw_device'
   | 'preview_only';
 export type PrinterPrintMode = 'html_silent' | 'escpos_raw';
+export type PrinterKind = 'thermal_80' | 'thermal_58' | 'a4_office' | 'pdf_virtual';
+
+export interface PrinterLayoutSettings {
+  paper_width_mm: number;
+  printable_width_mm: number;
+  font_size_px: number;
+  font_weight: number;
+  border_width_pt: number;
+  margin_mm: number;
+  print_scale: number;
+  line_height_pct: number;
+}
+
+export interface DetectedSystemPrinter {
+  name: string;
+  driver_name: string;
+  port_name: string;
+  status: string;
+  driver_paper_size: string;
+  horizontal_dpi: number | null;
+  vertical_dpi: number | null;
+  is_os_default: boolean;
+  printer_kind: PrinterKind;
+  detected_label_ar: string;
+  detected_label_en: string;
+  detection_reason_ar: string;
+  detection_reason_en: string;
+  recommended_layout: PrinterLayoutSettings;
+  recommended_auto_cut: boolean;
+  recommended_open_drawer: boolean;
+}
 
 export interface NodeInfoPayload {
   version: string;
@@ -1832,6 +1872,7 @@ export interface NodeInfoPayload {
 export interface SystemPrintersPayload {
   platform: string;
   printers: string[];
+  detailed: DetectedSystemPrinter[];
 }
 
 export interface PrinterRecord {
@@ -1850,6 +1891,16 @@ export interface PrinterRecord {
   is_default: boolean;
   is_active: boolean;
   codepage: number;
+  driver_name: string;
+  printer_kind: PrinterKind;
+  auto_layout: boolean;
+  printable_width_mm: number;
+  font_size_px: number;
+  font_weight: number;
+  border_width_pt: number;
+  margin_mm: number;
+  print_scale: number;
+  line_height_pct: number;
   created_at: string;
   updated_at: string;
 }
@@ -1869,6 +1920,16 @@ export interface PrinterUpsertPayload {
   is_default: boolean;
   is_active: boolean;
   codepage: number;
+  driver_name?: string;
+  printer_kind?: PrinterKind;
+  auto_layout?: boolean;
+  printable_width_mm?: number;
+  font_size_px?: number;
+  font_weight?: number;
+  border_width_pt?: number;
+  margin_mm?: number;
+  print_scale?: number;
+  line_height_pct?: number;
 }
 
 export interface PrintJobRecord {
