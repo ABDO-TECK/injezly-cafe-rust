@@ -1,15 +1,36 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.14` (`Pre-release` منشور على GitHub عبر `Release Build` Run `49019770823`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.15` (`Pre-release` منشور على GitHub عبر `Release Build` Run `49024509837`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 16 (`v0.2.0-beta.14` — Issue `#8`) مكتملة ومنشورة — الضبط الذكي لحجم الطباعة عبر تعريف الطابعة والتحكم اليدوي الكامل وتبسيط شاشة الإعدادات
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.14` ميدانياً على الطابعة الحرارية والتحقق من دقة المقاسات التلقائية واليدوية، وتأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 17 (`v0.2.0-beta.15` — Issue `#9`) مكتملة ومنشورة — معاينة PDF مطابقة 100% لمحرك الطباعة وضبط تلقائي حي من تعريف الطابعة
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.15` ميدانياً على الطابعة الحرارية والتحقق من مطابقة معاينة PDF الفورية للمخرجات الورقية والضبط التلقائي الحي، وتأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### معاينة PDF مطابقة 100% لمحرك الطباعة وضبط تلقائي حي من تعريف الطابعة (`v0.2.0-beta.15` · Issue `#9`) ✅
+- **ما تم تنفيذه:**
+  - **قراءة مقاييس تعريف الطابعة مباشرة عبر Windows GDI (`crates/cafe-printer/src/transport.rs`, `driver_profile.rs`):**
+    - إضافة فاحص `gdi32.dll` (`CreateDCW` + `GetDeviceCaps` لقيم `PHYSICALWIDTH`, `PHYSICALHEIGHT`, `HORZRES`, `VERTRES`, `PHYSICALOFFSETX/Y`, `LOGPIXELSX/Y`) لاستخراج العرض الفعلي للورقة، والمنطقة القابلة للطباعة، والهوامش الفيزيائية للعتاد بدقة `0.1mm`.
+    - إعادة بناء محرك الضبط التلقائي (`layout_from_driver_metrics`) ليعتمد أولاً على المقاييس الهندسية الحقيقية من تعريف الطابعة (`DEVMODE`) بدلاً من تخمين الاسم فقط، مع تحذير ذكي عندما يكون تعريف الطابعة الحرارية مضبوطاً على ورق `A4` داخل ويندوز.
+    - توسيع ترحيل قاعدة البيانات (`0006_printer_flexible_width.sql`, `printer_repo.rs`) للسماح بعرض ورق مرن (`40..=250mm`) ومنطقة طباعة (`35..=250mm`).
+  - **توحيد خط الطباعة الفعلي مع معاينة PDF فورية مطابقة 100% (`crates/cafe-desktop/src/silent_print.rs`, `html_templates.rs`, `cafe-api/src/printing.rs`):**
+    - توحيد هندسة الورقة وإعدادات `ICoreWebView2PrintSettings` بين `ICoreWebView2_16::Print` و`ICoreWebView2_7::PrintToPdf` وإزالة قواعد `@page { size }` و`zoom` في العرض الشاشي حتى تطابق المعاينة المخرجات الورقية الفعليّة حرفياً.
+    - تحديث مسار `POST /api/v1/printers/preview-layout` والطباعة الفعلية لإعادة حساب المقاسات الحية من الدرايفر في وضع التلقائي وإرجاع `pdf_base64` و`preview_engine` و`driver_metrics` و`applied_layout`.
+  - **تحديث واجهة معايرة الطابعات (`web/src/lib/api.ts`, `PrintersWorkspaceView.tsx`, `printers.css`):**
+    - عرض معاينة PDF الفعلية الصادرة من WebView2 داخل نافذة المعايرة مع شارة التطابق `WYSIWYG` وشريط مقاييس الدرايفر الحية (الورق الفعلي، المنطقة القابلة للطباعة، `DPI`، هامش العتاد) وزر **حفظ واختبار الطباعة** مباشرة من داخل النافذة دون إهدار ورق.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `49024259861` (على Commit `121d412`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في `13s`، `Tauri v2 Desktop Check (Windows)` في `1m38s`، `Rust Workspace + PostgreSQL Tests` في `2m9s` شاملة `clippy -D warnings` وترحيل `0006` واختبارات `stage1`–`stage13` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `49024509837` للوسم `v0.2.0-beta.15`: نجح (`10m37s`) مع توليد والتحقق من ملف الفرق الثنائي `v0.2.0-beta.14 → v0.2.0-beta.15`، ونُشر على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.15`:
+    - `Injezly-Cafe-delta-0.2.0-beta.14-to-0.2.0-beta.15.injzpatch` (**3.53 MB** / `3,699,573` بايت)
+    - `Injezly-Cafe-0.2.0-beta.15-app-files.zip` (**13.88 MB** / `14,554,275` بايت)
+    - `Injezly-Cafe-0.2.0-beta.15-Windows-x64-Setup.exe` (**48.22 MB** / `50,564,607` بايت)
+    - `update-manifest.json` (`3,576` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#9` مغلقة بالإصدار `v0.2.0-beta.15`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### الضبط الذكي لحجم الطباعة عبر التعريف والتحكم اليدوي وتبسيط الإعدادات (`v0.2.0-beta.14` · Issue `#8`) ✅
 - **ما تم تنفيذه:**
