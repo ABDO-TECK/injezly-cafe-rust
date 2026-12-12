@@ -1268,6 +1268,15 @@ pub async fn bump_barista_takeaway_by_number(
     Ok(detail)
 }
 
+#[derive(Debug, FromRow)]
+struct UndoKdsLockedRow {
+    id: i64,
+    status: String,
+    order_type: String,
+    pay_status: String,
+    barista_dismissed_at: Option<DateTime<Utc>>,
+}
+
 pub async fn undo_barista_takeaway(
     pool: &PgPool,
     branch_id: i64,
@@ -1275,8 +1284,8 @@ pub async fn undo_barista_takeaway(
     user_id: i64,
 ) -> Result<OrderDetail, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let locked: Option<(i64, String, String, String, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT id, status, order_type, COALESCE(payment_status, 'unpaid'), barista_dismissed_at
+    let locked = sqlx::query_as::<_, UndoKdsLockedRow>(
+        "SELECT id, status, order_type, COALESCE(payment_status, 'unpaid') AS pay_status, barista_dismissed_at
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL AND status <> 'cancelled'
          FOR UPDATE",
@@ -1284,16 +1293,11 @@ pub async fn undo_barista_takeaway(
     .bind(order_id)
     .bind(branch_id)
     .fetch_optional(&mut *tx)
-    .await?;
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
 
-    let Some((oid, current_status, order_type, pay_status, dismissed_at)) = locked else {
-        return Err(PosRepoError::NotFound(
-            "الطلب غير موجود في هذا الفرع".to_string(),
-        ));
-    };
-
-    let is_paid_takeaway = order_type == "takeaway" && pay_status == "paid";
-    let is_delivery = order_type == "delivery";
+    let is_paid_takeaway = locked.order_type == "takeaway" && locked.pay_status == "paid";
+    let is_delivery = locked.order_type == "delivery";
 
     if !is_paid_takeaway && !is_delivery {
         return Err(PosRepoError::Forbidden(
@@ -1303,7 +1307,7 @@ pub async fn undo_barista_takeaway(
 
     if is_delivery
         && matches!(
-            current_status.as_str(),
+            locked.status.as_str(),
             "out_for_delivery" | "delivered" | "completed"
         )
     {
@@ -1312,7 +1316,7 @@ pub async fn undo_barista_takeaway(
         ));
     }
 
-    if let Some(ts) = dismissed_at {
+    if let Some(ts) = locked.barista_dismissed_at {
         if (Utc::now() - ts).num_minutes() > 60 {
             return Err(PosRepoError::Conflict(
                 "انتهت مدة التراجع (الحد الأقصى 60 دقيقة)".to_string(),
@@ -1328,12 +1332,12 @@ pub async fn undo_barista_takeaway(
              updated_at = NOW()
          WHERE id = $1",
     )
-    .bind(oid)
+    .bind(locked.id)
     .execute(&mut *tx)
     .await?;
 
     sqlx::query("UPDATE order_items SET status = 'pending' WHERE order_id = $1")
-        .bind(oid)
+        .bind(locked.id)
         .execute(&mut *tx)
         .await?;
 
@@ -1341,13 +1345,13 @@ pub async fn undo_barista_takeaway(
         "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
          VALUES ($1, $2, $3, 'pending', 'تراجع الباريستا عن إخفاء الطلب وإعادته للشاشة')",
     )
-    .bind(oid)
+    .bind(locked.id)
     .bind(user_id)
-    .bind(&current_status)
+    .bind(&locked.status)
     .execute(&mut *tx)
     .await?;
 
-    let detail = load_order_detail_conn(&mut tx, oid).await?;
+    let detail = load_order_detail_conn(&mut tx, locked.id).await?;
     tx.commit().await?;
     Ok(detail)
 }
