@@ -61,12 +61,21 @@ function isEditableTarget(el: EventTarget | null): boolean {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
 }
 
+function normalizeDigitKey(e: KeyboardEvent): string | null {
+  if (/^[0-9]$/.test(e.key)) return e.key;
+  if (/^Numpad[0-9]$/.test(e.code)) return e.code.slice(6);
+  if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+  const arabicIdx = '٠١٢٣٤٥٦٧٨٩'.indexOf(e.key);
+  if (arabicIdx >= 0) return String(arabicIdx);
+  return null;
+}
+
 export interface KitchenDisplayViewProps {
   branchId: number | null;
   userRole: UserRole;
 }
 
-type KdsTabFilter = 'all' | 'takeaway' | 'dine_in_delivery' | 'recent';
+type KdsTabFilter = 'all' | 'takeaway' | 'delivery' | 'dine_in' | 'recent';
 
 export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewProps) {
   const { t } = useI18n();
@@ -187,24 +196,40 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     [tickets],
   );
 
-  const serviceReadOnlyTickets = useMemo(
-    () => tickets.filter((tk) => !(tk.order_type === 'takeaway' && tk.payment_status === 'paid')),
+  const deliveryTickets = useMemo(
+    () => tickets.filter((tk) => tk.order_type === 'delivery'),
+    [tickets],
+  );
+
+  const bumpableTickets = useMemo(
+    () =>
+      tickets.filter(
+        (tk) =>
+          (tk.order_type === 'takeaway' && tk.payment_status === 'paid') ||
+          tk.order_type === 'delivery',
+      ),
+    [tickets],
+  );
+
+  const dineInReadOnlyTickets = useMemo(
+    () => tickets.filter((tk) => tk.order_type === 'dine_in'),
     [tickets],
   );
 
   const displayedTickets = useMemo(() => {
     if (filter === 'recent') return recentTickets;
     if (filter === 'takeaway') return paidTakeawayTickets;
-    if (filter === 'dine_in_delivery') return serviceReadOnlyTickets;
+    if (filter === 'delivery') return deliveryTickets;
+    if (filter === 'dine_in') return dineInReadOnlyTickets;
     return tickets;
-  }, [filter, tickets, paidTakeawayTickets, serviceReadOnlyTickets, recentTickets]);
+  }, [filter, tickets, paidTakeawayTickets, deliveryTickets, dineInReadOnlyTickets, recentTickets]);
 
   useEffect(() => {
     setFocusedTakeawayIdx((prev) => {
-      if (paidTakeawayTickets.length === 0) return 0;
-      return Math.min(prev, paidTakeawayTickets.length - 1);
+      if (bumpableTickets.length === 0) return 0;
+      return Math.min(prev, bumpableTickets.length - 1);
     });
-  }, [paidTakeawayTickets.length]);
+  }, [bumpableTickets.length]);
 
   const clearBufferSoon = useCallback(() => {
     if (bufferTimeoutRef.current) {
@@ -228,10 +253,15 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           expiresAt: Date.now() + 60_000,
         });
         pushToast(
-          t(
-            `تم تسليم وإخفاء طلب التيك أواي #${dailyNumber ?? res.id}`,
-            `Completed Takeaway #${dailyNumber ?? res.id}`,
-          ),
+          ticket.order_type === 'delivery'
+            ? t(
+                `تم إنهاء تحضير طلب التوصيل #${dailyNumber ?? res.id} وإخفاؤه من الباريستا (لا يزال مفتوحاً لدى الكاشير)`,
+                `Bumped Delivery #${dailyNumber ?? res.id} from Barista (remains open at Cashier)`,
+              )
+            : t(
+                `تم تسليم وإخفاء طلب التيك أواي #${dailyNumber ?? res.id}`,
+                `Completed Takeaway #${dailyNumber ?? res.id}`,
+              ),
           'good',
         );
         await loadQueue();
@@ -265,10 +295,15 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           expiresAt: Date.now() + 60_000,
         });
         pushToast(
-          t(
-            `تم تسليم الطلب #${res.daily_order_number ?? parsed} عبر لوحة الأرقام`,
-            `Bumped #${res.daily_order_number ?? parsed}`,
-          ),
+          res.order_type === 'delivery'
+            ? t(
+                `تم إخفاء طلب التوصيل #${res.daily_order_number ?? parsed} من الباريستا (يبقى لدى الكاشير)`,
+                `Bumped Delivery #${res.daily_order_number ?? parsed} (stays open at Cashier)`,
+              )
+            : t(
+                `تم تسليم الطلب #${res.daily_order_number ?? parsed} عبر لوحة الأرقام`,
+                `Bumped #${res.daily_order_number ?? parsed}`,
+              ),
           'good',
         );
         await loadQueue();
@@ -276,7 +311,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         pushToast(
           err instanceof ApiError
             ? err.message
-            : t(`لا يوجد طلب تيك أواي مدفوع برقم #${parsed}`, `No active paid takeaway #${parsed}`),
+            : t(`لا يوجد طلب تيك أواي مدفوع أو توصيل نشط برقم #${parsed}`, `No active takeaway/delivery #${parsed}`),
           'bad',
         );
       } finally {
@@ -348,20 +383,21 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         return;
       }
 
-      if (/^[0-9]$/.test(e.key)) {
+      const typedDigit = normalizeDigitKey(e);
+      if (typedDigit !== null && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        setNumberBuffer((prev) => (prev.length >= 6 ? prev : `${prev}${e.key}`));
+        setNumberBuffer((prev) => (prev.length >= 6 ? prev : `${prev}${typedDigit}`));
         clearBufferSoon();
         return;
       }
 
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' || e.code === 'NumpadEnter') {
         if (numberBuffer.length > 0) {
           e.preventDefault();
           void handleBumpByNumber(numberBuffer);
           return;
         }
-        const target = paidTakeawayTickets[focusedTakeawayIdx];
+        const target = bumpableTickets[focusedTakeawayIdx];
         if (target) {
           e.preventDefault();
           void handleDismissTakeaway(target);
@@ -369,27 +405,32 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         return;
       }
 
-      if (e.key === ' ' && numberBuffer.length === 0) {
-        if (paidTakeawayTickets.length > 0) {
+      if (e.key === ' ' || e.code === 'Space') {
+        if (numberBuffer.length > 0) {
           e.preventDefault();
-          void handleDismissTakeaway(paidTakeawayTickets[0]);
+          void handleBumpByNumber(numberBuffer);
+          return;
+        }
+        if (bumpableTickets.length > 0) {
+          e.preventDefault();
+          void handleDismissTakeaway(bumpableTickets[0]);
         }
         return;
       }
 
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-        if (paidTakeawayTickets.length > 0) {
+        if (bumpableTickets.length > 0) {
           e.preventDefault();
-          setFocusedTakeawayIdx((prev) => (prev + 1) % paidTakeawayTickets.length);
+          setFocusedTakeawayIdx((prev) => (prev + 1) % bumpableTickets.length);
         }
         return;
       }
 
       if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-        if (paidTakeawayTickets.length > 0) {
+        if (bumpableTickets.length > 0) {
           e.preventDefault();
           setFocusedTakeawayIdx((prev) =>
-            (prev - 1 + paidTakeawayTickets.length) % paidTakeawayTickets.length,
+            (prev - 1 + bumpableTickets.length) % bumpableTickets.length,
           );
         }
       }
@@ -403,7 +444,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     filter,
     numberBuffer,
     lastBumped,
-    paidTakeawayTickets,
+    bumpableTickets,
     focusedTakeawayIdx,
     clearBufferSoon,
     handleBumpByNumber,
@@ -472,8 +513,8 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           </h1>
           <p>
             {t(
-              'طلبات التيك أواي المدفوعة فقط تُسلّم للعميل من الباريستا (زر التسليم / النقر المزدوج / اكتب رقم الطلب اليومي + Enter / Space لأقدم طلب). طلبات الصالة والتوصيل للعرض فقط.',
-              'Only paid takeaway orders bump here (Button / Double-tap / Type daily # + Enter / Space for oldest). Dine-in & Delivery stay Read-Only.',
+              'طلبات التيك أواي المدفوعة وطلبات التوصيل تُخفى من الباريستا عبر الزر أو النقر المزدوج أو كتابة رقم الطلب اليومي + Enter / Space (وتبقى طلبات التوصيل مفتوحة لدى الكاشير).',
+              'Paid Takeaway & Delivery orders bump via button / double-tap / daily # + Enter / Space (Delivery stays open at Cashier). Dine-in stays Read-Only.',
             )}
           </p>
         </div>
@@ -518,7 +559,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           action={
             <div style={{ display: 'flex', gap: 6 }}>
               <Button size="compact" variant="primary" onClick={() => void handleBumpByNumber(numberBuffer)}>
-                {t('تسليم الآن (Enter)', 'Bump Now (Enter)')}
+                {t('تسليم الآن (Enter / Space)', 'Bump Now (Enter / Space)')}
               </Button>
               <Button size="compact" variant="secondary" onClick={() => setNumberBuffer('')}>
                 {t('مسح (Esc)', 'Clear')}
@@ -527,8 +568,8 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           }
         >
           {t(
-            'اضغط Enter لإتمام وتسليم طلب التيك أواي المدفوع بهذا الرقم الدقيق (يدعم أرقام 50، 100+ وقارئ الباركود).',
-            'Press Enter to complete the exact daily order number (supports 50, 100+ and barcode scanners).',
+            'اضغط Enter أو Space لإنهاء وإخفاء طلب التيك أواي المدفوع أو التوصيل بهذا الرقم الدقيق (طلب التوصيل يبقى مفتوحاً لدى الكاشير).',
+            'Press Enter or Space to bump the exact daily order number for Paid Takeaway or Delivery (Delivery remains open at Cashier).',
           )}
         </Alert>
       )}
@@ -557,8 +598,8 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
 
       <div className="ids-stat-grid">
         <StatCard label={t('إجمالي الواردة', 'Incoming Queue')} value={<span className="ids-num">{tickets.length}</span>} icon="kitchen" />
-        <StatCard label={t('تيك أواي مدفوع (قابل للإنهاء)', 'Paid Takeaway (Bumpable)')} value={<span className="ids-num">{paidTakeawayTickets.length}</span>} icon="bag" tone="good" />
-        <StatCard label={t('صالة وتوصيل (للمتابعة)', 'Dine-in & Delivery')} value={<span className="ids-num">{serviceReadOnlyTickets.length}</span>} icon="dine" tone="info" />
+        <StatCard label={t('تيك أواي + توصيل (قابل للإنهاء)', 'Bumpable (Takeaway & Delivery)')} value={<span className="ids-num">{bumpableTickets.length}</span>} icon="bag" tone="good" />
+        <StatCard label={t('طلبات التوصيل النشطة', 'Active Delivery')} value={<span className="ids-num">{deliveryTickets.length}</span>} icon="delivery" tone="info" />
         <StatCard label={t('المنتهية آخر ساعة', 'Recent (1h)')} value={<span className="ids-num">{recentTickets.length}</span>} icon="orders" tone="warn" />
       </div>
 
@@ -580,7 +621,8 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           [
             ['all', t(`الكل (${tickets.length})`, `All (${tickets.length})`)],
             ['takeaway', t(`تيك أواي مدفوع (${paidTakeawayTickets.length})`, `Paid Takeaway (${paidTakeawayTickets.length})`)],
-            ['dine_in_delivery', t(`صالة وتوصيل (${serviceReadOnlyTickets.length})`, `Dine-in & Delivery (${serviceReadOnlyTickets.length})`)],
+            ['delivery', t(`توصيل (${deliveryTickets.length})`, `Delivery (${deliveryTickets.length})`)],
+            ['dine_in', t(`الصالة (${dineInReadOnlyTickets.length})`, `Dine-in (${dineInReadOnlyTickets.length})`)],
             ['recent', t(`المنتهية خلال آخر ساعة (${recentTickets.length})`, `Recent 1h (${recentTickets.length})`)],
           ] as const
         ).map(([key, label]) => (
@@ -611,11 +653,13 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
             const elapsed = formatElapsed(ticket.created_at, nowMs);
             const isPaidTakeaway =
               ticket.order_type === 'takeaway' && ticket.payment_status === 'paid';
+            const isDelivery = ticket.order_type === 'delivery';
+            const isBumpable = isPaidTakeaway || isDelivery;
             const isRecentTab = filter === 'recent';
             const isLate = !isRecentTab && ticket.status !== 'ready' && elapsed.minutes >= 15;
 
-            const takeawayFocusPos = isPaidTakeaway && !isRecentTab
-              ? paidTakeawayTickets.findIndex((x) => x.id === ticket.id)
+            const takeawayFocusPos = isBumpable && !isRecentTab
+              ? bumpableTickets.findIndex((x) => x.id === ticket.id)
               : -1;
             const isFocusedCard = takeawayFocusPos >= 0 && takeawayFocusPos === focusedTakeawayIdx;
 
@@ -637,10 +681,10 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
             const typeLabel =
               ticket.order_type === 'dine_in'
                 ? t(`صالة · طاولة ${ticket.table_number ?? '—'}`, `Dine-in · T${ticket.table_number ?? '—'}`)
-                : ticket.order_type === 'delivery'
+                : isDelivery
                   ? t(
-                      `توصيل${ticket.customer_name ? ` · ${ticket.customer_name}` : ''}`,
-                      `Delivery${ticket.customer_name ? ` · ${ticket.customer_name}` : ''}`,
+                      `توصيل${ticket.customer_name ? ` · ${ticket.customer_name}` : ''}${ticket.driver_name ? ` (${ticket.driver_name})` : ''}`,
+                      `Delivery${ticket.customer_name ? ` · ${ticket.customer_name}` : ''}${ticket.driver_name ? ` (${ticket.driver_name})` : ''}`,
                     )
                   : t('تيك أواي · مدفوع', 'Takeaway · Paid');
 
@@ -649,7 +693,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                 key={ticket.id}
                 className="ops-ticket"
                 onDoubleClick={() => {
-                  if (!isRecentTab && isPaidTakeaway && workflow.barista_enable_double_tap_bump) {
+                  if (!isRecentTab && isBumpable && workflow.barista_enable_double_tap_bump) {
                     void handleDismissTakeaway(ticket);
                   }
                 }}
@@ -659,14 +703,14 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                     outline: isFocusedCard ? '2px solid var(--ids-accent)' : undefined,
                     outlineOffset: isFocusedCard ? 2 : undefined,
                     cursor:
-                      !isRecentTab && isPaidTakeaway && workflow.barista_enable_double_tap_bump
+                      !isRecentTab && isBumpable && workflow.barista_enable_double_tap_bump
                         ? 'pointer'
                         : undefined,
                   } as CSSProperties
                 }
                 title={
-                  !isRecentTab && isPaidTakeaway && workflow.barista_enable_double_tap_bump
-                    ? t('انقر نقراً مزدوجاً أو اضغط تم التسليم للإنهاء', 'Double-tap or click Deliver to bump')
+                  !isRecentTab && isBumpable && workflow.barista_enable_double_tap_bump
+                    ? t('انقر نقراً مزدوجاً أو اضغط زر الإنهاء', 'Double-tap or click Dismiss to bump')
                     : undefined
                 }
               >
@@ -759,11 +803,20 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                     >
                       {t('تم التسليم للعميل · إخفاء', 'Delivered · Dismiss')}
                     </Button>
+                  ) : isDelivery ? (
+                    <Button
+                      variant="primary"
+                      size="touch"
+                      icon="check"
+                      fullWidth
+                      loading={busyId === ticket.id}
+                      onClick={() => void handleDismissTakeaway(ticket)}
+                    >
+                      {t('تم التحضير · إخفاء (يبقى لدى الكاشير)', 'Prepared · Bump (Stays at Cashier)')}
+                    </Button>
                   ) : (
                     <Badge tone="info">
-                      {ticket.order_type === 'delivery'
-                        ? t('للعرض فقط · يتم التسليم عبر الكاشير والطيّار', 'Read-only · Handled by Cashier & Driver')
-                        : t('للعرض فقط · استلام الصالة عبر النادل', 'Read-only · Waiter handles table pickup')}
+                      {t('للعرض فقط · استلام الصالة عبر النادل', 'Read-only · Waiter handles table pickup')}
                     </Badge>
                   )}
                 </footer>

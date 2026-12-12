@@ -265,12 +265,15 @@ pub async fn list_recent_dismissed_kds(
            AND o.deleted_at IS NULL
            AND o.status <> 'cancelled'
            AND COALESCE(o.requires_barista, TRUE) = TRUE
-           AND o.order_type = 'takeaway'
-           AND COALESCE(o.payment_status, 'unpaid') = 'paid'
+           AND (
+             (o.order_type = 'takeaway' AND COALESCE(o.payment_status, 'unpaid') = 'paid')
+             OR (o.order_type = 'delivery' AND o.barista_dismissed_at IS NOT NULL)
+           )
            AND (
              (o.barista_dismissed_at IS NOT NULL AND o.barista_dismissed_at >= NOW() - INTERVAL '60 minutes')
              OR (
-               o.barista_dismissed_at IS NULL
+               o.order_type = 'takeaway'
+               AND o.barista_dismissed_at IS NULL
                AND $2 > 0
                AND o.created_at < NOW() - ($2 * INTERVAL '1 minute')
                AND o.created_at >= NOW() - INTERVAL '60 minutes'
@@ -1115,9 +1118,12 @@ async fn dismiss_barista_takeaway_conn(
         ));
     };
 
-    if order_type != "takeaway" || pay_status != "paid" {
+    let is_paid_takeaway = order_type == "takeaway" && pay_status == "paid";
+    let is_delivery = order_type == "delivery";
+
+    if !is_paid_takeaway && !is_delivery {
         return Err(PosRepoError::Forbidden(
-            "يمكن للباريستا تأكيد التسليم وإخفاء طلبات التيك أواي المدفوعة فقط".to_string(),
+            "يمكن للباريستا إخفاء طلبات التيك أواي المدفوعة وطلبات التوصيل فقط".to_string(),
         ));
     }
 
@@ -1127,32 +1133,67 @@ async fn dismiss_barista_takeaway_conn(
         ));
     }
 
-    sqlx::query(
-        "UPDATE orders
-         SET status = 'completed',
-             barista_dismissed_at = NOW(),
-             completed_at = COALESCE(completed_at, NOW()),
-             updated_at = NOW()
-         WHERE id = $1",
-    )
-    .bind(oid)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query("UPDATE order_items SET status = 'completed' WHERE order_id = $1")
+    if is_paid_takeaway {
+        sqlx::query(
+            "UPDATE orders
+             SET status = 'completed',
+                 barista_dismissed_at = NOW(),
+                 completed_at = COALESCE(completed_at, NOW()),
+                 updated_at = NOW()
+             WHERE id = $1",
+        )
         .bind(oid)
         .execute(&mut *tx)
         .await?;
 
-    sqlx::query(
-        "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
-         VALUES ($1, $2, $3, 'completed', 'تم تسليم طلب التيك أواي المدفوع من شاشة الباريستا')",
-    )
-    .bind(oid)
-    .bind(user_id)
-    .bind(&current_status)
-    .execute(&mut *tx)
-    .await?;
+        sqlx::query("UPDATE order_items SET status = 'completed' WHERE order_id = $1")
+            .bind(oid)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+             VALUES ($1, $2, $3, 'completed', 'تم تسليم طلب التيك أواي المدفوع من شاشة الباريستا')",
+        )
+        .bind(oid)
+        .bind(user_id)
+        .bind(&current_status)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query(
+            "UPDATE orders
+             SET barista_dismissed_at = NOW(),
+                 status = CASE
+                     WHEN status IN ('pending', 'preparing') THEN 'ready'
+                     ELSE status
+                 END,
+                 updated_at = NOW()
+             WHERE id = $1",
+        )
+        .bind(oid)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "UPDATE order_items
+             SET status = 'ready'
+             WHERE order_id = $1 AND status IN ('pending', 'preparing')",
+        )
+        .bind(oid)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+             VALUES ($1, $2, $3, 'ready', 'تم إنهاء تحضير طلب التوصيل وإخفاؤه من شاشة الباريستا (يبقى مفتوحاً لدى الكاشير)')",
+        )
+        .bind(oid)
+        .bind(user_id)
+        .bind(&current_status)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     load_order_detail_conn(&mut *tx, oid).await
 }
@@ -1202,8 +1243,10 @@ pub async fn bump_barista_takeaway_by_number(
          WHERE branch_id = $1
            AND daily_order_number = $2
            AND deleted_at IS NULL
-           AND order_type = 'takeaway'
-           AND COALESCE(payment_status, 'unpaid') = 'paid'
+           AND (
+             (order_type = 'takeaway' AND COALESCE(payment_status, 'unpaid') = 'paid')
+             OR order_type = 'delivery'
+           )
            AND barista_dismissed_at IS NULL
            AND status IN ('pending', 'preparing')
          ORDER BY (order_date = CURRENT_DATE) DESC, created_at DESC
@@ -1216,7 +1259,7 @@ pub async fn bump_barista_takeaway_by_number(
 
     let Some(oid) = candidate_id else {
         return Err(PosRepoError::NotFound(format!(
-            "لا يوجد طلب تيك أواي مدفوع نشط برقم #{daily_order_number}"
+            "لا يوجد طلب تيك أواي مدفوع أو توصيل نشط برقم #{daily_order_number}"
         )));
     };
 
@@ -1232,8 +1275,8 @@ pub async fn undo_barista_takeaway(
     user_id: i64,
 ) -> Result<OrderDetail, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let locked: Option<(i64, String, String, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT id, order_type, COALESCE(payment_status, 'unpaid'), barista_dismissed_at
+    let locked: Option<(i64, String, String, String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, status, order_type, COALESCE(payment_status, 'unpaid'), barista_dismissed_at
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL AND status <> 'cancelled'
          FOR UPDATE",
@@ -1243,15 +1286,29 @@ pub async fn undo_barista_takeaway(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((oid, order_type, pay_status, dismissed_at)) = locked else {
+    let Some((oid, current_status, order_type, pay_status, dismissed_at)) = locked else {
         return Err(PosRepoError::NotFound(
             "الطلب غير موجود في هذا الفرع".to_string(),
         ));
     };
 
-    if order_type != "takeaway" || pay_status != "paid" {
+    let is_paid_takeaway = order_type == "takeaway" && pay_status == "paid";
+    let is_delivery = order_type == "delivery";
+
+    if !is_paid_takeaway && !is_delivery {
         return Err(PosRepoError::Forbidden(
-            "التراجع متاح فقط لطلبات التيك أواي المدفوعة".to_string(),
+            "التراجع متاح فقط لطلبات التيك أواي المدفوعة وطلبات التوصيل".to_string(),
+        ));
+    }
+
+    if is_delivery
+        && matches!(
+            current_status.as_str(),
+            "out_for_delivery" | "delivered" | "completed"
+        )
+    {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن إعادة طلب توصيل خرج مع الطيّار أو تم إغلاقه لدى الكاشير".to_string(),
         ));
     }
 
@@ -1267,7 +1324,7 @@ pub async fn undo_barista_takeaway(
         "UPDATE orders
          SET status = 'pending',
              barista_dismissed_at = NULL,
-             completed_at = NULL,
+             completed_at = CASE WHEN order_type = 'takeaway' THEN NULL ELSE completed_at END,
              updated_at = NOW()
          WHERE id = $1",
     )
@@ -1282,10 +1339,11 @@ pub async fn undo_barista_takeaway(
 
     sqlx::query(
         "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
-         VALUES ($1, $2, 'completed', 'pending', 'تراجع الباريستا عن إخفاء الطلب وإعادته للشاشة')",
+         VALUES ($1, $2, $3, 'pending', 'تراجع الباريستا عن إخفاء الطلب وإعادته للشاشة')",
     )
     .bind(oid)
     .bind(user_id)
+    .bind(&current_status)
     .execute(&mut *tx)
     .await?;
 

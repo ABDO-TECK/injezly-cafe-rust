@@ -3,7 +3,8 @@
 use crate::driver_profile::PrinterLayoutSettings;
 use crate::escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
 use crate::html_templates::{
-    build_kitchen_ticket_html_with_layout, build_receipt_html_with_layout, build_test_slip_html,
+    build_kitchen_ticket_html_with_layout, build_receipt_html_with_layout,
+    build_shift_report_html_with_layout, build_test_slip_html,
 };
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
@@ -111,6 +112,78 @@ pub struct KitchenTicketDocument {
     pub created_date_display: String,
     pub created_time_display: String,
     pub items: Vec<KitchenTicketLineItem>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShiftReportOrderTypeItem {
+    pub order_type: String,
+    pub orders_count: i64,
+    pub sales_total: Decimal,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShiftReportProductItem {
+    pub product_name: String,
+    pub quantity_sold: i64,
+    pub revenue: Decimal,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShiftReportDriverItem {
+    pub driver_name: String,
+    pub orders_count: i64,
+    pub paid_total: Decimal,
+    pub unpaid_total: Decimal,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShiftReportInvoiceItem {
+    pub invoice_id: i64,
+    pub daily_order_number: Option<i32>,
+    pub order_type: String,
+    pub final_amount: Decimal,
+    pub payment_method: String,
+    pub status: String,
+    pub driver_name: Option<String>,
+    pub created_time_display: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShiftReportDocument {
+    pub shift_id: i64,
+    pub cafe_name: String,
+    pub branch_name: String,
+    pub branch_address: String,
+    pub branch_phone: Option<String>,
+    pub cashier_name: String,
+    pub status: String,
+    pub opened_at_display: String,
+    pub closed_at_display: Option<String>,
+    pub currency_symbol: String,
+    pub opening_cash: Decimal,
+    pub closing_cash: Option<Decimal>,
+    pub expected_cash: Decimal,
+    pub cash_variance: Decimal,
+    pub opening_notes: Option<String>,
+    pub closing_notes: Option<String>,
+    pub completed_invoices: i64,
+    pub cancelled_invoices: i64,
+    pub gross_subtotal: Decimal,
+    pub total_discounts: Decimal,
+    pub total_tax: Decimal,
+    pub total_service_charge: Decimal,
+    pub net_sales: Decimal,
+    pub cash_sales: Decimal,
+    pub card_sales: Decimal,
+    pub bank_transfer_sales: Decimal,
+    pub other_sales: Decimal,
+    pub open_orders: i64,
+    pub cancelled_orders: i64,
+    pub total_orders: i64,
+    pub by_order_type: Vec<ShiftReportOrderTypeItem>,
+    pub top_products: Vec<ShiftReportProductItem>,
+    pub drivers_summary: Vec<ShiftReportDriverItem>,
+    pub invoices: Vec<ShiftReportInvoiceItem>,
 }
 
 fn fmt_money(val: Decimal) -> String {
@@ -388,5 +461,61 @@ pub fn build_cash_drawer_kick() -> RenderedPrintJob {
         escpos_bytes,
         preview_text,
         html_document: None,
+    }
+}
+
+/// Renders a Cashier Shift report in ESC/POS fallback text + calibrated Thermal or A4 HTML/CSS.
+pub fn render_shift_report(
+    doc: &ShiftReportDocument,
+    profile: &PrinterProfile,
+) -> RenderedPrintJob {
+    let cols = columns_for_paper_width(profile.paper_width_mm);
+    let mut b = EscPosBuilder::new();
+    b.init().codepage(profile.codepage);
+
+    b.align(Align::Center)
+        .bold(true)
+        .size(TextSize::DoubleBoth)
+        .line(&format!("SHIFT #{}", doc.shift_id))
+        .size(TextSize::Normal)
+        .bold(false)
+        .line(&doc.cafe_name)
+        .line(&doc.branch_name)
+        .separator('=', cols);
+
+    b.align(Align::Left);
+    b.left_right("Cashier:", &doc.cashier_name, cols);
+    b.left_right("Status:", &doc.status, cols);
+    b.left_right("Opened:", &doc.opened_at_display, cols);
+    if let Some(closed) = doc.closed_at_display.as_deref() {
+        b.left_right("Closed:", closed, cols);
+    }
+    b.separator('-', cols);
+    b.left_right("Opening Cash:", &fmt_money(doc.opening_cash), cols);
+    b.left_right("Cash Sales:", &fmt_money(doc.cash_sales), cols);
+    b.left_right("Expected Cash:", &fmt_money(doc.expected_cash), cols);
+    if let Some(actual) = doc.closing_cash {
+        b.left_right("Actual Cash:", &fmt_money(actual), cols);
+        b.left_right("Variance:", &fmt_money(doc.cash_variance), cols);
+    }
+    b.separator('-', cols);
+    b.left_right("Card Sales:", &fmt_money(doc.card_sales), cols);
+    b.left_right("Transfer:", &fmt_money(doc.bank_transfer_sales), cols);
+    b.left_right("Other:", &fmt_money(doc.other_sales), cols);
+    b.left_right("Discounts:", &fmt_money(doc.total_discounts), cols);
+    b.left_right("Net Sales:", &fmt_money(doc.net_sales), cols);
+    b.left_right("Invoices:", &doc.completed_invoices.to_string(), cols);
+    b.separator('=', cols).feed(3);
+
+    if profile.auto_cut {
+        b.cut_partial();
+    }
+
+    let (escpos_bytes, preview_text) = b.into_parts();
+    let html_document = Some(build_shift_report_html_with_layout(doc, &profile.layout));
+    RenderedPrintJob {
+        escpos_bytes,
+        preview_text,
+        html_document,
     }
 }

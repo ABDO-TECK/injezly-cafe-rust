@@ -136,6 +136,7 @@ pub struct CreateOrderInput {
     pub customer_name: Option<String>,
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
     pub notes: Option<String>,
     pub items: Vec<OrderItemInput>,
 }
@@ -172,6 +173,7 @@ pub struct DirectCheckoutInput {
     pub customer_name: Option<String>,
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
     pub payment_method: PaymentMethod,
     pub discount: Decimal,
     pub discount_reason: Option<String>,
@@ -313,6 +315,135 @@ pub struct ShiftSummary {
     pub other_sales: Decimal,
     pub open_orders: i64,
     pub cancelled_orders: i64,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct DeliveryDriverRecord {
+    pub id: i64,
+    pub branch_id: i64,
+    pub name: String,
+    pub phone: Option<String>,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct CashierShiftRecord {
+    pub id: i64,
+    pub branch_id: i64,
+    pub cashier_id: i64,
+    pub cashier_name: String,
+    pub status: String,
+    pub opening_cash: Decimal,
+    pub closing_cash: Option<Decimal>,
+    pub expected_cash: Decimal,
+    pub cash_variance: Decimal,
+    pub opening_notes: Option<String>,
+    pub closing_notes: Option<String>,
+    pub opened_at: DateTime<Utc>,
+    pub closed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ShiftReportOrderTypeBreakdown {
+    pub order_type: String,
+    pub orders_count: i64,
+    pub sales_total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ShiftReportProductLine {
+    pub product_name: String,
+    pub quantity_sold: i64,
+    pub revenue: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ShiftReportDriverLine {
+    pub driver_name: String,
+    pub orders_count: i64,
+    pub paid_total: Decimal,
+    pub unpaid_total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ShiftReportInvoiceRow {
+    pub id: i64,
+    pub daily_order_number: Option<i32>,
+    pub order_type: String,
+    pub final_amount: Decimal,
+    pub payment_method: String,
+    pub status: String,
+    pub driver_name: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ShiftFullReport {
+    pub shift: CashierShiftRecord,
+    pub cafe_name: String,
+    pub branch_name: String,
+    pub branch_address: String,
+    pub branch_phone: Option<String>,
+    pub currency_symbol: String,
+    pub completed_invoices: i64,
+    pub cancelled_invoices: i64,
+    pub gross_subtotal: Decimal,
+    pub total_discounts: Decimal,
+    pub total_tax: Decimal,
+    pub total_service_charge: Decimal,
+    pub net_sales: Decimal,
+    pub cash_sales: Decimal,
+    pub card_sales: Decimal,
+    pub bank_transfer_sales: Decimal,
+    pub other_sales: Decimal,
+    pub open_orders: i64,
+    pub cancelled_orders: i64,
+    pub total_orders: i64,
+    pub by_order_type: Vec<ShiftReportOrderTypeBreakdown>,
+    pub top_products: Vec<ShiftReportProductLine>,
+    pub drivers_summary: Vec<ShiftReportDriverLine>,
+    pub invoices: Vec<ShiftReportInvoiceRow>,
+}
+
+async fn find_open_shift_id_conn(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    cashier_id: i64,
+) -> Result<Option<i64>, PosRepoError> {
+    let shift_id: Option<i64> = sqlx::query_scalar(
+        "SELECT id
+         FROM cashier_shifts
+         WHERE branch_id = $1 AND cashier_id = $2 AND status = 'open'
+         ORDER BY opened_at DESC
+         LIMIT 1",
+    )
+    .bind(branch_id)
+    .bind(cashier_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok(shift_id)
+}
+
+async fn remember_driver_name_conn(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    driver_name: Option<&str>,
+) -> Result<(), PosRepoError> {
+    let Some(clean) = driver_name.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO delivery_drivers (branch_id, name, is_active)
+         VALUES ($1, $2, TRUE)
+         ON CONFLICT (branch_id, name) DO UPDATE
+         SET is_active = TRUE, updated_at = NOW()",
+    )
+    .bind(branch_id)
+    .bind(clean)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 #[derive(Debug, FromRow)]
@@ -1120,11 +1251,18 @@ pub async fn create_pos_order(
     } else {
         Some(Utc::now())
     };
+    let clean_driver = input
+        .driver_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let active_shift_id = find_open_shift_id_conn(&mut tx, input.branch_id, input.user_id).await?;
 
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, payment_status, requires_barista, barista_dismissed_at, amount, notes, order_type, customer_name, customer_phone, customer_address)
-         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, 'pending', 'unpaid', $5, $6, $7, $8, $9, $10, $11, $12)
+         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, payment_status, requires_barista, barista_dismissed_at, amount, notes, order_type, customer_name, customer_phone, customer_address, driver_name, shift_id)
+         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, 'pending', 'unpaid', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING id",
     )
     .bind(daily_num)
@@ -1139,8 +1277,14 @@ pub async fn create_pos_order(
     .bind(input.customer_name.as_deref())
     .bind(input.customer_phone.as_deref())
     .bind(input.customer_address.as_deref())
+    .bind(clean_driver.as_deref())
+    .bind(active_shift_id)
     .fetch_one(&mut *tx)
     .await?;
+
+    if input.order_type == OrderType::Delivery {
+        remember_driver_name_conn(&mut tx, input.branch_id, clean_driver.as_deref()).await?;
+    }
 
     for line in &lines {
         sqlx::query(
@@ -2016,11 +2160,18 @@ pub async fn direct_checkout(
     } else {
         Some(Utc::now())
     };
+    let clean_driver = input
+        .driver_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let active_shift_id = find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
 
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, payment_status, requires_barista, barista_dismissed_at, amount, notes, order_type, customer_name, customer_phone, customer_address, completed_at)
-         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, $5, 'paid', $6, $7, $8, $9, $10, $11, $12, $13, $7)
+         (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, payment_status, requires_barista, barista_dismissed_at, amount, notes, order_type, customer_name, customer_phone, customer_address, driver_name, shift_id, completed_at)
+         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, $5, 'paid', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $7)
          RETURNING id",
     )
     .bind(daily_num)
@@ -2036,8 +2187,14 @@ pub async fn direct_checkout(
     .bind(input.customer_name.as_deref())
     .bind(input.customer_phone.as_deref())
     .bind(input.customer_address.as_deref())
+    .bind(clean_driver.as_deref())
+    .bind(active_shift_id)
     .fetch_one(&mut *tx)
     .await?;
+
+    if input.order_type == OrderType::Delivery {
+        remember_driver_name_conn(&mut tx, input.branch_id, clean_driver.as_deref()).await?;
+    }
 
     for line in &lines {
         sqlx::query(
@@ -2058,13 +2215,14 @@ pub async fn direct_checkout(
 
     let invoice_id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices
-         (branch_id, order_id, cashier_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'completed', $13, $14)
+         (branch_id, order_id, cashier_id, shift_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'completed', $14, $15)
          RETURNING id",
     )
     .bind(input.branch_id)
     .bind(order_id)
     .bind(input.cashier_id)
+    .bind(active_shift_id)
     .bind(calc.subtotal)
     .bind(calc.discount)
     .bind(config.tax_rate)
@@ -2207,15 +2365,18 @@ pub async fn pay_existing_order(
         svc_rate_or_val,
     )?;
 
+    let active_shift_id = find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
+
     let invoice_id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices
-         (branch_id, order_id, cashier_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'completed', $13, $14)
+         (branch_id, order_id, cashier_id, shift_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'completed', $14, $15)
          RETURNING id",
     )
     .bind(input.branch_id)
     .bind(order.id)
     .bind(input.cashier_id)
+    .bind(active_shift_id)
     .bind(calc.subtotal)
     .bind(calc.discount)
     .bind(config.tax_rate)
@@ -2254,6 +2415,7 @@ pub async fn pay_existing_order(
          SET status = 'completed',
              payment_status = 'paid',
              cashier_id = $1,
+             shift_id = COALESCE(shift_id, $3),
              barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
              completed_at = NOW(),
              updated_at = NOW()
@@ -2261,6 +2423,7 @@ pub async fn pay_existing_order(
     )
     .bind(input.cashier_id)
     .bind(order.id)
+    .bind(active_shift_id)
     .execute(&mut *tx)
     .await?;
 
@@ -2348,6 +2511,8 @@ pub async fn dispatch_delivery_order(
     .bind(oid)
     .execute(&mut *tx)
     .await?;
+
+    remember_driver_name_conn(&mut tx, branch_id, clean_driver.as_deref()).await?;
 
     let log_note = clean_driver
         .as_deref()
@@ -2744,4 +2909,589 @@ pub async fn get_shift_summary(
         open_orders,
         cancelled_orders,
     })
+}
+
+pub async fn list_delivery_drivers(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<Vec<DeliveryDriverRecord>, PosRepoError> {
+    let rows = sqlx::query_as::<_, DeliveryDriverRecord>(
+        "SELECT id, branch_id, name, phone, is_active, created_at
+         FROM delivery_drivers
+         WHERE branch_id = $1 AND is_active = TRUE
+         ORDER BY name ASC, id ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn create_delivery_driver(
+    pool: &PgPool,
+    branch_id: i64,
+    name: &str,
+    phone: Option<&str>,
+) -> Result<DeliveryDriverRecord, PosRepoError> {
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الطيّار مطلوب".to_string()));
+    }
+    let clean_phone = phone.map(str::trim).filter(|s| !s.is_empty());
+
+    let row = sqlx::query_as::<_, DeliveryDriverRecord>(
+        "INSERT INTO delivery_drivers (branch_id, name, phone, is_active)
+         VALUES ($1, $2, $3, TRUE)
+         ON CONFLICT (branch_id, name) DO UPDATE
+         SET phone = COALESCE(EXCLUDED.phone, delivery_drivers.phone),
+             is_active = TRUE,
+             updated_at = NOW()
+         RETURNING id, branch_id, name, phone, is_active, created_at",
+    )
+    .bind(branch_id)
+    .bind(clean_name)
+    .bind(clean_phone)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row)
+}
+
+pub async fn delete_delivery_driver(
+    pool: &PgPool,
+    branch_id: i64,
+    driver_id: i64,
+) -> Result<(), PosRepoError> {
+    let res = sqlx::query("DELETE FROM delivery_drivers WHERE id = $1 AND branch_id = $2")
+        .bind(driver_id)
+        .bind(branch_id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(PosRepoError::NotFound(
+            "الطيّار غير موجود في هذا الفرع".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn update_order_driver_name(
+    pool: &PgPool,
+    branch_id: i64,
+    order_id: i64,
+    driver_name: Option<&str>,
+) -> Result<OrderDetail, PosRepoError> {
+    let clean_driver = driver_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let mut tx = pool.begin().await?;
+    let locked: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT id, order_type, status
+         FROM orders
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((oid, order_type, status)) = locked else {
+        return Err(PosRepoError::NotFound(
+            "الطلب غير موجود في هذا الفرع".to_string(),
+        ));
+    };
+
+    if order_type != OrderType::Delivery.as_str() {
+        return Err(PosRepoError::Validation(
+            "تعيين اسم الطيّار متاح لطلبات التوصيل فقط".to_string(),
+        ));
+    }
+
+    if status == OrderStatus::Cancelled.as_str() {
+        return Err(PosRepoError::InvalidTransition(
+            "لا يمكن تعديل اسم الطيّار لطلب ملغي".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE orders
+         SET driver_name = $1,
+             updated_at = NOW()
+         WHERE id = $2",
+    )
+    .bind(clean_driver.as_deref())
+    .bind(oid)
+    .execute(&mut *tx)
+    .await?;
+
+    remember_driver_name_conn(&mut tx, branch_id, clean_driver.as_deref()).await?;
+
+    let detail = load_order_detail_conn(&mut tx, oid).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+#[derive(Debug, FromRow)]
+struct ShiftFinancialAggRow {
+    completed_invoices: i64,
+    cancelled_invoices: i64,
+    gross_subtotal: Decimal,
+    total_discounts: Decimal,
+    total_tax: Decimal,
+    total_service_charge: Decimal,
+    net_sales: Decimal,
+    cash_sales: Decimal,
+    card_sales: Decimal,
+    bank_transfer_sales: Decimal,
+    other_sales: Decimal,
+}
+
+async fn load_shift_record_conn(
+    conn: &mut PgConnection,
+    branch_id: i64,
+    shift_id: i64,
+) -> Result<CashierShiftRecord, PosRepoError> {
+    sqlx::query_as::<_, CashierShiftRecord>(
+        "SELECT s.id, s.branch_id, s.cashier_id, u.name AS cashier_name,
+                s.status, s.opening_cash, s.closing_cash,
+                s.expected_cash, s.cash_variance, s.opening_notes,
+                s.closing_notes, s.opened_at, s.closed_at
+         FROM cashier_shifts s
+         INNER JOIN users u ON u.id = s.cashier_id
+         WHERE s.id = $1 AND s.branch_id = $2
+         LIMIT 1",
+    )
+    .bind(shift_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الوردية غير موجودة في هذا الفرع".to_string()))
+}
+
+async fn aggregate_shift_financials_conn(
+    conn: &mut PgConnection,
+    shift: &CashierShiftRecord,
+) -> Result<ShiftFinancialAggRow, PosRepoError> {
+    let end_ts = shift.closed_at.unwrap_or_else(Utc::now);
+    let row = sqlx::query_as::<_, ShiftFinancialAggRow>(
+        "SELECT
+            COUNT(*) FILTER (WHERE status = 'completed')::BIGINT AS completed_invoices,
+            COUNT(*) FILTER (WHERE status = 'cancelled')::BIGINT AS cancelled_invoices,
+            COALESCE(SUM(CASE WHEN status = 'completed' THEN amount ELSE 0.00 END), 0.00) AS gross_subtotal,
+            COALESCE(SUM(CASE WHEN status = 'completed' THEN discount ELSE 0.00 END), 0.00) AS total_discounts,
+            COALESCE(SUM(CASE WHEN status = 'completed' THEN tax_amount ELSE 0.00 END), 0.00) AS total_tax,
+            COALESCE(SUM(CASE WHEN status = 'completed' THEN service_charge ELSE 0.00 END), 0.00) AS total_service_charge,
+            COALESCE(SUM(CASE WHEN status = 'completed' THEN final_amount ELSE 0.00 END), 0.00) AS net_sales,
+            COALESCE(SUM(CASE WHEN status = 'completed' AND payment_method = 'cash' THEN final_amount ELSE 0.00 END), 0.00) AS cash_sales,
+            COALESCE(SUM(CASE WHEN status = 'completed' AND payment_method = 'credit_card' THEN final_amount ELSE 0.00 END), 0.00) AS card_sales,
+            COALESCE(SUM(CASE WHEN status = 'completed' AND payment_method = 'bank_transfer' THEN final_amount ELSE 0.00 END), 0.00) AS bank_transfer_sales,
+            COALESCE(SUM(CASE WHEN status = 'completed' AND payment_method NOT IN ('cash', 'credit_card', 'bank_transfer') THEN final_amount ELSE 0.00 END), 0.00) AS other_sales
+         FROM invoices
+         WHERE deleted_at IS NULL
+           AND (
+             shift_id = $1
+             OR (shift_id IS NULL AND branch_id = $2 AND cashier_id = $3 AND created_at >= $4 AND created_at <= $5)
+           )",
+    )
+    .bind(shift.id)
+    .bind(shift.branch_id)
+    .bind(shift.cashier_id)
+    .bind(shift.opened_at)
+    .bind(end_ts)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    Ok(row)
+}
+
+pub async fn open_cashier_shift(
+    pool: &PgPool,
+    branch_id: i64,
+    cashier_id: i64,
+    opening_cash: Decimal,
+    opening_notes: Option<&str>,
+) -> Result<CashierShiftRecord, PosRepoError> {
+    if opening_cash < Decimal::ZERO {
+        return Err(PosRepoError::Validation(
+            "الرصيد الافتتاحي لا يمكن أن يكون سالباً".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    if find_open_shift_id_conn(&mut tx, branch_id, cashier_id)
+        .await?
+        .is_some()
+    {
+        return Err(PosRepoError::Conflict(
+            "لديك وردية مفتوحة بالفعل في هذا الفرع؛ أغلقها أولاً قبل فتح وردية جديدة".to_string(),
+        ));
+    }
+
+    let clean_notes = opening_notes
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let shift_id: i64 = sqlx::query_scalar(
+        "INSERT INTO cashier_shifts
+         (branch_id, cashier_id, status, opening_cash, expected_cash, cash_variance, opening_notes)
+         VALUES ($1, $2, 'open', $3, $3, 0.00, $4)
+         RETURNING id",
+    )
+    .bind(branch_id)
+    .bind(cashier_id)
+    .bind(opening_cash)
+    .bind(clean_notes.as_deref())
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO activity_log (user_id, action, details)
+         VALUES ($1, 'فتح وردية', $2)",
+    )
+    .bind(cashier_id)
+    .bind(format!(
+        "فتح وردية كاشير #{shift_id} برصيد افتتاحي {}",
+        opening_cash.round_dp(2)
+    ))
+    .execute(&mut *tx)
+    .await?;
+
+    let record = load_shift_record_conn(&mut tx, branch_id, shift_id).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+pub async fn get_active_cashier_shift(
+    pool: &PgPool,
+    branch_id: i64,
+    cashier_id: i64,
+) -> Result<Option<CashierShiftRecord>, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    let open_id: Option<i64> = sqlx::query_scalar(
+        "SELECT id
+         FROM cashier_shifts
+         WHERE branch_id = $1 AND cashier_id = $2 AND status = 'open'
+         ORDER BY opened_at DESC
+         LIMIT 1",
+    )
+    .bind(branch_id)
+    .bind(cashier_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some(shift_id) = open_id else {
+        return Ok(None);
+    };
+
+    let mut shift = load_shift_record_conn(&mut conn, branch_id, shift_id).await?;
+    let agg = aggregate_shift_financials_conn(&mut conn, &shift).await?;
+    shift.expected_cash = (shift.opening_cash + agg.cash_sales).round_dp(2);
+    Ok(Some(shift))
+}
+
+pub async fn list_cashier_shifts(
+    pool: &PgPool,
+    branch_id: i64,
+    cashier_id_filter: Option<i64>,
+    limit: i64,
+) -> Result<Vec<CashierShiftRecord>, PosRepoError> {
+    let safe_limit = limit.clamp(1, 100);
+    let mut rows = sqlx::query_as::<_, CashierShiftRecord>(
+        "SELECT s.id, s.branch_id, s.cashier_id, u.name AS cashier_name,
+                s.status, s.opening_cash, s.closing_cash,
+                s.expected_cash, s.cash_variance, s.opening_notes,
+                s.closing_notes, s.opened_at, s.closed_at
+         FROM cashier_shifts s
+         INNER JOIN users u ON u.id = s.cashier_id
+         WHERE s.branch_id = $1
+           AND ($2::BIGINT IS NULL OR s.cashier_id = $2)
+         ORDER BY (s.status = 'open') DESC, s.opened_at DESC
+         LIMIT $3",
+    )
+    .bind(branch_id)
+    .bind(cashier_id_filter)
+    .bind(safe_limit)
+    .fetch_all(pool)
+    .await?;
+
+    let mut conn = pool.acquire().await?;
+    for row in &mut rows {
+        if row.status == "open" {
+            let agg = aggregate_shift_financials_conn(&mut conn, row).await?;
+            row.expected_cash = (row.opening_cash + agg.cash_sales).round_dp(2);
+        }
+    }
+
+    Ok(rows)
+}
+
+pub async fn get_shift_full_report(
+    pool: &PgPool,
+    branch_id: i64,
+    shift_id: i64,
+) -> Result<ShiftFullReport, PosRepoError> {
+    let mut conn = pool.acquire().await?;
+    let mut shift = load_shift_record_conn(&mut conn, branch_id, shift_id).await?;
+    let config = load_pos_config_conn(&mut conn).await?;
+    let (branch_name, branch_address, branch_phone): (String, String, Option<String>) =
+        sqlx::query_as("SELECT name, address, phone FROM branches WHERE id = $1 LIMIT 1")
+            .bind(branch_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or_else(|| ("الفرع الرئيسي".to_string(), String::new(), None));
+
+    let end_ts = shift.closed_at.unwrap_or_else(Utc::now);
+    let agg = aggregate_shift_financials_conn(&mut conn, &shift).await?;
+    let live_expected = (shift.opening_cash + agg.cash_sales).round_dp(2);
+    if shift.status == "open" {
+        shift.expected_cash = live_expected;
+        shift.cash_variance = Decimal::ZERO;
+    }
+
+    let (open_orders, cancelled_orders, total_orders): (i64, i64, i64) = sqlx::query_as(
+        "SELECT
+            COUNT(*) FILTER (WHERE status IN ('pending', 'preparing', 'ready', 'out_for_delivery', 'delivered'))::BIGINT,
+            COUNT(*) FILTER (WHERE status = 'cancelled')::BIGINT,
+            COUNT(*)::BIGINT
+         FROM orders
+         WHERE deleted_at IS NULL
+           AND (
+             shift_id = $1
+             OR (shift_id IS NULL AND branch_id = $2 AND COALESCE(cashier_id, waiter_id) = $3 AND created_at >= $4 AND created_at <= $5)
+           )",
+    )
+    .bind(shift.id)
+    .bind(shift.branch_id)
+    .bind(shift.cashier_id)
+    .bind(shift.opened_at)
+    .bind(end_ts)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let by_order_type = sqlx::query_as::<_, ShiftReportOrderTypeBreakdown>(
+        "SELECT
+            COALESCE(o.order_type, 'takeaway') AS order_type,
+            COUNT(*)::BIGINT AS orders_count,
+            COALESCE(SUM(CASE WHEN i.status = 'completed' THEN i.final_amount ELSE 0.00 END), 0.00) AS sales_total
+         FROM invoices i
+         LEFT JOIN orders o ON o.id = i.order_id
+         WHERE i.deleted_at IS NULL
+           AND i.status = 'completed'
+           AND (
+             i.shift_id = $1
+             OR (i.shift_id IS NULL AND i.branch_id = $2 AND i.cashier_id = $3 AND i.created_at >= $4 AND i.created_at <= $5)
+           )
+         GROUP BY COALESCE(o.order_type, 'takeaway')
+         ORDER BY sales_total DESC",
+    )
+    .bind(shift.id)
+    .bind(shift.branch_id)
+    .bind(shift.cashier_id)
+    .bind(shift.opened_at)
+    .bind(end_ts)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let top_products = sqlx::query_as::<_, ShiftReportProductLine>(
+        "SELECT
+            ii.product_name,
+            COALESCE(SUM(ii.quantity), 0)::BIGINT AS quantity_sold,
+            COALESCE(SUM(ii.total), 0.00) AS revenue
+         FROM invoice_items ii
+         INNER JOIN invoices i ON i.id = ii.invoice_id
+         WHERE i.deleted_at IS NULL
+           AND i.status = 'completed'
+           AND (
+             i.shift_id = $1
+             OR (i.shift_id IS NULL AND i.branch_id = $2 AND i.cashier_id = $3 AND i.created_at >= $4 AND i.created_at <= $5)
+           )
+         GROUP BY ii.product_name
+         ORDER BY quantity_sold DESC, revenue DESC
+         LIMIT 40",
+    )
+    .bind(shift.id)
+    .bind(shift.branch_id)
+    .bind(shift.cashier_id)
+    .bind(shift.opened_at)
+    .bind(end_ts)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let drivers_summary = sqlx::query_as::<_, ShiftReportDriverLine>(
+        "SELECT
+            COALESCE(NULLIF(TRIM(o.driver_name), ''), 'بدون طيّار محدد') AS driver_name,
+            COUNT(*)::BIGINT AS orders_count,
+            COALESCE(SUM(CASE WHEN COALESCE(o.payment_status, 'unpaid') = 'paid' THEN COALESCE(inv.final_amount, o.amount) ELSE 0.00 END), 0.00) AS paid_total,
+            COALESCE(SUM(CASE WHEN COALESCE(o.payment_status, 'unpaid') <> 'paid' THEN o.amount ELSE 0.00 END), 0.00) AS unpaid_total
+         FROM orders o
+         LEFT JOIN invoices inv ON inv.order_id = o.id AND inv.deleted_at IS NULL AND inv.status = 'completed'
+         WHERE o.deleted_at IS NULL
+           AND o.status <> 'cancelled'
+           AND o.order_type = 'delivery'
+           AND (
+             o.shift_id = $1
+             OR (o.shift_id IS NULL AND o.branch_id = $2 AND COALESCE(o.cashier_id, o.waiter_id) = $3 AND o.created_at >= $4 AND o.created_at <= $5)
+           )
+         GROUP BY COALESCE(NULLIF(TRIM(o.driver_name), ''), 'بدون طيّار محدد')
+         ORDER BY orders_count DESC, driver_name ASC",
+    )
+    .bind(shift.id)
+    .bind(shift.branch_id)
+    .bind(shift.cashier_id)
+    .bind(shift.opened_at)
+    .bind(end_ts)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let invoices = sqlx::query_as::<_, ShiftReportInvoiceRow>(
+        "SELECT
+            i.id,
+            o.daily_order_number,
+            COALESCE(o.order_type, 'takeaway') AS order_type,
+            i.final_amount,
+            i.payment_method,
+            i.status,
+            o.driver_name,
+            i.created_at
+         FROM invoices i
+         LEFT JOIN orders o ON o.id = i.order_id
+         WHERE i.deleted_at IS NULL
+           AND (
+             i.shift_id = $1
+             OR (i.shift_id IS NULL AND i.branch_id = $2 AND i.cashier_id = $3 AND i.created_at >= $4 AND i.created_at <= $5)
+           )
+         ORDER BY i.created_at DESC
+         LIMIT 200",
+    )
+    .bind(shift.id)
+    .bind(shift.branch_id)
+    .bind(shift.cashier_id)
+    .bind(shift.opened_at)
+    .bind(end_ts)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(ShiftFullReport {
+        shift,
+        cafe_name: config.cafe_name,
+        branch_name,
+        branch_address,
+        branch_phone,
+        currency_symbol: config.currency_symbol,
+        completed_invoices: agg.completed_invoices,
+        cancelled_invoices: agg.cancelled_invoices,
+        gross_subtotal: agg.gross_subtotal,
+        total_discounts: agg.total_discounts,
+        total_tax: agg.total_tax,
+        total_service_charge: agg.total_service_charge,
+        net_sales: agg.net_sales,
+        cash_sales: agg.cash_sales,
+        card_sales: agg.card_sales,
+        bank_transfer_sales: agg.bank_transfer_sales,
+        other_sales: agg.other_sales,
+        open_orders,
+        cancelled_orders,
+        total_orders,
+        by_order_type,
+        top_products,
+        drivers_summary,
+        invoices,
+    })
+}
+
+pub async fn close_cashier_shift(
+    pool: &PgPool,
+    branch_id: i64,
+    shift_id: i64,
+    actor_user_id: i64,
+    can_close_any: bool,
+    closing_cash: Decimal,
+    closing_notes: Option<&str>,
+) -> Result<ShiftFullReport, PosRepoError> {
+    if closing_cash < Decimal::ZERO {
+        return Err(PosRepoError::Validation(
+            "النقد الفعلي في الدرج لا يمكن أن يكون سالباً".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let locked: Option<(i64, i64, String)> = sqlx::query_as(
+        "SELECT id, cashier_id, status
+         FROM cashier_shifts
+         WHERE id = $1 AND branch_id = $2
+         FOR UPDATE",
+    )
+    .bind(shift_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((sid, owner_cashier_id, status)) = locked else {
+        return Err(PosRepoError::NotFound(
+            "الوردية غير موجودة في هذا الفرع".to_string(),
+        ));
+    };
+
+    if !can_close_any && owner_cashier_id != actor_user_id {
+        return Err(PosRepoError::Forbidden(
+            "يمكنك إغلاق ورديتك الخاصة فقط".to_string(),
+        ));
+    }
+
+    if status != "open" {
+        return Err(PosRepoError::Conflict(
+            "هذه الوردية مغلقة بالفعل".to_string(),
+        ));
+    }
+
+    let mut shift = load_shift_record_conn(&mut tx, branch_id, sid).await?;
+    let closed_now = Utc::now();
+    shift.closed_at = Some(closed_now);
+    let agg = aggregate_shift_financials_conn(&mut tx, &shift).await?;
+    let expected_cash = (shift.opening_cash + agg.cash_sales).round_dp(2);
+    let cash_variance = (closing_cash - expected_cash).round_dp(2);
+    let clean_notes = closing_notes
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    sqlx::query(
+        "UPDATE cashier_shifts
+         SET status = 'closed',
+             closing_cash = $1,
+             expected_cash = $2,
+             cash_variance = $3,
+             closing_notes = $4,
+             closed_at = $5
+         WHERE id = $6",
+    )
+    .bind(closing_cash.round_dp(2))
+    .bind(expected_cash)
+    .bind(cash_variance)
+    .bind(clean_notes.as_deref())
+    .bind(closed_now)
+    .bind(sid)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO activity_log (user_id, action, details)
+         VALUES ($1, 'إغلاق وردية', $2)",
+    )
+    .bind(actor_user_id)
+    .bind(format!(
+        "إغلاق وردية #{sid} — المتوقع: {} · الفعلي: {} · الفارق: {}",
+        expected_cash,
+        closing_cash.round_dp(2),
+        cash_variance
+    ))
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    get_shift_full_report(pool, branch_id, sid).await
 }

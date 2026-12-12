@@ -8,7 +8,7 @@ use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::ops_repo::get_kds_ticket_by_order_id;
 use cafe_db::owner_repo::{get_owner_settings, get_workflow_settings};
-use cafe_db::pos_repo::get_invoice_receipt;
+use cafe_db::pos_repo::{get_invoice_receipt, get_pos_config, get_shift_full_report};
 use cafe_db::printer_repo::{
     create_branch_printer, delete_branch_printer, get_branch_name, get_branch_printer,
     get_qr_code_url, list_branch_print_jobs, list_branch_printers, record_print_job,
@@ -19,11 +19,13 @@ use cafe_domain::UserRole;
 use cafe_printer::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_kitchen_ticket_html_with_layout,
     build_receipt_escpos, build_receipt_html_with_layout, build_sample_preview_html,
-    build_test_slip_escpos, detect_lan_ipv4_addresses, discover_system_printers_detailed,
-    dispatch_escpos, layout_from_driver_metrics, probe_system_printer_driver_metrics,
-    DetectedSystemPrinter, DriverPaperMetrics, HtmlPrintRequest, KitchenTicketDocument,
-    KitchenTicketLineItem, PrinterConnectionType, PrinterError, PrinterLayoutSettings,
-    PrinterPrintMode, PrinterProfile, ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
+    build_shift_report_html_with_layout, build_test_slip_escpos, detect_lan_ipv4_addresses,
+    discover_system_printers_detailed, dispatch_escpos, layout_from_driver_metrics,
+    probe_system_printer_driver_metrics, render_shift_report, DetectedSystemPrinter,
+    DriverPaperMetrics, HtmlPrintRequest, KitchenTicketDocument, KitchenTicketLineItem,
+    PrinterConnectionType, PrinterError, PrinterLayoutSettings, PrinterPrintMode, PrinterProfile,
+    ReceiptDocument, ReceiptLineItem, RenderedPrintJob, ShiftReportDocument, ShiftReportDriverItem,
+    ShiftReportInvoiceItem, ShiftReportOrderTypeItem, ShiftReportProductItem,
 };
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -150,6 +152,20 @@ pub struct PrintHtmlPreviewResponse {
 pub struct PrintHtmlQuery {
     pub branch_id: Option<i64>,
     pub paper_width_mm: Option<i32>,
+}
+
+#[derive(Deserialize)]
+pub struct ShiftReportHtmlQuery {
+    pub branch_id: Option<i64>,
+    pub printer_id: Option<i64>,
+    pub format: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ShiftReportPrintRequest {
+    pub branch_id: Option<i64>,
+    pub printer_id: Option<i64>,
+    pub format: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1252,4 +1268,269 @@ pub async fn get_kitchen_print_html(
         driver_metrics: None,
         applied_layout: Some(layout),
     }))
+}
+
+async fn build_shift_report_document_from_db(
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    shift_id: i64,
+) -> Result<ShiftReportDocument, ApiError> {
+    let report = get_shift_full_report(pool, branch_id, shift_id).await?;
+    let time_format = get_pos_config(pool)
+        .await
+        .map(|c| c.time_format)
+        .unwrap_or_else(|_| "12".to_string());
+
+    let (open_d, open_t) = format_time_for_receipt(report.shift.opened_at, &time_format);
+    let opened_at_display = format!("{open_d} {open_t}");
+    let closed_at_display = report.shift.closed_at.map(|ts| {
+        let (d, t) = format_time_for_receipt(ts, &time_format);
+        format!("{d} {t}")
+    });
+
+    Ok(ShiftReportDocument {
+        shift_id: report.shift.id,
+        cafe_name: report.cafe_name,
+        branch_name: report.branch_name,
+        branch_address: report.branch_address,
+        branch_phone: report.branch_phone,
+        cashier_name: report.shift.cashier_name,
+        status: report.shift.status,
+        opened_at_display,
+        closed_at_display,
+        currency_symbol: report.currency_symbol,
+        opening_cash: report.shift.opening_cash,
+        closing_cash: report.shift.closing_cash,
+        expected_cash: report.shift.expected_cash,
+        cash_variance: report.shift.cash_variance,
+        opening_notes: report.shift.opening_notes,
+        closing_notes: report.shift.closing_notes,
+        completed_invoices: report.completed_invoices,
+        cancelled_invoices: report.cancelled_invoices,
+        gross_subtotal: report.gross_subtotal,
+        total_discounts: report.total_discounts,
+        total_tax: report.total_tax,
+        total_service_charge: report.total_service_charge,
+        net_sales: report.net_sales,
+        cash_sales: report.cash_sales,
+        card_sales: report.card_sales,
+        bank_transfer_sales: report.bank_transfer_sales,
+        other_sales: report.other_sales,
+        open_orders: report.open_orders,
+        cancelled_orders: report.cancelled_orders,
+        total_orders: report.total_orders,
+        by_order_type: report
+            .by_order_type
+            .into_iter()
+            .map(|r| ShiftReportOrderTypeItem {
+                order_type: r.order_type,
+                orders_count: r.orders_count,
+                sales_total: r.sales_total,
+            })
+            .collect(),
+        top_products: report
+            .top_products
+            .into_iter()
+            .map(|p| ShiftReportProductItem {
+                product_name: p.product_name,
+                quantity_sold: p.quantity_sold,
+                revenue: p.revenue,
+            })
+            .collect(),
+        drivers_summary: report
+            .drivers_summary
+            .into_iter()
+            .map(|d| ShiftReportDriverItem {
+                driver_name: d.driver_name,
+                orders_count: d.orders_count,
+                paid_total: d.paid_total,
+                unpaid_total: d.unpaid_total,
+            })
+            .collect(),
+        invoices: report
+            .invoices
+            .into_iter()
+            .map(|inv| {
+                let (_, t) = format_time_for_receipt(inv.created_at, &time_format);
+                ShiftReportInvoiceItem {
+                    invoice_id: inv.id,
+                    daily_order_number: inv.daily_order_number,
+                    order_type: inv.order_type,
+                    final_amount: inv.final_amount,
+                    payment_method: inv.payment_method,
+                    status: inv.status,
+                    driver_name: inv.driver_name,
+                    created_time_display: t,
+                }
+            })
+            .collect(),
+    })
+}
+
+async fn resolve_shift_printer_optional(
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    printer_id: Option<i64>,
+    want_a4: bool,
+) -> Result<Option<PrinterRow>, ApiError> {
+    if let Some(pid) = printer_id {
+        let p = get_branch_printer(pool, branch_id, pid).await?;
+        if !p.is_active {
+            return Err(ApiError::Unprocessable(
+                "الطابعة المحددة معطلة حالياً".to_string(),
+            ));
+        }
+        return Ok(Some(p));
+    }
+
+    if want_a4 {
+        let printers = list_branch_printers(pool, branch_id).await?;
+        if let Some(a4) = printers
+            .into_iter()
+            .find(|p| p.is_active && (p.printer_kind == "a4_office" || p.paper_width_mm >= 140))
+        {
+            return Ok(Some(a4));
+        }
+    }
+
+    Ok(resolve_default_printer(pool, branch_id, "receipt").await?)
+}
+
+pub async fn get_shift_report_print_html(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(shift_id): Path<i64>,
+    Query(query): Query<ShiftReportHtmlQuery>,
+) -> Result<Json<PrintHtmlPreviewResponse>, ApiError> {
+    require_receipt_read_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let doc = build_shift_report_document_from_db(pool, branch_id, shift_id).await?;
+    let want_a4 = query
+        .format
+        .as_deref()
+        .is_some_and(|f| f.trim().eq_ignore_ascii_case("a4"));
+
+    let printer =
+        resolve_shift_printer_optional(pool, branch_id, query.printer_id, want_a4).await?;
+
+    let (layout, driver_metrics, printer_name) = if want_a4 {
+        if let Some(ref p) = printer {
+            if p.printer_kind == "a4_office" || p.paper_width_mm >= 140 {
+                let (profile, dm) = resolve_effective_profile(p).await;
+                (profile.layout, dm, p.target.clone())
+            } else {
+                (
+                    PrinterLayoutSettings::for_paper_width(210),
+                    None,
+                    String::new(),
+                )
+            }
+        } else {
+            (
+                PrinterLayoutSettings::for_paper_width(210),
+                None,
+                String::new(),
+            )
+        }
+    } else if let Some(ref p) = printer {
+        let (profile, dm) = resolve_effective_profile(p).await;
+        (profile.layout, dm, p.target.clone())
+    } else {
+        (
+            PrinterLayoutSettings::for_paper_width(80),
+            None,
+            String::new(),
+        )
+    };
+
+    let html = build_shift_report_html_with_layout(&doc, &layout);
+    let title = if want_a4 {
+        format!("تقرير الوردية #{shift_id} (A4)")
+    } else {
+        format!("تقرير الوردية #{shift_id}")
+    };
+
+    let mut pdf_base64: Option<String> = None;
+    let mut preview_engine: &'static str = "html-fallback";
+    if let Some(backend) = state.html_printer.as_ref() {
+        let req = HtmlPrintRequest {
+            printer_name,
+            html: html.clone(),
+            paper_width_mm: layout.paper_width_mm,
+            printable_width_mm: layout.printable_width_mm,
+            print_scale: layout.print_scale,
+            copies: 1,
+            document_title: title.clone(),
+            driver_metrics: driver_metrics.clone(),
+        };
+        if let Ok(pdf_bytes) = backend.render_pdf_preview(req).await {
+            if !pdf_bytes.is_empty() {
+                pdf_base64 = Some(encode_base64(&pdf_bytes));
+                preview_engine = "webview2-driver-pdf";
+            }
+        }
+    }
+
+    Ok(Json(PrintHtmlPreviewResponse {
+        html,
+        paper_width_mm: layout.paper_width_mm,
+        title,
+        pdf_base64,
+        preview_engine,
+        driver_metrics,
+        applied_layout: Some(layout),
+    }))
+}
+
+pub async fn post_print_shift_report(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(shift_id): Path<i64>,
+    body: Option<Json<ShiftReportPrintRequest>>,
+) -> Result<Json<PrintDispatchResponse>, ApiError> {
+    require_pos_print_operator(&auth)?;
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
+    let want_a4 = req
+        .format
+        .as_deref()
+        .is_some_and(|f| f.trim().eq_ignore_ascii_case("a4"));
+
+    let printer = resolve_shift_printer_optional(pool, branch_id, req.printer_id, want_a4)
+        .await?
+        .ok_or_else(|| {
+            ApiError::NotFound(
+                "لا توجد طابعة مفعلة لهذا الفرع. أضف طابعة أولاً من شاشة الطابعات.".to_string(),
+            )
+        })?;
+
+    let doc = build_shift_report_document_from_db(pool, branch_id, shift_id).await?;
+    let (mut profile, driver_metrics) = resolve_effective_profile(&printer).await;
+    if want_a4 && profile.paper_width_mm < 140 {
+        profile.layout = PrinterLayoutSettings::for_paper_width(210);
+        profile.paper_width_mm = 210;
+    }
+
+    let rendered = render_shift_report(&doc, &profile);
+    let res = dispatch_and_log(
+        &state,
+        pool,
+        DispatchJobSpec {
+            branch_id,
+            user_id: auth.0.id,
+            printer: &printer,
+            layout: profile.layout,
+            driver_metrics,
+            job_type: "shift_report",
+            reference_id: Some(shift_id),
+            rendered,
+            open_drawer_after_html: false,
+            document_title: format!("تقرير الوردية #{shift_id}"),
+        },
+    )
+    .await?;
+
+    Ok(Json(res))
 }

@@ -11,12 +11,15 @@ pub use driver_profile::{
 pub use escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
 pub use html_templates::{
     build_kitchen_ticket_html, build_kitchen_ticket_html_with_layout, build_receipt_html,
-    build_receipt_html_with_layout, build_sample_preview_html, build_test_slip_html,
+    build_receipt_html_with_layout, build_sample_preview_html, build_shift_report_html_with_layout,
+    build_test_slip_html,
 };
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
-    build_test_slip_escpos, KitchenTicketDocument, KitchenTicketLineItem, PrinterProfile,
-    ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
+    build_test_slip_escpos, render_shift_report, KitchenTicketDocument, KitchenTicketLineItem,
+    PrinterProfile, ReceiptDocument, ReceiptLineItem, RenderedPrintJob, ShiftReportDocument,
+    ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
+    ShiftReportProductItem,
 };
 pub use transport::{
     detect_lan_ipv4_addresses, discover_system_printers, discover_system_printers_detailed,
@@ -247,5 +250,82 @@ mod tests {
         let disk = tokio::fs::read(&temp_path).await.unwrap();
         let _ = tokio::fs::remove_file(&temp_path).await;
         assert_eq!(disk, b"\x1B\x40TEST\n\x1B\x40TEST\n");
+    }
+
+    #[test]
+    fn shift_report_renders_thermal_80mm_and_a4_layouts() {
+        let doc = ShiftReportDocument {
+            shift_id: 42,
+            cafe_name: "Injezly Cafe".to_string(),
+            branch_name: "الفرع الرئيسي".to_string(),
+            branch_address: "القاهرة".to_string(),
+            branch_phone: Some("0100000000".to_string()),
+            cashier_name: "أحمد كاشير".to_string(),
+            status: "closed".to_string(),
+            opened_at_display: "2026-12-12 09:00".to_string(),
+            closed_at_display: Some("2026-12-12 17:00".to_string()),
+            currency_symbol: "ج.م".to_string(),
+            opening_cash: dec!(500.00),
+            closing_cash: Some(dec!(1450.00)),
+            expected_cash: dec!(1450.00),
+            cash_variance: dec!(0.00),
+            opening_notes: None,
+            closing_notes: Some("إغلاق مطابق".to_string()),
+            completed_invoices: 12,
+            cancelled_invoices: 1,
+            gross_subtotal: dec!(1300.00),
+            total_discounts: dec!(50.00),
+            total_tax: dec!(0.00),
+            total_service_charge: dec!(0.00),
+            net_sales: dec!(1250.00),
+            cash_sales: dec!(950.00),
+            card_sales: dec!(300.00),
+            bank_transfer_sales: dec!(0.00),
+            other_sales: dec!(0.00),
+            open_orders: 1,
+            cancelled_orders: 1,
+            total_orders: 14,
+            by_order_type: vec![ShiftReportOrderTypeItem {
+                order_type: "delivery".to_string(),
+                orders_count: 4,
+                sales_total: dec!(450.00),
+            }],
+            top_products: vec![ShiftReportProductItem {
+                product_name: "Latte".to_string(),
+                quantity_sold: 10,
+                revenue: dec!(600.00),
+            }],
+            drivers_summary: vec![ShiftReportDriverItem {
+                driver_name: "محمود الطيّار".to_string(),
+                orders_count: 3,
+                paid_total: dec!(320.00),
+                unpaid_total: dec!(130.00),
+            }],
+            invoices: vec![ShiftReportInvoiceItem {
+                invoice_id: 901,
+                daily_order_number: Some(15),
+                order_type: "delivery".to_string(),
+                final_amount: dec!(150.00),
+                payment_method: "cash".to_string(),
+                status: "completed".to_string(),
+                driver_name: Some("محمود الطيّار".to_string()),
+                created_time_display: "14:20".to_string(),
+            }],
+        };
+
+        let thermal_profile = PrinterProfile::default_for_width("XP-80C", 80);
+        let thermal_job = render_shift_report(&doc, &thermal_profile);
+        let thermal_html = thermal_job.html_document.as_deref().unwrap();
+        assert!(thermal_html.contains("تقرير الوردية #42"));
+        assert!(thermal_html.contains("injezly-paper-mm\" content=\"80\""));
+        assert!(thermal_html.contains("محمود الطيّار"));
+        assert!(thermal_html.contains("Latte"));
+
+        let a4_profile = PrinterProfile::default_for_width("Microsoft Print to PDF", 210);
+        let a4_job = render_shift_report(&doc, &a4_profile);
+        let a4_html = a4_job.html_document.as_deref().unwrap();
+        assert!(a4_html.contains("size: A4 portrait"));
+        assert!(a4_html.contains("تقرير إغلاق ومراجعة الوردية رقم #42"));
+        assert!(a4_html.contains("توقيع الكاشير المسؤول"));
     }
 }

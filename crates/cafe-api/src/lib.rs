@@ -286,6 +286,12 @@ pub fn api_routes() -> Router<AppState> {
             "/pos/orders/{id}/complete-delivery",
             post(pos::complete_prepaid_delivery),
         )
+        .route("/pos/orders/{id}/driver", post(pos::update_order_driver))
+        .route("/pos/drivers", get(pos::list_drivers).post(pos::create_driver))
+        .route(
+            "/pos/drivers/{id}",
+            axum::routing::delete(pos::delete_driver),
+        )
         .route("/pos/orders/{id}/cancel", post(pos::cancel_order))
         .route("/pos/orders/{id}/restore", post(pos::restore_order))
         .route(
@@ -298,6 +304,11 @@ pub fn api_routes() -> Router<AppState> {
         .route("/pos/invoices/{id}", get(pos::get_invoice))
         .route("/pos/invoices/{id}/cancel", post(pos::cancel_invoice))
         .route("/pos/shift-summary", get(pos::shift_summary))
+        .route("/pos/shifts", get(pos::list_shifts))
+        .route("/pos/shifts/active", get(pos::get_active_shift))
+        .route("/pos/shifts/open", post(pos::open_shift))
+        .route("/pos/shifts/{id}/close", post(pos::close_shift))
+        .route("/pos/shifts/{id}/report", get(pos::get_shift_report))
         .route(
             "/ops/workflow-settings",
             get(ops::get_workflow_settings_handler),
@@ -514,6 +525,14 @@ pub fn api_routes() -> Router<AppState> {
             "/print/kitchen/{order_id}/html",
             get(printing::get_kitchen_print_html),
         )
+        .route(
+            "/print/shift-report/{shift_id}",
+            post(printing::post_print_shift_report),
+        )
+        .route(
+            "/print/shift-report/{shift_id}/html",
+            get(printing::get_shift_report_print_html),
+        )
         .route("/print/cash-drawer", post(printing::post_open_cash_drawer))
         .route(
             "/owner/updates/config",
@@ -583,7 +602,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.15",
+                "0.2.0-beta.16",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -619,7 +638,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.15",
+                "0.2.0-beta.16",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -649,7 +668,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.15",
+                "0.2.0-beta.16",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -687,7 +706,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.15",
+                "0.2.0-beta.16",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -716,7 +735,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.15",
+                "0.2.0-beta.16",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

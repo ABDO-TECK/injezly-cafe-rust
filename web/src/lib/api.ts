@@ -289,6 +289,94 @@ export interface ShiftSummary {
   cancelled_orders: number;
 }
 
+export interface DeliveryDriverRecord {
+  id: number;
+  branch_id: number;
+  name: string;
+  phone: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CashierShiftRecord {
+  id: number;
+  branch_id: number;
+  cashier_id: number;
+  cashier_name: string;
+  status: 'open' | 'closed' | string;
+  opening_cash: string;
+  closing_cash: string | null;
+  expected_cash: string;
+  cash_variance: string;
+  opening_notes: string | null;
+  closing_notes: string | null;
+  opened_at: string;
+  closed_at: string | null;
+}
+
+export interface ShiftReportOrderTypeBreakdown {
+  order_type: string;
+  orders_count: number;
+  sales_total: string;
+}
+
+export interface ShiftReportProductLine {
+  product_name: string;
+  quantity_sold: number;
+  revenue: string;
+}
+
+export interface ShiftReportDriverLine {
+  driver_name: string;
+  orders_count: number;
+  paid_total: string;
+  unpaid_total: string;
+}
+
+export interface ShiftReportInvoiceRow {
+  id: number;
+  daily_order_number: number | null;
+  order_type: string;
+  final_amount: string;
+  payment_method: string;
+  status: string;
+  driver_name: string | null;
+  created_at: string;
+}
+
+export interface ShiftFullReport {
+  shift: CashierShiftRecord;
+  cafe_name: string;
+  branch_name: string;
+  branch_address: string;
+  branch_phone: string | null;
+  currency_symbol: string;
+  completed_invoices: number;
+  cancelled_invoices: number;
+  gross_subtotal: string;
+  total_discounts: string;
+  total_tax: string;
+  total_service_charge: string;
+  net_sales: string;
+  cash_sales: string;
+  card_sales: string;
+  bank_transfer_sales: string;
+  other_sales: string;
+  open_orders: number;
+  cancelled_orders: number;
+  total_orders: number;
+  by_order_type: ShiftReportOrderTypeBreakdown[];
+  top_products: ShiftReportProductLine[];
+  drivers_summary: ShiftReportDriverLine[];
+  invoices: ShiftReportInvoiceRow[];
+}
+
+export interface ActiveShiftPayload {
+  active_shift: CashierShiftRecord | null;
+  live_report: ShiftFullReport | null;
+  daily_summary: ShiftSummary;
+}
+
 export type OrderStatus =
   | 'pending'
   | 'preparing'
@@ -1019,6 +1107,7 @@ export const apiClient = {
     customer_name?: string;
     customer_phone?: string;
     customer_address?: string;
+    driver_name?: string;
     notes?: string;
     items: OrderItemRequest[];
   }) =>
@@ -1102,6 +1191,33 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
+  listDeliveryDrivers: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<DeliveryDriverRecord[]>(`/api/v1/pos/drivers${qs}`);
+  },
+  createDeliveryDriver: (payload: {
+    branch_id?: number | null;
+    name: string;
+    phone?: string;
+  }) =>
+    apiFetch<DeliveryDriverRecord>('/api/v1/pos/drivers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteDeliveryDriver: (driverId: number, branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<{ ok: boolean }>(`/api/v1/pos/drivers/${driverId}${qs}`, {
+      method: 'DELETE',
+    });
+  },
+  updateOrderDriver: (orderId: number, driverName: string, branchId?: number | null) =>
+    apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/driver`, {
+      method: 'POST',
+      body: JSON.stringify({
+        branch_id: branchId ?? null,
+        driver_name: driverName.trim() || null,
+      }),
+    }),
   verifyManagerAuthorization: (payload: {
     branch_id?: number | null;
     username: string;
@@ -1124,6 +1240,7 @@ export const apiClient = {
     customer_name?: string;
     customer_phone?: string;
     customer_address?: string;
+    driver_name?: string;
     payment_method: PaymentMethod;
     discount?: string;
     discount_reason?: string;
@@ -1159,6 +1276,40 @@ export const apiClient = {
   getPosShiftSummary: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<ShiftSummary>(`/api/v1/pos/shift-summary${qs}`);
+  },
+  getActiveShift: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<ActiveShiftPayload>(`/api/v1/pos/shifts/active${qs}`);
+  },
+  openShift: (payload: {
+    branch_id?: number | null;
+    opening_cash?: string;
+    opening_notes?: string;
+  }) =>
+    apiFetch<CashierShiftRecord>('/api/v1/pos/shifts/open', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  closeShift: (
+    shiftId: number,
+    payload: {
+      branch_id?: number | null;
+      closing_cash: string;
+      closing_notes?: string;
+    },
+  ) =>
+    apiFetch<ShiftFullReport>(`/api/v1/pos/shifts/${shiftId}/close`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listShifts: (branchId?: number | null, limit = 40) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (branchId) params.set('branch_id', String(branchId));
+    return apiFetch<CashierShiftRecord[]>(`/api/v1/pos/shifts?${params.toString()}`);
+  },
+  getShiftReport: (shiftId: number, branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<ShiftFullReport>(`/api/v1/pos/shifts/${shiftId}/report${qs}`);
   },
   getWorkflowSettings: () => apiFetch<WorkflowSettingsPayload>('/api/v1/ops/workflow-settings'),
   getKdsQueue: (branchId?: number | null) => {
@@ -1780,6 +1931,27 @@ export const apiClient = {
     const q = qs.toString();
     return apiFetch<PrintHtmlPreviewPayload>(
       `/api/v1/print/kitchen/${orderId}/html${q ? `?${q}` : ''}`,
+    );
+  },
+  printShiftReport: (
+    shiftId: number,
+    payload: { branch_id?: number | null; printer_id?: number | null; format?: 'thermal' | 'a4' } = {},
+  ) =>
+    apiFetch<PrintDispatchPayload>(`/api/v1/print/shift-report/${shiftId}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getShiftReportPrintHtml: (
+    shiftId: number,
+    options: { branchId?: number | null; printerId?: number | null; format?: 'thermal' | 'a4' } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (options.branchId) qs.set('branch_id', String(options.branchId));
+    if (options.printerId) qs.set('printer_id', String(options.printerId));
+    if (options.format) qs.set('format', options.format);
+    const q = qs.toString();
+    return apiFetch<PrintHtmlPreviewPayload>(
+      `/api/v1/print/shift-report/${shiftId}/html${q ? `?${q}` : ''}`,
     );
   },
   openCashDrawer: (payload: PrintActionPayload = {}) =>

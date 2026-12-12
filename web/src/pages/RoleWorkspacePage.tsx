@@ -50,7 +50,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '14', version: 'v0.2.0-beta.12', nameAr: 'محرك الطباعة الصامت المدمج (بديل QZ Tray) وقوالب الفاتورة والمطبخ المطابقة', nameEn: 'Embedded WebView2 Silent Print Engine & Legacy Receipt / Kitchen Ticket Parity', state: 'done' },
   { id: '15', version: 'v0.2.0-beta.13', nameAr: 'إصلاح تعذر تشغيل الخادم المحلي ونظام التشخيص التلقائي للأخطاء', nameEn: 'Embedded DB Startup Fix & Live Auto-Diagnostics System', state: 'done' },
   { id: '16', version: 'v0.2.0-beta.14', nameAr: 'الضبط الذكي لحجم الطباعة عبر التعريف والتحكم اليدوي وتبسيط الإعدادات', nameEn: 'Smart Driver Auto-Profiling, Manual Receipt Calibration & Simplified Printer UI', state: 'done' },
-  { id: '17', version: 'v0.2.0-beta.15', nameAr: 'معاينة PDF مطابقة 100% لمحرك الطباعة وضبط تلقائي حي من تعريف الطابعة', nameEn: 'Driver-Exact WYSIWYG PDF Preview & Live GDI Driver Auto-Calibration', state: 'current' },
+  { id: '17', version: 'v0.2.0-beta.15', nameAr: 'معاينة PDF مطابقة 100% لمحرك الطباعة وضبط تلقائي حي من تعريف الطابعة', nameEn: 'Driver-Exact WYSIWYG PDF Preview & Live GDI Driver Auto-Calibration', state: 'done' },
+  { id: '18', version: 'v0.2.0-beta.16', nameAr: 'نظام الوردية وتقاريرها (حراري/A4)، إدخال الطيّار، وإنهاء التوصيل بالكيبورد للباريستا', nameEn: 'Cashier Shifts & Thermal/A4 Reports, Delivery Drivers Input & Barista KDS Delivery Bump', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -290,7 +291,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.15'}
+              {health?.version ?? 'v0.2.0-beta.16'}
             </Badge>
           </div>
         </div>

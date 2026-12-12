@@ -136,7 +136,7 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.15",
+        "0.2.0-beta.16",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -382,7 +382,7 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     assert_eq!(undo_resp.status(), StatusCode::OK);
     assert_eq!(body_json(undo_resp).await["status"], "pending");
 
-    // 6. Delivery COD workflow: Create unpaid -> Dispatch driver -> disappears from KDS -> Settle driver cash -> Completed & Paid
+    // 6. Delivery COD workflow: Create unpaid -> Barista bumps via keypad (#) -> disappears from KDS yet stays open at Cashier -> Dispatch driver -> Settle driver cash
     let del_create = api_call(
         &state,
         "POST",
@@ -393,23 +393,83 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
             "customer_name": "Kareem Driver Test",
             "customer_phone": "01012345678",
             "customer_address": "Nasr City",
+            "driver_name": "Kareem Courier",
             "items": [{ "product_id": bar_prod_id, "variant_id": bar_var_id, "quantity": 1 }]
         })),
     )
     .await;
     assert_eq!(del_create.status(), StatusCode::CREATED);
-    let del_ord_id = body_json(del_create).await["id"].as_i64().unwrap();
+    let del_created_json = body_json(del_create).await;
+    let del_ord_id = del_created_json["id"].as_i64().unwrap();
+    let del_daily_num = del_created_json["daily_order_number"].as_i64().unwrap();
+    assert_eq!(del_created_json["driver_name"], "Kareem Courier");
 
-    // Barista gets 403 attempting to dismiss a Delivery order
-    let bar_del_forb = api_call(
+    // Barista bumps the Delivery order by daily_order_number (simulates typing # + Enter/Space)
+    let bar_del_bump = api_call(
         &state,
         "POST",
-        &format!("/api/v1/kds/takeaway/{del_ord_id}/dismiss"),
+        "/api/v1/kds/takeaway/bump-by-number",
+        &barista_token,
+        Some(json!({ "daily_order_number": del_daily_num })),
+    )
+    .await;
+    assert_eq!(bar_del_bump.status(), StatusCode::OK);
+    let bumped_del_json = body_json(bar_del_bump).await;
+    assert_eq!(bumped_del_json["status"], "ready");
+    assert!(bumped_del_json["barista_dismissed_at"].is_string());
+
+    // Delivery order disappears from KDS queue
+    let kds_after_del_bump = api_call(&state, "GET", "/api/v1/kds/queue", &barista_token, None).await;
+    assert_eq!(kds_after_del_bump.status(), StatusCode::OK);
+    assert!(!body_json(kds_after_del_bump)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["id"] == del_ord_id));
+
+    // Delivery order STILL remains open at Cashier (orders endpoint) for dispatch & COD collection
+    let cashier_ord_check = api_call(
+        &state,
+        "GET",
+        &format!("/api/v1/pos/orders/{del_ord_id}"),
+        &cashier_token,
+        None,
+    )
+    .await;
+    assert_eq!(cashier_ord_check.status(), StatusCode::OK);
+    assert_eq!(body_json(cashier_ord_check).await["status"], "ready");
+    assert_eq!(
+        body_json(api_call(&state, "GET", &format!("/api/v1/pos/orders/{del_ord_id}"), &cashier_token, None).await).await["payment_status"],
+        "unpaid"
+    );
+
+    // Barista STILL gets 403 attempting to dismiss a Dine-in order
+    let tables_for_check = api_call(&state, "GET", "/api/v1/floor/tables", &waiter_token, None).await;
+    let dine_tbl_id = body_json(tables_for_check).await[0]["id"].as_i64().unwrap();
+    let dine_create = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/orders",
+        &waiter_token,
+        Some(json!({
+            "order_type": "dine_in",
+            "table_id": dine_tbl_id,
+            "items": [{ "product_id": bar_prod_id, "variant_id": bar_var_id, "quantity": 1 }]
+        })),
+    )
+    .await;
+    assert_eq!(dine_create.status(), StatusCode::CREATED);
+    let dine_ord_id = body_json(dine_create).await["id"].as_i64().unwrap();
+    let bar_dine_forb = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/kds/takeaway/{dine_ord_id}/dismiss"),
         &barista_token,
         Some(json!({})),
     )
     .await;
-    assert_eq!(bar_del_forb.status(), StatusCode::FORBIDDEN);
+    assert_eq!(bar_dine_forb.status(), StatusCode::FORBIDDEN);
 
     let dispatch_resp = api_call(
         &state,

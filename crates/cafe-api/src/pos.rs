@@ -7,15 +7,22 @@ use axum::Json;
 use cafe_db::auth_repo::{find_active_user_by_username, log_activity};
 use cafe_db::pos_repo::{
     add_items_to_order, cancel_invoice as db_cancel_invoice, cancel_order as db_cancel_order,
-    complete_prepaid_delivery_order, create_pos_order, direct_checkout as db_direct_checkout,
-    dispatch_delivery_order, edit_existing_order, get_branch_order_detail, get_invoice_receipt,
-    get_shift_summary, list_branch_invoices, list_branch_orders, list_pos_catalog,
-    pay_existing_order, remove_item_from_order,
+    close_cashier_shift as db_close_cashier_shift, complete_prepaid_delivery_order,
+    create_delivery_driver as db_create_delivery_driver, create_pos_order,
+    delete_delivery_driver as db_delete_delivery_driver, direct_checkout as db_direct_checkout,
+    dispatch_delivery_order, edit_existing_order,
+    get_active_cashier_shift as db_get_active_cashier_shift, get_branch_order_detail,
+    get_invoice_receipt, get_shift_full_report as db_get_shift_full_report, get_shift_summary,
+    list_branch_invoices, list_branch_orders, list_cashier_shifts as db_list_cashier_shifts,
+    list_delivery_drivers as db_list_delivery_drivers, list_pos_catalog,
+    open_cashier_shift as db_open_cashier_shift, pay_existing_order, remove_item_from_order,
     restore_cancelled_order as db_restore_cancelled_order,
     search_delivery_customers as db_search_delivery_customers,
-    update_order_item as db_update_order_item, CreateOrderInput, DeliveryCustomerSuggestion,
-    DirectCheckoutInput, EditOrderInput, InvoiceReceipt, InvoiceSummary, OrderDetail,
-    OrderItemInput, PayOrderInput, PosCatalog, ShiftSummary, UpdateOrderItemInput,
+    update_order_driver_name as db_update_order_driver_name,
+    update_order_item as db_update_order_item, CashierShiftRecord, CreateOrderInput,
+    DeliveryCustomerSuggestion, DeliveryDriverRecord, DirectCheckoutInput, EditOrderInput,
+    InvoiceReceipt, InvoiceSummary, OrderDetail, OrderItemInput, PayOrderInput, PosCatalog,
+    ShiftFullReport, ShiftSummary, UpdateOrderItemInput,
 };
 use cafe_domain::{OrderType, PaymentMethod, ServiceChargeType, UserRole};
 use cafe_security::password::verify_password;
@@ -165,6 +172,7 @@ pub struct CreateOrderRequest {
     pub customer_name: Option<String>,
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
     pub notes: Option<String>,
     pub items: Vec<OrderItemInput>,
 }
@@ -188,6 +196,7 @@ pub struct DirectCheckoutRequest {
     pub customer_name: Option<String>,
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
     pub payment_method: PaymentMethod,
     pub discount: Option<Decimal>,
     pub discount_reason: Option<String>,
@@ -276,6 +285,46 @@ pub struct CompletePrepaidDeliveryRequest {
     pub branch_id: Option<i64>,
 }
 
+#[derive(Deserialize)]
+pub struct CreateDriverRequest {
+    pub branch_id: Option<i64>,
+    pub name: String,
+    pub phone: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateOrderDriverRequest {
+    pub branch_id: Option<i64>,
+    pub driver_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OpenShiftRequest {
+    pub branch_id: Option<i64>,
+    pub opening_cash: Option<Decimal>,
+    pub opening_notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CloseShiftRequest {
+    pub branch_id: Option<i64>,
+    pub closing_cash: Decimal,
+    pub closing_notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ShiftsListQuery {
+    pub branch_id: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct ActiveShiftResponse {
+    pub active_shift: Option<CashierShiftRecord>,
+    pub live_report: Option<ShiftFullReport>,
+    pub daily_summary: ShiftSummary,
+}
+
 pub async fn get_catalog(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
@@ -323,6 +372,7 @@ pub async fn create_order(
             customer_name: payload.customer_name,
             customer_phone: payload.customer_phone,
             customer_address: payload.customer_address,
+            driver_name: payload.driver_name,
             notes: payload.notes,
             items: payload.items,
         },
@@ -528,6 +578,7 @@ pub async fn direct_checkout(
             customer_name: payload.customer_name,
             customer_phone: payload.customer_phone,
             customer_address: payload.customer_address,
+            driver_name: payload.driver_name,
             payment_method: payload.payment_method,
             discount: payload.discount.unwrap_or(Decimal::ZERO),
             discount_reason: payload.discount_reason,
@@ -875,4 +926,195 @@ pub async fn search_customers(
     let rows =
         db_search_delivery_customers(pool, branch_id, query.q.as_deref().unwrap_or("")).await?;
     Ok(Json(rows))
+}
+
+pub async fn list_drivers(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<Vec<DeliveryDriverRecord>>, ApiError> {
+    require_floor_or_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let rows = db_list_delivery_drivers(pool, branch_id).await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_driver(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<CreateDriverRequest>,
+) -> Result<(StatusCode, Json<DeliveryDriverRecord>), ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let created =
+        db_create_delivery_driver(pool, branch_id, &payload.name, payload.phone.as_deref())
+            .await?;
+
+    state
+        .realtime
+        .publish(branch_id, "drivers_updated", created.id, Some("active"))
+        .await;
+
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn delete_driver(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(driver_id): Path<i64>,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    db_delete_delivery_driver(pool, branch_id, driver_id).await?;
+
+    state
+        .realtime
+        .publish(branch_id, "drivers_updated", driver_id, Some("deleted"))
+        .await;
+
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn update_order_driver(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(order_id): Path<i64>,
+    Json(payload): Json<UpdateOrderDriverRequest>,
+) -> Result<Json<OrderDetail>, ApiError> {
+    require_cashier_only(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated =
+        db_update_order_driver_name(pool, branch_id, order_id, payload.driver_name.as_deref())
+            .await?;
+
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "order_status_changed",
+            order_id,
+            Some(updated.order.status.as_str()),
+        )
+        .await;
+    state
+        .realtime
+        .publish(branch_id, "drivers_updated", order_id, None)
+        .await;
+
+    Ok(Json(updated))
+}
+
+pub async fn get_active_shift(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<ActiveShiftResponse>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let active_shift = db_get_active_cashier_shift(pool, branch_id, auth.0.id).await?;
+    let live_report = if let Some(ref s) = active_shift {
+        Some(db_get_shift_full_report(pool, branch_id, s.id).await?)
+    } else {
+        None
+    };
+    let daily_summary = get_shift_summary(pool, branch_id).await?;
+
+    Ok(Json(ActiveShiftResponse {
+        active_shift,
+        live_report,
+        daily_summary,
+    }))
+}
+
+pub async fn open_shift(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OpenShiftRequest>,
+) -> Result<(StatusCode, Json<CashierShiftRecord>), ApiError> {
+    require_cashier_only(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let opening_cash = payload.opening_cash.unwrap_or(Decimal::ZERO);
+    let created = db_open_cashier_shift(
+        pool,
+        branch_id,
+        auth.0.id,
+        opening_cash,
+        payload.opening_notes.as_deref(),
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(branch_id, "shift_updated", created.id, Some("open"))
+        .await;
+
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn close_shift(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(shift_id): Path<i64>,
+    Json(payload): Json<CloseShiftRequest>,
+) -> Result<Json<ShiftFullReport>, ApiError> {
+    require_pos_operator(&auth)?;
+    let can_close_any = matches!(auth.0.role, UserRole::Owner | UserRole::BranchManager);
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let report = db_close_cashier_shift(
+        pool,
+        branch_id,
+        shift_id,
+        auth.0.id,
+        can_close_any,
+        payload.closing_cash,
+        payload.closing_notes.as_deref(),
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(branch_id, "shift_updated", shift_id, Some("closed"))
+        .await;
+
+    Ok(Json(report))
+}
+
+pub async fn list_shifts(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<ShiftsListQuery>,
+) -> Result<Json<Vec<CashierShiftRecord>>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let cashier_filter = if auth.0.role == UserRole::Cashier {
+        Some(auth.0.id)
+    } else {
+        None
+    };
+    let rows =
+        db_list_cashier_shifts(pool, branch_id, cashier_filter, query.limit.unwrap_or(40))
+            .await?;
+    Ok(Json(rows))
+}
+
+pub async fn get_shift_report(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(shift_id): Path<i64>,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<ShiftFullReport>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let report = db_get_shift_full_report(pool, branch_id, shift_id).await?;
+    Ok(Json(report))
 }

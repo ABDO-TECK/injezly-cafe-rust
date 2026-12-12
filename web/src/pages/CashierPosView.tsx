@@ -16,7 +16,10 @@ import {
 import {
   apiClient,
   ApiError,
+  type ActiveShiftPayload,
+  type CashierShiftRecord,
   type DeliveryCustomerSuggestion,
+  type DeliveryDriverRecord,
   type InvoiceReceipt,
   type InvoiceSummary,
   type OrderDetail,
@@ -25,7 +28,8 @@ import {
   type PosCatalogPayload,
   type PosProduct,
   type PosVariant,
-  type ShiftSummary,
+  type PrinterRecord,
+  type ShiftFullReport,
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -122,8 +126,27 @@ export function CashierPosView({
   const [invoices, setInvoices] = useState<InvoiceSummary[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
 
-  const [shift, setShift] = useState<ShiftSummary | null>(null);
+  const [activeShiftData, setActiveShiftData] = useState<ActiveShiftPayload | null>(null);
+  const [shiftsHistory, setShiftsHistory] = useState<CashierShiftRecord[]>([]);
   const [shiftLoading, setShiftLoading] = useState(false);
+  const [openingCashInput, setOpeningCashInput] = useState('0');
+  const [openingNotesInput, setOpeningNotesInput] = useState('');
+  const [shiftActionBusy, setShiftActionBusy] = useState(false);
+  const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [closingCashInput, setClosingCashInput] = useState('0');
+  const [closingNotesInput, setClosingNotesInput] = useState('');
+
+  const [shiftReportTarget, setShiftReportTarget] = useState<ShiftFullReport | null>(null);
+  const [shiftReportFormat, setShiftReportFormat] = useState<'thermal' | 'a4'>('thermal');
+  const [shiftReportPrinterId, setShiftReportPrinterId] = useState<number | null>(null);
+  const [shiftReportHtml, setShiftReportHtml] = useState<string>('');
+  const [shiftReportPdfUrl, setShiftReportPdfUrl] = useState<string | null>(null);
+  const [shiftReportEngine, setShiftReportEngine] = useState<string>('html-fallback');
+  const [shiftReportLoading, setShiftReportLoading] = useState(false);
+  const [shiftPrintBusy, setShiftPrintBusy] = useState(false);
+  const shiftReportPdfRef = useRef<string | null>(null);
+  const shiftReportIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [branchPrinters, setBranchPrinters] = useState<PrinterRecord[]>([]);
 
   const [search, setSearch] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'all'>('all');
@@ -134,6 +157,12 @@ export function CashierPosView({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
+  const [driverName, setDriverName] = useState('');
+  const [driversList, setDriversList] = useState<DeliveryDriverRecord[]>([]);
+  const [driversModalOpen, setDriversModalOpen] = useState(false);
+  const [newDriverName, setNewDriverName] = useState('');
+  const [newDriverPhone, setNewDriverPhone] = useState('');
+  const [driverManageBusy, setDriverManageBusy] = useState(false);
   const [orderNotes, setOrderNotes] = useState('');
   const [discountInput, setDiscountInput] = useState('0');
   const [discountReason, setDiscountReason] = useState('');
@@ -210,12 +239,14 @@ export function CashierPosView({
     if (!branchId) return;
     setOrdersLoading(true);
     try {
-      const [ordList, invList] = await Promise.all([
+      const [ordList, invList, drvList] = await Promise.all([
         apiClient.listPosOrders(branchId, 'all'),
         apiClient.listPosInvoices(branchId),
+        apiClient.listDeliveryDrivers(branchId).catch(() => [] as DeliveryDriverRecord[]),
       ]);
       setOrders(ordList);
       setInvoices(invList);
+      setDriversList(drvList);
     } catch (err) {
       if (err instanceof ApiError) {
         pushToast(err.message, 'bad');
@@ -225,12 +256,28 @@ export function CashierPosView({
     }
   }, [branchId, pushToast]);
 
+  const loadDriversList = useCallback(async () => {
+    if (!branchId) return;
+    try {
+      const rows = await apiClient.listDeliveryDrivers(branchId);
+      setDriversList(rows);
+    } catch {
+      // ignore non-critical driver autocomplete load failures
+    }
+  }, [branchId]);
+
   const loadShiftSummary = useCallback(async () => {
     if (!branchId) return;
     setShiftLoading(true);
     try {
-      const summary = await apiClient.getPosShiftSummary(branchId);
-      setShift(summary);
+      const [activePayload, history, printers] = await Promise.all([
+        apiClient.getActiveShift(branchId),
+        apiClient.listShifts(branchId, 40),
+        userRole === 'cashier' ? apiClient.getPrinters(branchId).catch(() => [] as PrinterRecord[]) : Promise.resolve([] as PrinterRecord[]),
+      ]);
+      setActiveShiftData(activePayload);
+      setShiftsHistory(history);
+      setBranchPrinters(printers);
     } catch (err) {
       if (err instanceof ApiError) {
         pushToast(err.message, 'bad');
@@ -238,13 +285,14 @@ export function CashierPosView({
     } finally {
       setShiftLoading(false);
     }
-  }, [branchId, pushToast]);
+  }, [branchId, pushToast, userRole]);
 
   useEffect(() => {
     if (!branchId) return;
     if (tab === 'pos') {
       void loadCatalog();
       void loadOrdersAndInvoices();
+      void loadShiftSummary();
     } else if (tab === 'orders') {
       void loadOrdersAndInvoices();
     } else if (tab === 'shift') {
@@ -267,17 +315,74 @@ export function CashierPosView({
         ev.event === 'catalog_updated' ||
         ev.event === 'settings_updated' ||
         ev.event === 'currency_updated' ||
+        ev.event === 'shift_updated' ||
+        ev.event === 'drivers_updated' ||
         ev.event === 'branch_updated'),
     () => {
       if (tab === 'pos') {
         void loadCatalog();
         void loadOrdersAndInvoices();
+        void loadShiftSummary();
       }
       if (tab === 'orders') void loadOrdersAndInvoices();
       if (tab === 'shift') void loadShiftSummary();
     },
     150,
   );
+
+  useEffect(() => {
+    return () => {
+      if (shiftReportPdfRef.current) {
+        URL.revokeObjectURL(shiftReportPdfRef.current);
+        shiftReportPdfRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!shiftReportTarget || !branchId) return;
+    let active = true;
+    setShiftReportLoading(true);
+    void apiClient
+      .getShiftReportPrintHtml(shiftReportTarget.shift.id, {
+        branchId,
+        printerId: shiftReportPrinterId,
+        format: shiftReportFormat,
+      })
+      .then((res) => {
+        if (!active) return;
+        setShiftReportHtml(res.html);
+        setShiftReportEngine(res.preview_engine ?? 'html-fallback');
+        if (res.pdf_base64) {
+          const raw = window.atob(res.pdf_base64);
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i += 1) {
+            bytes[i] = raw.charCodeAt(i);
+          }
+          const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+          if (shiftReportPdfRef.current) {
+            URL.revokeObjectURL(shiftReportPdfRef.current);
+          }
+          shiftReportPdfRef.current = url;
+          setShiftReportPdfUrl(url);
+        } else {
+          if (shiftReportPdfRef.current) {
+            URL.revokeObjectURL(shiftReportPdfRef.current);
+            shiftReportPdfRef.current = null;
+          }
+          setShiftReportPdfUrl(null);
+        }
+      })
+      .catch(() => {
+        if (active) setShiftReportHtml('');
+      })
+      .finally(() => {
+        if (active) setShiftReportLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shiftReportTarget, shiftReportFormat, shiftReportPrinterId, branchId]);
 
   useEffect(() => {
     if (!catalog?.products) return;
@@ -448,6 +553,7 @@ export function CashierPosView({
     setCustomerName('');
     setCustomerPhone('');
     setCustomerAddress('');
+    setDriverName('');
     setCustomerSuggestions([]);
   }
 
@@ -570,6 +676,7 @@ export function CashierPosView({
           customer_name: customerName.trim() || undefined,
           customer_phone: customerPhone.trim() || undefined,
           customer_address: customerAddress.trim() || undefined,
+          driver_name: orderType === 'delivery' ? driverName.trim() || undefined : undefined,
           payment_method: paymentMethod,
           discount: totals.discount.toFixed(2),
           discount_reason: discountReason.trim() || undefined,
@@ -618,6 +725,7 @@ export function CashierPosView({
         customer_name: customerName.trim() || undefined,
         customer_phone: customerPhone.trim() || undefined,
         customer_address: customerAddress.trim() || undefined,
+        driver_name: orderType === 'delivery' ? driverName.trim() || undefined : undefined,
         payment_method: paymentMethod,
         discount: totals.discount.toFixed(2),
         discount_reason: discountReason.trim() || undefined,
@@ -652,6 +760,151 @@ export function CashierPosView({
     }
   }
 
+  async function handleAssignDriverOnly(order: OrderDetail) {
+    if (!branchId || readOnly) return;
+    const driver = (driverDrafts[order.id] ?? order.driver_name ?? '').trim();
+    if (!driver) {
+      pushToast(t('أدخل اسم الطيّار أولاً', 'Enter driver name first'), 'warn');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const updated = await apiClient.updateOrderDriver(order.id, driver, branchId);
+      pushToast(
+        t(
+          `تم تعيين الطيّار (${driver}) للطلب #${updated.daily_order_number ?? updated.id}`,
+          `Assigned driver ${driver} to Order #${updated.daily_order_number ?? updated.id}`,
+        ),
+        'good',
+      );
+      if (orderDetailsTarget?.id === order.id) {
+        setOrderDetailsTarget(updated);
+      }
+      await Promise.all([loadOrdersAndInvoices(), loadDriversList()]);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ اسم الطيّار', 'Failed to update driver'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleAddDriverToDirectory() {
+    if (!branchId || !newDriverName.trim()) {
+      pushToast(t('أدخل اسم الطيّار', 'Enter driver name'), 'warn');
+      return;
+    }
+    setDriverManageBusy(true);
+    try {
+      const created = await apiClient.createDeliveryDriver({
+        branch_id: branchId,
+        name: newDriverName.trim(),
+        phone: newDriverPhone.trim() || undefined,
+      });
+      setDriverName(created.name);
+      setNewDriverName('');
+      setNewDriverPhone('');
+      pushToast(t(`تم حفظ الطيّار (${created.name})`, `Saved driver ${created.name}`), 'good');
+      await loadDriversList();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر إضافة الطيّار', 'Failed to add driver'), 'bad');
+    } finally {
+      setDriverManageBusy(false);
+    }
+  }
+
+  async function handleRemoveDriverFromDirectory(drv: DeliveryDriverRecord) {
+    if (!branchId) return;
+    setDriverManageBusy(true);
+    try {
+      await apiClient.deleteDeliveryDriver(drv.id, branchId);
+      pushToast(t(`تم حذف الطيّار (${drv.name})`, `Removed driver ${drv.name}`), 'good');
+      await loadDriversList();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حذف الطيّار', 'Delete failed'), 'bad');
+    } finally {
+      setDriverManageBusy(false);
+    }
+  }
+
+  async function handleOpenShift() {
+    if (!branchId) return;
+    setShiftActionBusy(true);
+    try {
+      const created = await apiClient.openShift({
+        branch_id: branchId,
+        opening_cash: openingCashInput.trim() || '0',
+        opening_notes: openingNotesInput.trim() || undefined,
+      });
+      setOpeningNotesInput('');
+      pushToast(t(`تم فتح الوردية رقم #${created.id} بنجاح`, `Shift #${created.id} opened`), 'good');
+      await loadShiftSummary();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر فتح الوردية', 'Open shift failed'), 'bad');
+    } finally {
+      setShiftActionBusy(false);
+    }
+  }
+
+  async function handleCloseShift() {
+    if (!branchId || !activeShiftData?.active_shift) return;
+    setShiftActionBusy(true);
+    try {
+      const report = await apiClient.closeShift(activeShiftData.active_shift.id, {
+        branch_id: branchId,
+        closing_cash: closingCashInput.trim() || '0',
+        closing_notes: closingNotesInput.trim() || undefined,
+      });
+      setCloseShiftOpen(false);
+      setClosingNotesInput('');
+      pushToast(t(`تم إغلاق الوردية #${report.shift.id} وحساب التقرير الكامل`, `Shift #${report.shift.id} closed`), 'good');
+      await loadShiftSummary();
+      setShiftReportTarget(report);
+      setShiftReportFormat('thermal');
+      setShiftReportPrinterId(null);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر إغلاق الوردية', 'Close shift failed'), 'bad');
+    } finally {
+      setShiftActionBusy(false);
+    }
+  }
+
+  async function handleOpenShiftReport(shiftId: number, format: 'thermal' | 'a4' = 'thermal') {
+    if (!branchId) return;
+    setShiftActionBusy(true);
+    try {
+      const report = await apiClient.getShiftReport(shiftId, branchId);
+      setShiftReportFormat(format);
+      setShiftReportPrinterId(null);
+      setShiftReportTarget(report);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تحميل تقرير الوردية', 'Failed to load shift report'), 'bad');
+    } finally {
+      setShiftActionBusy(false);
+    }
+  }
+
+  async function handleHardwarePrintShiftReport() {
+    if (!branchId || !shiftReportTarget) return;
+    setShiftPrintBusy(true);
+    try {
+      const res = await apiClient.printShiftReport(shiftReportTarget.shift.id, {
+        branch_id: branchId,
+        printer_id: shiftReportPrinterId,
+        format: shiftReportFormat,
+      });
+      pushToast(
+        res.dispatched_hardware
+          ? t(`تمت طباعة تقرير الوردية #${shiftReportTarget.shift.id} (${res.printer_name})`, `Shift #${shiftReportTarget.shift.id} report printed (${res.printer_name})`)
+          : t(`تم تجهيز تقرير الوردية #${shiftReportTarget.shift.id} (${res.printer_name})`, `Shift #${shiftReportTarget.shift.id} report queued (${res.printer_name})`),
+        'good',
+      );
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر طباعة تقرير الوردية', 'Shift print failed'), 'bad');
+    } finally {
+      setShiftPrintBusy(false);
+    }
+  }
+
   async function handleDispatchDelivery(order: OrderDetail) {
     if (!branchId || readOnly) return;
     const driver = (driverDrafts[order.id] ?? order.driver_name ?? '').trim();
@@ -669,7 +922,7 @@ export function CashierPosView({
         ),
         'good',
       );
-      await loadOrdersAndInvoices();
+      await Promise.all([loadOrdersAndInvoices(), loadDriversList()]);
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر تسليم الطلب للطيّار', 'Dispatch failed'), 'bad');
     } finally {
@@ -708,6 +961,7 @@ export function CashierPosView({
         customer_name: customerName.trim() || undefined,
         customer_phone: customerPhone.trim() || undefined,
         customer_address: customerAddress.trim() || undefined,
+        driver_name: orderType === 'delivery' ? driverName.trim() || undefined : undefined,
         notes: orderNotes.trim() || undefined,
         items: cart.map((entry) => ({
           product_id: entry.productId,
@@ -1046,12 +1300,20 @@ export function CashierPosView({
     {
       key: 'type',
       header: t('النوع', 'Type'),
-      render: (row) =>
-        row.order_type === 'dine_in'
-          ? t(`صالة · طاولة ${row.table_number ?? '—'}`, `Dine-in · T${row.table_number ?? '—'}`)
-          : row.order_type === 'delivery'
-            ? t('توصيل', 'Delivery')
-            : t('تيك أواي', 'Takeaway'),
+      render: (row) => (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span>
+            {row.order_type === 'dine_in'
+              ? t(`صالة · طاولة ${row.table_number ?? '—'}`, `Dine-in · T${row.table_number ?? '—'}`)
+              : row.order_type === 'delivery'
+                ? t('توصيل', 'Delivery')
+                : t('تيك أواي', 'Takeaway')}
+          </span>
+          {row.driver_name && (
+            <Badge tone="info">{t(`الطيّار: ${row.driver_name}`, `Driver: ${row.driver_name}`)}</Badge>
+          )}
+        </div>
+      ),
     },
     {
       key: 'items',
@@ -1136,6 +1398,12 @@ export function CashierPosView({
 
   return (
     <>
+      <datalist id="injezly-drivers-list">
+        {driversList.map((d) => (
+          <option key={d.id} value={d.name} />
+        ))}
+      </datalist>
+
       {tab === 'pos' && (
         <div className="pos-shell-split">
           <section className="pos-catalog">
@@ -1154,6 +1422,16 @@ export function CashierPosView({
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {!readOnly && (
+                  <Badge tone={activeShiftData?.active_shift ? 'good' : 'warn'}>
+                    {activeShiftData?.active_shift
+                      ? t(
+                          `وردية مفتوحة #${activeShiftData.active_shift.id}`,
+                          `Open Shift #${activeShiftData.active_shift.id}`,
+                        )
+                      : t('لا توجد وردية مفتوحة', 'No Open Shift')}
+                  </Badge>
+                )}
                 {lastIssuedReceipt && (
                   <Button
                     variant="secondary"
@@ -1357,11 +1635,12 @@ export function CashierPosView({
                           <strong className="ids-num">
                             {moneyFmt(ord.amount)} {currencySymbol}
                           </strong>
-                          {ord.status !== 'out_for_delivery' && (
+                          {!readOnly && (
                             <>
                               <input
                                 className="ids-input"
-                                style={{ width: 135, height: 32, fontSize: 12 }}
+                                list="injezly-drivers-list"
+                                style={{ width: 140, height: 32, fontSize: 12 }}
                                 placeholder={t('اسم الطيّار...', 'Driver name...')}
                                 value={driverDrafts[ord.id] ?? ord.driver_name ?? ''}
                                 onChange={(e) =>
@@ -1369,14 +1648,24 @@ export function CashierPosView({
                                 }
                               />
                               <Button
-                                variant="secondary"
+                                variant="ghost"
                                 size="compact"
-                                icon="send"
                                 disabled={submitting}
-                                onClick={() => void handleDispatchDelivery(ord)}
+                                onClick={() => void handleAssignDriverOnly(ord)}
                               >
-                                {t('تسليم للطيّار', 'Dispatch Driver')}
+                                {t('حفظ الطيّار', 'Save Driver')}
                               </Button>
+                              {ord.status !== 'out_for_delivery' && (
+                                <Button
+                                  variant="secondary"
+                                  size="compact"
+                                  icon="send"
+                                  disabled={submitting}
+                                  onClick={() => void handleDispatchDelivery(ord)}
+                                >
+                                  {t('تسليم للطيّار', 'Dispatch Driver')}
+                                </Button>
+                              )}
                             </>
                           )}
                           {ord.payment_status === 'unpaid' ? (
@@ -1708,6 +1997,42 @@ export function CashierPosView({
                       onChange={(e) => setCustomerAddress(e.target.value)}
                       placeholder={t('العنوان بالتفصيل', 'Street & building')}
                     />
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>{t('اسم الطيّار', 'Delivery Driver')}</span>
+                        <Button
+                          size="compact"
+                          variant="ghost"
+                          onClick={() => setDriversModalOpen(true)}
+                        >
+                          {t('+ إدارة الطيارين', '+ Manage Drivers')}
+                        </Button>
+                      </div>
+                      <input
+                        className="ids-input"
+                        list="injezly-drivers-list"
+                        value={driverName}
+                        onChange={(e) => setDriverName(e.target.value)}
+                        placeholder={t('اكتب اسم الطيّار أو اختر من القائمة...', 'Type or pick driver name...')}
+                      />
+                      {driversList.length > 0 && (
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                          {driversList.slice(0, 6).map((drv) => (
+                            <button
+                              key={drv.id}
+                              type="button"
+                              className={`pos-cat-btn${driverName.trim() === drv.name ? ' is-active' : ''}`}
+                              style={{ fontSize: 11, padding: '3px 8px' }}
+                              onClick={() =>
+                                setDriverName((prev) => (prev.trim() === drv.name ? '' : drv.name))
+                              }
+                            >
+                              {drv.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2120,61 +2445,307 @@ export function CashierPosView({
         </div>
       )}
 
-      {tab === 'shift' && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2>{t('ملخص الوردية اليومية للفرع', 'Branch Daily Shift Summary')}</h2>
-            <Button
-              variant="secondary"
-              size="compact"
-              icon="refresh"
-              loading={shiftLoading}
-              onClick={() => void loadShiftSummary()}
-            >
-              {t('تحديث الأرقام', 'Refresh')}
-            </Button>
-          </div>
+      {tab === 'shift' && (() => {
+        const activeShift = activeShiftData?.active_shift ?? null;
+        const liveReport = activeShiftData?.live_report ?? null;
+        const dailySummary = activeShiftData?.daily_summary ?? null;
+        return (
+          <div style={{ display: 'grid', gap: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <div className="ids-eyebrow">{t('إدارة الوردية وتصفية الدرج', 'CASHIER SHIFT & DRAWER RECONCILIATION')}</div>
+                <h2>{t('نظام الوردية وتقارير الطباعة (حراري + A4)', 'Cashier Shift Lifecycle & Reports')}</h2>
+              </div>
+              <Button
+                variant="secondary"
+                size="compact"
+                icon="refresh"
+                loading={shiftLoading}
+                onClick={() => void loadShiftSummary()}
+              >
+                {t('تحديث الأرقام', 'Refresh')}
+              </Button>
+            </div>
 
-          <div className="ids-stat-grid">
-            <StatCard
-              label={t('إجمالي مبيعات اليوم', 'Today Total Sales')}
-              value={
-                <span className="ids-num">
-                  {moneyFmt(shift?.total_sales ?? 0)} {currencySymbol}
-                </span>
-              }
-              icon="cash"
-              tone="accent"
-            />
-            <StatCard
-              label={t('الفواتير المكتملة', 'Completed Invoices')}
-              value={<span className="ids-num">{shift?.completed_invoices ?? 0}</span>}
-              icon="check"
-              tone="good"
-            />
-            <StatCard
-              label={t('مبيعات النقدي / البطاقة', 'Cash / Card Split')}
-              value={
-                <span className="ids-num" style={{ fontSize: 18 }}>
-                  {moneyFmt(shift?.cash_sales ?? 0)} / {moneyFmt(shift?.card_sales ?? 0)}
-                </span>
-              }
-              icon="card"
-              tone="info"
-            />
-            <StatCard
-              label={t('طلبات مفتوحة / ملغاة', 'Open / Cancelled')}
-              value={
-                <span className="ids-num">
-                  {shift?.open_orders ?? 0} / {shift?.cancelled_orders ?? 0}
-                </span>
-              }
-              icon="orders"
-              tone="warn"
-            />
+            {!readOnly && !activeShift && (
+              <Surface
+                title={t('لا توجد وردية مفتوحة حالياً', 'No Open Shift Right Now')}
+                subtitle={t(
+                  'اضغط فتح وردية لبدء تسجيل طلبات وفواتير ورديتك الحالية، وتظل تعمل حتى تقوم بإغلاقها بنفسك.',
+                  'Open a new shift with your starting drawer cash; it remains open until you close it.',
+                )}
+              >
+                <div style={{ display: 'grid', gap: 12, maxWidth: 520 }}>
+                  <Input
+                    label={t('الرصيد الافتتاحي بالدرج', 'Opening Drawer Cash')}
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    dir="ltr"
+                    mono
+                    value={openingCashInput}
+                    onChange={(e) => setOpeningCashInput(e.target.value)}
+                  />
+                  <Input
+                    label={t('ملاحظات بداية الوردية (اختياري)', 'Opening Notes (optional)')}
+                    value={openingNotesInput}
+                    onChange={(e) => setOpeningNotesInput(e.target.value)}
+                    placeholder={t('مثال: عهدة الصباح...', 'e.g. Morning float')}
+                  />
+                  <div>
+                    <Button
+                      variant="primary"
+                      size="touch"
+                      icon="shift"
+                      loading={shiftActionBusy}
+                      onClick={() => void handleOpenShift()}
+                    >
+                      {t('فتح وردية جديدة وبدء العمل', 'Open Shift & Start Work')}
+                    </Button>
+                  </div>
+                </div>
+              </Surface>
+            )}
+
+            {activeShift && (
+              <Surface
+                title={t(`الوردية الحالية #${activeShift.id} · ${activeShift.cashier_name}`, `Active Shift #${activeShift.id} · ${activeShift.cashier_name}`)}
+                subtitle={t(
+                  `بدأت في: ${new Date(activeShift.opened_at).toLocaleString()} — تظل مفتوحة حتى تضغط إغلاق الوردية`,
+                  `Opened: ${new Date(activeShift.opened_at).toLocaleString()} — Stays active until closed`,
+                )}
+                action={
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button
+                      variant="secondary"
+                      size="compact"
+                      icon="printer"
+                      loading={shiftActionBusy}
+                      onClick={() => void handleOpenShiftReport(activeShift.id, 'thermal')}
+                    >
+                      {t('تقرير حراري (كاشير)', 'Thermal Report')}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="compact"
+                      icon="orders"
+                      loading={shiftActionBusy}
+                      onClick={() => void handleOpenShiftReport(activeShift.id, 'a4')}
+                    >
+                      {t('تقرير A4', 'A4 Report')}
+                    </Button>
+                    {!readOnly && (
+                      <Button
+                        variant="danger"
+                        size="compact"
+                        icon="check"
+                        onClick={() => {
+                          setClosingCashInput(activeShift.expected_cash);
+                          setClosingNotesInput('');
+                          setCloseShiftOpen(true);
+                        }}
+                      >
+                        {t('إغلاق الوردية', 'Close Shift')}
+                      </Button>
+                    )}
+                  </div>
+                }
+              >
+                <div style={{ display: 'grid', gap: 14 }}>
+                  <div className="ids-stat-grid">
+                    <StatCard
+                      label={t('صافي مبيعات الوردية', 'Shift Net Sales')}
+                      value={
+                        <span className="ids-num">
+                          {moneyFmt(liveReport?.net_sales ?? 0)} {currencySymbol}
+                        </span>
+                      }
+                      icon="cash"
+                      tone="accent"
+                    />
+                    <StatCard
+                      label={t('النقدي المتوقع بالدرج', 'Expected Drawer Cash')}
+                      value={
+                        <span className="ids-num">
+                          {moneyFmt(activeShift.expected_cash)} {currencySymbol}
+                        </span>
+                      }
+                      icon="check"
+                      tone="good"
+                    />
+                    <StatCard
+                      label={t('الافتتاحي / مبيعات الكاش', 'Opening / Cash Sales')}
+                      value={
+                        <span className="ids-num" style={{ fontSize: 16 }}>
+                          {moneyFmt(activeShift.opening_cash)} / {moneyFmt(liveReport?.cash_sales ?? 0)}
+                        </span>
+                      }
+                      icon="card"
+                      tone="info"
+                    />
+                    <StatCard
+                      label={t('الفواتير / بطاقة وتحويل', 'Invoices / Non-Cash')}
+                      value={
+                        <span className="ids-num" style={{ fontSize: 16 }}>
+                          {liveReport?.completed_invoices ?? 0} · {moneyFmt(Number(liveReport?.card_sales ?? 0) + Number(liveReport?.bank_transfer_sales ?? 0) + Number(liveReport?.other_sales ?? 0))}
+                        </span>
+                      }
+                      icon="orders"
+                      tone="warn"
+                    />
+                  </div>
+
+                  {liveReport && liveReport.drivers_summary.length > 0 && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <strong style={{ fontSize: 12.5 }}>{t('الطيارون في الوردية:', 'Shift Drivers:')}</strong>
+                      {liveReport.drivers_summary.map((d) => (
+                        <Badge key={d.driver_name} tone="info">
+                          {d.driver_name} ({d.orders_count}): {t('محصّل', 'Paid')} {moneyFmt(d.paid_total)} · {t('آجل', 'COD')} {moneyFmt(d.unpaid_total)}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Surface>
+            )}
+
+            <div className="ids-stat-grid">
+              <StatCard
+                label={t('إجمالي مبيعات اليوم بالفرع', 'Branch Today Total Sales')}
+                value={
+                  <span className="ids-num">
+                    {moneyFmt(dailySummary?.total_sales ?? 0)} {currencySymbol}
+                  </span>
+                }
+                icon="cash"
+                tone="accent"
+              />
+              <StatCard
+                label={t('فواتير اليوم المكتملة', 'Today Completed Invoices')}
+                value={<span className="ids-num">{dailySummary?.completed_invoices ?? 0}</span>}
+                icon="check"
+                tone="good"
+              />
+              <StatCard
+                label={t('نقدي / بطاقة اليوم', 'Today Cash / Card')}
+                value={
+                  <span className="ids-num" style={{ fontSize: 18 }}>
+                    {moneyFmt(dailySummary?.cash_sales ?? 0)} / {moneyFmt(dailySummary?.card_sales ?? 0)}
+                  </span>
+                }
+                icon="card"
+                tone="info"
+              />
+              <StatCard
+                label={t('طلبات مفتوحة / ملغاة اليوم', 'Today Open / Cancelled')}
+                value={
+                  <span className="ids-num">
+                    {dailySummary?.open_orders ?? 0} / {dailySummary?.cancelled_orders ?? 0}
+                  </span>
+                }
+                icon="orders"
+                tone="warn"
+              />
+            </div>
+
+            <Surface
+              title={t('سجل الورديات وتقارير الإغلاق', 'Shifts History & Closing Reports')}
+              subtitle={t('يمكنك استعراض وطباعة تقرير أي وردية على الطابعة الحرارية أو A4 في أي وقت', 'View & print any shift report on Thermal or A4')}
+              noPadding
+            >
+              <DataTable
+                columns={[
+                  {
+                    key: 'id',
+                    header: '#',
+                    numeric: true,
+                    render: (s) => <span className="ids-num">#{s.id}</span>,
+                  },
+                  {
+                    key: 'cashier',
+                    header: t('الكاشير', 'Cashier'),
+                    render: (s) => <strong>{s.cashier_name}</strong>,
+                  },
+                  {
+                    key: 'status',
+                    header: t('الحالة', 'Status'),
+                    render: (s) => (
+                      <Badge tone={s.status === 'open' ? 'good' : 'neutral'}>
+                        {s.status === 'open' ? t('مفتوحة', 'Open') : t('مغلقة', 'Closed')}
+                      </Badge>
+                    ),
+                  },
+                  {
+                    key: 'opened_at',
+                    header: t('وقت الفتح', 'Opened At'),
+                    render: (s) => <span className="ids-num">{new Date(s.opened_at).toLocaleString()}</span>,
+                  },
+                  {
+                    key: 'closed_at',
+                    header: t('وقت الإغلاق', 'Closed At'),
+                    render: (s) => (
+                      <span className="ids-num">
+                        {s.closed_at ? new Date(s.closed_at).toLocaleString() : '—'}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: 'expected',
+                    header: t('المتوقع / الفعلي', 'Expected / Actual'),
+                    numeric: true,
+                    render: (s) => (
+                      <span className="ids-num">
+                        {moneyFmt(s.expected_cash)} / {s.closing_cash !== null ? moneyFmt(s.closing_cash) : '—'} {currencySymbol}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: 'variance',
+                    header: t('الفارق', 'Variance'),
+                    numeric: true,
+                    render: (s) => {
+                      const v = Number(s.cash_variance);
+                      return (
+                        <Badge tone={v < 0 ? 'bad' : v > 0 ? 'warn' : 'good'}>
+                          <span className="ids-num">{moneyFmt(s.cash_variance)} {currencySymbol}</span>
+                        </Badge>
+                      );
+                    },
+                  },
+                  {
+                    key: 'actions',
+                    header: t('التقرير والطباعة', 'Report & Print'),
+                    render: (s) => (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <Button
+                          size="compact"
+                          variant="secondary"
+                          icon="printer"
+                          onClick={() => void handleOpenShiftReport(s.id, 'thermal')}
+                        >
+                          {t('حراري', 'Thermal')}
+                        </Button>
+                        <Button
+                          size="compact"
+                          variant="ghost"
+                          icon="orders"
+                          onClick={() => void handleOpenShiftReport(s.id, 'a4')}
+                        >
+                          A4
+                        </Button>
+                      </div>
+                    ),
+                  },
+                ]}
+                rows={shiftsHistory}
+                rowKey={(s) => String(s.id)}
+                loading={shiftLoading}
+                emptyTitle={t('لا توجد ورديات مسجلة بعد — اضغط «فتح وردية جديدة» للبدء.', 'No shifts recorded yet.')}
+              />
+            </Surface>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Payment Dialog */}
       <Dialog
@@ -2564,6 +3135,34 @@ export function CashierPosView({
                 {orderDetailsTarget.customer_phone ? `(${orderDetailsTarget.customer_phone})` : ''}
               </div>
             )}
+            {orderDetailsTarget.order_type === 'delivery' && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 12.5 }}>{t('الطيّار:', 'Driver:')}</strong>
+                <input
+                  className="ids-input"
+                  list="injezly-drivers-list"
+                  style={{ width: 170, height: 32, fontSize: 12.5 }}
+                  placeholder={t('اسم الطيّار...', 'Driver name...')}
+                  value={driverDrafts[orderDetailsTarget.id] ?? orderDetailsTarget.driver_name ?? ''}
+                  onChange={(e) =>
+                    setDriverDrafts((prev) => ({
+                      ...prev,
+                      [orderDetailsTarget.id]: e.target.value,
+                    }))
+                  }
+                />
+                {!readOnly && (
+                  <Button
+                    size="compact"
+                    variant="secondary"
+                    disabled={submitting}
+                    onClick={() => void handleAssignDriverOnly(orderDetailsTarget)}
+                  >
+                    {t('حفظ الطيّار', 'Save Driver')}
+                  </Button>
+                )}
+              </div>
+            )}
             <div style={{ display: 'grid', gap: 6, borderTop: '1px solid var(--ids-border)', paddingTop: 8 }}>
               {orderDetailsTarget.items.map((it) => (
                 <div key={it.id} className="ids-kv-row">
@@ -2733,6 +3332,275 @@ export function CashierPosView({
             </>
           )}
         </div>
+      </Dialog>
+
+      {/* Drivers Directory Dialog */}
+      <Dialog
+        open={driversModalOpen}
+        onClose={() => !driverManageBusy && setDriversModalOpen(false)}
+        title={t('إدارة دليل الطيارين بالفرع', 'Branch Delivery Drivers')}
+        footer={
+          <Button variant="secondary" onClick={() => setDriversModalOpen(false)}>
+            {t('إغلاق', 'Close')}
+          </Button>
+        }
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
+            <Input
+              label={t('اسم الطيّار', 'Driver Name')}
+              value={newDriverName}
+              onChange={(e) => setNewDriverName(e.target.value)}
+              placeholder={t('مثال: أحمد محمد', 'Driver full name')}
+            />
+            <Input
+              label={t('رقم الهاتف (اختياري)', 'Phone (optional)')}
+              value={newDriverPhone}
+              onChange={(e) => setNewDriverPhone(e.target.value)}
+              dir="ltr"
+              placeholder="010..."
+            />
+            <Button
+              variant="primary"
+              size="compact"
+              loading={driverManageBusy}
+              onClick={() => void handleAddDriverToDirectory()}
+            >
+              {t('إضافة', 'Add')}
+            </Button>
+          </div>
+          {driversList.length === 0 ? (
+            <Alert tone="info">
+              {t('لا يوجد طيارون مسجلون بعد. أضف أسماء الطيارين هنا للاختيار السريع في الطلبات.', 'No saved drivers yet.')}
+            </Alert>
+          ) : (
+            <div style={{ display: 'grid', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
+              {driversList.map((drv) => (
+                <div
+                  key={drv.id}
+                  className="ids-kv-row"
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--ids-border)',
+                    background: 'var(--ids-raised)',
+                  }}
+                >
+                  <div>
+                    <strong>{drv.name}</strong>
+                    {drv.phone && <span className="ids-muted ids-num" style={{ marginInlineStart: 8 }}>{drv.phone}</span>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      onClick={() => {
+                        setDriverName(drv.name);
+                        setDriversModalOpen(false);
+                      }}
+                    >
+                      {t('اختيار', 'Select')}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant="danger"
+                      disabled={driverManageBusy}
+                      onClick={() => void handleRemoveDriverFromDirectory(drv)}
+                    >
+                      {t('حذف', 'Delete')}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Dialog>
+
+      {/* Close Shift Dialog */}
+      <Dialog
+        open={closeShiftOpen}
+        onClose={() => !shiftActionBusy && setCloseShiftOpen(false)}
+        title={
+          activeShiftData?.active_shift
+            ? t(`إغلاق الوردية #${activeShiftData.active_shift.id}`, `Close Shift #${activeShiftData.active_shift.id}`)
+            : t('إغلاق الوردية', 'Close Shift')
+        }
+        footer={
+          <>
+            <Button variant="secondary" disabled={shiftActionBusy} onClick={() => setCloseShiftOpen(false)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="danger" loading={shiftActionBusy} onClick={() => void handleCloseShift()}>
+              {t('تأكيد إغلاق الوردية واستخراج التقرير', 'Confirm Close & Generate Report')}
+            </Button>
+          </>
+        }
+      >
+        {activeShiftData?.active_shift && (() => {
+          const expected = Number(activeShiftData.active_shift.expected_cash);
+          const actual = Number(closingCashInput);
+          const variance = Number.isFinite(actual) ? round2(actual - expected) : 0;
+          return (
+            <div style={{ display: 'grid', gap: 12 }}>
+              <div className="ids-kv-row">
+                <span>{t('الرصيد الافتتاحي', 'Opening Cash')}</span>
+                <strong className="ids-num">{moneyFmt(activeShiftData.active_shift.opening_cash)} {currencySymbol}</strong>
+              </div>
+              <div className="ids-kv-row">
+                <span>{t('مبيعات النقدي في الوردية', 'Shift Cash Sales')}</span>
+                <strong className="ids-num">{moneyFmt(activeShiftData.live_report?.cash_sales ?? 0)} {currencySymbol}</strong>
+              </div>
+              <div className="ids-kv-row">
+                <span>{t('النقدي المتوقع في الدرج', 'Expected Drawer Cash')}</span>
+                <strong className="ids-num">{moneyFmt(expected)} {currencySymbol}</strong>
+              </div>
+              <Input
+                label={t('المبلغ النقدي الفعلي بعد عدّ الدرج', 'Actual Counted Cash')}
+                type="number"
+                min="0"
+                step="0.5"
+                dir="ltr"
+                mono
+                value={closingCashInput}
+                onChange={(e) => setClosingCashInput(e.target.value)}
+              />
+              <Alert tone={variance < 0 ? 'bad' : variance > 0 ? 'warn' : 'good'}>
+                {t('الفارق (العجز / الزيادة):', 'Cash Variance:')}{' '}
+                <strong className="ids-num" dir="ltr">{moneyFmt(variance)} {currencySymbol}</strong>
+              </Alert>
+              <Input
+                label={t('ملاحظات الإغلاق (اختياري)', 'Closing Notes (optional)')}
+                value={closingNotesInput}
+                onChange={(e) => setClosingNotesInput(e.target.value)}
+                placeholder={t('تبرير أي عجز أو زيادة...', 'Optional notes...')}
+              />
+            </div>
+          );
+        })()}
+      </Dialog>
+
+      {/* Shift Report Preview & Print Dialog (Thermal & A4) */}
+      <Dialog
+        open={Boolean(shiftReportTarget)}
+        onClose={() => !shiftPrintBusy && setShiftReportTarget(null)}
+        className="prn-dialog-wide"
+        title={
+          shiftReportTarget
+            ? t(
+                `تقرير الوردية #${shiftReportTarget.shift.id} (${shiftReportFormat === 'a4' ? 'A4 مكتبي' : 'حراري للكاشير'})`,
+                `Shift #${shiftReportTarget.shift.id} Report (${shiftReportFormat === 'a4' ? 'A4' : 'Thermal'})`,
+              )
+            : ''
+        }
+        footer={
+          shiftReportTarget ? (
+            <>
+              <Button variant="secondary" onClick={() => setShiftReportTarget(null)}>
+                {t('إغلاق', 'Close')}
+              </Button>
+              <Button
+                variant="secondary"
+                icon="download"
+                onClick={() => shiftReportIframeRef.current?.contentWindow?.print()}
+              >
+                {t('طباعة النظام / حفظ PDF', 'System Print / Save PDF')}
+              </Button>
+              {!readOnly && (
+                <Button
+                  variant="primary"
+                  icon="printer"
+                  loading={shiftPrintBusy}
+                  onClick={() => void handleHardwarePrintShiftReport()}
+                >
+                  {t(
+                    shiftReportFormat === 'a4' ? 'طباعة التقرير على A4' : 'طباعة على طابعة الكاشير',
+                    shiftReportFormat === 'a4' ? 'Print A4 Report' : 'Print Thermal Report',
+                  )}
+                </Button>
+              )}
+            </>
+          ) : null
+        }
+      >
+        {shiftReportTarget && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Button
+                  size="compact"
+                  variant={shiftReportFormat === 'thermal' ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    setShiftReportFormat('thermal');
+                    setShiftReportPrinterId(null);
+                  }}
+                >
+                  {t('طابعة الكاشير الصغيرة (Auto / يدوي)', 'Cashier Thermal (Auto/Manual)')}
+                </Button>
+                <Button
+                  size="compact"
+                  variant={shiftReportFormat === 'a4' ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    setShiftReportFormat('a4');
+                    setShiftReportPrinterId(null);
+                  }}
+                >
+                  {t('تقرير مكتبي كبير A4', 'Office A4 Sheet')}
+                </Button>
+                <Badge tone={shiftReportEngine === 'webview2-driver-pdf' && shiftReportPdfUrl ? 'good' : 'neutral'}>
+                  {shiftReportEngine === 'webview2-driver-pdf' && shiftReportPdfUrl
+                    ? t('معاينة WYSIWYG مطابقة 100%', '100% Exact WYSIWYG PDF')
+                    : t('معاينة HTML', 'HTML Preview')}
+                </Badge>
+              </div>
+
+              {branchPrinters.length > 0 && (
+                <select
+                  className="ids-input"
+                  style={{ width: 220, height: 34, fontSize: 12.5 }}
+                  value={shiftReportPrinterId ?? ''}
+                  onChange={(e) =>
+                    setShiftReportPrinterId(e.target.value ? Number(e.target.value) : null)
+                  }
+                >
+                  <option value="">{t('تحديد الطابعة تلقائياً حسب المقاس', 'Auto-select printer by format')}</option>
+                  {branchPrinters
+                    .filter((p) => p.is_active)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.paper_width_mm >= 200 ? 'A4' : `${p.paper_width_mm}mm`})
+                      </option>
+                    ))}
+                </select>
+              )}
+            </div>
+
+            <div className="prn-html-frame-wrap" style={{ minHeight: 420 }}>
+              {shiftReportLoading ? (
+                <div className="ids-muted">{t('جاري تجهيز التقرير...', 'Rendering shift report...')}</div>
+              ) : shiftReportEngine === 'webview2-driver-pdf' && shiftReportPdfUrl ? (
+                <iframe
+                  ref={shiftReportIframeRef}
+                  title="Shift Report WYSIWYG Preview"
+                  className="prn-pdf-frame"
+                  style={{ height: 480 }}
+                  src={`${shiftReportPdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                />
+              ) : (
+                <iframe
+                  ref={shiftReportIframeRef}
+                  title="Shift Report HTML Preview"
+                  className="prn-html-frame"
+                  style={{
+                    width: shiftReportFormat === 'a4' ? '100%' : 320,
+                    height: 480,
+                  }}
+                  srcDoc={shiftReportHtml}
+                />
+              )}
+            </div>
+          </div>
+        )}
       </Dialog>
     </>
   );

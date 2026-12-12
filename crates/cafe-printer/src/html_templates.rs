@@ -4,6 +4,7 @@
 use crate::driver_profile::PrinterLayoutSettings;
 use crate::templates::{
     KitchenTicketDocument, KitchenTicketLineItem, PrinterProfile, ReceiptDocument, ReceiptLineItem,
+    ShiftReportDocument,
 };
 use rust_decimal::Decimal;
 use std::fmt::Write as _;
@@ -1017,4 +1018,585 @@ pub fn build_test_slip_html(
         "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>اختبار الطابعة</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}\n</body>\n</html>",
         layout.paper_width_mm, layout.printable_width_mm
     )
+}
+
+fn order_type_ar(order_type: &str) -> &str {
+    match order_type.trim() {
+        "dine_in" => "صالة",
+        "delivery" => "توصيل",
+        "takeaway" => "تيك أواي",
+        other => other,
+    }
+}
+
+fn render_shift_report_thermal_html(
+    doc: &ShiftReportDocument,
+    layout: &PrinterLayoutSettings,
+) -> String {
+    let is_compact = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
+    let css = render_thermal_css(layout, logo_height_mm("small", is_compact));
+    let cur = escape_html(&doc.currency_symbol);
+    let status_ar = if doc.status == "closed" {
+        "مغلقة"
+    } else {
+        "مفتوحة (جارية)"
+    };
+
+    let mut body = String::with_capacity(6144);
+    body.push_str("<div class=\"invoice-container\">\n");
+    body.push_str("  <div class=\"invoice-header\">\n");
+    let _ = writeln!(
+        body,
+        "    <h2>{}</h2>",
+        escape_html(if doc.cafe_name.trim().is_empty() {
+            "Injezly Cafe"
+        } else {
+            &doc.cafe_name
+        })
+    );
+    let _ = writeln!(
+        body,
+        "    <div class=\"invoice-title\">تقرير الوردية #{}</div>",
+        doc.shift_id
+    );
+    let _ = writeln!(body, "    <p>{}</p>", escape_html(&doc.branch_name));
+    body.push_str("  </div>\n");
+
+    body.push_str("  <div class=\"invoice-details\">\n");
+    let _ = writeln!(
+        body,
+        "    <div class=\"info-row\"><span>الكاشير:</span><span>{}</span></div>",
+        escape_html(&doc.cashier_name)
+    );
+    let _ = writeln!(
+        body,
+        "    <div class=\"info-row\"><span>الحالة:</span><span>{status_ar}</span></div>"
+    );
+    let _ = writeln!(
+        body,
+        "    <div class=\"info-row\"><span>الفتح:</span><span style=\"direction:ltr;\">{}</span></div>",
+        escape_html(&doc.opened_at_display)
+    );
+    if let Some(closed) = doc.closed_at_display.as_deref() {
+        let _ = writeln!(
+            body,
+            "    <div class=\"info-row\"><span>الإغلاق:</span><span style=\"direction:ltr;\">{}</span></div>",
+            escape_html(closed)
+        );
+    }
+    body.push_str("  </div>\n");
+
+    // Cash drawer reconciliation
+    body.push_str("  <table class=\"table\">\n");
+    body.push_str("    <thead><tr><th>تسوية الدرج</th><th>المبلغ</th></tr></thead>\n");
+    body.push_str("    <tbody>\n");
+    let _ = writeln!(
+        body,
+        "      <tr><td>الرصيد الافتتاحي</td><td>{} {cur}</td></tr>",
+        fmt_money(doc.opening_cash)
+    );
+    let _ = writeln!(
+        body,
+        "      <tr><td>مبيعات الكاش (+)</td><td>{} {cur}</td></tr>",
+        fmt_money(doc.cash_sales)
+    );
+    let _ = writeln!(
+        body,
+        "      <tr><td><strong>المتوقع بالدرج</strong></td><td><strong>{} {cur}</strong></td></tr>",
+        fmt_money(doc.expected_cash)
+    );
+    if let Some(actual) = doc.closing_cash {
+        let _ = writeln!(
+            body,
+            "      <tr><td>الفعلي عند الإغلاق</td><td>{} {cur}</td></tr>",
+            fmt_money(actual)
+        );
+        let _ = writeln!(
+            body,
+            "      <tr><td><strong>العجز / الزيادة</strong></td><td><strong style=\"direction:ltr;\">{} {cur}</strong></td></tr>",
+            fmt_money(doc.cash_variance)
+        );
+    }
+    body.push_str("    </tbody>\n  </table>\n");
+
+    // Payment & totals summary
+    body.push_str("  <table class=\"table\">\n");
+    body.push_str("    <thead><tr><th>ملخص المبيعات</th><th>القيمة</th></tr></thead>\n");
+    body.push_str("    <tbody>\n");
+    let _ = writeln!(
+        body,
+        "      <tr><td>نقدي ({})</td><td>{} {cur}</td></tr>",
+        doc.completed_invoices,
+        fmt_money(doc.cash_sales)
+    );
+    let _ = writeln!(
+        body,
+        "      <tr><td>بطاقة ائتمان</td><td>{} {cur}</td></tr>",
+        fmt_money(doc.card_sales)
+    );
+    if doc.bank_transfer_sales > Decimal::ZERO {
+        let _ = writeln!(
+            body,
+            "      <tr><td>تحويل بنكي</td><td>{} {cur}</td></tr>",
+            fmt_money(doc.bank_transfer_sales)
+        );
+    }
+    if doc.other_sales > Decimal::ZERO {
+        let _ = writeln!(
+            body,
+            "      <tr><td>أخرى</td><td>{} {cur}</td></tr>",
+            fmt_money(doc.other_sales)
+        );
+    }
+    if doc.total_discounts > Decimal::ZERO {
+        let _ = writeln!(
+            body,
+            "      <tr><td>الخصومات</td><td>-{} {cur}</td></tr>",
+            fmt_money(doc.total_discounts)
+        );
+    }
+    if doc.total_tax > Decimal::ZERO {
+        let _ = writeln!(
+            body,
+            "      <tr><td>الضريبة</td><td>{} {cur}</td></tr>",
+            fmt_money(doc.total_tax)
+        );
+    }
+    let _ = writeln!(
+        body,
+        "      <tr><td><strong>صافي المبيعات</strong></td><td><strong>{} {cur}</strong></td></tr>",
+        fmt_money(doc.net_sales)
+    );
+    let _ = writeln!(
+        body,
+        "      <tr><td>الطلبات (إجمالي/مفتوحة/ملغاة)</td><td style=\"direction:ltr;\">{}/{}/{}</td></tr>",
+        doc.total_orders, doc.open_orders, doc.cancelled_orders
+    );
+    body.push_str("    </tbody>\n  </table>\n");
+
+    if !doc.by_order_type.is_empty() {
+        body.push_str("  <table class=\"table\">\n");
+        body.push_str("    <thead><tr><th>النوع</th><th>العدد</th><th>الإجمالي</th></tr></thead>\n    <tbody>\n");
+        for row in &doc.by_order_type {
+            let _ = writeln!(
+                body,
+                "      <tr><td>{}</td><td>{}</td><td>{} {cur}</td></tr>",
+                escape_html(order_type_ar(&row.order_type)),
+                row.orders_count,
+                fmt_money(row.sales_total)
+            );
+        }
+        body.push_str("    </tbody>\n  </table>\n");
+    }
+
+    if !doc.drivers_summary.is_empty() {
+        body.push_str("  <table class=\"table\">\n");
+        body.push_str("    <thead><tr><th>الطيّار</th><th>طلب</th><th>مدفوع</th><th>آجل</th></tr></thead>\n    <tbody>\n");
+        for drv in &doc.drivers_summary {
+            let _ = writeln!(
+                body,
+                "      <tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                escape_html(&drv.driver_name),
+                drv.orders_count,
+                fmt_money(drv.paid_total),
+                fmt_money(drv.unpaid_total)
+            );
+        }
+        body.push_str("    </tbody>\n  </table>\n");
+    }
+
+    if !doc.top_products.is_empty() {
+        body.push_str("  <table class=\"table\">\n");
+        body.push_str("    <thead><tr><th>الصنف</th><th>كمية</th><th>إجمالي</th></tr></thead>\n    <tbody>\n");
+        for item in doc.top_products.iter().take(20) {
+            let _ = writeln!(
+                body,
+                "      <tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+                escape_html(&item.product_name),
+                item.quantity_sold,
+                fmt_money(item.revenue)
+            );
+        }
+        body.push_str("    </tbody>\n  </table>\n");
+    }
+
+    body.push_str("  <div class=\"footer-text\">powered by injezly</div>\n</div>\n");
+
+    format!(
+        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>تقرير الوردية #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        layout.paper_width_mm, layout.printable_width_mm, doc.shift_id
+    )
+}
+
+fn render_shift_report_a4_html(
+    doc: &ShiftReportDocument,
+    layout: &PrinterLayoutSettings,
+) -> String {
+    let cur = escape_html(&doc.currency_symbol);
+    let status_ar = if doc.status == "closed" {
+        "مغلقة"
+    } else {
+        "مفتوحة (جارية)"
+    };
+    let actual_str = doc
+        .closing_cash
+        .map(|v| format!("{} {cur}", fmt_money(v)))
+        .unwrap_or_else(|| "لم تُغلق بعد".to_string());
+    let variance_cls = if doc.cash_variance < Decimal::ZERO {
+        "bad"
+    } else if doc.cash_variance > Decimal::ZERO {
+        "warn"
+    } else {
+        "good"
+    };
+
+    let css = r#"@page {
+    size: A4 portrait;
+    margin: 0 !important;
+}
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+html, body {
+    font-family: Arial, 'Tahoma', 'DejaVu Sans', sans-serif;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #111827;
+    background: #ffffff;
+    direction: rtl;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+}
+.invoice-container {
+    width: 190mm;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 10mm 8mm;
+    background: #ffffff;
+}
+.a4-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #111827;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+}
+.a4-head h1 {
+    font-size: 20px;
+    font-weight: 800;
+    margin-bottom: 3px;
+}
+.a4-meta {
+    text-align: left;
+    font-size: 11.5px;
+    color: #374151;
+}
+.a4-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border: 1px solid #111827;
+    border-radius: 4px;
+    font-weight: 700;
+    font-size: 11px;
+    margin-bottom: 4px;
+}
+.kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 14px;
+}
+.kpi-card {
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    padding: 8px 10px;
+    background: #f9fafb;
+}
+.kpi-label {
+    font-size: 10.5px;
+    color: #4b5563;
+    margin-bottom: 3px;
+}
+.kpi-val {
+    font-size: 15px;
+    font-weight: 800;
+    color: #111827;
+}
+.kpi-val.bad { color: #b91c1c; }
+.kpi-val.warn { color: #b45309; }
+.kpi-val.good { color: #047857; }
+.sec-title {
+    font-size: 13px;
+    font-weight: 800;
+    margin: 12px 0 6px 0;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #d1d5db;
+}
+.two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 10px;
+    font-size: 11.5px;
+}
+th, td {
+    border: 1px solid #d1d5db;
+    padding: 5px 7px;
+    text-align: right;
+}
+th {
+    background: #f3f4f6;
+    font-weight: 700;
+}
+.num {
+    direction: ltr;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+.notes-box {
+    border: 1px dashed #9ca3af;
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-top: 8px;
+    font-size: 11.5px;
+    background: #f9fafb;
+}
+.sigs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 28px;
+    margin-top: 22px;
+    padding-top: 12px;
+}
+.sig-line {
+    border-top: 1px dashed #6b7280;
+    padding-top: 6px;
+    text-align: center;
+    font-size: 11.5px;
+    color: #374151;
+}"#;
+
+    let mut body = String::with_capacity(12288);
+    body.push_str("<div class=\"invoice-container\">\n");
+    body.push_str("  <div class=\"a4-head\">\n    <div>\n");
+    let _ = writeln!(
+        body,
+        "      <h1>{}</h1>",
+        escape_html(if doc.cafe_name.trim().is_empty() {
+            "Injezly Cafe"
+        } else {
+            &doc.cafe_name
+        })
+    );
+    let _ = writeln!(
+        body,
+        "      <div><strong>تقرير إغلاق ومراجعة الوردية رقم #{}</strong></div>",
+        doc.shift_id
+    );
+    let _ = writeln!(
+        body,
+        "      <div>الفرع: {} · الكاشير: {}</div>",
+        escape_html(&doc.branch_name),
+        escape_html(&doc.cashier_name)
+    );
+    body.push_str("    </div>\n    <div class=\"a4-meta\">\n");
+    let _ = writeln!(body, "      <div class=\"a4-badge\">{status_ar}</div>");
+    let _ = writeln!(
+        body,
+        "      <div>فتح الوردية: <span class=\"num\">{}</span></div>",
+        escape_html(&doc.opened_at_display)
+    );
+    let _ = writeln!(
+        body,
+        "      <div>إغلاق الوردية: <span class=\"num\">{}</span></div>",
+        escape_html(doc.closed_at_display.as_deref().unwrap_or("— (جارية)"))
+    );
+    body.push_str("    </div>\n  </div>\n");
+
+    body.push_str("  <div class=\"kpi-grid\">\n");
+    let _ = writeln!(
+        body,
+        "    <div class=\"kpi-card\"><div class=\"kpi-label\">صافي المبيعات ({} فاتورة)</div><div class=\"kpi-val\">{} {cur}</div></div>",
+        doc.completed_invoices,
+        fmt_money(doc.net_sales)
+    );
+    let _ = writeln!(
+        body,
+        "    <div class=\"kpi-card\"><div class=\"kpi-label\">النقدي المتوقع بالدرج</div><div class=\"kpi-val\">{} {cur}</div></div>",
+        fmt_money(doc.expected_cash)
+    );
+    let _ = writeln!(
+        body,
+        "    <div class=\"kpi-card\"><div class=\"kpi-label\">النقدي الفعلي عند الإغلاق</div><div class=\"kpi-val\">{actual_str}</div></div>"
+    );
+    let _ = writeln!(
+        body,
+        "    <div class=\"kpi-card\"><div class=\"kpi-label\">الفارق (العجز / الزيادة)</div><div class=\"kpi-val {variance_cls}\"><span class=\"num\">{} {cur}</span></div></div>",
+        fmt_money(doc.cash_variance)
+    );
+    body.push_str("  </div>\n");
+
+    body.push_str("  <div class=\"two-col\">\n    <div>\n");
+    body.push_str("      <div class=\"sec-title\">تفاصيل الخزينة وطرق الدفع</div>\n");
+    body.push_str("      <table>\n        <tbody>\n");
+    let _ = writeln!(
+        body,
+        "          <tr><th>الرصيد الافتتاحي للدرج</th><td class=\"num\">{} {cur}</td></tr>",
+        fmt_money(doc.opening_cash)
+    );
+    let _ = writeln!(
+        body,
+        "          <tr><th>مبيعات النقدي</th><td class=\"num\">{} {cur}</td></tr>",
+        fmt_money(doc.cash_sales)
+    );
+    let _ = writeln!(
+        body,
+        "          <tr><th>مبيعات البطاقة</th><td class=\"num\">{} {cur}</td></tr>",
+        fmt_money(doc.card_sales)
+    );
+    let _ = writeln!(
+        body,
+        "          <tr><th>التحويلات البنكية</th><td class=\"num\">{} {cur}</td></tr>",
+        fmt_money(doc.bank_transfer_sales)
+    );
+    let _ = writeln!(
+        body,
+        "          <tr><th>طرق أخرى</th><td class=\"num\">{} {cur}</td></tr>",
+        fmt_money(doc.other_sales)
+    );
+    let _ = writeln!(
+        body,
+        "          <tr><th>إجمالي قبل الخصم</th><td class=\"num\">{} {cur}</td></tr>",
+        fmt_money(doc.gross_subtotal)
+    );
+    let _ = writeln!(
+        body,
+        "          <tr><th>الخصومات</th><td class=\"num\">-{} {cur}</td></tr>",
+        fmt_money(doc.total_discounts)
+    );
+    let _ = writeln!(
+        body,
+        "          <tr><th>الضرائب ورسوم الخدمة</th><td class=\"num\">{} {cur}</td></tr>",
+        fmt_money(doc.total_tax + doc.total_service_charge)
+    );
+    body.push_str("        </tbody>\n      </table>\n    </div>\n    <div>\n");
+    body.push_str("      <div class=\"sec-title\">الطلبات حسب النوع</div>\n");
+    body.push_str("      <table>\n        <thead><tr><th>النوع</th><th>العدد</th><th>الإجمالي</th></tr></thead>\n        <tbody>\n");
+    for row in &doc.by_order_type {
+        let _ = writeln!(
+            body,
+            "          <tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{} {cur}</td></tr>",
+            escape_html(order_type_ar(&row.order_type)),
+            row.orders_count,
+            fmt_money(row.sales_total)
+        );
+    }
+    if doc.by_order_type.is_empty() {
+        body.push_str("          <tr><td colspan=\"3\">لا توجد فواتير مكتملة حتى الآن</td></tr>\n");
+    }
+    body.push_str("        </tbody>\n      </table>\n");
+    let _ = writeln!(
+        body,
+        "      <table><tbody><tr><th>إجمالي طلبات الوردية</th><td class=\"num\">{}</td><th>طلبات مفتوحة / ملغاة</th><td class=\"num\">{} / {}</td></tr></tbody></table>",
+        doc.total_orders, doc.open_orders, doc.cancelled_orders
+    );
+    body.push_str("    </div>\n  </div>\n");
+
+    if !doc.drivers_summary.is_empty() {
+        body.push_str("  <div class=\"sec-title\">ملخص الطيارين والتوصيل</div>\n");
+        body.push_str("  <table>\n    <thead><tr><th>الطيّار</th><th>عدد الطلبات</th><th>المحصّل</th><th>آجل غير محصّل</th></tr></thead>\n    <tbody>\n");
+        for drv in &doc.drivers_summary {
+            let _ = writeln!(
+                body,
+                "      <tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{} {cur}</td><td class=\"num\">{} {cur}</td></tr>",
+                escape_html(&drv.driver_name),
+                drv.orders_count,
+                fmt_money(drv.paid_total),
+                fmt_money(drv.unpaid_total)
+            );
+        }
+        body.push_str("    </tbody>\n  </table>\n");
+    }
+
+    if !doc.top_products.is_empty() {
+        body.push_str("  <div class=\"sec-title\">الأصناف المباعة خلال الوردية</div>\n");
+        body.push_str("  <table>\n    <thead><tr><th>الصنف</th><th>الكمية المباعة</th><th>الإيراد</th></tr></thead>\n    <tbody>\n");
+        for item in &doc.top_products {
+            let _ = writeln!(
+                body,
+                "      <tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{} {cur}</td></tr>",
+                escape_html(&item.product_name),
+                item.quantity_sold,
+                fmt_money(item.revenue)
+            );
+        }
+        body.push_str("    </tbody>\n  </table>\n");
+    }
+
+    if !doc.invoices.is_empty() {
+        body.push_str("  <div class=\"sec-title\">سجل الفواتير الصادرة في الوردية</div>\n");
+        body.push_str("  <table>\n    <thead><tr><th># الفاتورة</th><th>رقم الطلب</th><th>النوع</th><th>الطيّار</th><th>طريقة الدفع</th><th>الحالة</th><th>الوقت</th><th>الإجمالي</th></tr></thead>\n    <tbody>\n");
+        for inv in doc.invoices.iter().take(60) {
+            let st_ar = if inv.status == "cancelled" {
+                "ملغاة"
+            } else {
+                "مكتملة"
+            };
+            let _ = writeln!(
+                body,
+                "      <tr><td class=\"num\">#{}</td><td class=\"num\">{}</td><td>{}</td><td>{}</td><td>{}</td><td>{st_ar}</td><td class=\"num\">{}</td><td class=\"num\">{} {cur}</td></tr>",
+                inv.invoice_id,
+                inv.daily_order_number.map(|n| format!("#{n}")).unwrap_or_else(|| "—".to_string()),
+                escape_html(order_type_ar(&inv.order_type)),
+                escape_html(inv.driver_name.as_deref().unwrap_or("—")),
+                escape_html(payment_method_ar(&inv.payment_method)),
+                escape_html(&inv.created_time_display),
+                fmt_money(inv.final_amount)
+            );
+        }
+        body.push_str("    </tbody>\n  </table>\n");
+    }
+
+    if doc.opening_notes.is_some() || doc.closing_notes.is_some() {
+        body.push_str("  <div class=\"notes-box\">\n");
+        if let Some(n) = doc.opening_notes.as_deref() {
+            let _ = writeln!(body, "    <div><strong>ملاحظات الفتح:</strong> {}</div>", escape_html(n));
+        }
+        if let Some(n) = doc.closing_notes.as_deref() {
+            let _ = writeln!(body, "    <div><strong>ملاحظات الإغلاق:</strong> {}</div>", escape_html(n));
+        }
+        body.push_str("  </div>\n");
+    }
+
+    body.push_str("  <div class=\"sigs\">\n    <div class=\"sig-line\">توقيع الكاشير المسؤول</div>\n    <div class=\"sig-line\">اعتماد مدير الفرع / المراجع</div>\n  </div>\n");
+    body.push_str("</div>\n");
+
+    let clean = layout.sanitized();
+    format!(
+        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>تقرير الوردية #{} (A4)</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        clean.paper_width_mm.max(210),
+        clean.printable_width_mm.max(190),
+        doc.shift_id
+    )
+}
+
+/// Renders a Cashier Shift report in either A4 (`paper_width_mm >= 140`) or calibrated Thermal roll layout.
+pub fn build_shift_report_html_with_layout(
+    doc: &ShiftReportDocument,
+    layout: &PrinterLayoutSettings,
+) -> String {
+    let clean = layout.sanitized();
+    if clean.paper_width_mm >= 140 {
+        render_shift_report_a4_html(doc, &clean)
+    } else {
+        render_shift_report_thermal_html(doc, &clean)
+    }
 }

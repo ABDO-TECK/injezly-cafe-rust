@@ -108,13 +108,14 @@ pub async fn post_dismiss_barista_takeaway(
     let branch_id = resolve_branch_scope(&auth, req.branch_id)?;
     let updated = db_dismiss_barista_takeaway(pool, branch_id, order_id, auth.0.id).await?;
 
+    let new_status = updated.order.status.as_str();
     state
         .realtime
         .publish(
             branch_id,
             "order_status_changed",
             updated.order.id,
-            Some("completed"),
+            Some(new_status),
         )
         .await;
 
@@ -133,13 +134,14 @@ pub async fn post_bump_barista_takeaway_by_number(
         db_bump_barista_takeaway_by_number(pool, branch_id, payload.daily_order_number, auth.0.id)
             .await?;
 
+    let new_status = updated.order.status.as_str();
     state
         .realtime
         .publish(
             branch_id,
             "order_status_changed",
             updated.order.id,
-            Some("completed"),
+            Some(new_status),
         )
         .await;
 
