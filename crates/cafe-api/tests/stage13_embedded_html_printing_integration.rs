@@ -252,7 +252,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     assert!(test_json["preview_html"]
         .as_str()
         .unwrap()
-        .contains("اختبار محرك الطباعة المدمج"));
+        .contains("اختبار معايرة الطباعة الذكية"));
 
     // 5. Checkout an order that requires barista so auto-print sends both kitchen ticket & receipt
     let cat_resp = api_call(&state, "GET", "/api/v1/pos/catalog", &cashier_token, None).await;
