@@ -132,6 +132,7 @@ fn contains_any(haystack: &str, tokens: &[&str]) -> bool {
     tokens.iter().any(|tok| haystack.contains(tok))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn classify_driver_profile(
     name: &str,
     driver_name: &str,

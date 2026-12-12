@@ -1,7 +1,9 @@
 //! Native thermal printer transports (TCP/9100, Windows Print Spooler RAW, raw device, preview)
 //! and OS printer + LAN IPv4 discovery helpers.
 
-use crate::driver_profile::{classify_driver_profile, DetectedSystemPrinter};
+#[cfg(windows)]
+use crate::driver_profile::classify_driver_profile;
+use crate::driver_profile::DetectedSystemPrinter;
 use std::future::Future;
 use std::net::UdpSocket;
 use std::pin::Pin;
