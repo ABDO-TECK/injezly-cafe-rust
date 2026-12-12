@@ -169,8 +169,8 @@ pub fn classify_driver_profile(
         "citizen", "sewoo", "hprt", "zywell", "sunmi", "receipt", "thermal", "pos", "roll",
     ];
 
-    let is_thermal_dpi = horizontal_dpi.is_some_and(|d| (170..=220).contains(&d))
-        && !combined.contains("fax");
+    let is_thermal_dpi =
+        horizontal_dpi.is_some_and(|d| (170..=220).contains(&d)) && !combined.contains("fax");
 
     let (
         printer_kind,

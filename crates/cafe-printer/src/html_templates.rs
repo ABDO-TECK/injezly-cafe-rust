@@ -123,9 +123,7 @@ fn render_thermal_css(layout: &PrinterLayoutSettings, logo_height: &str) -> Stri
     let scale_pct = l.print_scale;
 
     let page_rule = if is_a4 {
-        format!(
-            "@page {{\n    size: A4 portrait;\n    margin: {margin_mm}mm !important;\n}}"
-        )
+        format!("@page {{\n    size: A4 portrait;\n    margin: {margin_mm}mm !important;\n}}")
     } else {
         format!(
             "@page {{\n    size: {}mm auto;\n    margin: 0 !important;\n    padding: 0 !important;\n}}",
@@ -981,10 +979,7 @@ pub fn build_test_slip_html(
         "{}px · سمك {} · حدود {:.2}pt",
         layout.font_size_px, layout.font_weight, layout.border_width_pt
     );
-    let scale_label = format!(
-        "{}% · هوامش {}mm",
-        layout.print_scale, layout.margin_mm
-    );
+    let scale_label = format!("{}% · هوامش {}mm", layout.print_scale, layout.margin_mm);
 
     let body = format!(
         r#"<div class="invoice-container">

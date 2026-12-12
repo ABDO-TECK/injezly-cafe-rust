@@ -401,7 +401,14 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         .contains("طلب للمطبخ"));
 
     // 6b. Detailed system printer discovery & live layout calibration preview + manual override
-    let sys_resp = api_call(&state, "GET", "/api/v1/printers/system", &cashier_token, None).await;
+    let sys_resp = api_call(
+        &state,
+        "GET",
+        "/api/v1/printers/system",
+        &cashier_token,
+        None,
+    )
+    .await;
     assert_eq!(sys_resp.status(), StatusCode::OK);
     let sys_json = body_json(sys_resp).await;
     assert!(sys_json["detailed"].is_array());

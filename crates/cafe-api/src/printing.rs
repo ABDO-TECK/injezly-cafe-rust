@@ -1048,7 +1048,12 @@ pub async fn post_preview_printer_layout(
         .await
         .unwrap_or_else(|_| "الفرع الرئيسي".to_string());
     let clean_layout = payload.layout.sanitized();
-    let html = build_sample_preview_html(&payload.sample_type, &clean_layout, &cafe_name, &branch_name);
+    let html = build_sample_preview_html(
+        &payload.sample_type,
+        &clean_layout,
+        &cafe_name,
+        &branch_name,
+    );
     let title = if payload.sample_type.trim() == "kitchen" {
         "معاينة بون المطبخ / الباريستا".to_string()
     } else {
