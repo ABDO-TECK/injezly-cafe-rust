@@ -115,9 +115,9 @@ fn validate_printer_input(input: &UpsertPrinterInput) -> Result<String, PosRepoE
             "هدف الاتصال (IP/Port أو اسم طابعة ويندوز أو مسار الجهاز) مطلوب".to_string(),
         ));
     }
-    if !matches!(input.paper_width_mm, 58 | 80 | 210) {
+    if !(40..=250).contains(&input.paper_width_mm) {
         return Err(PosRepoError::Validation(
-            "عرض الورق يجب أن يكون 58 أو 80 أو 210 مم".to_string(),
+            "عرض الورق يجب أن يكون بين 40 و250 مم".to_string(),
         ));
     }
     if !matches!(
@@ -128,9 +128,9 @@ fn validate_printer_input(input: &UpsertPrinterInput) -> Result<String, PosRepoE
             "تصنيف الطابعة غير مدعوم".to_string(),
         ));
     }
-    if !(40..=210).contains(&input.printable_width_mm) {
+    if !(35..=250).contains(&input.printable_width_mm) {
         return Err(PosRepoError::Validation(
-            "عرض منطقة الطباعة الفعلي يجب أن يكون بين 40 و210 مم".to_string(),
+            "عرض منطقة الطباعة الفعلي يجب أن يكون بين 35 و250 مم".to_string(),
         ));
     }
     if !(7..=20).contains(&input.font_size_px) {

@@ -583,7 +583,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.14",
+                "0.2.0-beta.15",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -619,7 +619,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.14",
+                "0.2.0-beta.15",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -649,7 +649,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.14",
+                "0.2.0-beta.15",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -687,7 +687,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.14",
+                "0.2.0-beta.15",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -716,7 +716,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.14",
+                "0.2.0-beta.15",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

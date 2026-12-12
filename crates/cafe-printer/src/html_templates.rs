@@ -120,22 +120,7 @@ fn render_thermal_css(layout: &PrinterLayoutSettings, logo_height: &str) -> Stri
     let qr_size = if is_compact { "15mm" } else { "18mm" };
     let printable_mm = l.printable_width_mm;
     let margin_mm = l.margin_mm;
-    let scale_pct = l.print_scale;
 
-    let page_rule = if is_a4 {
-        format!("@page {{\n    size: A4 portrait;\n    margin: {margin_mm}mm !important;\n}}")
-    } else {
-        format!(
-            "@page {{\n    size: {}mm auto;\n    margin: 0 !important;\n    padding: 0 !important;\n}}",
-            l.paper_width_mm
-        )
-    };
-
-    let body_width_css = if is_a4 {
-        "100%".to_string()
-    } else {
-        format!("{}mm", l.paper_width_mm)
-    };
     let container_padding = if is_a4 {
         "1.5mm".to_string()
     } else {
@@ -143,7 +128,10 @@ fn render_thermal_css(layout: &PrinterLayoutSettings, logo_height: &str) -> Stri
     };
 
     format!(
-        r#"{page_rule}
+        r#"@page {{
+    margin: 0 !important;
+    padding: 0 !important;
+}}
 * {{
     margin: 0 !important;
     padding: 0 !important;
@@ -156,16 +144,11 @@ html, body {{
     line-height: {line_height} !important;
     color: #000000 !important;
     background: #ffffff !important;
-    width: {body_width_css} !important;
+    width: 100% !important;
     direction: rtl !important;
     unicode-bidi: embed !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
-}}
-@media screen {{
-    body {{
-        zoom: {scale_pct}%;
-    }}
 }}
 .invoice-container {{
     width: {printable_mm}mm !important;
@@ -665,9 +648,10 @@ pub fn build_receipt_html_with_layout(
     );
     body.push_str("</div>\n");
 
+    let clean = layout.sanitized();
     format!(
-        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<title>طباعة الفاتورة #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
-        doc.invoice_id
+        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>طباعة الفاتورة #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        clean.paper_width_mm, clean.printable_width_mm, doc.invoice_id
     )
 }
 
@@ -853,9 +837,10 @@ pub fn build_kitchen_ticket_html_with_layout(
     body.push_str("  </div>\n");
     body.push_str("</div>\n");
 
+    let clean = layout.sanitized();
     format!(
-        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<title>طباعة الطلب #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
-        doc.order_id
+        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>طباعة الطلب #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        clean.paper_width_mm, clean.printable_width_mm, doc.order_id
     )
 }
 
@@ -1029,6 +1014,7 @@ pub fn build_test_slip_html(
     );
 
     format!(
-        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<title>اختبار الطابعة</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}\n</body>\n</html>"
+        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>اختبار الطابعة</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}\n</body>\n</html>",
+        layout.paper_width_mm, layout.printable_width_mm
     )
 }

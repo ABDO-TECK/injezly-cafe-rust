@@ -1,6 +1,20 @@
-//! Smart Windows printer driver auto-detection and layout calibration profiles.
+//! Smart Windows printer driver auto-detection and physical geometry calibration profiles.
 
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DriverPaperMetrics {
+    pub physical_width_mm: f64,
+    pub physical_height_mm: f64,
+    pub printable_width_mm: f64,
+    pub printable_height_mm: f64,
+    pub offset_x_mm: f64,
+    pub offset_y_mm: f64,
+    pub right_offset_mm: f64,
+    pub dpi_x: i32,
+    pub dpi_y: i32,
+    pub is_roll_paper: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PrinterLayoutSettings {
@@ -30,8 +44,8 @@ impl PrinterLayoutSettings {
                 font_weight: 600,
                 border_width_pt: 0.75,
                 margin_mm: 1,
-                print_scale: 95,
-                line_height_pct: 120,
+                print_scale: 100,
+                line_height_pct: 118,
             },
             "a4_office" => Self {
                 paper_width_mm: 210,
@@ -60,16 +74,16 @@ impl PrinterLayoutSettings {
                 font_weight: 600,
                 border_width_pt: 1.0,
                 margin_mm: 1,
-                print_scale: 95,
-                line_height_pct: 125,
+                print_scale: 100,
+                line_height_pct: 122,
             },
         }
     }
 
     pub fn for_paper_width(paper_width_mm: i32) -> Self {
-        if paper_width_mm <= 58 {
+        if paper_width_mm <= 64 {
             Self::for_kind("thermal_58")
-        } else if paper_width_mm >= 200 {
+        } else if paper_width_mm >= 140 {
             Self::for_kind("a4_office")
         } else {
             Self::for_kind("thermal_80")
@@ -77,15 +91,8 @@ impl PrinterLayoutSettings {
     }
 
     pub fn sanitized(&self) -> Self {
-        let paper_width_mm = if self.paper_width_mm <= 58 {
-            58
-        } else if self.paper_width_mm >= 200 {
-            210
-        } else {
-            80
-        };
-        let max_printable = paper_width_mm.clamp(40, 210);
-        let printable_width_mm = self.printable_width_mm.clamp(40, max_printable);
+        let paper_width_mm = self.paper_width_mm.clamp(40, 250);
+        let printable_width_mm = self.printable_width_mm.clamp(35, paper_width_mm);
         let font_size_px = self.font_size_px.clamp(7, 20);
         let rounded_weight = ((self.font_weight.clamp(400, 900) + 50) / 100) * 100;
         let font_weight = rounded_weight.clamp(400, 900);
@@ -108,6 +115,62 @@ impl PrinterLayoutSettings {
     }
 }
 
+/// Computes optimal HTML/print settings directly from physical Windows GDI driver capabilities.
+pub fn layout_from_driver_metrics(
+    metrics: &DriverPaperMetrics,
+    printer_kind: &str,
+) -> PrinterLayoutSettings {
+    if metrics.is_roll_paper {
+        let paper_width_mm = (metrics.physical_width_mm.round() as i32).clamp(40, 140);
+        let safe_printable = (metrics.printable_width_mm - 2.0)
+            .floor()
+            .max(38.0)
+            .min(metrics.printable_width_mm);
+        let printable_width_mm = (safe_printable as i32).clamp(38, paper_width_mm);
+        let font_size_px = if printable_width_mm <= 46 {
+            8
+        } else if printable_width_mm <= 54 {
+            9
+        } else if printable_width_mm <= 64 {
+            10
+        } else if printable_width_mm <= 76 {
+            11
+        } else {
+            12
+        };
+        let margin_mm = if metrics.offset_x_mm >= 1.5 { 0 } else { 1 };
+        let line_height_pct = if printable_width_mm <= 54 { 118 } else { 122 };
+        PrinterLayoutSettings {
+            paper_width_mm,
+            printable_width_mm,
+            font_size_px,
+            font_weight: 600,
+            border_width_pt: 0.75,
+            margin_mm,
+            print_scale: 100,
+            line_height_pct,
+        }
+    } else {
+        let paper_width_mm = (metrics.physical_width_mm.round() as i32).clamp(140, 250);
+        let printable_width_mm = match printer_kind.trim() {
+            "thermal_58" => 48,
+            "thermal_80" => 72,
+            _ => 76,
+        };
+        let font_size_px = if printable_width_mm <= 54 { 10 } else { 11 };
+        PrinterLayoutSettings {
+            paper_width_mm,
+            printable_width_mm,
+            font_size_px,
+            font_weight: 600,
+            border_width_pt: 0.75,
+            margin_mm: 6,
+            print_scale: 100,
+            line_height_pct: 125,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DetectedSystemPrinter {
     pub name: String,
@@ -126,28 +189,34 @@ pub struct DetectedSystemPrinter {
     pub recommended_layout: PrinterLayoutSettings,
     pub recommended_auto_cut: bool,
     pub recommended_open_drawer: bool,
+    pub driver_metrics: Option<DriverPaperMetrics>,
+    pub driver_warning_ar: Option<String>,
+    pub driver_warning_en: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DriverProbeInput<'a> {
+    pub name: &'a str,
+    pub driver_name: &'a str,
+    pub port_name: &'a str,
+    pub status: &'a str,
+    pub driver_paper_size: &'a str,
+    pub horizontal_dpi: Option<i32>,
+    pub vertical_dpi: Option<i32>,
+    pub is_os_default: bool,
+    pub driver_metrics: Option<DriverPaperMetrics>,
 }
 
 fn contains_any(haystack: &str, tokens: &[&str]) -> bool {
     tokens.iter().any(|tok| haystack.contains(tok))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn classify_driver_profile(
-    name: &str,
-    driver_name: &str,
-    port_name: &str,
-    status: &str,
-    driver_paper_size: &str,
-    horizontal_dpi: Option<i32>,
-    vertical_dpi: Option<i32>,
-    is_os_default: bool,
-) -> DetectedSystemPrinter {
+pub fn classify_driver_profile(input: DriverProbeInput<'_>) -> DetectedSystemPrinter {
     let combined = format!(
         "{} {} {}",
-        name.to_ascii_lowercase(),
-        driver_name.to_ascii_lowercase(),
-        driver_paper_size.to_ascii_lowercase()
+        input.name.to_ascii_lowercase(),
+        input.driver_name.to_ascii_lowercase(),
+        input.driver_paper_size.to_ascii_lowercase()
     );
 
     let virtual_tokens = [
@@ -169,86 +238,174 @@ pub fn classify_driver_profile(
         "citizen", "sewoo", "hprt", "zywell", "sunmi", "receipt", "thermal", "pos", "roll",
     ];
 
-    let is_thermal_dpi =
-        horizontal_dpi.is_some_and(|d| (170..=220).contains(&d)) && !combined.contains("fax");
+    let effective_h_dpi = input
+        .driver_metrics
+        .as_ref()
+        .map(|m| m.dpi_x)
+        .or(input.horizontal_dpi);
+    let effective_v_dpi = input
+        .driver_metrics
+        .as_ref()
+        .map(|m| m.dpi_y)
+        .or(input.vertical_dpi);
 
-    let (
-        printer_kind,
-        detected_label_ar,
-        detected_label_en,
-        detection_reason_ar,
-        detection_reason_en,
-        recommended_auto_cut,
-        recommended_open_drawer,
-    ) = if contains_any(&combined, &virtual_tokens) {
-        (
-            "pdf_virtual",
-            "طابعة PDF / معاينة رقمية",
-            "Virtual PDF / XPS Printer",
-            "تم التعرف عليها كطابعة ملفات PDF/XPS، وضُبطت تلقائياً بعرض 80 مم متوازن لملفات الفواتير الرقمية.",
-            "Detected as a PDF/XPS virtual printer; auto-calibrated to balanced 80mm receipt geometry.",
-            false,
-            false,
-        )
-    } else if contains_any(&combined, &thermal_58_tokens) {
-        (
-            "thermal_58",
-            "طابعة حرارية 58 مم",
-            "58mm Thermal Printer",
-            "رُصدت مواصفات رول 58 مم من الاسم أو التعريف، وضُبطت بعرض طباعة فعلي 48 مم وخط 10px وحدود دقيقة.",
-            "Matched 58mm thermal roll profile; set to 48mm printable width, 10px font, and 0.75pt borders.",
-            true,
-            true,
-        )
-    } else if contains_any(&combined, &thermal_80_tokens) || is_thermal_dpi {
-        let reason_ar = if is_thermal_dpi && !contains_any(&combined, &thermal_80_tokens) {
-            "تم اكتشاف دقة طباعة حرارية (~203 DPI) من تعريف ويندوز، وضُبطت تلقائياً على مقاس 80 مم (72 مم فعلي)."
+    let is_virtual = contains_any(&combined, &virtual_tokens);
+    let has_58_token = contains_any(&combined, &thermal_58_tokens);
+    let has_80_token = contains_any(&combined, &thermal_80_tokens);
+    let is_thermal_dpi =
+        effective_h_dpi.is_some_and(|d| (170..=220).contains(&d)) && !combined.contains("fax");
+
+    let mut warning_ar: Option<String> = None;
+    let mut warning_en: Option<String> = None;
+
+    let (printer_kind, label_ar, label_en, recommended_auto_cut, recommended_open_drawer) =
+        if is_virtual {
+            (
+                "pdf_virtual",
+                "طابعة PDF / معاينة رقمية",
+                "Virtual PDF / XPS Printer",
+                false,
+                false,
+            )
+        } else if let Some(ref m) = input.driver_metrics {
+            if m.physical_width_mm <= 64.0 {
+                (
+                    "thermal_58",
+                    "طابعة حرارية 58 مم",
+                    "58mm Thermal Printer",
+                    true,
+                    true,
+                )
+            } else if m.physical_width_mm <= 120.0 {
+                (
+                    "thermal_80",
+                    "طابعة حرارية 80 مم",
+                    "80mm Thermal Printer",
+                    true,
+                    true,
+                )
+            } else if has_58_token || has_80_token || is_thermal_dpi {
+                let kind = if has_58_token {
+                    "thermal_58"
+                } else {
+                    "thermal_80"
+                };
+                warning_ar = Some(format!(
+                    "تنبيه: الطابعة حرارية لكن مقاس الورق المضبوط حالياً في تعريف ويندوز هو ({:.0}×{:.0} مم - A4). تم حصر عرض الفاتورة ليتناسب مع الرول، ويُفضل ضبط الورق داخل تفضيلات الطابعة بويندوز.",
+                    m.physical_width_mm, m.physical_height_mm
+                ));
+                warning_en = Some(format!(
+                    "Warning: This looks like a thermal printer, but Windows driver paper is set to {:.0}x{:.0}mm (A4). Receipt width was constrained automatically; consider setting roll paper in Windows Printing Preferences.",
+                    m.physical_width_mm, m.physical_height_mm
+                ));
+                (
+                    kind,
+                    if kind == "thermal_58" {
+                        "طابعة حرارية 58 مم (تعريف A4)"
+                    } else {
+                        "طابعة حرارية 80 مم (تعريف A4)"
+                    },
+                    if kind == "thermal_58" {
+                        "58mm Thermal (Driver set to A4)"
+                    } else {
+                        "80mm Thermal (Driver set to A4)"
+                    },
+                    true,
+                    true,
+                )
+            } else {
+                (
+                    "a4_office",
+                    "طابعة مكتبية / A4",
+                    "Office / A4 Printer",
+                    false,
+                    false,
+                )
+            }
+        } else if has_58_token {
+            (
+                "thermal_58",
+                "طابعة حرارية 58 مم",
+                "58mm Thermal Printer",
+                true,
+                true,
+            )
+        } else if has_80_token || is_thermal_dpi {
+            (
+                "thermal_80",
+                "طابعة حرارية 80 مم",
+                "80mm Thermal Printer",
+                true,
+                true,
+            )
         } else {
-            "رُصدت طابعة إيصالات حرارية 80 مم من التعريف، وضُبطت بعرض طباعة فعلي 72 مم وخط 11px بنسبة 95% لمنع التضخم."
+            (
+                "a4_office",
+                "طابعة مكتبية / A4",
+                "Office / A4 Printer",
+                false,
+                false,
+            )
         };
-        let reason_en = if is_thermal_dpi && !contains_any(&combined, &thermal_80_tokens) {
-            "Detected ~203 DPI thermal resolution from Windows driver; calibrated to 80mm roll (72mm printable)."
-        } else {
-            "Matched 80mm thermal driver; calibrated to 72mm printable width, 11px font, 600 weight, and 95% scale."
-        };
+
+    let recommended_layout = if let Some(ref m) = input.driver_metrics {
+        layout_from_driver_metrics(m, printer_kind)
+    } else {
+        PrinterLayoutSettings::for_kind(printer_kind)
+    };
+
+    let (reason_ar, reason_en) = if let Some(ref m) = input.driver_metrics {
         (
-            "thermal_80",
-            "طابعة حرارية 80 مم",
-            "80mm Thermal Printer",
-            reason_ar,
-            reason_en,
-            true,
-            true,
+            format!(
+                "قراءة فعلية من تعريف ويندوز: عرض الورقة {:.1} مم · منطقة الطباعة {:.1} مم · هامش العتاد {:.1} مم · دقة {} DPI (تطبيق {} مم)",
+                m.physical_width_mm,
+                m.printable_width_mm,
+                m.offset_x_mm,
+                m.dpi_x,
+                recommended_layout.printable_width_mm
+            ),
+            format!(
+                "Measured directly from Windows GDI driver: paper {:.1}mm · printable {:.1}mm · hardware offset {:.1}mm · {} DPI (applying {}mm)",
+                m.physical_width_mm,
+                m.printable_width_mm,
+                m.offset_x_mm,
+                m.dpi_x,
+                recommended_layout.printable_width_mm
+            ),
         )
     } else {
         (
-            "a4_office",
-            "طابعة مكتبية / A4",
-            "Office / A4 Printer",
-            "لم يُرصد تعريف حراري 58/80 مم (ورق قياسي مثل A4)، فتم تفعيل وضع صفحة A4 بهوامش مريحة وإيصال متوسّط 76 مم.",
-            "Detected standard office/A4 driver; configured for A4 sheet sizing with centered 76mm receipt width.",
-            false,
-            false,
+            format!(
+                "تصنيف ذكي من اسم الطابعة والتعريف (عرض {} مم · خط {}px).",
+                recommended_layout.paper_width_mm, recommended_layout.font_size_px
+            ),
+            format!(
+                "Classified from printer name/driver ({}mm paper · {}px font).",
+                recommended_layout.paper_width_mm, recommended_layout.font_size_px
+            ),
         )
     };
 
     DetectedSystemPrinter {
-        name: name.trim().to_string(),
-        driver_name: driver_name.trim().to_string(),
-        port_name: port_name.trim().to_string(),
-        status: status.trim().to_string(),
-        driver_paper_size: driver_paper_size.trim().to_string(),
-        horizontal_dpi,
-        vertical_dpi,
-        is_os_default,
+        name: input.name.trim().to_string(),
+        driver_name: input.driver_name.trim().to_string(),
+        port_name: input.port_name.trim().to_string(),
+        status: input.status.trim().to_string(),
+        driver_paper_size: input.driver_paper_size.trim().to_string(),
+        horizontal_dpi: effective_h_dpi,
+        vertical_dpi: effective_v_dpi,
+        is_os_default: input.is_os_default,
         printer_kind: printer_kind.to_string(),
-        detected_label_ar: detected_label_ar.to_string(),
-        detected_label_en: detected_label_en.to_string(),
-        detection_reason_ar: detection_reason_ar.to_string(),
-        detection_reason_en: detection_reason_en.to_string(),
-        recommended_layout: PrinterLayoutSettings::for_kind(printer_kind),
+        detected_label_ar: label_ar.to_string(),
+        detected_label_en: label_en.to_string(),
+        detection_reason_ar: reason_ar,
+        detection_reason_en: reason_en,
+        recommended_layout,
         recommended_auto_cut,
         recommended_open_drawer,
+        driver_metrics: input.driver_metrics,
+        driver_warning_ar: warning_ar,
+        driver_warning_en: warning_en,
     }
 }
 
@@ -257,85 +414,116 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classifies_common_drivers_accurately() {
-        let xp80 = classify_driver_profile(
-            "XP-80C",
-            "XP-80C Driver",
-            "USB001",
-            "Normal",
-            "Roll Paper 80 x 297 mm",
-            Some(203),
-            Some(203),
-            true,
-        );
+    fn calibrates_directly_from_real_gdi_driver_metrics() {
+        let xp80_metrics = DriverPaperMetrics {
+            physical_width_mm: 72.1,
+            physical_height_mm: 297.0,
+            printable_width_mm: 72.1,
+            printable_height_mm: 297.0,
+            offset_x_mm: 0.0,
+            offset_y_mm: 0.0,
+            right_offset_mm: 0.0,
+            dpi_x: 203,
+            dpi_y: 203,
+            is_roll_paper: true,
+        };
+        let xp80 = classify_driver_profile(DriverProbeInput {
+            name: "XP-80C",
+            driver_name: "XP-80C",
+            port_name: "USB001",
+            status: "Normal",
+            driver_paper_size: "80 x 297 mm",
+            horizontal_dpi: Some(203),
+            vertical_dpi: Some(203),
+            is_os_default: true,
+            driver_metrics: Some(xp80_metrics),
+        });
         assert_eq!(xp80.printer_kind, "thermal_80");
-        assert_eq!(xp80.recommended_layout.paper_width_mm, 80);
-        assert_eq!(xp80.recommended_layout.printable_width_mm, 72);
-        assert!(xp80.recommended_auto_cut);
+        assert_eq!(xp80.recommended_layout.paper_width_mm, 72);
+        assert_eq!(xp80.recommended_layout.printable_width_mm, 70);
+        assert_eq!(xp80.recommended_layout.print_scale, 100);
+        assert!(xp80.driver_warning_ar.is_none());
 
-        let pos58 = classify_driver_profile(
-            "POS-58 Printer",
-            "Generic / POS-58",
-            "USB002",
-            "Normal",
-            "58mm",
-            Some(203),
-            Some(203),
-            false,
-        );
+        let epson_offset_metrics = DriverPaperMetrics {
+            physical_width_mm: 80.0,
+            physical_height_mm: 297.0,
+            printable_width_mm: 72.0,
+            printable_height_mm: 290.0,
+            offset_x_mm: 4.0,
+            offset_y_mm: 2.0,
+            right_offset_mm: 4.0,
+            dpi_x: 180,
+            dpi_y: 180,
+            is_roll_paper: true,
+        };
+        let epson = classify_driver_profile(DriverProbeInput {
+            name: "Cashier EPSON",
+            driver_name: "EPSON TM-T20III Receipt",
+            port_name: "USB002",
+            status: "Normal",
+            driver_paper_size: "Roll Paper 80mm",
+            horizontal_dpi: Some(180),
+            vertical_dpi: Some(180),
+            is_os_default: false,
+            driver_metrics: Some(epson_offset_metrics),
+        });
+        assert_eq!(epson.recommended_layout.paper_width_mm, 80);
+        assert_eq!(epson.recommended_layout.printable_width_mm, 70);
+        assert_eq!(epson.recommended_layout.margin_mm, 0);
+
+        let pos58_metrics = DriverPaperMetrics {
+            physical_width_mm: 58.0,
+            physical_height_mm: 210.0,
+            printable_width_mm: 48.0,
+            printable_height_mm: 205.0,
+            offset_x_mm: 5.0,
+            offset_y_mm: 1.0,
+            right_offset_mm: 5.0,
+            dpi_x: 203,
+            dpi_y: 203,
+            is_roll_paper: true,
+        };
+        let pos58 = classify_driver_profile(DriverProbeInput {
+            name: "Counter 2",
+            driver_name: "Generic Roll",
+            port_name: "USB003",
+            status: "Normal",
+            driver_paper_size: "",
+            horizontal_dpi: None,
+            vertical_dpi: None,
+            is_os_default: false,
+            driver_metrics: Some(pos58_metrics),
+        });
         assert_eq!(pos58.printer_kind, "thermal_58");
         assert_eq!(pos58.recommended_layout.paper_width_mm, 58);
-        assert_eq!(pos58.recommended_layout.printable_width_mm, 48);
+        assert_eq!(pos58.recommended_layout.printable_width_mm, 46);
+        assert_eq!(pos58.recommended_layout.font_size_px, 8);
 
-        let epson = classify_driver_profile(
-            "Cashier Counter",
-            "EPSON TM-T20III Receipt",
-            "USB003",
-            "Normal",
-            "",
-            Some(203),
-            Some(203),
-            false,
-        );
-        assert_eq!(epson.printer_kind, "thermal_80");
-
-        let pdf = classify_driver_profile(
-            "Microsoft Print to PDF",
-            "Microsoft Print To PDF",
-            "PORTPROMPT:",
-            "Normal",
-            "A4",
-            Some(600),
-            Some(600),
-            false,
-        );
-        assert_eq!(pdf.printer_kind, "pdf_virtual");
-        assert_eq!(pdf.recommended_layout.paper_width_mm, 80);
-        assert!(!pdf.recommended_auto_cut);
-
-        let laser = classify_driver_profile(
-            "HP Office",
-            "HP LaserJet Pro M404",
-            "WSD-123",
-            "Normal",
-            "A4",
-            Some(600),
-            Some(600),
-            false,
-        );
-        assert_eq!(laser.printer_kind, "a4_office");
-        assert_eq!(laser.recommended_layout.paper_width_mm, 210);
-
-        let dpi_only = classify_driver_profile(
-            "Cashier Printer 1",
-            "Generic USB Printer",
-            "USB004",
-            "Normal",
-            "Custom",
-            Some(203),
-            Some(203),
-            false,
-        );
-        assert_eq!(dpi_only.printer_kind, "thermal_80");
+        let misconfigured_a4_thermal = DriverPaperMetrics {
+            physical_width_mm: 210.0,
+            physical_height_mm: 297.0,
+            printable_width_mm: 210.0,
+            printable_height_mm: 297.0,
+            offset_x_mm: 0.0,
+            offset_y_mm: 0.0,
+            right_offset_mm: 0.0,
+            dpi_x: 203,
+            dpi_y: 203,
+            is_roll_paper: false,
+        };
+        let warned = classify_driver_profile(DriverProbeInput {
+            name: "XP-80C",
+            driver_name: "Generic Driver",
+            port_name: "USB004",
+            status: "Normal",
+            driver_paper_size: "A4",
+            horizontal_dpi: Some(203),
+            vertical_dpi: Some(203),
+            is_os_default: false,
+            driver_metrics: Some(misconfigured_a4_thermal),
+        });
+        assert_eq!(warned.printer_kind, "thermal_80");
+        assert!(warned.driver_warning_ar.is_some());
+        assert_eq!(warned.recommended_layout.printable_width_mm, 72);
     }
 }

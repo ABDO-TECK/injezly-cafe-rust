@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Alert,
   Badge,
@@ -17,6 +17,7 @@ import {
   apiClient,
   ApiError,
   type DetectedSystemPrinter,
+  type DriverPaperMetrics,
   type NodeInfoPayload,
   type PrintDispatchPayload,
   type PrintJobRecord,
@@ -86,6 +87,16 @@ function fmtUptime(seconds: number): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function base64ToPdfBlobUrl(b64: string): string {
+  const raw = window.atob(b64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    bytes[i] = raw.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  return URL.createObjectURL(blob);
+}
+
 export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceViewProps) {
   const { lang, t } = useI18n();
   const { pushToast } = useToast();
@@ -125,7 +136,13 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
 
   const [previewSampleType, setPreviewSampleType] = useState<'receipt' | 'kitchen'>('receipt');
   const [previewHtml, setPreviewHtml] = useState<string>('');
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [previewEngine, setPreviewEngine] = useState<string>('html-fallback');
+  const [liveDriverMetrics, setLiveDriverMetrics] = useState<DriverPaperMetrics | null>(null);
+  const [appliedLayout, setAppliedLayout] = useState<PrinterLayoutSettings | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [testingFromModal, setTestingFromModal] = useState(false);
+  const pdfUrlRef = useRef<string | null>(null);
 
   const [previewDispatch, setPreviewDispatch] = useState<PrintDispatchPayload | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PrinterRecord | null>(null);
@@ -212,6 +229,15 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
   );
 
   useEffect(() => {
+    return () => {
+      if (pdfUrlRef.current) {
+        URL.revokeObjectURL(pdfUrlRef.current);
+        pdfUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!dialogOpen || !branchId) return;
     let active = true;
     const timer = window.setTimeout(async () => {
@@ -220,10 +246,30 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
         const res = await apiClient.previewPrinterLayout({
           branch_id: branchId,
           sample_type: previewSampleType,
+          printer_name: connType === 'windows_spooler' && target.trim() ? target.trim() : undefined,
+          auto_layout: autoLayout,
+          printer_kind: printerKind,
           layout,
         });
         if (active) {
           setPreviewHtml(res.html);
+          setPreviewEngine(res.preview_engine ?? 'html-fallback');
+          setLiveDriverMetrics(res.driver_metrics ?? selectedDetected?.driver_metrics ?? null);
+          setAppliedLayout(res.applied_layout ?? null);
+          if (res.pdf_base64) {
+            const nextUrl = base64ToPdfBlobUrl(res.pdf_base64);
+            if (pdfUrlRef.current) {
+              URL.revokeObjectURL(pdfUrlRef.current);
+            }
+            pdfUrlRef.current = nextUrl;
+            setPdfBlobUrl(nextUrl);
+          } else {
+            if (pdfUrlRef.current) {
+              URL.revokeObjectURL(pdfUrlRef.current);
+              pdfUrlRef.current = null;
+            }
+            setPdfBlobUrl(null);
+          }
         }
       } catch {
         // Keep last preview rendered on transient error
@@ -238,7 +284,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       active = false;
       window.clearTimeout(timer);
     };
-  }, [dialogOpen, branchId, previewSampleType, layout]);
+  }, [dialogOpen, branchId, previewSampleType, layout, target, connType, autoLayout, printerKind, selectedDetected]);
 
   function applyDetectedProfile(det: DetectedSystemPrinter, targetRole: PrinterRole) {
     setTarget(det.name);
@@ -340,37 +386,43 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     pushToast(t('تمت استعادة الضبط التلقائي حسب تعريف الطابعة', 'Restored smart driver calibration'), 'good');
   }
 
+  function buildUpsertPayload() {
+    if (!branchId) return null;
+    const effective = autoLayout && appliedLayout ? appliedLayout : layout;
+    return {
+      branch_id: branchId,
+      name: name.trim(),
+      role,
+      connection_type: connType,
+      print_mode: printMode,
+      target: connType === 'preview_only' ? '' : target.trim(),
+      paper_width_mm: effective.paper_width_mm,
+      copies: Number(copies) || 1,
+      auto_cut: autoCut,
+      open_cash_drawer: openDrawer,
+      auto_print: autoPrint,
+      is_default: isDefault,
+      is_active: isActive,
+      codepage: Number(codepage) || 0,
+      driver_name: driverName.trim(),
+      printer_kind: printerKind,
+      auto_layout: autoLayout,
+      printable_width_mm: effective.printable_width_mm,
+      font_size_px: effective.font_size_px,
+      font_weight: effective.font_weight,
+      border_width_pt: effective.border_width_pt,
+      margin_mm: effective.margin_mm,
+      print_scale: effective.print_scale,
+      line_height_pct: effective.line_height_pct,
+    };
+  }
+
   async function handleSavePrinter(e: FormEvent) {
     e.preventDefault();
-    if (!branchId) return;
+    const payload = buildUpsertPayload();
+    if (!payload) return;
     setSubmitting(true);
     try {
-      const payload = {
-        branch_id: branchId,
-        name: name.trim(),
-        role,
-        connection_type: connType,
-        print_mode: printMode,
-        target: connType === 'preview_only' ? '' : target.trim(),
-        paper_width_mm: layout.paper_width_mm,
-        copies: Number(copies) || 1,
-        auto_cut: autoCut,
-        open_cash_drawer: openDrawer,
-        auto_print: autoPrint,
-        is_default: isDefault,
-        is_active: isActive,
-        codepage: Number(codepage) || 0,
-        driver_name: driverName.trim(),
-        printer_kind: printerKind,
-        auto_layout: autoLayout,
-        printable_width_mm: layout.printable_width_mm,
-        font_size_px: layout.font_size_px,
-        font_weight: layout.font_weight,
-        border_width_pt: layout.border_width_pt,
-        margin_mm: layout.margin_mm,
-        print_scale: layout.print_scale,
-        line_height_pct: layout.line_height_pct,
-      };
       if (editing) {
         await apiClient.updatePrinter(editing.id, payload);
         pushToast(t('تم حفظ تعديلات الطابعة والمقاسات', 'Printer & layout updated'), 'good');
@@ -384,6 +436,35 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ الطابعة', 'Failed to save printer'), 'bad');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleSaveAndTestPrinter() {
+    const payload = buildUpsertPayload();
+    if (!payload || !branchId) return;
+    if (!payload.name) {
+      pushToast(t('أدخل اسم الطابعة أولاً', 'Enter a printer name first'), 'warn');
+      return;
+    }
+    setTestingFromModal(true);
+    try {
+      const saved = editing
+        ? await apiClient.updatePrinter(editing.id, payload)
+        : await apiClient.createPrinter(payload);
+      setEditing(saved);
+      const res = await apiClient.testPrinter(saved.id, { branch_id: branchId });
+      setPreviewDispatch(res);
+      pushToast(
+        res.dispatched_hardware
+          ? t(`تم الحفظ وإرسال ورقة اختبار إلى ${saved.name}`, `Saved & sent test print to ${saved.name}`)
+          : t(`تم الحفظ ومعاينة ورقة الاختبار (${saved.name})`, `Saved & rendered test slip (${saved.name})`),
+        'good',
+      );
+      await loadAll();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر الحفظ أو اختبار الطباعة', 'Save & test print failed'), 'bad');
+    } finally {
+      setTestingFromModal(false);
     }
   }
 
@@ -668,6 +749,12 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   {lang === 'ar' ? det.detection_reason_ar : det.detection_reason_en}
                 </div>
 
+                {(lang === 'ar' ? det.driver_warning_ar : det.driver_warning_en) && (
+                  <Alert tone="warn">
+                    {lang === 'ar' ? det.driver_warning_ar : det.driver_warning_en}
+                  </Alert>
+                )}
+
                 <div className="prn-spec-pills">
                   <span className="prn-spec-pill">
                     {t('ورق', 'Paper')}: {det.recommended_layout.paper_width_mm === 210 ? 'A4' : `${det.recommended_layout.paper_width_mm}mm`}
@@ -681,6 +768,11 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   <span className="prn-spec-pill">
                     {t('حجم', 'Scale')}: {det.recommended_layout.print_scale}%
                   </span>
+                  {det.driver_metrics && (
+                    <span className="prn-spec-pill">
+                      {det.driver_metrics.dpi_x} DPI
+                    </span>
+                  )}
                 </div>
 
                 <div className="prn-detected-actions">
@@ -819,7 +911,17 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
             <Button variant="secondary" onClick={() => setDialogOpen(false)}>
               {t('إلغاء', 'Cancel')}
             </Button>
-            <Button type="submit" form="prn-upsert-form" variant="primary" loading={submitting}>
+            <Button
+              type="button"
+              variant="secondary"
+              icon="printer"
+              loading={testingFromModal}
+              disabled={submitting}
+              onClick={() => void handleSaveAndTestPrinter()}
+            >
+              {t('حفظ واختبار الطباعة', 'Save & Test Print')}
+            </Button>
+            <Button type="submit" form="prn-upsert-form" variant="primary" loading={submitting} disabled={testingFromModal}>
               {t('حفظ الإعدادات', 'Save Printer')}
             </Button>
           </>
@@ -938,6 +1040,12 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 </div>
               </div>
 
+              {selectedDetected && (lang === 'ar' ? selectedDetected.driver_warning_ar : selectedDetected.driver_warning_en) && (
+                <Alert tone="warn">
+                  {lang === 'ar' ? selectedDetected.driver_warning_ar : selectedDetected.driver_warning_en}
+                </Alert>
+              )}
+
               {autoLayout ? (
                 <div style={{ display: 'grid', gap: 8 }}>
                   <Alert tone="info">
@@ -946,29 +1054,36 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                         ? `${selectedDetected.detected_label_ar}: ${selectedDetected.detection_reason_ar}`
                         : `${selectedDetected.detected_label_en}: ${selectedDetected.detection_reason_en}`
                       : t(
-                          'يتم استخدام الضبط القياسي المتوازن حسب نوع الطابعة المحدد.',
-                          'Using balanced smart defaults for this printer profile.',
+                          'يتم استخدام الضبط التلقائي المحسوب مباشرة من أبعاد تعريف الطابعة الفعلي.',
+                          'Calibrated dynamically from live OS printer driver geometry.',
                         )}
                   </Alert>
                   <div className="prn-spec-pills">
-                    <span className="prn-spec-pill">
-                      {t('الورق', 'Paper')}: {layout.paper_width_mm === 210 ? 'A4' : `${layout.paper_width_mm}mm`}
-                    </span>
-                    <span className="prn-spec-pill">
-                      {t('عرض الطباعة', 'Printable')}: {layout.printable_width_mm}mm
-                    </span>
-                    <span className="prn-spec-pill">
-                      {t('الخط', 'Font')}: {layout.font_size_px}px
-                    </span>
-                    <span className="prn-spec-pill">
-                      {t('السمك', 'Weight')}: {layout.font_weight}
-                    </span>
-                    <span className="prn-spec-pill">
-                      {t('الحدود', 'Border')}: {layout.border_width_pt}pt
-                    </span>
-                    <span className="prn-spec-pill">
-                      {t('التكبير', 'Scale')}: {layout.print_scale}%
-                    </span>
+                    {(() => {
+                      const shown = appliedLayout ?? layout;
+                      return (
+                        <>
+                          <span className="prn-spec-pill">
+                            {t('الورق', 'Paper')}: {shown.paper_width_mm === 210 ? 'A4' : `${shown.paper_width_mm}mm`}
+                          </span>
+                          <span className="prn-spec-pill">
+                            {t('عرض الطباعة', 'Printable')}: {shown.printable_width_mm}mm
+                          </span>
+                          <span className="prn-spec-pill">
+                            {t('الخط', 'Font')}: {shown.font_size_px}px
+                          </span>
+                          <span className="prn-spec-pill">
+                            {t('السمك', 'Weight')}: {shown.font_weight}
+                          </span>
+                          <span className="prn-spec-pill">
+                            {t('الحدود', 'Border')}: {shown.border_width_pt}pt
+                          </span>
+                          <span className="prn-spec-pill">
+                            {t('التكبير', 'Scale')}: {shown.print_scale}%
+                          </span>
+                        </>
+                      );
+                    })()}
                   </div>
                   <div>
                     <Button size="compact" variant="secondary" onClick={() => setAutoLayout(false)}>
@@ -983,15 +1098,28 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                       {t('نوع وحجم الورق', 'Paper Type & Roll Width')}
                     </div>
                     <div className="prn-segmented">
-                      {(
-                        [
-                          { kind: 'thermal_58', width: 58, ar: 'رول 58 مم', en: '58mm Roll' },
-                          { kind: 'thermal_80', width: 80, ar: 'رول 80 مم', en: '80mm Roll' },
-                          { kind: 'a4_office', width: 210, ar: 'ورق مكتبي A4', en: 'A4 Sheet' },
-                        ] as const
-                      ).map((preset) => (
+                      {[
+                        { kind: 'thermal_58' as const, width: 58, ar: 'رول 58 مم', en: '58mm Roll' },
+                        ...(liveDriverMetrics &&
+                        Math.round(liveDriverMetrics.physical_width_mm) >= 40 &&
+                        Math.round(liveDriverMetrics.physical_width_mm) <= 120 &&
+                        ![58, 80, 210].includes(Math.round(liveDriverMetrics.physical_width_mm))
+                          ? [
+                              {
+                                kind: (Math.round(liveDriverMetrics.physical_width_mm) <= 62
+                                  ? 'thermal_58'
+                                  : 'thermal_80') as PrinterKind,
+                                width: Math.round(liveDriverMetrics.physical_width_mm),
+                                ar: `درايفر ${Math.round(liveDriverMetrics.physical_width_mm)} مم`,
+                                en: `Driver ${Math.round(liveDriverMetrics.physical_width_mm)}mm`,
+                              },
+                            ]
+                          : []),
+                        { kind: 'thermal_80' as const, width: 80, ar: 'رول 80 مم', en: '80mm Roll' },
+                        { kind: 'a4_office' as const, width: 210, ar: 'ورق مكتبي A4', en: 'A4 Sheet' },
+                      ].map((preset) => (
                         <button
-                          key={preset.kind}
+                          key={`${preset.kind}-${preset.width}`}
                           type="button"
                           className={`prn-seg-btn${layout.paper_width_mm === preset.width ? ' is-active' : ''}`}
                           onClick={() => {
@@ -1000,10 +1128,10 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                               ...prev,
                               paper_width_mm: preset.width,
                               printable_width_mm:
-                                preset.width === 58
+                                preset.width <= 58
                                   ? Math.min(prev.printable_width_mm, 54)
-                                  : preset.width === 80
-                                    ? Math.min(Math.max(prev.printable_width_mm, 60), 78)
+                                  : preset.width < 200
+                                    ? Math.min(Math.max(prev.printable_width_mm, 50), preset.width - 2)
                                     : Math.max(prev.printable_width_mm, 76),
                             }));
                           }}
@@ -1017,12 +1145,33 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   <div className="prn-slider-grid">
                     <label className="prn-slider-field">
                       <span className="prn-slider-head">
+                        <span>{t('عرض الورقة الإجمالي', 'Paper Roll Width')}</span>
+                        <strong>{layout.paper_width_mm} mm</strong>
+                      </span>
+                      <input
+                        type="range"
+                        min={40}
+                        max={250}
+                        step={1}
+                        value={layout.paper_width_mm}
+                        onChange={(e) => {
+                          const pw = Number(e.target.value);
+                          setLayout((prev) => ({
+                            ...prev,
+                            paper_width_mm: pw,
+                            printable_width_mm: Math.min(prev.printable_width_mm, pw),
+                          }));
+                        }}
+                      />
+                    </label>
+                    <label className="prn-slider-field">
+                      <span className="prn-slider-head">
                         <span>{t('عرض الطباعة الفعلي', 'Printable Width')}</span>
                         <strong>{layout.printable_width_mm} mm</strong>
                       </span>
                       <input
                         type="range"
-                        min={40}
+                        min={35}
                         max={layout.paper_width_mm}
                         step={1}
                         value={Math.min(layout.printable_width_mm, layout.paper_width_mm)}
@@ -1206,7 +1355,14 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
           {/* Right Column: Live Receipt / Kitchen Ticket Preview */}
           <aside className="prn-preview-pane">
             <div className="prn-preview-head">
-              <strong style={{ fontSize: 13.5 }}>{t('معاينة فورية لشكل الورقة', 'Live Paper Preview')}</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 13.5 }}>{t('معاينة فورية لشكل الورقة', 'Live Paper Preview')}</strong>
+                <Badge tone={previewEngine === 'webview2-driver-pdf' && pdfBlobUrl ? 'good' : 'neutral'}>
+                  {previewEngine === 'webview2-driver-pdf' && pdfBlobUrl
+                    ? t('WYSIWYG مطابق 100% للدرايفر', '100% Driver-Exact PDF')
+                    : t('معاينة HTML تقريبية', 'HTML Fallback')}
+                </Badge>
+              </div>
               <div className="prn-segmented" style={{ width: 'auto' }}>
                 <button
                   type="button"
@@ -1227,24 +1383,64 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
               </div>
             </div>
 
+            {liveDriverMetrics && (
+              <div className="prn-driver-strip">
+                <span>
+                  {t('ورقة الدرايفر', 'Driver Sheet')}:{' '}
+                  <strong>
+                    {liveDriverMetrics.physical_width_mm.toFixed(1)}×{liveDriverMetrics.physical_height_mm.toFixed(0)}mm
+                  </strong>
+                </span>
+                <span>
+                  {t('القابل للطباعة', 'Printable')}:{' '}
+                  <strong>{liveDriverMetrics.printable_width_mm.toFixed(1)}mm</strong>
+                </span>
+                <span>
+                  {t('دقة', 'DPI')}: <strong>{liveDriverMetrics.dpi_x}</strong>
+                </span>
+                <span>
+                  {t('هامش العتاد', 'HW Offset')}:{' '}
+                  <strong>
+                    L {liveDriverMetrics.offset_x_mm.toFixed(1)} / R {liveDriverMetrics.right_offset_mm.toFixed(1)}mm
+                  </strong>
+                </span>
+              </div>
+            )}
+
             <div className="prn-html-frame-wrap">
-              <iframe
-                title="Live Layout Calibration Preview"
-                className="prn-html-frame"
-                style={{
-                  width: layout.paper_width_mm <= 58 ? 235 : layout.paper_width_mm >= 200 ? 360 : 320,
-                }}
-                srcDoc={previewHtml}
-              />
+              {previewEngine === 'webview2-driver-pdf' && pdfBlobUrl ? (
+                <iframe
+                  title="Live WYSIWYG Driver PDF Preview"
+                  className="prn-pdf-frame"
+                  src={`${pdfBlobUrl}#toolbar=0&navpanes=0&view=FitH`}
+                />
+              ) : (
+                <iframe
+                  title="Live Layout Calibration Preview"
+                  className="prn-html-frame"
+                  style={{
+                    width:
+                      (appliedLayout ?? layout).paper_width_mm <= 58
+                        ? 235
+                        : (appliedLayout ?? layout).paper_width_mm >= 200
+                          ? 360
+                          : 320,
+                  }}
+                  srcDoc={previewHtml}
+                />
+              )}
             </div>
 
             <div className="ids-muted" style={{ fontSize: 11.5, textAlign: 'center' }}>
               {previewLoading
-                ? t('جاري تحديث المعاينة...', 'Updating preview...')
-                : t(
-                    `عرض الورق: ${layout.paper_width_mm === 210 ? 'A4' : `${layout.paper_width_mm}mm`} · الطباعة الفعلية: ${layout.printable_width_mm}mm · الحجم: ${layout.print_scale}%`,
-                    `Paper: ${layout.paper_width_mm === 210 ? 'A4' : `${layout.paper_width_mm}mm`} · Printable: ${layout.printable_width_mm}mm · Scale: ${layout.print_scale}%`,
-                  )}
+                ? t('جاري تحديث المعاينة من محرك الدرايفر...', 'Rendering driver preview...')
+                : (() => {
+                    const shown = autoLayout && appliedLayout ? appliedLayout : layout;
+                    return t(
+                      `عرض الورق: ${shown.paper_width_mm === 210 ? 'A4' : `${shown.paper_width_mm}mm`} · الطباعة الفعلية: ${shown.printable_width_mm}mm · الحجم: ${shown.print_scale}%`,
+                      `Paper: ${shown.paper_width_mm === 210 ? 'A4' : `${shown.paper_width_mm}mm`} · Printable: ${shown.printable_width_mm}mm · Scale: ${shown.print_scale}%`,
+                    );
+                  })()}
             </div>
           </aside>
         </div>

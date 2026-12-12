@@ -1719,6 +1719,9 @@ export const apiClient = {
   previewPrinterLayout: (payload: {
     branch_id?: number | null;
     sample_type: 'receipt' | 'kitchen';
+    printer_name?: string;
+    auto_layout?: boolean;
+    printer_kind?: PrinterKind;
     layout: PrinterLayoutSettings;
   }) =>
     apiFetch<PrintHtmlPreviewPayload>('/api/v1/printers/preview-layout', {
@@ -1837,6 +1840,19 @@ export interface PrinterLayoutSettings {
   line_height_pct: number;
 }
 
+export interface DriverPaperMetrics {
+  physical_width_mm: number;
+  physical_height_mm: number;
+  printable_width_mm: number;
+  printable_height_mm: number;
+  offset_x_mm: number;
+  offset_y_mm: number;
+  right_offset_mm: number;
+  dpi_x: number;
+  dpi_y: number;
+  is_roll_paper: boolean;
+}
+
 export interface DetectedSystemPrinter {
   name: string;
   driver_name: string;
@@ -1854,6 +1870,9 @@ export interface DetectedSystemPrinter {
   recommended_layout: PrinterLayoutSettings;
   recommended_auto_cut: boolean;
   recommended_open_drawer: boolean;
+  driver_metrics?: DriverPaperMetrics | null;
+  driver_warning_ar?: string | null;
+  driver_warning_en?: string | null;
 }
 
 export interface NodeInfoPayload {
@@ -1962,6 +1981,10 @@ export interface PrintHtmlPreviewPayload {
   html: string;
   paper_width_mm: number;
   title: string;
+  pdf_base64?: string | null;
+  preview_engine?: string;
+  driver_metrics?: DriverPaperMetrics | null;
+  applied_layout?: PrinterLayoutSettings | null;
 }
 
 export interface PrintActionPayload {

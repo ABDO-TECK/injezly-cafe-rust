@@ -3,7 +3,8 @@ use axum::http::{header::AUTHORIZATION, header::CONTENT_TYPE, Request, StatusCod
 use cafe_api::{build_router, AppState};
 use cafe_db::{run_migrations, seed::seed_defaults, system_repo};
 use cafe_printer::{
-    DispatchOutcome, HtmlPrintBackend, HtmlPrintFuture, HtmlPrintRequest, PrinterError,
+    DispatchOutcome, HtmlPrintBackend, HtmlPrintFuture, HtmlPrintRequest, PdfPreviewFuture,
+    PrinterError,
 };
 use cafe_security::activation::{generate_serial, read_hardware_fingerprint};
 use cafe_security::password::hash_password;
@@ -29,6 +30,10 @@ impl HtmlPrintBackend for MockHtmlPrintEngine {
                 bytes_sent: bytes,
             })
         })
+    }
+
+    fn render_pdf_preview(&self, _request: HtmlPrintRequest) -> PdfPreviewFuture {
+        Box::pin(async { Ok(b"%PDF-1.4\n%%EOF".to_vec()) })
     }
 
     fn backend_name(&self) -> &'static str {
@@ -165,7 +170,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     let mock_engine = Arc::new(MockHtmlPrintEngine::default());
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.14",
+        "0.2.0-beta.15",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )
@@ -344,7 +349,8 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
             .find(|r| r.html.contains("powered by injezly") && r.html.contains("طريقة الدفع"))
             .expect("receipt HTML job captured");
         assert!(receipt_job.html.contains("dir=\"rtl\""));
-        assert!(receipt_job.html.contains("size: 80mm auto;"));
+        assert!(receipt_job.html.contains("injezly-paper-mm\" content=\"80\""));
+        assert!(receipt_job.html.contains("margin: 0 !important;"));
         assert!(receipt_job.html.contains("width: 72mm !important;"));
         assert!(receipt_job.html.contains("font-size: 14.52px !important;"));
         assert!(receipt_job.html.contains("font-size: 12.65px !important;"));
@@ -382,7 +388,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     assert!(receipt_html_json["html"]
         .as_str()
         .unwrap()
-        .contains("size: 58mm auto;"));
+        .contains("injezly-paper-mm\" content=\"58\""));
 
     let kitchen_html_resp = api_call(
         &state,
@@ -437,10 +443,12 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         .await;
         assert_eq!(preview_resp.status(), StatusCode::OK);
         let preview_json = body_json(preview_resp).await;
+        assert_eq!(preview_json["preview_engine"], "webview2-driver-pdf");
+        assert!(!preview_json["pdf_base64"].as_str().unwrap_or("").is_empty());
         let preview_html = preview_json["html"].as_str().unwrap();
+        assert!(preview_html.contains("injezly-paper-mm\" content=\"80\""));
         assert!(preview_html.contains("width: 68mm !important;"));
         assert!(preview_html.contains("0.75pt solid #000000"));
-        assert!(preview_html.contains("zoom: 90%;"));
     }
 
     let update_resp = api_call(
@@ -455,7 +463,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
             "connection_type": "windows_spooler",
             "print_mode": "html_silent",
             "target": "EPSON-TM-T20III-MOCK",
-            "paper_width_mm": 80,
+            "paper_width_mm": 72,
             "copies": 1,
             "auto_cut": true,
             "open_cash_drawer": false,
@@ -502,7 +510,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     // 7. Failing backend records a failed print_job and returns 422
     let failing_state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.14",
+        "0.2.0-beta.15",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

@@ -2,8 +2,8 @@
 //! and OS printer + LAN IPv4 discovery helpers.
 
 #[cfg(windows)]
-use crate::driver_profile::classify_driver_profile;
-use crate::driver_profile::DetectedSystemPrinter;
+use crate::driver_profile::{classify_driver_profile, DriverProbeInput};
+use crate::driver_profile::{DetectedSystemPrinter, DriverPaperMetrics};
 use std::future::Future;
 use std::net::UdpSocket;
 use std::pin::Pin;
@@ -52,15 +52,26 @@ pub struct HtmlPrintRequest {
     pub print_scale: i32,
     pub copies: u8,
     pub document_title: String,
+    pub driver_metrics: Option<DriverPaperMetrics>,
 }
 
 pub type HtmlPrintFuture =
     Pin<Box<dyn Future<Output = Result<DispatchOutcome, PrinterError>> + Send>>;
 
+pub type PdfPreviewFuture = Pin<Box<dyn Future<Output = Result<Vec<u8>, PrinterError>> + Send>>;
+
 /// Platform-provided silent HTML printer engine (embedded WebView2 on Windows desktop).
 pub trait HtmlPrintBackend: Send + Sync {
     fn print_html(&self, request: HtmlPrintRequest) -> HtmlPrintFuture;
     fn backend_name(&self) -> &'static str;
+
+    fn render_pdf_preview(&self, _request: HtmlPrintRequest) -> PdfPreviewFuture {
+        Box::pin(async {
+            Err(PrinterError::UnsupportedPlatform(
+                "معاينة PDF المطابقة لمحرك الطباعة متاحة داخل تطبيق سطح المكتب فقط".to_string(),
+            ))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +220,97 @@ mod win_spooler {
     use std::process::Command;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const HORZRES: i32 = 8;
+    const VERTRES: i32 = 10;
+    const LOGPIXELSX: i32 = 88;
+    const LOGPIXELSY: i32 = 90;
+    const PHYSICALWIDTH: i32 = 110;
+    const PHYSICALHEIGHT: i32 = 111;
+    const PHYSICALOFFSETX: i32 = 112;
+    const PHYSICALOFFSETY: i32 = 113;
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateDCW(
+            pwsz_driver: *const u16,
+            pwsz_device: *const u16,
+            psz_port: *const u16,
+            pdm: *const c_void,
+        ) -> *mut c_void;
+        fn GetDeviceCaps(hdc: *mut c_void, index: i32) -> i32;
+        fn DeleteDC(hdc: *mut c_void) -> i32;
+    }
+
+    struct DcGuard(*mut c_void);
+
+    impl Drop for DcGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    DeleteDC(self.0);
+                }
+            }
+        }
+    }
+
+    pub fn probe_driver_metrics(printer_name: &str) -> Option<super::DriverPaperMetrics> {
+        let trimmed = printer_name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let driver = to_wide_null("WINSPOOL");
+        let device = to_wide_null(trimmed);
+        let hdc = unsafe {
+            CreateDCW(
+                driver.as_ptr(),
+                device.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if hdc.is_null() {
+            return None;
+        }
+        let _guard = DcGuard(hdc);
+
+        let dpi_x = unsafe { GetDeviceCaps(hdc, LOGPIXELSX) };
+        let dpi_y = unsafe { GetDeviceCaps(hdc, LOGPIXELSY) };
+        let horz_res = unsafe { GetDeviceCaps(hdc, HORZRES) };
+        let vert_res = unsafe { GetDeviceCaps(hdc, VERTRES) };
+        let phys_w = unsafe { GetDeviceCaps(hdc, PHYSICALWIDTH) };
+        let phys_h = unsafe { GetDeviceCaps(hdc, PHYSICALHEIGHT) };
+        let off_x = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETX) };
+        let off_y = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETY) };
+
+        if dpi_x <= 0 || dpi_y <= 0 || phys_w <= 0 || phys_h <= 0 || horz_res <= 0 {
+            return None;
+        }
+
+        let fx = f64::from(dpi_x);
+        let fy = f64::from(dpi_y);
+        let physical_width_mm = (f64::from(phys_w) * 25.4 / fx * 100.0).round() / 100.0;
+        let physical_height_mm = (f64::from(phys_h) * 25.4 / fy * 100.0).round() / 100.0;
+        let printable_width_mm = (f64::from(horz_res) * 25.4 / fx * 100.0).round() / 100.0;
+        let printable_height_mm = (f64::from(vert_res.max(1)) * 25.4 / fy * 100.0).round() / 100.0;
+        let offset_x_mm = (f64::from(off_x.max(0)) * 25.4 / fx * 100.0).round() / 100.0;
+        let offset_y_mm = (f64::from(off_y.max(0)) * 25.4 / fy * 100.0).round() / 100.0;
+        let right_offset_mm =
+            ((physical_width_mm - printable_width_mm - offset_x_mm).max(0.0) * 100.0).round()
+                / 100.0;
+
+        Some(super::DriverPaperMetrics {
+            physical_width_mm,
+            physical_height_mm,
+            printable_width_mm,
+            printable_height_mm,
+            offset_x_mm,
+            offset_y_mm,
+            right_offset_mm,
+            dpi_x,
+            dpi_y,
+            is_roll_paper: physical_width_mm < 140.0,
+        })
+    }
 
     #[repr(C)]
     struct DocInfo1W {
@@ -396,9 +498,18 @@ mod win_spooler {
                             let h_dpi = item["horizontal_dpi"].as_i64().map(|v| v as i32);
                             let v_dpi = item["vertical_dpi"].as_i64().map(|v| v as i32);
                             let is_default = item["is_default"].as_bool().unwrap_or(false);
-                            list.push(super::classify_driver_profile(
-                                name, driver, port, status, paper_size, h_dpi, v_dpi, is_default,
-                            ));
+                            let driver_metrics = probe_driver_metrics(name);
+                            list.push(super::classify_driver_profile(super::DriverProbeInput {
+                                name,
+                                driver_name: driver,
+                                port_name: port,
+                                status,
+                                driver_paper_size: paper_size,
+                                horizontal_dpi: h_dpi,
+                                vertical_dpi: v_dpi,
+                                is_os_default: is_default,
+                                driver_metrics,
+                            }));
                         }
                     }
                 }
@@ -407,9 +518,18 @@ mod win_spooler {
 
         if list.is_empty() {
             for name in discover_printers() {
-                list.push(super::classify_driver_profile(
-                    &name, "", "", "Normal", "", None, None, false,
-                ));
+                let driver_metrics = probe_driver_metrics(&name);
+                list.push(super::classify_driver_profile(super::DriverProbeInput {
+                    name: &name,
+                    driver_name: "",
+                    port_name: "",
+                    status: "Normal",
+                    driver_paper_size: "",
+                    horizontal_dpi: None,
+                    vertical_dpi: None,
+                    is_os_default: false,
+                    driver_metrics,
+                }));
             }
         }
 
@@ -477,6 +597,19 @@ pub fn discover_system_printers_detailed() -> Vec<DetectedSystemPrinter> {
     #[cfg(not(windows))]
     {
         Vec::new()
+    }
+}
+
+/// Probes native Windows GDI `CreateDCW` + `GetDeviceCaps` physical paper dimensions for a printer.
+pub fn probe_system_printer_driver_metrics(printer_name: &str) -> Option<DriverPaperMetrics> {
+    #[cfg(windows)]
+    {
+        win_spooler::probe_driver_metrics(printer_name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = printer_name;
+        None
     }
 }
 

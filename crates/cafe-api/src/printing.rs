@@ -20,7 +20,8 @@ use cafe_printer::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_kitchen_ticket_html_with_layout,
     build_receipt_escpos, build_receipt_html_with_layout, build_sample_preview_html,
     build_test_slip_escpos, detect_lan_ipv4_addresses, discover_system_printers_detailed,
-    dispatch_escpos, DetectedSystemPrinter, HtmlPrintRequest, KitchenTicketDocument,
+    dispatch_escpos, layout_from_driver_metrics, probe_system_printer_driver_metrics,
+    DetectedSystemPrinter, DriverPaperMetrics, HtmlPrintRequest, KitchenTicketDocument,
     KitchenTicketLineItem, PrinterConnectionType, PrinterError, PrinterLayoutSettings,
     PrinterPrintMode, PrinterProfile, ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
 };
@@ -136,6 +137,13 @@ pub struct PrintHtmlPreviewResponse {
     pub html: String,
     pub paper_width_mm: i32,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_base64: Option<String>,
+    pub preview_engine: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver_metrics: Option<DriverPaperMetrics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applied_layout: Option<PrinterLayoutSettings>,
 }
 
 #[derive(Deserialize)]
@@ -263,11 +271,41 @@ pub struct PreviewLayoutRequest {
     pub branch_id: Option<i64>,
     #[serde(default = "default_sample_type")]
     pub sample_type: String,
+    #[serde(default)]
+    pub printer_name: Option<String>,
+    #[serde(default)]
+    pub auto_layout: bool,
+    #[serde(default)]
+    pub printer_kind: Option<String>,
     pub layout: PrinterLayoutSettings,
 }
 
 fn default_sample_type() -> String {
     "receipt".to_string()
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map(u32::from).unwrap_or(0);
+        let b2 = chunk.get(2).copied().map(u32::from).unwrap_or(0);
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(CHARS[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(CHARS[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(CHARS[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(CHARS[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 #[derive(Deserialize)]
@@ -297,9 +335,37 @@ fn to_layout_settings(printer: &PrinterRow) -> PrinterLayoutSettings {
     .sanitized()
 }
 
-fn to_profile(printer: &PrinterRow) -> PrinterProfile {
-    let layout = to_layout_settings(printer);
-    PrinterProfile {
+async fn probe_driver_for_name(name: &str) -> Option<DriverPaperMetrics> {
+    let trimmed = name.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || probe_system_printer_driver_metrics(&trimmed))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn resolve_effective_profile(
+    printer: &PrinterRow,
+) -> (PrinterProfile, Option<DriverPaperMetrics>) {
+    let driver_metrics = if printer.connection_type == "windows_spooler" {
+        probe_driver_for_name(&printer.target).await
+    } else {
+        None
+    };
+
+    let layout = if printer.auto_layout {
+        if let Some(ref metrics) = driver_metrics {
+            layout_from_driver_metrics(metrics, &printer.printer_kind)
+        } else {
+            to_layout_settings(printer)
+        }
+    } else {
+        to_layout_settings(printer)
+    };
+
+    let profile = PrinterProfile {
         name: printer.name.clone(),
         paper_width_mm: layout.paper_width_mm,
         auto_cut: printer.auto_cut,
@@ -307,7 +373,9 @@ fn to_profile(printer: &PrinterRow) -> PrinterProfile {
         codepage: u8::try_from(printer.codepage.clamp(0, 255)).unwrap_or(0),
         copies: u8::try_from(printer.copies.clamp(1, 5)).unwrap_or(1),
         layout,
-    }
+    };
+
+    (profile, driver_metrics)
 }
 
 async fn resolve_target_printer(
@@ -337,6 +405,8 @@ struct DispatchJobSpec<'a> {
     branch_id: i64,
     user_id: i64,
     printer: &'a PrinterRow,
+    layout: PrinterLayoutSettings,
+    driver_metrics: Option<DriverPaperMetrics>,
     job_type: &'a str,
     reference_id: Option<i64>,
     rendered: RenderedPrintJob,
@@ -370,11 +440,12 @@ async fn dispatch_and_log(
                     .print_html(HtmlPrintRequest {
                         printer_name: spec.printer.target.clone(),
                         html: html.to_string(),
-                        paper_width_mm: spec.printer.paper_width_mm,
-                        printable_width_mm: spec.printer.printable_width_mm,
-                        print_scale: spec.printer.print_scale,
+                        paper_width_mm: spec.layout.paper_width_mm,
+                        printable_width_mm: spec.layout.printable_width_mm,
+                        print_scale: spec.layout.print_scale,
                         copies,
                         document_title: spec.document_title.clone(),
+                        driver_metrics: spec.driver_metrics,
                     })
                     .await;
                 if res.is_ok() && spec.open_drawer_after_html {
@@ -640,7 +711,7 @@ pub async fn post_test_printer(
         .map(|s| s.cafe_name)
         .unwrap_or_else(|_| "injezly cafe".to_string());
     let branch_name = get_branch_name(pool, branch_id).await?;
-    let profile = to_profile(&printer);
+    let (profile, driver_metrics) = resolve_effective_profile(&printer).await;
     let conn_label = if printer.target.trim().is_empty() {
         printer.connection_type.clone()
     } else {
@@ -661,6 +732,8 @@ pub async fn post_test_printer(
             branch_id,
             user_id: auth.0.id,
             printer: &printer,
+            layout: profile.layout,
+            driver_metrics,
             job_type: "test_slip",
             reference_id: Some(printer.id),
             rendered,
@@ -825,7 +898,7 @@ async fn dispatch_receipt_with_printer(
     open_drawer: Option<bool>,
 ) -> Result<PrintDispatchResponse, ApiError> {
     let doc = build_receipt_document_from_db(pool, branch_id, invoice_id).await?;
-    let profile = to_profile(printer);
+    let (profile, driver_metrics) = resolve_effective_profile(printer).await;
     let rendered = build_receipt_escpos(&doc, &profile, open_drawer);
     let should_open_drawer = open_drawer.unwrap_or(printer.open_cash_drawer);
     dispatch_and_log(
@@ -835,6 +908,8 @@ async fn dispatch_receipt_with_printer(
             branch_id,
             user_id,
             printer,
+            layout: profile.layout,
+            driver_metrics,
             job_type: "receipt",
             reference_id: Some(invoice_id),
             rendered,
@@ -854,7 +929,7 @@ async fn dispatch_kitchen_ticket_with_printer(
     printer: &PrinterRow,
 ) -> Result<PrintDispatchResponse, ApiError> {
     let doc = build_kitchen_document_from_db(pool, branch_id, order_id).await?;
-    let profile = to_profile(printer);
+    let (profile, driver_metrics) = resolve_effective_profile(printer).await;
     let rendered = build_kitchen_ticket_escpos(&doc, &profile);
     dispatch_and_log(
         state,
@@ -863,6 +938,8 @@ async fn dispatch_kitchen_ticket_with_printer(
             branch_id,
             user_id,
             printer,
+            layout: profile.layout,
+            driver_metrics,
             job_type: "kitchen_ticket",
             reference_id: Some(order_id),
             rendered,
@@ -1017,6 +1094,8 @@ pub async fn post_open_cash_drawer(
             branch_id,
             user_id: auth.0.id,
             printer: &printer,
+            layout: to_layout_settings(&printer),
+            driver_metrics: None,
             job_type: "drawer_kick",
             reference_id: None,
             rendered,
@@ -1047,10 +1126,25 @@ pub async fn post_preview_printer_layout(
     let branch_name = get_branch_name(pool, branch_id)
         .await
         .unwrap_or_else(|_| "الفرع الرئيسي".to_string());
-    let clean_layout = payload.layout.sanitized();
+
+    let printer_name = payload.printer_name.as_deref().unwrap_or("").trim().to_string();
+    let driver_metrics = probe_driver_for_name(&printer_name).await;
+    let effective_layout = if payload.auto_layout {
+        if let Some(ref metrics) = driver_metrics {
+            layout_from_driver_metrics(
+                metrics,
+                payload.printer_kind.as_deref().unwrap_or("thermal_80"),
+            )
+        } else {
+            payload.layout.sanitized()
+        }
+    } else {
+        payload.layout.sanitized()
+    };
+
     let html = build_sample_preview_html(
         &payload.sample_type,
-        &clean_layout,
+        &effective_layout,
         &cafe_name,
         &branch_name,
     );
@@ -1059,10 +1153,36 @@ pub async fn post_preview_printer_layout(
     } else {
         "معاينة فاتورة العميل".to_string()
     };
+
+    let mut pdf_base64: Option<String> = None;
+    let mut preview_engine: &'static str = "html-fallback";
+    if let Some(backend) = state.html_printer.as_ref() {
+        let req = HtmlPrintRequest {
+            printer_name,
+            html: html.clone(),
+            paper_width_mm: effective_layout.paper_width_mm,
+            printable_width_mm: effective_layout.printable_width_mm,
+            print_scale: effective_layout.print_scale,
+            copies: 1,
+            document_title: title.clone(),
+            driver_metrics: driver_metrics.clone(),
+        };
+        if let Ok(pdf_bytes) = backend.render_pdf_preview(req).await {
+            if !pdf_bytes.is_empty() {
+                pdf_base64 = Some(encode_base64(&pdf_bytes));
+                preview_engine = "webview2-driver-pdf";
+            }
+        }
+    }
+
     Ok(Json(PrintHtmlPreviewResponse {
         html,
-        paper_width_mm: clean_layout.paper_width_mm,
+        paper_width_mm: effective_layout.paper_width_mm,
         title,
+        pdf_base64,
+        preview_engine,
+        driver_metrics,
+        applied_layout: Some(effective_layout),
     }))
 }
 
@@ -1078,7 +1198,7 @@ pub async fn get_receipt_print_html(
     let doc = build_receipt_document_from_db(pool, branch_id, invoice_id).await?;
     let default_printer = resolve_default_printer(pool, branch_id, "receipt").await?;
     let layout = match query.paper_width_mm {
-        Some(w) if matches!(w, 58 | 80 | 210) => PrinterLayoutSettings::for_paper_width(w),
+        Some(w) if (40..=250).contains(&w) => PrinterLayoutSettings::for_paper_width(w),
         _ => default_printer
             .as_ref()
             .map(to_layout_settings)
@@ -1090,6 +1210,10 @@ pub async fn get_receipt_print_html(
         html,
         paper_width_mm,
         title: format!("فاتورة #{invoice_id}"),
+        pdf_base64: None,
+        preview_engine: "html-fallback",
+        driver_metrics: None,
+        applied_layout: Some(layout),
     }))
 }
 
@@ -1105,7 +1229,7 @@ pub async fn get_kitchen_print_html(
     let doc = build_kitchen_document_from_db(pool, branch_id, order_id).await?;
     let default_printer = resolve_default_printer(pool, branch_id, "kitchen").await?;
     let layout = match query.paper_width_mm {
-        Some(w) if matches!(w, 58 | 80 | 210) => PrinterLayoutSettings::for_paper_width(w),
+        Some(w) if (40..=250).contains(&w) => PrinterLayoutSettings::for_paper_width(w),
         _ => default_printer
             .as_ref()
             .map(to_layout_settings)
@@ -1118,5 +1242,9 @@ pub async fn get_kitchen_print_html(
         html,
         paper_width_mm,
         title: format!("طلب للمطبخ #{title_num}"),
+        pdf_base64: None,
+        preview_engine: "html-fallback",
+        driver_metrics: None,
+        applied_layout: Some(layout),
     }))
 }

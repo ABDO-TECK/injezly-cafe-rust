@@ -4,7 +4,10 @@ pub mod html_templates;
 pub mod templates;
 pub mod transport;
 
-pub use driver_profile::{classify_driver_profile, DetectedSystemPrinter, PrinterLayoutSettings};
+pub use driver_profile::{
+    classify_driver_profile, layout_from_driver_metrics, DetectedSystemPrinter, DriverPaperMetrics,
+    DriverProbeInput, PrinterLayoutSettings,
+};
 pub use escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
 pub use html_templates::{
     build_kitchen_ticket_html, build_kitchen_ticket_html_with_layout, build_receipt_html,
@@ -17,8 +20,9 @@ pub use templates::{
 };
 pub use transport::{
     detect_lan_ipv4_addresses, discover_system_printers, discover_system_printers_detailed,
-    dispatch_escpos, DispatchOutcome, HtmlPrintBackend, HtmlPrintFuture, HtmlPrintRequest,
-    PrinterConnectionType, PrinterError, PrinterPrintMode,
+    dispatch_escpos, probe_system_printer_driver_metrics, DispatchOutcome, HtmlPrintBackend,
+    HtmlPrintFuture, HtmlPrintRequest, PdfPreviewFuture, PrinterConnectionType, PrinterError,
+    PrinterPrintMode,
 };
 
 #[cfg(test)]
@@ -106,7 +110,7 @@ mod tests {
         assert!(r80.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
         let html80 = r80.html_document.as_deref().unwrap();
         assert!(html80.contains("dir=\"rtl\""));
-        assert!(html80.contains("size: 80mm auto;"));
+        assert!(html80.contains("injezly-paper-mm\" content=\"80\""));
         assert!(html80.contains("width: 72mm !important;"));
         assert!(html80.contains("1.00pt solid #000000"));
         assert!(html80.contains("powered by injezly"));
@@ -122,12 +126,12 @@ mod tests {
             .contains("--------------------------------"));
         assert!(!r58.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
         let html58 = r58.html_document.as_deref().unwrap();
-        assert!(html58.contains("size: 58mm auto;"));
+        assert!(html58.contains("injezly-paper-mm\" content=\"58\""));
         assert!(html58.contains("width: 48mm !important;"));
         assert!(html58.contains("0.75pt solid #000000"));
 
         let custom_layout = PrinterLayoutSettings {
-            paper_width_mm: 80,
+            paper_width_mm: 72,
             printable_width_mm: 66,
             font_size_px: 9,
             font_weight: 500,
@@ -137,11 +141,11 @@ mod tests {
             line_height_pct: 115,
         };
         let custom_html = build_receipt_html_with_layout(&doc, &custom_layout);
+        assert!(custom_html.contains("injezly-paper-mm\" content=\"72\""));
         assert!(custom_html.contains("width: 66mm !important;"));
         assert!(custom_html.contains("font-size: 9.00px !important;"));
         assert!(custom_html.contains("font-weight: 500 !important;"));
         assert!(custom_html.contains("0.50pt solid #000000"));
-        assert!(custom_html.contains("zoom: 88%;"));
     }
 
     #[test]
