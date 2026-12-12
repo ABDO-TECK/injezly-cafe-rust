@@ -213,12 +213,11 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
     let var_id = prod_json["variants"][0]["id"].as_i64().unwrap();
 
     sqlx::query(
-        "INSERT INTO inventory (branch_id, product_id, product_variant_id, quantity)
-         VALUES ($1, $2, $3, 40)
+        "INSERT INTO inventory (branch_id, product_variant_id, quantity)
+         VALUES ($1, $2, 40)
          ON CONFLICT (branch_id, product_variant_id) DO UPDATE SET quantity = 40",
     )
     .bind(seed.main_branch_id)
-    .bind(prod_id)
     .bind(var_id)
     .execute(&pool)
     .await
