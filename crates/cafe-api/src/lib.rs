@@ -708,7 +708,9 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         assert!(
-            expose.to_ascii_lowercase().contains("x-injezly-instance-id"),
+            expose
+                .to_ascii_lowercase()
+                .contains("x-injezly-instance-id"),
             "unexpected expose headers: {expose}"
         );
 

@@ -66,7 +66,9 @@ impl EmbeddedRouterBridge {
             _ => Vec::new(),
         };
 
-        let mut builder = Request::builder().method(parsed_method).uri(normalized_path);
+        let mut builder = Request::builder()
+            .method(parsed_method)
+            .uri(normalized_path);
         for (name, value) in headers {
             let Ok(header_name) = HeaderName::from_bytes(name.trim().as_bytes()) else {
                 continue;
@@ -167,10 +169,7 @@ pub fn encode_base64(input: &[u8]) -> String {
 }
 
 pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
-    let cleaned: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if cleaned.is_empty() {
         return Ok(Vec::new());
     }
@@ -259,7 +258,9 @@ mod tests {
             .expect("ipc dispatch");
         assert_eq!(resp.status, 200);
         assert_eq!(
-            resp.headers.get("x-injezly-instance-id").map(String::as_str),
+            resp.headers
+                .get("x-injezly-instance-id")
+                .map(String::as_str),
             Some(expected_id.as_str())
         );
         let raw = decode_base64(&resp.body_base64).expect("decode body");
