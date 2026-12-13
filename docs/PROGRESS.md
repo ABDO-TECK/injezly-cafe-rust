@@ -1,15 +1,37 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.16` (`Pre-release` منشور على GitHub عبر `Release Build` Run `49030335332`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.17` (`Pre-release` منشور على GitHub عبر `Release Build` Run `49044864987`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 18 (`v0.2.0-beta.16` — Issue `#10`) مكتملة ومنشورة — نظام الوردية الكامل وتقاريرها (حراري + A4)، وإدخال الطيّار، وإنهاء التوصيل بالكيبورد للباريستا
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.16` ميدانياً (فتح/إغلاق الوردية، طباعة التقرير الحراري وA4، اختيار الطيّار، وإخفاء التوصيل من الباريستا عبر `Enter`/`Space`)، وتأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 19 (`v0.2.0-beta.17` — Issue `#11`) مكتملة ومنشورة — الحل النهائي لمشكلة `NETWORK_UNREACHABLE / Failed to fetch` رغم جاهزية الخادم عبر جسر IPC المدمج وترويسات PNA وتجاوز البروكسي وفحص المنافذ الذكي
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.17` على جهاز المستخدم المتأثر سابقاً (التحقق من الدخول التلقائي وعرض حالة `IPC Bridge` و`Self-Probe` و`Windows Proxy` في شاشة التشخيص)، ثم اختبار دورة العمل الميدانية وتأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### الحل النهائي لمشكلة اتصال الواجهة المحلية (`NETWORK_UNREACHABLE / Failed to fetch`) (`v0.2.0-beta.17` · Issue `#11`) ✅
+- **ما تم تنفيذه:**
+  - **تشخيص السبب الجذري في تقرير جهاز المستخدم (`stage: "ready"` + `server_listening: true` مع فشل `Failed to fetch`):**
+    - قد يمنع Windows / WebView2 اتصال `https://tauri.localhost` بـ `http://127.0.0.1:8080` بسبب اختطاف المنفذ محلياً (`127.0.0.1:8080` مع `0.0.0.0:8080`)، أو قيود Private Network Access (PNA)، أو اعتراض HTTP Proxy / VPN / برنامج الحماية لحركة `loopback`.
+  - **ترويسات CORS Private Network Access وهوية الجلسة (`crates/cafe-api/src/lib.rs`):**
+    - إضافة معرّف جلسة فريد `instance_id` داخل `AppState` وتمرير ترويستَي `Access-Control-Allow-Private-Network: true` و`x-injezly-instance-id` كطبقات خارجية بعد `CorsLayer` (لـ `OPTIONS` preflight واستجابات `API` الفعلية) مع اختبار وحدة للتحقق من وجودهما.
+  - **جسر Tauri IPC داخلي غير معتمد على Loopback + اختيار منفذ ذكي (`crates/cafe-desktop/src/ipc_bridge.rs`, `main.rs`, `diagnostics.rs`):**
+    - بناء `EmbeddedRouterBridge` وأمر Tauri `desktop_api_request` لتمرير طلبات `/api/v1/*` مباشرة داخل العملية إلى `axum::Router::oneshot` مع بث أحداث Realtime إلى النافذة عبر حدث `injezly:realtime`.
+    - حقن `--proxy-bypass-list=127.0.0.1;localhost;[::1]` عبر `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` عند الإقلاع لتجاوز بروكسي ويندوز تلقائياً.
+    - تفعيل التبديل التلقائي عبر منافذ مرشحة (`[8080, 18080, 28080, 38080, 0]`) مع استباق رصد المنافذ المحتجزة على `127.0.0.1` وإجراء `self_probe` للتحقق من `x-injezly-instance-id` وتسجيل `actual_port` و`ipc_bridge_ready` و`self_probe_ok` و`windows_proxy` في `DesktopDiagnostics`.
+  - **مزامنة المنفذ والتحويل التلقائي للـ IPC في الواجهة (`web/src/lib/api.ts`, `realtime.ts`, `auth.tsx`, `ConnectionStatusPage.tsx`):**
+    - مزامنة `actual_port` تلقائياً من تشخيص التطبيق، والتحويل الفوري لاستدعاءات `API` والتنزيلات الثنائية إلى `desktop_api_request` عند فشل `fetch` المحلي أو استجابة خادم أجنبي لا يحمل `x-injezly-instance-id`، مع إظهار تفاصيل التشخيص الجديدة في `ConnectionStatusPage`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `49044584498` (على Commit `acdea5b`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في `20s`، `Tauri v2 Desktop Check (Windows)` في `2m0s`، `Rust Workspace + PostgreSQL Tests` في `2m39s` شاملة `clippy -D warnings` واختبارات وحدة `ipc_bridge` وترويسات `PNA` وجميع اختبارات التكامل و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `49044864987` للوسم `v0.2.0-beta.17`: نجح (`10m48s`) مع توليد والتحقق من ملف الفرق الثنائي `v0.2.0-beta.16 → v0.2.0-beta.17`، ونُشر على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.17`:
+    - `Injezly-Cafe-delta-0.2.0-beta.16-to-0.2.0-beta.17.injzpatch` (**3.84 MB** / `4,022,751` بايت)
+    - `Injezly-Cafe-0.2.0-beta.17-app-files.zip` (**14.10 MB** / `14,786,893` بايت)
+    - `Injezly-Cafe-0.2.0-beta.17-Windows-x64-Setup.exe` (**48.33 MB** / `50,682,300` بايت)
+    - `update-manifest.json` (`3,655` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#11` مغلقة بالإصدار `v0.2.0-beta.17`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### نظام الوردية وتقاريرها (حراري/A4)، إدخال الطيّار، وإنهاء التوصيل بالكيبورد للباريستا (`v0.2.0-beta.16` · Issue `#10`) ✅
 - **ما تم تنفيذه:**
