@@ -460,7 +460,14 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
         .any(|d| d["id"] == drv_id && d["is_active"] == false));
 
     // Cashier print settings & template update -> reflected in preview HTML
-    let get_ps = api_call(&state, "GET", "/api/v1/printers/settings", &cashier_token, None).await;
+    let get_ps = api_call(
+        &state,
+        "GET",
+        "/api/v1/printers/settings",
+        &cashier_token,
+        None,
+    )
+    .await;
     assert_eq!(get_ps.status(), StatusCode::OK);
     let mut ps_json = body_json(get_ps).await;
     ps_json["qr_code_url"] = json!("https://injezly.example/menu");

@@ -21,16 +21,15 @@ use cafe_db::printer_repo::{
 use cafe_domain::UserRole;
 use cafe_printer::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_kitchen_ticket_html_with_layout,
-    build_receipt_escpos, build_receipt_html_with_layout,
-    build_sample_preview_html_with_settings, build_shift_report_html_with_layout,
-    build_test_slip_escpos, detect_lan_ipv4_addresses, discover_system_printers_detailed,
-    dispatch_escpos, layout_from_driver_metrics, probe_system_printer_driver_metrics,
-    render_shift_report, DetectedSystemPrinter, DriverPaperMetrics, HtmlPrintRequest,
-    KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings, PrinterConnectionType,
-    PrinterError, PrinterLayoutSettings, PrinterPrintMode, PrinterProfile, ReceiptDocument,
-    ReceiptLineItem, RenderedPrintJob, SamplePreviewSettings, ShiftReportDocument,
-    ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
-    ShiftReportProductItem,
+    build_receipt_escpos, build_receipt_html_with_layout, build_sample_preview_html_with_settings,
+    build_shift_report_html_with_layout, build_test_slip_escpos, detect_lan_ipv4_addresses,
+    discover_system_printers_detailed, dispatch_escpos, layout_from_driver_metrics,
+    probe_system_printer_driver_metrics, render_shift_report, DetectedSystemPrinter,
+    DriverPaperMetrics, HtmlPrintRequest, KitchenTicketDocument, KitchenTicketLineItem,
+    PrintTemplateSettings, PrinterConnectionType, PrinterError, PrinterLayoutSettings,
+    PrinterPrintMode, PrinterProfile, ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
+    SamplePreviewSettings, ShiftReportDocument, ShiftReportDriverItem, ShiftReportInvoiceItem,
+    ShiftReportOrderTypeItem, ShiftReportProductItem,
 };
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -1342,15 +1341,12 @@ pub async fn post_preview_printer_layout(
         payload.layout.sanitized()
     };
 
-    let template = payload
-        .template
-        .map(|t| t.sanitized())
-        .unwrap_or_else(|| {
-            saved_print_settings
-                .as_ref()
-                .map(|s| parse_template_or_default(&s.print_template_json))
-                .unwrap_or_default()
-        });
+    let template = payload.template.map(|t| t.sanitized()).unwrap_or_else(|| {
+        saved_print_settings
+            .as_ref()
+            .map(|s| parse_template_or_default(&s.print_template_json))
+            .unwrap_or_default()
+    });
     let cafe_logo = payload
         .cafe_logo
         .or_else(|| saved_print_settings.as_ref().map(|s| s.cafe_logo.clone()))
@@ -1365,7 +1361,11 @@ pub async fn post_preview_printer_layout(
         .unwrap_or_default();
     let receipt_footer = payload
         .receipt_footer
-        .or_else(|| saved_print_settings.as_ref().map(|s| s.receipt_footer.clone()))
+        .or_else(|| {
+            saved_print_settings
+                .as_ref()
+                .map(|s| s.receipt_footer.clone())
+        })
         .unwrap_or_default();
 
     let html = build_sample_preview_html_with_settings(

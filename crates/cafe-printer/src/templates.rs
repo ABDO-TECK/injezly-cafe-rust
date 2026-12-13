@@ -563,7 +563,12 @@ pub fn build_receipt_escpos(
         let item_title = format!("{}x {}", item.quantity, item.product_name);
         let item_total = format!("{} {}", fmt_money(item.line_total), doc.currency_symbol);
         b.left_right(&item_title, &item_total, cols);
-        if let Some(note) = item.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(note) = item
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             b.line(&format!("   -> {note}"));
         }
     }

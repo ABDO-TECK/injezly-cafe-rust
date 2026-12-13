@@ -668,7 +668,11 @@ pub fn build_receipt_html_with_layout(
                 } else {
                     String::new()
                 };
-                let _ = write!(body, "<td>{}{note_sub}</td>", escape_html(&item.product_name));
+                let _ = write!(
+                    body,
+                    "<td>{}{note_sub}</td>",
+                    escape_html(&item.product_name)
+                );
             }
             if rc.show_quantity {
                 let _ = write!(body, "<td class=\"text-center\">{}</td>", item.quantity);
@@ -698,7 +702,11 @@ pub fn build_receipt_html_with_layout(
     let show_subtotal = has_discount || has_service || has_tax;
 
     let write_total_row = |buf: &mut String, label: &str, val: &str, bold: bool| {
-        let cls = if bold { "text-start fw-bold" } else { "text-start" };
+        let cls = if bold {
+            "text-start fw-bold"
+        } else {
+            "text-start"
+        };
         if split_footer_row {
             let _ = writeln!(
                 buf,

@@ -2281,9 +2281,7 @@ pub async fn update_print_settings(
         ));
     }
 
-    let flag_str = |v: bool| -> String {
-        if v { "true" } else { "false" }.to_string()
-    };
+    let flag_str = |v: bool| -> String { if v { "true" } else { "false" }.to_string() };
 
     let entries = [
         ("receipt_footer", payload.receipt_footer.trim().to_string()),
