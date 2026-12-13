@@ -37,7 +37,12 @@ export interface DesktopDiagnosticsPayload {
   stage: string;
   server_listening: boolean;
   bind_address: string;
+  actual_port: number;
   bind_error: string | null;
+  ipc_bridge_ready: boolean;
+  self_probe_ok: boolean | null;
+  self_probe_detail: string | null;
+  windows_proxy: string | null;
   database_mode: string;
   database_source: string;
   database_url_masked: string | null;
@@ -876,17 +881,54 @@ interface TauriInternalsBridge {
   invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
-export async function getDesktopDiagnostics(): Promise<DesktopDiagnosticsPayload | null> {
+interface DesktopApiResponsePayload {
+  status: number;
+  headers: Record<string, string>;
+  body_base64: string;
+}
+
+let detectedLocalPort: number | null = null;
+let ipcFallbackActive = false;
+
+export function setDetectedLocalPort(port: number | null | undefined): void {
+  if (typeof port === 'number' && Number.isFinite(port) && port > 0) {
+    detectedLocalPort = port;
+  }
+}
+
+export function getDetectedLocalPort(): number {
+  return detectedLocalPort ?? 8080;
+}
+
+export function hasCustomApiBaseUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(window.localStorage.getItem(API_BASE_STORAGE_KEY)?.trim());
+}
+
+export function isIpcTransportActive(): boolean {
+  return ipcFallbackActive;
+}
+
+function getTauriInvoke(): TauriInternalsBridge['invoke'] | null {
   if (!isTauriRuntime()) {
     return null;
   }
   const internals = (window as Window & { __TAURI_INTERNALS__?: TauriInternalsBridge })
     .__TAURI_INTERNALS__;
-  if (!internals?.invoke) {
+  return internals?.invoke ?? null;
+}
+
+export async function getDesktopDiagnostics(): Promise<DesktopDiagnosticsPayload | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) {
     return null;
   }
   try {
-    return await internals.invoke<DesktopDiagnosticsPayload>('get_desktop_diagnostics');
+    const diag = await invoke<DesktopDiagnosticsPayload>('get_desktop_diagnostics');
+    if (diag?.actual_port && diag.actual_port > 0) {
+      setDetectedLocalPort(diag.actual_port);
+    }
+    return diag;
   } catch {
     return null;
   }
@@ -897,10 +939,104 @@ export function getApiBaseUrl(): string {
   if (custom) {
     return custom.replace(/\/+$/, '');
   }
-  return isTauriRuntime() ? 'http://127.0.0.1:8080' : '';
+  return isTauriRuntime() ? `http://127.0.0.1:${getDetectedLocalPort()}` : '';
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if (bytes.length === 0) return '';
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  if (!b64) return new Uint8Array(0);
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function serializeInitBodyToBase64(body: RequestInit['body']): string | undefined {
+  if (body === undefined || body === null) {
+    return undefined;
+  }
+  if (typeof body === 'string') {
+    if (body.length === 0) return undefined;
+    return bytesToBase64(new TextEncoder().encode(body));
+  }
+  if (body instanceof Uint8Array) {
+    return bytesToBase64(body);
+  }
+  if (body instanceof ArrayBuffer) {
+    return bytesToBase64(new Uint8Array(body));
+  }
+  return undefined;
+}
+
+function headersToRecord(headers: Headers): Record<string, string> {
+  const record: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    record[key] = value;
+  });
+  return record;
+}
+
+function canUseLocalIpcBridge(path: string): boolean {
+  return (
+    path.startsWith('/api/v1/') &&
+    !hasCustomApiBaseUrl() &&
+    Boolean(getTauriInvoke())
+  );
+}
+
+async function invokeDesktopApi(
+  method: string,
+  path: string,
+  headers: Headers,
+  body?: RequestInit['body'],
+): Promise<{ status: number; headers: Record<string, string>; bytes: Uint8Array }> {
+  const invoke = getTauriInvoke();
+  if (!invoke) {
+    throw new ApiError(0, 'ipc_unavailable', 'Tauri IPC bridge unavailable');
+  }
+  const encodedBody = serializeInitBodyToBase64(body);
+  const res = await invoke<DesktopApiResponsePayload>('desktop_api_request', {
+    method,
+    path,
+    headers: headersToRecord(headers),
+    body: encodedBody ?? null,
+  });
+  return {
+    status: res.status,
+    headers: res.headers ?? {},
+    bytes: base64ToBytes(res.body_base64 ?? ''),
+  };
+}
+
+function parseJsonErrorPayload(text: string, fallbackStatus: number): { code: string; message: string } {
+  let code = 'http_error';
+  let message = `HTTP ${fallbackStatus}`;
+  try {
+    const errBody = JSON.parse(text) as { error?: string; message?: string };
+    if (errBody && typeof errBody === 'object') {
+      if (errBody.error) code = errBody.error;
+      if (errBody.message) message = errBody.message;
+    }
+  } catch {
+    // keep fallback HTTP error
+  }
+  return { code, message };
 }
 
 export function setApiBaseUrl(url: string): void {
+  ipcFallbackActive = false;
   const normalized = url.trim().replace(/\/+$/, '');
   if (normalized) {
     window.localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
@@ -933,6 +1069,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (
     path.startsWith('/api/v1/') &&
     !isBootstrapPublicPath &&
+    !ipcFallbackActive &&
     Boolean(token) &&
     hasStringOrEmptyBody &&
     appRealtime.isLive()
@@ -991,16 +1128,60 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
+  const localIpcEligible = canUseLocalIpcBridge(path);
+
+  const runViaIpc = async (): Promise<T> => {
+    const ipcRes = await invokeDesktopApi(method, path, headers, init.body);
+    ipcFallbackActive = true;
+    const text = new TextDecoder().decode(ipcRes.bytes);
+    if (ipcRes.status < 200 || ipcRes.status >= 300) {
+      const { code, message } = parseJsonErrorPayload(text, ipcRes.status);
+      throw new ApiError(ipcRes.status, code, message);
+    }
+    if (!text.trim()) {
+      return undefined as T;
+    }
+    return JSON.parse(text) as T;
+  };
+
+  if (localIpcEligible && ipcFallbackActive) {
+    return runViaIpc();
+  }
+
   const targetUrl = `${baseUrl}${path}`;
-  let response: Response;
+  const isLocalTauriLoopback = isTauriRuntime() && !hasCustomApiBaseUrl();
+  let response: Response | null = null;
+  let fetchError: unknown = null;
   try {
     response = await fetch(targetUrl, {
       ...init,
       headers,
-      credentials: 'include',
+      credentials: isLocalTauriLoopback ? 'omit' : 'include',
     });
   } catch (err) {
-    const detail = err instanceof Error && err.message ? err.message : '';
+    fetchError = err;
+  }
+
+  if (
+    response &&
+    isLocalTauriLoopback &&
+    !response.headers.get('x-injezly-instance-id')
+  ) {
+    response = null;
+    fetchError = new Error('Loopback response did not originate from Injezly Cafe server');
+  }
+
+  if (!response) {
+    if (localIpcEligible) {
+      try {
+        return await runViaIpc();
+      } catch (ipcErr) {
+        if (ipcErr instanceof ApiError && ipcErr.status > 0) {
+          throw ipcErr;
+        }
+      }
+    }
+    const detail = fetchError instanceof Error && fetchError.message ? fetchError.message : '';
     const displayTarget = baseUrl || window.location.origin;
     const suffix = detail ? ` — ${detail}` : '';
     throw new ApiError(
@@ -1034,13 +1215,65 @@ async function apiDownloadBlob(path: string, fallbackName: string): Promise<void
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let response: Response;
+  const localIpcEligible = canUseLocalIpcBridge(path);
+  const isLocalTauriLoopback = isTauriRuntime() && !hasCustomApiBaseUrl();
+
+  const triggerBlobDownload = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fallbackName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  if (localIpcEligible && ipcFallbackActive) {
+    const ipcRes = await invokeDesktopApi('GET', path, headers);
+    if (ipcRes.status < 200 || ipcRes.status >= 300) {
+      throw new ApiError(ipcRes.status, 'download_error', `HTTP ${ipcRes.status}`);
+    }
+    const mime = ipcRes.headers['content-type'] || 'application/octet-stream';
+    triggerBlobDownload(new Blob([ipcRes.bytes.slice().buffer], { type: mime }));
+    return;
+  }
+
+  let response: Response | null = null;
   try {
     response = await fetch(`${baseUrl}${path}`, {
       headers,
-      credentials: 'include',
+      credentials: isLocalTauriLoopback ? 'omit' : 'include',
     });
   } catch {
+    response = null;
+  }
+
+  if (
+    response &&
+    isLocalTauriLoopback &&
+    !response.headers.get('x-injezly-instance-id')
+  ) {
+    response = null;
+  }
+
+  if (!response) {
+    if (localIpcEligible) {
+      try {
+        const ipcRes = await invokeDesktopApi('GET', path, headers);
+        ipcFallbackActive = true;
+        if (ipcRes.status < 200 || ipcRes.status >= 300) {
+          throw new ApiError(ipcRes.status, 'download_error', `HTTP ${ipcRes.status}`);
+        }
+        const mime = ipcRes.headers['content-type'] || 'application/octet-stream';
+        triggerBlobDownload(new Blob([ipcRes.bytes.slice().buffer], { type: mime }));
+        return;
+      } catch (ipcErr) {
+        if (ipcErr instanceof ApiError && ipcErr.status > 0) {
+          throw ipcErr;
+        }
+      }
+    }
     throw new ApiError(0, 'network_error', 'تعذر الاتصال بخادم Rust المحلي.');
   }
 
@@ -1049,14 +1282,7 @@ async function apiDownloadBlob(path: string, fallbackName: string): Promise<void
   }
 
   const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fallbackName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerBlobDownload(blob);
 }
 
 export const apiClient = {

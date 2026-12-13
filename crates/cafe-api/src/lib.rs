@@ -54,6 +54,7 @@ pub struct AppState {
     pub bind_host: String,
     pub bind_port: u16,
     pub started_at: chrono::DateTime<chrono::Utc>,
+    pub instance_id: String,
 }
 
 impl AppState {
@@ -94,6 +95,17 @@ impl AppState {
             bind_host: "0.0.0.0".to_string(),
             bind_port: 8080,
             started_at: chrono::Utc::now(),
+            instance_id: {
+                static INSTANCE_SEQ: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(1);
+                let seq = INSTANCE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                format!(
+                    "injezly-{}-{}-{}",
+                    std::process::id(),
+                    chrono::Utc::now().timestamp_millis(),
+                    seq
+                )
+            },
         }
     }
 
@@ -557,6 +569,7 @@ pub fn build_api_router(state: AppState) -> Router {
 }
 
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
+    let instance_id = state.instance_id.clone();
     let mut router = Router::new()
         .nest("/api/v1", api_routes())
         .route("/ws/branch", get(realtime::ws_branch_handler))
@@ -573,7 +586,13 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .allow_origin(AllowOrigin::mirror_request())
         .allow_methods(AllowMethods::mirror_request())
         .allow_headers(AllowHeaders::mirror_request())
+        .expose_headers([axum::http::header::HeaderName::from_static(
+            "x-injezly-instance-id",
+        )])
         .allow_credentials(true);
+
+    let instance_header_value = HeaderValue::from_str(&instance_id)
+        .unwrap_or_else(|_| HeaderValue::from_static("injezly-cafe"));
 
     router
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -589,6 +608,14 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             HeaderValue::from_static("no-referrer-when-downgrade"),
         ))
         .layer(cors)
+        .layer(SetResponseHeaderLayer::if_not_present(
+            axum::http::header::HeaderName::from_static("access-control-allow-private-network"),
+            HeaderValue::from_static("true"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            axum::http::header::HeaderName::from_static("x-injezly-instance-id"),
+            instance_header_value,
+        ))
         .layer(TraceLayer::new_for_http())
 }
 
@@ -605,7 +632,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.16",
+                "0.2.0-beta.17",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -637,11 +664,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
+        let state = AppState::new(
+            None,
+            "0.2.0-beta.17",
+            "INJEZLY_CAFE_2024".to_string(),
+            false,
+        );
+        let expected_instance_id = state.instance_id.clone();
+        let app = build_router(state, None);
+
+        let get_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/health")
+                    .header("origin", "https://tauri.localhost")
+                    .body(Body::empty())
+                    .expect("get request"),
+            )
+            .await
+            .expect("get response");
+
+        assert_eq!(get_response.status(), StatusCode::OK);
+        assert_eq!(
+            get_response
+                .headers()
+                .get("access-control-allow-private-network")
+                .and_then(|v| v.to_str().ok()),
+            Some("true")
+        );
+        assert_eq!(
+            get_response
+                .headers()
+                .get("x-injezly-instance-id")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_instance_id.as_str())
+        );
+        let expose = get_response
+            .headers()
+            .get("access-control-expose-headers")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            expose.to_ascii_lowercase().contains("x-injezly-instance-id"),
+            "unexpected expose headers: {expose}"
+        );
+
+        let options_response = app
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("/api/v1/health")
+                    .header("origin", "https://tauri.localhost")
+                    .header("access-control-request-method", "POST")
+                    .header("access-control-request-private-network", "true")
+                    .body(Body::empty())
+                    .expect("options request"),
+            )
+            .await
+            .expect("options response");
+
+        assert!(
+            options_response.status().is_success(),
+            "unexpected preflight status: {}",
+            options_response.status()
+        );
+        assert_eq!(
+            options_response
+                .headers()
+                .get("access-control-allow-private-network")
+                .and_then(|v| v.to_str().ok()),
+            Some("true")
+        );
+        assert_eq!(
+            options_response
+                .headers()
+                .get("x-injezly-instance-id")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_instance_id.as_str())
+        );
+    }
+
+    #[tokio::test]
     async fn health_includes_database_error_when_unconfigured() {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.16",
+                "0.2.0-beta.17",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -671,7 +782,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.16",
+                "0.2.0-beta.17",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -709,7 +820,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.16",
+                "0.2.0-beta.17",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -738,7 +849,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.16",
+                "0.2.0-beta.17",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

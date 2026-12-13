@@ -9,7 +9,12 @@ pub struct DesktopDiagnostics {
     pub stage: String,
     pub server_listening: bool,
     pub bind_address: String,
+    pub actual_port: u16,
     pub bind_error: Option<String>,
+    pub ipc_bridge_ready: bool,
+    pub self_probe_ok: Option<bool>,
+    pub self_probe_detail: Option<String>,
+    pub windows_proxy: Option<String>,
     pub database_mode: String,
     pub database_source: String,
     pub database_url_masked: Option<String>,
@@ -45,7 +50,12 @@ impl DiagnosticsStore {
             stage: "initializing".to_string(),
             server_listening: false,
             bind_address,
+            actual_port: 0,
             bind_error: None,
+            ipc_bridge_ready: false,
+            self_probe_ok: None,
+            self_probe_detail: None,
+            windows_proxy: detect_windows_proxy(),
             database_mode: "unknown".to_string(),
             database_source: "pending".to_string(),
             database_url_masked: None,
@@ -122,9 +132,29 @@ impl DiagnosticsStore {
         }
     }
 
-    pub fn set_server_listening(&self) {
+    pub fn set_ipc_bridge_ready(&self, ready: bool) {
+        if let Ok(mut guard) = self.0.lock() {
+            guard.ipc_bridge_ready = ready;
+            if ready && guard.stage == "initializing" {
+                guard.stage = "ipc_ready".to_string();
+            }
+            guard.updated_at = Utc::now().to_rfc3339();
+        }
+    }
+
+    pub fn set_self_probe(&self, ok: bool, detail: Option<String>) {
+        if let Ok(mut guard) = self.0.lock() {
+            guard.self_probe_ok = Some(ok);
+            guard.self_probe_detail = detail;
+            guard.updated_at = Utc::now().to_rfc3339();
+        }
+    }
+
+    pub fn set_server_listening_at(&self, bind_address: String, actual_port: u16) {
         if let Ok(mut guard) = self.0.lock() {
             guard.server_listening = true;
+            guard.bind_address = bind_address;
+            guard.actual_port = actual_port;
             guard.bind_error = None;
             guard.stage = if guard.database_connected {
                 "ready".to_string()
@@ -192,6 +222,41 @@ impl DiagnosticsStore {
         snap.pg_log_tail = crate::embedded_pg::read_log_tail_lines(&data_path.join("pg.log"), 20);
         snap
     }
+}
+
+#[cfg(target_os = "windows")]
+fn detect_windows_proxy() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let enable_out = std::process::Command::new("reg")
+        .args(["query", key, "/v", "ProxyEnable"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let enable_text = String::from_utf8_lossy(&enable_out.stdout);
+    if !enable_text.contains("0x1") {
+        return None;
+    }
+    let server = std::process::Command::new("reg")
+        .args(["query", key, "/v", "ProxyServer"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find(|line| line.contains("ProxyServer"))
+                .and_then(|line| line.split_whitespace().last())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "enabled".to_string());
+    Some(format!("enabled ({server})"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detect_windows_proxy() -> Option<String> {
+    None
 }
 
 pub fn classify_db_diagnosis(

@@ -1,6 +1,12 @@
-import { useMemo, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import { Alert, Badge, BrandMark, Button, Input } from '../components/iids';
-import { getApiBaseUrl, getDesktopDiagnostics, setApiBaseUrl } from '../lib/api';
+import {
+  getApiBaseUrl,
+  getDesktopDiagnostics,
+  hasCustomApiBaseUrl,
+  isIpcTransportActive,
+  setApiBaseUrl,
+} from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 
@@ -24,6 +30,10 @@ const STAGE_LABELS: Record<string, { ar: string; en: string }> = {
   binding_server: {
     ar: 'فتح خادم Rust المحلي على الشبكة...',
     en: 'Binding local Rust HTTP/WebSocket server...',
+  },
+  ipc_ready: {
+    ar: 'تم تفعيل الاتصال الداخلي (IPC)، جاري فتح خادم الشبكة...',
+    en: 'In-process IPC bridge ready, binding LAN HTTP server...',
   },
   ready: {
     ar: 'الخادم جاهز ومتصل.',
@@ -87,6 +97,12 @@ export function ConnectionStatusPage() {
   const [serverUrl, setServerUrl] = useState(() => getApiBaseUrl() || 'http://127.0.0.1:8080');
   const [showLogs, setShowLogs] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!hasCustomApiBaseUrl() && diagnostics?.actual_port && diagnostics.actual_port > 0) {
+      setServerUrl(`http://127.0.0.1:${diagnostics.actual_port}`);
+    }
+  }, [diagnostics?.actual_port]);
 
   async function handleRetry() {
     setRetrying(true);
@@ -341,12 +357,38 @@ export function ConnectionStatusPage() {
                       <strong>HTTP Listener:</strong>{' '}
                       {diagnostics
                         ? diagnostics.server_listening
-                          ? `UP (${diagnostics.bind_address})`
+                          ? `UP (${diagnostics.bind_address}${diagnostics.actual_port ? `, port ${diagnostics.actual_port}` : ''})`
                           : `DOWN (${diagnostics.bind_address})`
                         : health
                           ? 'UP'
                           : 'UNREACHABLE'}
                     </div>
+                    <div>
+                      <strong>IPC Bridge:</strong>{' '}
+                      {diagnostics
+                        ? diagnostics.ipc_bridge_ready
+                          ? isIpcTransportActive()
+                            ? 'ACTIVE (Direct IPC)'
+                            : 'READY (Fallback)'
+                          : 'NOT READY'
+                        : 'N/A'}
+                    </div>
+                    {diagnostics && (
+                      <div>
+                        <strong>Self-Probe:</strong>{' '}
+                        {diagnostics.self_probe_ok === null
+                          ? 'PENDING'
+                          : diagnostics.self_probe_ok
+                            ? 'OK'
+                            : `FAILED (${diagnostics.self_probe_detail ?? 'Blocked'})`}
+                      </div>
+                    )}
+                    {diagnostics && (
+                      <div>
+                        <strong>Windows Proxy:</strong>{' '}
+                        {diagnostics.windows_proxy ?? 'Direct (None)'}
+                      </div>
+                    )}
                     <div>
                       <strong>Requested URL:</strong> {getApiBaseUrl() || window.location.origin}
                     </div>
@@ -446,7 +488,7 @@ export function ConnectionStatusPage() {
 
           <footer className="ids-auth-footer">
             <span>Injezly Cafe · Industrial Pro v1.0</span>
-            <span className="ids-num">v0.2.0-beta.16</span>
+            <span className="ids-num">v0.2.0-beta.17</span>
           </footer>
         </section>
       </main>

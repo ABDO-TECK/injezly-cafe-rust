@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getApiBaseUrl, getStoredToken } from './api';
+import { getApiBaseUrl, getStoredToken, hasCustomApiBaseUrl, isIpcTransportActive } from './api';
 
 export interface RealtimeBranchEvent {
   event: string;
@@ -93,8 +93,34 @@ class AppRealtimeClient {
   private eventListeners = new Set<(ev: RealtimeBranchEvent) => void>();
   private stateListeners = new Set<(st: RealtimeConnectionState) => void>();
   private readyResolvers = new Set<() => void>();
+  private ipcEventBound = false;
+
+  private ensureIpcEventListener() {
+    if (this.ipcEventBound || typeof window === 'undefined') return;
+    this.ipcEventBound = true;
+    window.addEventListener('injezly:realtime', (rawEvent: Event) => {
+      if (this.disposed || !this.token) return;
+      const custom = rawEvent as CustomEvent<RealtimeBranchEvent>;
+      const ev = custom.detail;
+      if (!ev || typeof ev.event !== 'string') return;
+      if (
+        this.branchId !== null &&
+        ev.branch_id !== 0 &&
+        ev.branch_id !== this.branchId
+      ) {
+        return;
+      }
+      if (isIpcTransportActive() && !this.isLive()) {
+        this.setState('live');
+      }
+      this.eventListeners.forEach((listener) => listener(ev));
+    });
+  }
 
   getState(): RealtimeConnectionState {
+    if (!this.disposed && this.token && isIpcTransportActive() && !hasCustomApiBaseUrl()) {
+      return 'live';
+    }
     return this.state;
   }
 
@@ -157,6 +183,10 @@ class AppRealtimeClient {
     this.teardownSocket(false);
     this.disposed = false;
     this.retryDelayMs = 1200;
+    this.ensureIpcEventListener();
+    if (isIpcTransportActive() && !hasCustomApiBaseUrl()) {
+      this.setState('live');
+    }
     this.openSocket();
   }
 
@@ -295,6 +325,8 @@ class AppRealtimeClient {
       );
       if (this.disposed) {
         this.setState('offline');
+      } else if (isIpcTransportActive() && !hasCustomApiBaseUrl()) {
+        this.setState('live');
       } else {
         this.setState('reconnecting');
         this.scheduleReconnect();

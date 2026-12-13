@@ -51,7 +51,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '15', version: 'v0.2.0-beta.13', nameAr: 'إصلاح تعذر تشغيل الخادم المحلي ونظام التشخيص التلقائي للأخطاء', nameEn: 'Embedded DB Startup Fix & Live Auto-Diagnostics System', state: 'done' },
   { id: '16', version: 'v0.2.0-beta.14', nameAr: 'الضبط الذكي لحجم الطباعة عبر التعريف والتحكم اليدوي وتبسيط الإعدادات', nameEn: 'Smart Driver Auto-Profiling, Manual Receipt Calibration & Simplified Printer UI', state: 'done' },
   { id: '17', version: 'v0.2.0-beta.15', nameAr: 'معاينة PDF مطابقة 100% لمحرك الطباعة وضبط تلقائي حي من تعريف الطابعة', nameEn: 'Driver-Exact WYSIWYG PDF Preview & Live GDI Driver Auto-Calibration', state: 'done' },
-  { id: '18', version: 'v0.2.0-beta.16', nameAr: 'نظام الوردية وتقاريرها (حراري/A4)، إدخال الطيّار، وإنهاء التوصيل بالكيبورد للباريستا', nameEn: 'Cashier Shifts & Thermal/A4 Reports, Delivery Drivers Input & Barista KDS Delivery Bump', state: 'current' },
+  { id: '18', version: 'v0.2.0-beta.16', nameAr: 'نظام الوردية وتقاريرها (حراري/A4)، إدخال الطيّار، وإنهاء التوصيل بالكيبورد للباريستا', nameEn: 'Cashier Shifts & Thermal/A4 Reports, Delivery Drivers Input & Barista KDS Delivery Bump', state: 'done' },
+  { id: '19', version: 'v0.2.0-beta.17', nameAr: 'جسر الاتصال الداخلي (IPC) وتجاوز تعارض المنافذ وبروكسي WebView2 لمنع خطأ NETWORK_UNREACHABLE نهائياً', nameEn: 'In-Process IPC Bridge, Smart Port Probe & WebView2 Proxy Bypass (Permanent Offline Fix)', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -291,7 +292,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.16'}
+              {health?.version ?? 'v0.2.0-beta.17'}
             </Badge>
           </div>
         </div>

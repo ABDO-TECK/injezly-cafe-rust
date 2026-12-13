@@ -13,6 +13,7 @@ import {
   getDesktopDiagnostics,
   getStoredToken,
   isTauriRuntime,
+  setDetectedLocalPort,
   setStoredToken,
   type ActivationStatusPayload,
   type AuthUser,
@@ -121,6 +122,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (inTauri) {
       const initialDiag = await getDesktopDiagnostics();
       if (initialDiag) {
+        if (initialDiag.actual_port > 0) {
+          setDetectedLocalPort(initialDiag.actual_port);
+        }
         setDiagnostics(initialDiag);
       }
     }
@@ -129,8 +133,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (inTauri && attempt > 0 && attempt % 2 === 0) {
         const diag = await getDesktopDiagnostics();
         if (diag) {
+          if (diag.actual_port > 0) {
+            setDetectedLocalPort(diag.actual_port);
+          }
           setDiagnostics(diag);
-          if (diag.stage === 'error' && !diag.server_listening) {
+          if (diag.stage === 'error' && !diag.server_listening && !diag.ipc_bridge_ready) {
             break;
           }
           if (shouldRetryColdBoot && !activeBootStages.has(diag.stage) && maxAttempts > 12) {
@@ -159,8 +166,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (inTauri && attempt % 2 === 1) {
           const diag = await getDesktopDiagnostics();
           if (diag) {
+            if (diag.actual_port > 0) {
+              setDetectedLocalPort(diag.actual_port);
+            }
             setDiagnostics(diag);
-            if (diag.stage === 'error' && !diag.server_listening) {
+            if (diag.stage === 'error' && !diag.server_listening && !diag.ipc_bridge_ready) {
               break;
             }
           }

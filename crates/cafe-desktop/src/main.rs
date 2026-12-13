@@ -2,6 +2,7 @@
 
 mod diagnostics;
 mod embedded_pg;
+mod ipc_bridge;
 mod silent_print;
 
 use cafe_api::AppState;
@@ -15,15 +16,18 @@ use cafe_security::password::hash_password;
 use cafe_security::production::assert_safe_production_config;
 use diagnostics::{classify_db_diagnosis, DesktopDiagnostics, DiagnosticsStore};
 use embedded_pg::{mask_database_url, EmbeddedPgOutcome, ManagedPgHandle};
+use ipc_bridge::{DesktopApiResponse, EmbeddedRouterBridge};
 use serde::Serialize;
 use silent_print::{start_silent_print_worker, DesktopSilentPrintBackend, PRINT_WORKER_LABEL};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -42,18 +46,20 @@ struct DesktopNodeInfo {
 #[derive(Clone)]
 struct DesktopRuntimeState {
     bind_host: String,
-    bind_port: u16,
+    preferred_port: u16,
+    actual_port: Arc<AtomicU16>,
     data_dir: PathBuf,
     backup_dir: PathBuf,
 }
 
 #[tauri::command]
 fn desktop_node_info(state: tauri::State<'_, DesktopRuntimeState>) -> DesktopNodeInfo {
+    let active_port = state.actual_port.load(Ordering::Relaxed);
     let mut lan_urls: Vec<String> = detect_lan_ipv4_addresses()
         .into_iter()
-        .map(|ip| format!("http://{ip}:{}", state.bind_port))
+        .map(|ip| format!("http://{ip}:{active_port}"))
         .collect();
-    let local_url = format!("http://127.0.0.1:{}", state.bind_port);
+    let local_url = format!("http://127.0.0.1:{active_port}");
     if !lan_urls.contains(&local_url) {
         lan_urls.push(local_url);
     }
@@ -63,7 +69,7 @@ fn desktop_node_info(state: tauri::State<'_, DesktopRuntimeState>) -> DesktopNod
         mode: "desktop-master",
         platform: std::env::consts::OS,
         bind_host: state.bind_host.clone(),
-        bind_port: state.bind_port,
+        bind_port: active_port,
         lan_urls,
         data_dir: state.data_dir.to_string_lossy().to_string(),
         backup_dir: state.backup_dir.to_string_lossy().to_string(),
@@ -73,6 +79,19 @@ fn desktop_node_info(state: tauri::State<'_, DesktopRuntimeState>) -> DesktopNod
 #[tauri::command]
 fn get_desktop_diagnostics(state: tauri::State<'_, DiagnosticsStore>) -> DesktopDiagnostics {
     state.snapshot_with_logs()
+}
+
+#[tauri::command]
+async fn desktop_api_request(
+    bridge: tauri::State<'_, EmbeddedRouterBridge>,
+    method: String,
+    path: String,
+    headers: Option<HashMap<String, String>>,
+    body: Option<String>,
+) -> Result<DesktopApiResponse, String> {
+    bridge
+        .dispatch(&method, &path, headers.unwrap_or_default(), body.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -167,7 +186,7 @@ fn resolve_static_dir() -> Option<PathBuf> {
     }
 }
 
-fn spawn_embedded_server(
+struct EmbeddedServerContext {
     is_production: bool,
     activation_salt: String,
     admin_pwd: Option<String>,
@@ -178,7 +197,145 @@ fn spawn_embedded_server(
     html_printer: Arc<dyn HtmlPrintBackend>,
     initial_db_source: String,
     diagnostics: DiagnosticsStore,
-) {
+    router_bridge: EmbeddedRouterBridge,
+    app_handle_slot: Arc<Mutex<Option<AppHandle>>>,
+}
+
+async fn is_loopback_port_shadowed(port: u16) -> bool {
+    if port == 0 {
+        return false;
+    }
+    matches!(
+        tokio::time::timeout(
+            Duration::from_millis(160),
+            tokio::net::TcpStream::connect(("127.0.0.1", port)),
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+async fn bind_smart_listener(
+    bind_host: &str,
+    preferred_port: u16,
+    data_dir: &Path,
+) -> Result<(tokio::net::TcpListener, u16), std::io::Error> {
+    let mut candidates = Vec::with_capacity(5);
+    if preferred_port != 0 {
+        candidates.push(preferred_port);
+    }
+    for fallback in [18080u16, 28080, 38080, 0] {
+        if !candidates.contains(&fallback) {
+            candidates.push(fallback);
+        }
+    }
+
+    let mut last_err: Option<std::io::Error> = None;
+    for port in candidates {
+        if port != 0 && bind_host == "0.0.0.0" && is_loopback_port_shadowed(port).await {
+            let msg = format!(
+                "Port 127.0.0.1:{port} is already occupied by another process (port shadow detected); trying next candidate port"
+            );
+            embedded_pg::append_boot_log(data_dir, &msg);
+            tracing::warn!("{msg}");
+            last_err = Some(std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                format!("127.0.0.1:{port} shadowed by another process"),
+            ));
+            continue;
+        }
+
+        let addr_str = format!("{bind_host}:{port}");
+        let addr: SocketAddr = addr_str.parse().map_err(|err| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Invalid bind address {addr_str}: {err}"),
+            )
+        })?;
+
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => {
+                let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+                return Ok((listener, bound_port));
+            }
+            Err(err) => {
+                embedded_pg::append_boot_log(
+                    data_dir,
+                    &format!("Candidate bind {addr} failed: {err}"),
+                );
+                last_err = Some(err);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "All candidate LAN HTTP ports failed to bind",
+        )
+    }))
+}
+
+async fn verify_loopback_self_probe(port: u16, expected_instance_id: &str) -> (bool, String) {
+    let probe_fut = async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .map_err(|err| format!("TCP connect to 127.0.0.1:{port} failed: {err}"))?;
+        let req = format!(
+            "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        );
+        stream
+            .write_all(req.as_bytes())
+            .await
+            .map_err(|err| format!("Write self-probe request failed: {err}"))?;
+        let mut buf = Vec::new();
+        stream
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|err| format!("Read self-probe response failed: {err}"))?;
+        let response_text = String::from_utf8_lossy(&buf);
+        let expected_lower = expected_instance_id.to_ascii_lowercase();
+        let matched = response_text.lines().any(|line| {
+            let lower = line.trim().to_ascii_lowercase();
+            lower.starts_with("x-injezly-instance-id:") && lower.contains(&expected_lower)
+        });
+        if matched {
+            Ok(format!(
+                "HTTP 127.0.0.1:{port} verified instance {expected_instance_id}"
+            ))
+        } else {
+            let status_line = response_text.lines().next().unwrap_or("<empty>");
+            Err(format!(
+                "127.0.0.1:{port} answered ({status_line}) without matching x-injezly-instance-id {expected_instance_id}"
+            ))
+        }
+    };
+
+    match tokio::time::timeout(Duration::from_millis(1800), probe_fut).await {
+        Ok(Ok(detail)) => (true, detail),
+        Ok(Err(detail)) => (false, detail),
+        Err(_) => (
+            false,
+            format!("HTTP self-probe to 127.0.0.1:{port} timed out"),
+        ),
+    }
+}
+
+fn spawn_embedded_server(ctx: EmbeddedServerContext) {
+    let EmbeddedServerContext {
+        is_production,
+        activation_salt,
+        admin_pwd,
+        runtime,
+        pg_handle_slot,
+        shutdown_rx,
+        restart_tx_slot,
+        html_printer,
+        initial_db_source,
+        diagnostics,
+        router_bridge,
+        app_handle_slot,
+    } = ctx;
     std::thread::spawn(move || {
         diagnostics.set_stage("starting_postgres");
 
@@ -320,9 +477,15 @@ fn spawn_embedded_server(
                 }
             };
 
-            let addr: SocketAddr = format!("{}:{}", runtime.bind_host, runtime.bind_port)
-                .parse()
-                .expect("valid embedded server address");
+            diagnostics.set_stage("binding_server");
+            let bind_result =
+                bind_smart_listener(&runtime.bind_host, runtime.preferred_port, &runtime.data_dir)
+                    .await;
+            let active_port = match &bind_result {
+                Ok((_, bound_port)) => *bound_port,
+                Err(_) => runtime.actual_port.load(Ordering::Relaxed),
+            };
+            runtime.actual_port.store(active_port, Ordering::Relaxed);
 
             let install_dir = std::env::current_exe()
                 .ok()
@@ -340,11 +503,7 @@ fn spawn_embedded_server(
             .with_update_paths(install_dir, runtime.data_dir.join("updates"))
             .with_restart_trigger(restart_tx_slot)
             .with_html_printer(html_printer)
-            .with_node_meta(
-                "desktop-master",
-                runtime.bind_host.clone(),
-                runtime.bind_port,
-            );
+            .with_node_meta("desktop-master", runtime.bind_host.clone(), active_port);
 
             if db_error.is_some() {
                 let code = db_error_code
@@ -360,17 +519,75 @@ fn spawn_embedded_server(
                 );
             }
 
+            let expected_instance_id = app_state.instance_id.clone();
+            let realtime_hub = app_state.realtime.clone();
             let app = cafe_api::build_router(app_state, resolve_static_dir());
 
-            diagnostics.set_stage("binding_server");
-            match tokio::net::TcpListener::bind(addr).await {
-                Ok(listener) => {
+            router_bridge.set(app.clone(), tokio::runtime::Handle::current());
+            diagnostics.set_ipc_bridge_ready(true);
+            embedded_pg::append_boot_log(
+                &runtime.data_dir,
+                "In-process Tauri IPC API bridge ready (loopback-independent fallback active)",
+            );
+
+            let mut rt_rx = realtime_hub.subscribe_all_branches();
+            let rt_app_slot = app_handle_slot.clone();
+            tokio::spawn(async move {
+                loop {
+                    match rt_rx.recv().await {
+                        Ok(ev) => {
+                            let Ok(json) = serde_json::to_string(&ev) else {
+                                continue;
+                            };
+                            let script = format!(
+                                "window.dispatchEvent(new CustomEvent('injezly:realtime', {{ detail: {json} }}));"
+                            );
+                            let maybe_handle = rt_app_slot.lock().ok().and_then(|g| g.clone());
+                            if let Some(handle) = maybe_handle {
+                                if let Some(win) = handle.get_webview_window("main") {
+                                    let _ = win.eval(&script);
+                                }
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+
+            match bind_result {
+                Ok((listener, chosen_port)) => {
+                    let bound_display = format!("{}:{chosen_port}", runtime.bind_host);
                     embedded_pg::append_boot_log(
                         &runtime.data_dir,
-                        &format!("Embedded LAN server listening on http://{addr}"),
+                        &format!("Embedded LAN server listening on http://{bound_display}"),
                     );
-                    diagnostics.set_server_listening();
-                    tracing::info!("embedded LAN server listening on http://{addr}");
+                    diagnostics.set_server_listening_at(bound_display.clone(), chosen_port);
+                    tracing::info!("embedded LAN server listening on http://{bound_display}");
+
+                    let probe_diag = diagnostics.clone();
+                    let probe_data_dir = runtime.data_dir.clone();
+                    let probe_id = expected_instance_id.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        let (ok, detail) = verify_loopback_self_probe(chosen_port, &probe_id).await;
+                        probe_diag.set_self_probe(ok, Some(detail.clone()));
+                        if ok {
+                            embedded_pg::append_boot_log(
+                                &probe_data_dir,
+                                &format!("Self-probe OK: {detail}"),
+                            );
+                        } else {
+                            embedded_pg::append_boot_log(
+                                &probe_data_dir,
+                                &format!(
+                                    "Self-probe WARNING ({detail}); desktop will operate via in-process IPC bridge"
+                                ),
+                            );
+                            tracing::warn!("Loopback HTTP self-probe failed: {detail}");
+                        }
+                    });
+
                     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
                         let _ = shutdown_rx.await;
                     });
@@ -379,12 +596,20 @@ fn spawn_embedded_server(
                     }
                 }
                 Err(err) => {
+                    let failed_target = format!("{}:{}", runtime.bind_host, runtime.preferred_port);
                     embedded_pg::append_boot_log(
                         &runtime.data_dir,
-                        &format!("Failed to bind embedded LAN server on {addr}: {err}"),
+                        &format!(
+                            "Failed to bind embedded LAN server on {failed_target} (fallback ports also unavailable): {err}; continuing with in-process IPC bridge"
+                        ),
                     );
                     diagnostics.set_bind_failure(&err);
-                    tracing::error!("failed to bind embedded LAN server on {addr}: {err}");
+                    diagnostics.set_self_probe(
+                        false,
+                        Some(format!("LAN listener bind failed: {err}")),
+                    );
+                    tracing::error!("failed to bind embedded LAN server: {err}");
+                    let _ = shutdown_rx.await;
                 }
             }
         });
@@ -416,7 +641,24 @@ fn perform_clean_shutdown(
     }
 }
 
+#[cfg(target_os = "windows")]
+fn ensure_webview2_proxy_bypass() {
+    const BYPASS_FLAG: &str = "--proxy-bypass-list=127.0.0.1;localhost;[::1]";
+    let current = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    if !current.contains("--proxy-bypass-list") {
+        let updated = if current.trim().is_empty() {
+            BYPASS_FLAG.to_string()
+        } else {
+            format!("{} {BYPASS_FLAG}", current.trim())
+        };
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", updated);
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "windows")]
+    ensure_webview2_proxy_bypass();
+
     let mut db_source = if std::env::var("DATABASE_URL")
         .ok()
         .is_some_and(|v| !v.trim().is_empty())
@@ -530,17 +772,20 @@ fn main() {
 
     let runtime = DesktopRuntimeState {
         bind_host: host,
-        bind_port: port,
+        preferred_port: port,
+        actual_port: Arc::new(AtomicU16::new(port)),
         data_dir,
         backup_dir,
     };
 
     let diagnostics_store = DiagnosticsStore::new(
-        format!("{}:{}", runtime.bind_host, runtime.bind_port),
+        format!("{}:{}", runtime.bind_host, runtime.preferred_port),
         &runtime.data_dir,
         &install_dir,
         legacy_env_detected,
     );
+    let router_bridge = EmbeddedRouterBridge::default();
+    let app_handle_slot: Arc<Mutex<Option<AppHandle>>> = Arc::new(Mutex::new(None));
 
     let pg_handle_slot: Arc<Mutex<Option<ManagedPgHandle>>> = Arc::new(Mutex::new(None));
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -571,18 +816,21 @@ fn main() {
     let (silent_printer_backend, silent_print_rx) = DesktopSilentPrintBackend::new();
     let html_printer: Arc<dyn HtmlPrintBackend> = Arc::new(silent_printer_backend);
 
-    spawn_embedded_server(
+    let setup_app_handle_slot = app_handle_slot.clone();
+    spawn_embedded_server(EmbeddedServerContext {
         is_production,
         activation_salt,
-        admin_default_password,
-        runtime.clone(),
-        pg_handle_slot.clone(),
+        admin_pwd: admin_default_password,
+        runtime: runtime.clone(),
+        pg_handle_slot: pg_handle_slot.clone(),
         shutdown_rx,
         restart_tx_slot,
         html_printer,
-        db_source,
-        diagnostics_store.clone(),
-    );
+        initial_db_source: db_source,
+        diagnostics: diagnostics_store.clone(),
+        router_bridge: router_bridge.clone(),
+        app_handle_slot,
+    });
 
     let shutdown_for_window = shutdown_once.clone();
     let tx_for_window = shutdown_tx_slot.clone();
@@ -593,7 +841,11 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(runtime)
         .manage(diagnostics_store)
+        .manage(router_bridge)
         .setup(move |app| {
+            if let Ok(mut guard) = setup_app_handle_slot.lock() {
+                *guard = Some(app.handle().clone());
+            }
             if let Some(rx) = print_rx_slot.take() {
                 start_silent_print_worker(app.handle().clone(), rx);
             }
@@ -602,6 +854,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             desktop_node_info,
             get_desktop_diagnostics,
+            desktop_api_request,
             list_system_printers,
             dispatch_raw_escpos_bytes
         ])
