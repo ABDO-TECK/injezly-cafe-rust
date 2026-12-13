@@ -1594,11 +1594,12 @@ pub async fn edit_existing_order(
     let next_customer_phone = resolve_opt_str(input.customer_phone, locked.customer_phone);
     let next_customer_address = resolve_opt_str(input.customer_address, locked.customer_address);
     let next_driver_name = resolve_opt_str(input.driver_name, locked.driver_name);
-    let next_order_status = if edited_requires_barista && locked.status == OrderStatus::Ready.as_str() {
-        OrderStatus::Pending.as_str().to_string()
-    } else {
-        locked.status.clone()
-    };
+    let next_order_status =
+        if edited_requires_barista && locked.status == OrderStatus::Ready.as_str() {
+            OrderStatus::Pending.as_str().to_string()
+        } else {
+            locked.status.clone()
+        };
 
     sqlx::query(
         "UPDATE orders

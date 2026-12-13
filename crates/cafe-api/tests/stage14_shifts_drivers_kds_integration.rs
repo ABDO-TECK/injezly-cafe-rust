@@ -435,7 +435,8 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
     assert_eq!(upd_drv_json["name"], "خالد السريع المعدل");
     assert_eq!(upd_drv_json["is_active"], false);
 
-    let active_only_list = api_call(&state, "GET", "/api/v1/pos/drivers", &cashier_token, None).await;
+    let active_only_list =
+        api_call(&state, "GET", "/api/v1/pos/drivers", &cashier_token, None).await;
     assert!(!body_json(active_only_list)
         .await
         .as_array()

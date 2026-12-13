@@ -413,15 +413,13 @@ pub fn build_receipt_html_with_layout(
         }
         let align_cls = align_css_class(&block.align);
         match block.key.as_str() {
-            "logo" => {
-                if tmpl.show_logo {
-                    if let Some(logo_src) = sanitize_logo_src(&doc.cafe_logo) {
-                        let _ = writeln!(
-                            body,
-                            "    <div class=\"{align_cls}\"><img src=\"{}\" alt=\"شعار المقهى\" class=\"logo-image {align_cls}\" /></div>",
-                            escape_html(logo_src)
-                        );
-                    }
+            "logo" if tmpl.show_logo => {
+                if let Some(logo_src) = sanitize_logo_src(&doc.cafe_logo) {
+                    let _ = writeln!(
+                        body,
+                        "    <div class=\"{align_cls}\"><img src=\"{}\" alt=\"شعار المقهى\" class=\"logo-image {align_cls}\" /></div>",
+                        escape_html(logo_src)
+                    );
                 }
             }
             "cafe_name" => {
@@ -442,14 +440,12 @@ pub fn build_receipt_html_with_layout(
                 }
                 body.push_str("</div>\n");
             }
-            "branch_name" => {
-                if !doc.branch_name.trim().is_empty() {
-                    let _ = writeln!(
-                        body,
-                        "    <p class=\"{align_cls}\"><strong>{}</strong></p>",
-                        escape_html(&doc.branch_name)
-                    );
-                }
+            "branch_name" if !doc.branch_name.trim().is_empty() => {
+                let _ = writeln!(
+                    body,
+                    "    <p class=\"{align_cls}\"><strong>{}</strong></p>",
+                    escape_html(&doc.branch_name)
+                );
             }
             "branch_phone" => {
                 if let Some(phone) = doc.branch_phone.as_deref().filter(|p| !p.trim().is_empty()) {
@@ -461,15 +457,13 @@ pub fn build_receipt_html_with_layout(
                     );
                 }
             }
-            "branch_address" => {
-                if !doc.branch_address.trim().is_empty() {
-                    address_in_header = true;
-                    let _ = writeln!(
-                        body,
-                        "    <p class=\"{align_cls}\">{}</p>",
-                        escape_html(&doc.branch_address)
-                    );
-                }
+            "branch_address" if !doc.branch_address.trim().is_empty() => {
+                address_in_header = true;
+                let _ = writeln!(
+                    body,
+                    "    <p class=\"{align_cls}\">{}</p>",
+                    escape_html(&doc.branch_address)
+                );
             }
             _ => {}
         }
