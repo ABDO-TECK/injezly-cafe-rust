@@ -244,7 +244,7 @@ mod tests {
     fn ipc_bridge_dispatches_health_without_tcp() {
         let rt_server = tokio::runtime::Runtime::new().expect("server tokio runtime");
         let rt_caller = tokio::runtime::Runtime::new().expect("caller tokio runtime");
-        let state = AppState::new(None, "0.2.0-beta.17", "TEST_SALT".to_string(), false);
+        let state = AppState::new(None, "0.2.0-beta.18", "TEST_SALT".to_string(), false);
         let expected_id = state.instance_id.clone();
         let router = build_router(state, None);
 

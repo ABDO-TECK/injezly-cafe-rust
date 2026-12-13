@@ -39,7 +39,10 @@ export type IconName =
   | 'eyeOff'
   | 'layers'
   | 'printer'
-  | 'download';
+  | 'download'
+  | 'close'
+  | 'phone'
+  | 'edit';
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   pos: (
@@ -228,6 +231,21 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   download: (
     <>
       <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </>
+  ),
+  close: (
+    <>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </>
+  ),
+  phone: (
+    <>
+      <path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 11.2 18.8 19.5 19.5 0 0 1 5.2 12.8 19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.4 2.1L8.1 10a16 16 0 0 0 5.9 5.9l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2z" />
+    </>
+  ),
+  edit: (
+    <>
+      <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
     </>
   ),
 };

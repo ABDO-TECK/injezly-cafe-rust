@@ -9,6 +9,7 @@ import {
   Input,
   StatCard,
   Surface,
+  Switch,
   useToast,
   type IconName,
   type TableColumn,
@@ -46,6 +47,25 @@ interface CartEntry {
   stockQty: number | null;
   requiresBarista: boolean;
   quantity: number;
+  notes: string;
+}
+
+interface PersistedPosDraft {
+  cart: CartEntry[];
+  orderType: OrderType;
+  selectedTableId: number | null;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  driverName: string;
+  orderNotes: string;
+  discountInput: string;
+  discountReason: string;
+  editingOrder: OrderDetail | null;
+}
+
+function posDraftStorageKey(branchId: number | null): string | null {
+  return branchId ? `injezly_pos_cart_v1_${branchId}` : null;
 }
 
 interface CategoryTone {
@@ -100,11 +120,12 @@ function orderStatusMeta(
 }
 
 export interface CashierPosViewProps {
-  tab: 'pos' | 'orders' | 'shift';
+  tab: 'pos' | 'orders' | 'shift' | 'drivers';
   branchId: number | null;
   operatorName: string;
   readOnly?: boolean;
   userRole?: UserRole;
+  onNavigateTab?: (nextTab: string) => void;
 }
 
 export function CashierPosView({
@@ -113,6 +134,7 @@ export function CashierPosView({
   operatorName,
   readOnly = false,
   userRole = 'cashier',
+  onNavigateTab,
 }: CashierPosViewProps) {
   const { isAr, t } = useI18n();
   const { pushToast } = useToast();
@@ -159,15 +181,25 @@ export function CashierPosView({
   const [customerAddress, setCustomerAddress] = useState('');
   const [driverName, setDriverName] = useState('');
   const [driversList, setDriversList] = useState<DeliveryDriverRecord[]>([]);
+  const [driversAllList, setDriversAllList] = useState<DeliveryDriverRecord[]>([]);
   const [driversModalOpen, setDriversModalOpen] = useState(false);
   const [newDriverName, setNewDriverName] = useState('');
   const [newDriverPhone, setNewDriverPhone] = useState('');
   const [driverManageBusy, setDriverManageBusy] = useState(false);
+  const [driverSearch, setDriverSearch] = useState('');
+  const [driverEditing, setDriverEditing] = useState<DeliveryDriverRecord | null>(null);
+  const [driverFormName, setDriverFormName] = useState('');
+  const [driverFormPhone, setDriverFormPhone] = useState('');
+  const [driverFormActive, setDriverFormActive] = useState(true);
   const [orderNotes, setOrderNotes] = useState('');
   const [discountInput, setDiscountInput] = useState('0');
   const [discountReason, setDiscountReason] = useState('');
   const [driverDrafts, setDriverDrafts] = useState<Record<number, string>>({});
   const [lastIssuedReceipt, setLastIssuedReceipt] = useState<InvoiceReceipt | null>(null);
+  const [editingOrder, setEditingOrder] = useState<OrderDetail | null>(null);
+  const [expandedItemNotes, setExpandedItemNotes] = useState<Record<string, boolean>>({});
+  const [deliveryExpanded, setDeliveryExpanded] = useState(true);
+  const hydratedBranchRef = useRef<number | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -259,8 +291,12 @@ export function CashierPosView({
   const loadDriversList = useCallback(async () => {
     if (!branchId) return;
     try {
-      const rows = await apiClient.listDeliveryDrivers(branchId);
-      setDriversList(rows);
+      const [activeRows, allRows] = await Promise.all([
+        apiClient.listDeliveryDrivers(branchId, false),
+        apiClient.listDeliveryDrivers(branchId, true),
+      ]);
+      setDriversList(activeRows);
+      setDriversAllList(allRows);
     } catch {
       // ignore non-critical driver autocomplete load failures
     }
@@ -288,6 +324,93 @@ export function CashierPosView({
   }, [branchId, pushToast, userRole]);
 
   useEffect(() => {
+    if (!branchId) {
+      hydratedBranchRef.current = null;
+      return;
+    }
+    const key = posDraftStorageKey(branchId);
+    if (key && hydratedBranchRef.current !== branchId) {
+      hydratedBranchRef.current = branchId;
+      try {
+        const raw = window.sessionStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<PersistedPosDraft>;
+          if (Array.isArray(parsed.cart)) {
+            setCart(
+              parsed.cart.map((entry) => ({
+                ...entry,
+                notes: typeof entry.notes === 'string' ? entry.notes : '',
+              })),
+            );
+          }
+          if (parsed.orderType) setOrderType(parsed.orderType);
+          if (parsed.selectedTableId !== undefined) setSelectedTableId(parsed.selectedTableId);
+          if (typeof parsed.customerName === 'string') setCustomerName(parsed.customerName);
+          if (typeof parsed.customerPhone === 'string') setCustomerPhone(parsed.customerPhone);
+          if (typeof parsed.customerAddress === 'string') setCustomerAddress(parsed.customerAddress);
+          if (typeof parsed.driverName === 'string') setDriverName(parsed.driverName);
+          if (typeof parsed.orderNotes === 'string') setOrderNotes(parsed.orderNotes);
+          if (typeof parsed.discountInput === 'string') setDiscountInput(parsed.discountInput);
+          if (typeof parsed.discountReason === 'string') setDiscountReason(parsed.discountReason);
+          if (parsed.editingOrder !== undefined) setEditingOrder(parsed.editingOrder ?? null);
+        }
+      } catch {
+        // ignore corrupted draft payload
+      }
+    }
+  }, [branchId]);
+
+  useEffect(() => {
+    const key = posDraftStorageKey(branchId);
+    if (!key || hydratedBranchRef.current !== branchId) return;
+    const isPristine =
+      cart.length === 0 &&
+      !editingOrder &&
+      !customerName &&
+      !customerPhone &&
+      !customerAddress &&
+      !driverName &&
+      !orderNotes &&
+      discountInput === '0' &&
+      !discountReason;
+    try {
+      if (isPristine) {
+        window.sessionStorage.removeItem(key);
+      } else {
+        const draft: PersistedPosDraft = {
+          cart,
+          orderType,
+          selectedTableId,
+          customerName,
+          customerPhone,
+          customerAddress,
+          driverName,
+          orderNotes,
+          discountInput,
+          discountReason,
+          editingOrder,
+        };
+        window.sessionStorage.setItem(key, JSON.stringify(draft));
+      }
+    } catch {
+      // ignore storage quota failures
+    }
+  }, [
+    branchId,
+    cart,
+    orderType,
+    selectedTableId,
+    customerName,
+    customerPhone,
+    customerAddress,
+    driverName,
+    orderNotes,
+    discountInput,
+    discountReason,
+    editingOrder,
+  ]);
+
+  useEffect(() => {
     if (!branchId) return;
     if (tab === 'pos') {
       void loadCatalog();
@@ -295,10 +418,13 @@ export function CashierPosView({
       void loadShiftSummary();
     } else if (tab === 'orders') {
       void loadOrdersAndInvoices();
+    } else if (tab === 'drivers') {
+      void loadDriversList();
+      void loadOrdersAndInvoices();
     } else if (tab === 'shift') {
       void loadShiftSummary();
     }
-  }, [tab, branchId, loadCatalog, loadOrdersAndInvoices, loadShiftSummary]);
+  }, [tab, branchId, loadCatalog, loadOrdersAndInvoices, loadDriversList, loadShiftSummary]);
 
   const wsState = useRealtimeReload(
     (ev) =>
@@ -325,6 +451,10 @@ export function CashierPosView({
         void loadShiftSummary();
       }
       if (tab === 'orders') void loadOrdersAndInvoices();
+      if (tab === 'drivers') {
+        void loadDriversList();
+        void loadOrdersAndInvoices();
+      }
       if (tab === 'shift') void loadShiftSummary();
     },
     150,
@@ -471,9 +601,76 @@ export function CashierPosView({
           stockQty,
           requiresBarista: product.requires_barista ?? true,
           quantity: 1,
+          notes: '',
         },
       ];
     });
+  }
+
+  function handleProductCardClick(product: PosProduct) {
+    if (!product.use_variants && product.variants.length <= 1) {
+      addVariantToCart(product, product.variants[0] ?? null);
+      return;
+    }
+    const preferred =
+      product.variants.find(
+        (v) => v.is_available && (v.stock_qty === null || v.stock_qty > 0),
+      ) ?? product.variants[0] ?? null;
+    if (preferred) {
+      addVariantToCart(product, preferred);
+    }
+  }
+
+  function updateCartItemNote(key: string, note: string) {
+    setCart((prev) => prev.map((item) => (item.key === key ? { ...item, notes: note } : item)));
+  }
+
+  function startEditingOrderInCart(order: OrderDetail) {
+    const hydrated: CartEntry[] = order.items.map((it) => {
+      const catProduct = catalog?.products.find((p) => p.id === it.product_id);
+      const catVariant =
+        it.product_variant_id != null
+          ? catProduct?.variants.find((v) => v.id === it.product_variant_id) ?? null
+          : null;
+      return {
+        key: `${it.product_id}:${it.product_variant_id ?? 'base'}`,
+        productId: it.product_id,
+        variantId: it.product_variant_id,
+        productName: it.product_name,
+        variantSize: it.variant_size ?? t('قياسي', 'Standard'),
+        unitPrice: Number(it.price) || 0,
+        stockQty: catVariant ? catVariant.stock_qty : null,
+        requiresBarista: catProduct?.requires_barista ?? true,
+        quantity: it.quantity,
+        notes: it.notes ?? '',
+      };
+    });
+    const noteMap: Record<string, boolean> = {};
+    hydrated.forEach((entry) => {
+      if (entry.notes.trim()) noteMap[entry.key] = true;
+    });
+    setExpandedItemNotes(noteMap);
+    setCart(hydrated);
+    setEditingOrder(order);
+    setOrderType(order.order_type);
+    setSelectedTableId(order.table_id ?? null);
+    setCustomerName(order.customer_name ?? '');
+    setCustomerPhone(order.customer_phone ?? '');
+    setCustomerAddress(order.customer_address ?? '');
+    setDriverName(order.driver_name ?? '');
+    setOrderNotes(order.notes ?? '');
+    setDiscountInput('0');
+    setDiscountReason('');
+    setAuthorizedManager(null);
+    setDeliveryExpanded(true);
+    pushToast(
+      t(
+        `تم إرجاع الطلب #${order.daily_order_number ?? order.id} إلى السلة للتعديل`,
+        `Loaded Order #${order.daily_order_number ?? order.id} into cart for editing`,
+      ),
+      'info',
+    );
+    onNavigateTab?.('overview');
   }
 
   function updateCartQty(key: string, delta: number) {
@@ -545,6 +742,8 @@ export function CashierPosView({
 
   function resetCartState() {
     setCart([]);
+    setEditingOrder(null);
+    setExpandedItemNotes({});
     setDiscountInput('0');
     setDiscountReason('');
     setCashTendered('');
@@ -555,6 +754,14 @@ export function CashierPosView({
     setCustomerAddress('');
     setDriverName('');
     setCustomerSuggestions([]);
+    const key = posDraftStorageKey(branchId);
+    if (key) {
+      try {
+        window.sessionStorage.removeItem(key);
+      } catch {
+        // ignore storage errors
+      }
+    }
   }
 
   function triggerCustomerSearch(queryText: string) {
@@ -685,6 +892,7 @@ export function CashierPosView({
             product_id: entry.productId,
             variant_id: entry.variantId,
             quantity: entry.quantity,
+            notes: entry.notes.trim() || undefined,
           })),
         });
         pushToast(t(`تم إصدار الفاتورة #${issued.id}`, `Issued Invoice #${issued.id}`), 'good');
@@ -734,6 +942,7 @@ export function CashierPosView({
           product_id: entry.productId,
           variant_id: entry.variantId,
           quantity: entry.quantity,
+          notes: entry.notes.trim() || undefined,
         })),
       });
       setLastIssuedReceipt(issued);
@@ -812,12 +1021,84 @@ export function CashierPosView({
     }
   }
 
+  async function handleSaveDriverForm(e: React.FormEvent) {
+    e.preventDefault();
+    if (!branchId || !driverFormName.trim()) {
+      pushToast(t('اسم الطيّار مطلوب', 'Driver name is required'), 'warn');
+      return;
+    }
+    setDriverManageBusy(true);
+    try {
+      if (driverEditing) {
+        await apiClient.updateDeliveryDriver(driverEditing.id, {
+          branch_id: branchId,
+          name: driverFormName.trim(),
+          phone: driverFormPhone.trim() || undefined,
+          is_active: driverFormActive,
+        });
+        pushToast(
+          t(`تم تحديث بيانات الطيّار (${driverFormName.trim()})`, `Updated driver ${driverFormName.trim()}`),
+          'good',
+        );
+      } else {
+        await apiClient.createDeliveryDriver({
+          branch_id: branchId,
+          name: driverFormName.trim(),
+          phone: driverFormPhone.trim() || undefined,
+        });
+        pushToast(
+          t(`تمت إضافة الطيّار (${driverFormName.trim()})`, `Added driver ${driverFormName.trim()}`),
+          'good',
+        );
+      }
+      setDriverEditing(null);
+      setDriverFormName('');
+      setDriverFormPhone('');
+      setDriverFormActive(true);
+      await loadDriversList();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ بيانات الطيّار', 'Failed saving driver'), 'bad');
+    } finally {
+      setDriverManageBusy(false);
+    }
+  }
+
+  async function handleToggleDriverActive(drv: DeliveryDriverRecord) {
+    if (!branchId) return;
+    setDriverManageBusy(true);
+    try {
+      await apiClient.updateDeliveryDriver(drv.id, {
+        branch_id: branchId,
+        name: drv.name,
+        phone: drv.phone ?? undefined,
+        is_active: !drv.is_active,
+      });
+      pushToast(
+        drv.is_active
+          ? t(`تم تعطيل الطيّار (${drv.name})`, `Deactivated ${drv.name}`)
+          : t(`تم تفعيل الطيّار (${drv.name})`, `Activated ${drv.name}`),
+        'good',
+      );
+      await loadDriversList();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تغيير حالة الطيّار', 'Toggle failed'), 'bad');
+    } finally {
+      setDriverManageBusy(false);
+    }
+  }
+
   async function handleRemoveDriverFromDirectory(drv: DeliveryDriverRecord) {
     if (!branchId) return;
     setDriverManageBusy(true);
     try {
       await apiClient.deleteDeliveryDriver(drv.id, branchId);
       pushToast(t(`تم حذف الطيّار (${drv.name})`, `Removed driver ${drv.name}`), 'good');
+      if (driverEditing?.id === drv.id) {
+        setDriverEditing(null);
+        setDriverFormName('');
+        setDriverFormPhone('');
+        setDriverFormActive(true);
+      }
       await loadDriversList();
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر حذف الطيّار', 'Delete failed'), 'bad');
@@ -967,6 +1248,7 @@ export function CashierPosView({
           product_id: entry.productId,
           variant_id: entry.variantId,
           quantity: entry.quantity,
+          notes: entry.notes.trim() || undefined,
         })),
       });
       pushToast(
@@ -980,6 +1262,41 @@ export function CashierPosView({
       await Promise.all([loadCatalog(), loadOrdersAndInvoices()]);
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('فشل إرسال الطلب', 'Failed to send order'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSaveEditedOrder() {
+    if (!branchId || !editingOrder || cart.length === 0) return;
+    setSubmitting(true);
+    try {
+      const updated = await apiClient.editPosOrder(editingOrder.id, {
+        branch_id: branchId,
+        table_id: orderType === 'dine_in' ? selectedTableId : null,
+        notes: orderNotes.trim() || undefined,
+        customer_name: orderType !== 'dine_in' ? customerName.trim() : undefined,
+        customer_phone: orderType !== 'dine_in' ? customerPhone.trim() : undefined,
+        customer_address: orderType === 'delivery' ? customerAddress.trim() : undefined,
+        driver_name: orderType === 'delivery' ? driverName.trim() : undefined,
+        items: cart.map((entry) => ({
+          product_id: entry.productId,
+          variant_id: entry.variantId,
+          quantity: entry.quantity,
+          notes: entry.notes.trim() || undefined,
+        })),
+      });
+      pushToast(
+        t(
+          `تم حفظ تعديلات الطلب #${updated.daily_order_number ?? updated.id} وتحديث شاشة الباريستا`,
+          `Saved changes to Order #${updated.daily_order_number ?? updated.id}`,
+        ),
+        'good',
+      );
+      resetCartState();
+      await Promise.all([loadCatalog(), loadOrdersAndInvoices()]);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ تعديلات الطلب', 'Failed updating order'), 'bad');
     } finally {
       setSubmitting(false);
     }
@@ -1347,6 +1664,17 @@ export function CashierPosView({
           >
             {t('التفاصيل', 'Details')}
           </Button>
+          {!readOnly && row.status !== 'completed' && row.status !== 'cancelled' && (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="edit"
+              disabled={submitting}
+              onClick={() => startEditingOrderInCart(row)}
+            >
+              {t('تعديل في السلة', 'Edit in Cart')}
+            </Button>
+          )}
           {!readOnly && (
             <Button
               variant="secondary"
@@ -1797,8 +2125,19 @@ export function CashierPosView({
                   return (
                     <article
                       key={product.id}
-                      className={`pos-product ${qtyInCart > 0 ? 'is-incart' : ''} ${outOfStock ? 'is-out' : ''}`}
+                      role="button"
+                      tabIndex={outOfStock ? -1 : 0}
+                      className={`pos-product is-clickable ${qtyInCart > 0 ? 'is-incart' : ''} ${outOfStock ? 'is-out' : ''}`}
                       style={toneStyle}
+                      onClick={() => {
+                        if (!outOfStock) handleProductCardClick(product);
+                      }}
+                      onKeyDown={(e) => {
+                        if (!outOfStock && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          handleProductCardClick(product);
+                        }
+                      }}
                     >
                       <div className="pos-product-top">
                         <span className="pos-product-icon">
@@ -1828,7 +2167,10 @@ export function CashierPosView({
                                 type="button"
                                 className="pos-variant-btn"
                                 disabled={!variant.is_available || empty}
-                                onClick={() => addVariantToCart(product, variant)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  addVariantToCart(product, variant);
+                                }}
                               >
                                 <span>{variant.size}</span>
                                 <span className="ids-num">{moneyFmt(variant.price)}</span>
@@ -1847,7 +2189,10 @@ export function CashierPosView({
                             className="pos-add-btn"
                             disabled={outOfStock}
                             aria-label={t(`إضافة ${product.name}`, `Add ${product.name}`)}
-                            onClick={() => addVariantToCart(product, singleVariant)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              addVariantToCart(product, singleVariant);
+                            }}
                           >
                             <Icon name="plus" size={16} />
                           </button>
@@ -1885,6 +2230,29 @@ export function CashierPosView({
                 {operatorName}
               </div>
 
+              {editingOrder && (
+                <div className="pos-edit-banner">
+                  <div>
+                    <strong>
+                      {t(
+                        `وضع تعديل الطلب #${editingOrder.daily_order_number ?? editingOrder.id}`,
+                        `Editing Order #${editingOrder.daily_order_number ?? editingOrder.id}`,
+                      )}
+                    </strong>
+                    <div className="ids-muted" style={{ fontSize: 11 }}>
+                      {t('عدّل الأصناف والملاحظات ثم اضغط حفظ التعديلات', 'Modify items/notes and click Save Changes')}
+                    </div>
+                  </div>
+                  <Button
+                    size="compact"
+                    variant="ghost"
+                    onClick={() => resetCartState()}
+                  >
+                    {t('إلغاء', 'Cancel')}
+                  </Button>
+                </div>
+              )}
+
               <div className="pos-order-types">
                 {(
                   [
@@ -1896,6 +2264,7 @@ export function CashierPosView({
                   <button
                     key={type}
                     type="button"
+                    disabled={Boolean(editingOrder && editingOrder.order_type !== type)}
                     className={`pos-type-btn ${orderType === type ? 'is-active' : ''}`}
                     onClick={() => setOrderType(type)}
                   >
@@ -1936,103 +2305,128 @@ export function CashierPosView({
                 )}
 
                 {orderType === 'delivery' && (
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    <Input
-                      label={t('اسم العميل', 'Customer Name')}
-                      value={customerName}
-                      onChange={(e) => {
-                        setCustomerName(e.target.value);
-                        triggerCustomerSearch(e.target.value);
-                      }}
-                      placeholder={t('اسم العميل للتوصيل', 'Customer full name')}
-                    />
-                    <Input
-                      label={t('رقم الهاتف', 'Phone')}
-                      value={customerPhone}
-                      onChange={(e) => {
-                        setCustomerPhone(e.target.value);
-                        triggerCustomerSearch(e.target.value);
-                      }}
-                      dir="ltr"
-                      placeholder="010..."
-                    />
-                    {customerSuggestions.length > 0 && (
-                      <div
-                        style={{
-                          display: 'grid',
-                          gap: 4,
-                          padding: 6,
-                          borderRadius: 6,
-                          border: '1px solid var(--ids-border)',
-                          background: 'var(--ids-raised)',
-                        }}
-                      >
-                        <div className="ids-muted" style={{ fontSize: 11 }}>
-                          {t('عملاء مسجلون سابقاً:', 'Previous delivery customers:')}
-                        </div>
-                        {customerSuggestions.map((c, idx) => (
-                          <button
-                            key={`${c.customer_phone}-${idx}`}
-                            type="button"
-                            className="pos-cat-btn"
-                            style={{ justifyContent: 'space-between', width: '100%' }}
-                            onClick={() => {
-                              setCustomerName(c.customer_name);
-                              setCustomerPhone(c.customer_phone);
-                              setCustomerAddress(c.customer_address);
-                              setCustomerSuggestions([]);
-                            }}
-                          >
-                            <span>{c.customer_name}</span>
-                            <span className="ids-num ids-muted" style={{ fontSize: 11 }}>
-                              {c.customer_phone}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <Input
-                      label={t('العنوان', 'Delivery Address')}
-                      value={customerAddress}
-                      onChange={(e) => setCustomerAddress(e.target.value)}
-                      placeholder={t('العنوان بالتفصيل', 'Street & building')}
-                    />
-                    <div style={{ display: 'grid', gap: 6 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: 12, fontWeight: 600 }}>{t('اسم الطيّار', 'Delivery Driver')}</span>
+                  <div className="pos-delivery-card">
+                    <div className="pos-delivery-card-head">
+                      <span style={{ fontWeight: 700 }}>
+                        {t('بيانات التوصيل والطيّار', 'Delivery & Driver Details')}
+                        {!deliveryExpanded && (customerName.trim() || driverName.trim())
+                          ? ` — ${[customerName.trim(), driverName.trim()].filter(Boolean).join(' · ')}`
+                          : ''}
+                      </span>
+                      <div style={{ display: 'flex', gap: 4 }}>
                         <Button
                           size="compact"
                           variant="ghost"
-                          onClick={() => setDriversModalOpen(true)}
+                          onClick={() =>
+                            onNavigateTab ? onNavigateTab('drivers') : setDriversModalOpen(true)
+                          }
                         >
-                          {t('+ إدارة الطيارين', '+ Manage Drivers')}
+                          {t('إدارة الطيارين', 'Drivers')}
+                        </Button>
+                        <Button
+                          size="compact"
+                          variant="ghost"
+                          onClick={() => setDeliveryExpanded((prev) => !prev)}
+                        >
+                          {deliveryExpanded ? t('طي', 'Collapse') : t('تعديل', 'Expand')}
                         </Button>
                       </div>
-                      <input
-                        className="ids-input"
-                        list="injezly-drivers-list"
-                        value={driverName}
-                        onChange={(e) => setDriverName(e.target.value)}
-                        placeholder={t('اكتب اسم الطيّار أو اختر من القائمة...', 'Type or pick driver name...')}
-                      />
-                      {driversList.length > 0 && (
-                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          {driversList.slice(0, 6).map((drv) => (
-                            <button
-                              key={drv.id}
-                              type="button"
-                              className={`pos-cat-btn${driverName.trim() === drv.name ? ' is-active' : ''}`}
-                              style={{ fontSize: 11, padding: '3px 8px' }}
-                              onClick={() =>
-                                setDriverName((prev) => (prev.trim() === drv.name ? '' : drv.name))
-                              }
-                            >
-                              {drv.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
                     </div>
+
+                    {deliveryExpanded && (
+                      <>
+                        <div className="pos-delivery-grid-2">
+                          <Input
+                            label={t('العميل', 'Customer')}
+                            value={customerName}
+                            onChange={(e) => {
+                              setCustomerName(e.target.value);
+                              triggerCustomerSearch(e.target.value);
+                            }}
+                            placeholder={t('اسم العميل', 'Full name')}
+                          />
+                          <Input
+                            label={t('الهاتف', 'Phone')}
+                            value={customerPhone}
+                            onChange={(e) => {
+                              setCustomerPhone(e.target.value);
+                              triggerCustomerSearch(e.target.value);
+                            }}
+                            dir="ltr"
+                            placeholder="010..."
+                          />
+                        </div>
+                        {customerSuggestions.length > 0 && (
+                          <div
+                            style={{
+                              display: 'grid',
+                              gap: 4,
+                              padding: 6,
+                              borderRadius: 6,
+                              border: '1px solid var(--ids-border)',
+                              background: 'var(--ids-raised)',
+                            }}
+                          >
+                            <div className="ids-muted" style={{ fontSize: 11 }}>
+                              {t('عملاء مسجلون سابقاً:', 'Previous delivery customers:')}
+                            </div>
+                            {customerSuggestions.map((c, idx) => (
+                              <button
+                                key={`${c.customer_phone}-${idx}`}
+                                type="button"
+                                className="pos-cat-btn"
+                                style={{ justifyContent: 'space-between', width: '100%', minHeight: 32, padding: '4px 8px' }}
+                                onClick={() => {
+                                  setCustomerName(c.customer_name);
+                                  setCustomerPhone(c.customer_phone);
+                                  setCustomerAddress(c.customer_address);
+                                  setCustomerSuggestions([]);
+                                }}
+                              >
+                                <span>{c.customer_name}</span>
+                                <span className="ids-num ids-muted" style={{ fontSize: 11 }}>
+                                  {c.customer_phone}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <Input
+                          label={t('العنوان', 'Delivery Address')}
+                          value={customerAddress}
+                          onChange={(e) => setCustomerAddress(e.target.value)}
+                          placeholder={t('العنوان بالتفصيل', 'Street & building')}
+                        />
+                        <div style={{ display: 'grid', gap: 5 }}>
+                          <span style={{ fontSize: 11, fontWeight: 600 }}>{t('الطيّار', 'Delivery Driver')}</span>
+                          <input
+                            className="ids-input"
+                            style={{ minHeight: 34, padding: '5px 10px', fontSize: 12.5 }}
+                            list="injezly-drivers-list"
+                            value={driverName}
+                            onChange={(e) => setDriverName(e.target.value)}
+                            placeholder={t('اكتب اسم الطيّار أو اختر...', 'Type or pick driver...')}
+                          />
+                          {driversList.length > 0 && (
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                              {driversList.slice(0, 6).map((drv) => (
+                                <button
+                                  key={drv.id}
+                                  type="button"
+                                  className={`pos-cat-btn${driverName.trim() === drv.name ? ' is-active' : ''}`}
+                                  style={{ fontSize: 11, minHeight: 28, padding: '2px 8px' }}
+                                  onClick={() =>
+                                    setDriverName((prev) => (prev.trim() === drv.name ? '' : drv.name))
+                                  }
+                                >
+                                  {drv.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -2045,51 +2439,76 @@ export function CashierPosView({
                   <div>{t('السلة فارغة. اختر صنفاً للبدء.', 'Ticket is empty. Pick an item to begin.')}</div>
                 </div>
               ) : (
-                cart.map((entry) => (
-                  <div key={entry.key} className="pos-cart-item">
-                    <div>
-                      <div style={{ fontWeight: 700 }}>{entry.productName}</div>
-                      <div className="ids-muted" style={{ fontSize: 11.5 }}>
-                        {entry.variantSize} · <span className="ids-num">{moneyFmt(entry.unitPrice)}</span>{' '}
-                        {currencySymbol}
+                cart.map((entry) => {
+                  const showNoteInput = Boolean(expandedItemNotes[entry.key] || entry.notes.trim());
+                  return (
+                    <div key={entry.key} className="pos-cart-item">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 700 }}>{entry.productName}</div>
+                        <div className="ids-muted" style={{ fontSize: 11.5 }}>
+                          {entry.variantSize} · <span className="ids-num">{moneyFmt(entry.unitPrice)}</span>{' '}
+                          {currencySymbol}
+                        </div>
+                        <div className="pos-qty-bar">
+                          <button
+                            type="button"
+                            className="pos-qty-btn"
+                            aria-label={t('إنقاص الكمية', 'Decrease quantity')}
+                            onClick={() => updateCartQty(entry.key, -1)}
+                          >
+                            <Icon name="minus" size={14} />
+                          </button>
+                          <span className="ids-num" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>
+                            {entry.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            className="pos-qty-btn"
+                            aria-label={t('زيادة الكمية', 'Increase quantity')}
+                            onClick={() => updateCartQty(entry.key, 1)}
+                          >
+                            <Icon name="plus" size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className={`pos-item-note-btn${entry.notes.trim() ? ' has-note' : ''}`}
+                            onClick={() =>
+                              setExpandedItemNotes((prev) => ({
+                                ...prev,
+                                [entry.key]: !showNoteInput,
+                              }))
+                            }
+                          >
+                            {showNoteInput ? t('إخفاء الملاحظة', 'Hide note') : t('+ ملاحظة', '+ Note')}
+                          </button>
+                        </div>
+                        {showNoteInput && (
+                          <div className="pos-item-note-row">
+                            <input
+                              className="ids-input pos-item-note-input"
+                              value={entry.notes}
+                              onChange={(e) => updateCartItemNote(entry.key, e.target.value)}
+                              placeholder={t('مثال: بدون ثلج / زيادة سكر...', 'e.g. Less ice / extra hot...')}
+                            />
+                          </div>
+                        )}
                       </div>
-                      <div className="pos-qty-bar">
-                        <button
-                          type="button"
-                          className="pos-qty-btn"
-                          aria-label={t('إنقاص الكمية', 'Decrease quantity')}
-                          onClick={() => updateCartQty(entry.key, -1)}
-                        >
-                          <Icon name="minus" size={14} />
-                        </button>
-                        <span className="ids-num" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>
-                          {entry.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          className="pos-qty-btn"
-                          aria-label={t('زيادة الكمية', 'Increase quantity')}
-                          onClick={() => updateCartQty(entry.key, 1)}
-                        >
-                          <Icon name="plus" size={14} />
-                        </button>
-                      </div>
-                    </div>
 
-                    <div style={{ display: 'grid', alignContent: 'space-between', textAlign: 'end' }}>
-                      <strong className="ids-num">
-                        {moneyFmt(entry.unitPrice * entry.quantity)}
-                      </strong>
-                      <button
-                        type="button"
-                        className="pos-remove-link"
-                        onClick={() => updateCartQty(entry.key, -entry.quantity)}
-                      >
-                        {t('حذف', 'Remove')}
-                      </button>
+                      <div style={{ display: 'grid', alignContent: 'space-between', textAlign: 'end' }}>
+                        <strong className="ids-num">
+                          {moneyFmt(entry.unitPrice * entry.quantity)}
+                        </strong>
+                        <button
+                          type="button"
+                          className="pos-remove-link"
+                          onClick={() => updateCartQty(entry.key, -entry.quantity)}
+                        >
+                          {t('حذف', 'Remove')}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -2252,7 +2671,33 @@ export function CashierPosView({
                 </span>
               </div>
 
-              {orderType === 'takeaway' ? (
+              {editingOrder ? (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <Button
+                    variant="primary"
+                    size="touch"
+                    icon="check"
+                    fullWidth
+                    loading={submitting}
+                    disabled={cart.length === 0 || submitting}
+                    onClick={() => void handleSaveEditedOrder()}
+                  >
+                    {t(
+                      `حفظ التعديلات على الطلب #${editingOrder.daily_order_number ?? editingOrder.id}`,
+                      `Save Order #${editingOrder.daily_order_number ?? editingOrder.id} Changes`,
+                    )}{' '}
+                    · {moneyFmt(totals.finalTotal)}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    disabled={submitting}
+                    onClick={() => resetCartState()}
+                  >
+                    {t('إلغاء التعديل والبدء بطلب جديد', 'Cancel Edit')}
+                  </Button>
+                </div>
+              ) : orderType === 'takeaway' ? (
                 <Button
                   variant="primary"
                   size="touch"
@@ -2444,6 +2889,269 @@ export function CashierPosView({
           </Surface>
         </div>
       )}
+
+      {tab === 'drivers' && (() => {
+        const deliveryOrders = orders.filter(
+          (o) =>
+            o.order_type === 'delivery' &&
+            o.status !== 'completed' &&
+            o.status !== 'cancelled',
+        );
+        const filteredDrivers = driversAllList.filter((drv) => {
+          const q = driverSearch.trim().toLowerCase();
+          if (!q) return true;
+          return `${drv.name} ${drv.phone ?? ''}`.toLowerCase().includes(q);
+        });
+        const driverColumns: TableColumn<DeliveryDriverRecord>[] = [
+          {
+            key: 'name',
+            header: t('اسم الطيّار', 'Driver Name'),
+            render: (row) => <strong>{row.name}</strong>,
+          },
+          {
+            key: 'phone',
+            header: t('الهاتف', 'Phone'),
+            numeric: true,
+            render: (row) => row.phone || '—',
+          },
+          {
+            key: 'status',
+            header: t('الحالة', 'Status'),
+            render: (row) => (
+              <Badge tone={row.is_active ? 'good' : 'warn'}>
+                {row.is_active ? t('نشط', 'Active') : t('معطل', 'Inactive')}
+              </Badge>
+            ),
+          },
+          {
+            key: 'active_orders',
+            header: t('طلبات التوصيل النشطة', 'Active Delivery Orders'),
+            numeric: true,
+            render: (row) => {
+              const assigned = deliveryOrders.filter(
+                (o) => (o.driver_name ?? '').trim() === row.name.trim(),
+              );
+              const codTotal = assigned
+                .filter((o) => o.payment_status === 'unpaid')
+                .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+              return (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Badge tone={assigned.length > 0 ? 'info' : 'neutral'}>{assigned.length}</Badge>
+                  {codTotal > 0 && (
+                    <span className="ids-num ids-muted" style={{ fontSize: 11.5 }}>
+                      ({moneyFmt(codTotal)} {currencySymbol} {t('تحصيل', 'COD')})
+                    </span>
+                  )}
+                </div>
+              );
+            },
+          },
+          {
+            key: 'actions',
+            header: t('الإجراءات', 'Actions'),
+            render: (row) => (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Button
+                  size="compact"
+                  variant="secondary"
+                  icon="edit"
+                  disabled={driverManageBusy}
+                  onClick={() => {
+                    setDriverEditing(row);
+                    setDriverFormName(row.name);
+                    setDriverFormPhone(row.phone ?? '');
+                    setDriverFormActive(row.is_active);
+                  }}
+                >
+                  {t('تعديل', 'Edit')}
+                </Button>
+                <Switch
+                  checked={row.is_active}
+                  label={row.is_active ? t('مفعل', 'On') : t('معطل', 'Off')}
+                  onChange={() => void handleToggleDriverActive(row)}
+                />
+                <Button
+                  size="compact"
+                  variant="danger"
+                  icon="trash"
+                  disabled={driverManageBusy}
+                  onClick={() => void handleRemoveDriverFromDirectory(row)}
+                >
+                  {t('حذف', 'Delete')}
+                </Button>
+              </div>
+            ),
+          },
+        ];
+
+        const activeDriversCount = driversAllList.filter((d) => d.is_active).length;
+        const unpaidCodTotal = deliveryOrders
+          .filter((o) => o.payment_status === 'unpaid')
+          .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+
+        return (
+          <div style={{ display: 'grid', gap: 18 }}>
+            <div className="ids-page-head">
+              <div>
+                <div className="ids-eyebrow">{t('الكاشير · دليل طياري التوصيل', 'CASHIER · DELIVERY DRIVERS')}</div>
+                <h1>
+                  {t('إدارة الطيارين ومتابعة التوصيل', 'Delivery Drivers Management')}
+                  <span style={{ color: 'var(--ids-accent)' }}>.</span>
+                </h1>
+                <p>
+                  {t(
+                    'إضافة وتعديل وتفعيل الطيارين ومتابعة العهد والطلبات المفتوحة مع كل طيّار.',
+                    'Add, edit, toggle active status, and monitor active delivery dispatches.',
+                  )}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="compact"
+                icon="refresh"
+                onClick={() => {
+                  void loadDriversList();
+                  void loadOrdersAndInvoices();
+                }}
+              >
+                {t('تحديث', 'Refresh')}
+              </Button>
+            </div>
+
+            <div className="ids-stat-grid">
+              <StatCard
+                label={t('إجمالي الطيارين', 'Total Drivers')}
+                value={<span className="ids-num">{driversAllList.length}</span>}
+                icon="delivery"
+              />
+              <StatCard
+                label={t('الطيارين النشطين', 'Active Drivers')}
+                value={<span className="ids-num">{activeDriversCount}</span>}
+                tone="good"
+                icon="check"
+              />
+              <StatCard
+                label={t('طلبات توصيل جارية', 'Active Deliveries')}
+                value={<span className="ids-num">{deliveryOrders.length}</span>}
+                tone="info"
+                icon="orders"
+              />
+              <StatCard
+                label={t('تحصيل COD لدى الطيارين', 'Unpaid COD Balance')}
+                value={
+                  <span className="ids-num">
+                    {moneyFmt(unpaidCodTotal)} {currencySymbol}
+                  </span>
+                }
+                tone="warn"
+                icon="cash"
+              />
+            </div>
+
+            <Surface
+              title={
+                driverEditing
+                  ? t(`تعديل بيانات الطيّار: ${driverEditing.name}`, `Edit Driver: ${driverEditing.name}`)
+                  : t('إضافة طيّار جديد', 'Add New Delivery Driver')
+              }
+            >
+              <form
+                onSubmit={(e) => void handleSaveDriverForm(e)}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: 12,
+                  alignItems: 'end',
+                }}
+              >
+                <Input
+                  label={t('اسم الطيّار', 'Driver Name')}
+                  leadingIcon="users"
+                  value={driverFormName}
+                  onChange={(e) => setDriverFormName(e.target.value)}
+                  placeholder={t('الاسم الكامل للطيّار', 'Driver full name')}
+                  required
+                />
+                <Input
+                  label={t('رقم الهاتف (اختياري)', 'Phone (Optional)')}
+                  leadingIcon="phone"
+                  dir="ltr"
+                  mono
+                  value={driverFormPhone}
+                  onChange={(e) => setDriverFormPhone(e.target.value)}
+                  placeholder="010..."
+                />
+                {driverEditing && (
+                  <div style={{ paddingBottom: 8 }}>
+                    <Switch
+                      checked={driverFormActive}
+                      label={t('نشط ومتاح للتوصيل', 'Active for dispatch')}
+                      onChange={setDriverFormActive}
+                    />
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Button type="submit" variant="primary" icon="check" loading={driverManageBusy}>
+                    {driverEditing ? t('حفظ التعديل', 'Save Changes') : t('إضافة الطيّار', 'Add Driver')}
+                  </Button>
+                  {driverEditing && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={driverManageBusy}
+                      onClick={() => {
+                        setDriverEditing(null);
+                        setDriverFormName('');
+                        setDriverFormPhone('');
+                        setDriverFormActive(true);
+                      }}
+                    >
+                      {t('إلغاء', 'Cancel')}
+                    </Button>
+                  )}
+                </div>
+              </form>
+            </Surface>
+
+            <Surface
+              title={t('سجل الطيارين بالفرع', 'Branch Drivers Directory')}
+              noPadding
+              action={
+                <input
+                  className="ids-input"
+                  style={{ width: 210, minHeight: 34, fontSize: 12.5 }}
+                  value={driverSearch}
+                  onChange={(e) => setDriverSearch(e.target.value)}
+                  placeholder={t('بحث بالاسم أو رقم الهاتف...', 'Search name or phone...')}
+                />
+              }
+            >
+              <DataTable
+                columns={driverColumns}
+                rows={filteredDrivers}
+                rowKey={(r) => String(r.id)}
+                loading={driverManageBusy}
+                emptyTitle={t('لا يوجد طيارون مسجلون بهذا الفرع بعد.', 'No delivery drivers registered yet.')}
+              />
+            </Surface>
+
+            {deliveryOrders.length > 0 && (
+              <Surface
+                title={t('طلبات التوصيل المفتوحة (تعيين سريع للطيّار)', 'Open Delivery Orders (Quick Driver Assignment)')}
+                noPadding
+              >
+                <DataTable
+                  columns={orderColumns}
+                  rows={deliveryOrders}
+                  rowKey={(r) => String(r.id)}
+                  loading={ordersLoading}
+                  emptyTitle={t('لا توجد طلبات توصيل نشطة', 'No active delivery orders')}
+                />
+              </Surface>
+            )}
+          </div>
+        );
+      })()}
 
       {tab === 'shift' && (() => {
         const activeShift = activeShiftData?.active_shift ?? null;

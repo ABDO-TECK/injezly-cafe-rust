@@ -136,7 +136,7 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.17",
+        "0.2.0-beta.18",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -455,7 +455,8 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
         "unpaid"
     );
 
-    // Barista STILL gets 403 attempting to dismiss a Dine-in order
+    // Barista CAN now dismiss Dine-in orders from KDS when restaurant doesn't use Waiter screen,
+    // while keeping order open/unpaid and table occupied for Cashier checkout
     let tables_for_check =
         api_call(&state, "GET", "/api/v1/floor/tables", &waiter_token, None).await;
     let tables_arr = body_json(tables_for_check).await;
@@ -481,7 +482,7 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     .await;
     assert_eq!(dine_create.status(), StatusCode::CREATED);
     let dine_ord_id = body_json(dine_create).await["id"].as_i64().unwrap();
-    let bar_dine_forb = api_call(
+    let bar_dine_bump = api_call(
         &state,
         "POST",
         &format!("/api/v1/kds/takeaway/{dine_ord_id}/dismiss"),
@@ -489,14 +490,28 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
         Some(json!({})),
     )
     .await;
-    assert_eq!(bar_dine_forb.status(), StatusCode::FORBIDDEN);
+    assert_eq!(bar_dine_bump.status(), StatusCode::OK);
+    let bar_dine_json = body_json(bar_dine_bump).await;
+    assert_eq!(bar_dine_json["status"], "ready");
+    assert_eq!(bar_dine_json["payment_status"], "unpaid");
+    assert!(bar_dine_json["barista_dismissed_at"].is_string());
+
+    let kds_after_dine_bump =
+        api_call(&state, "GET", "/api/v1/kds/queue", &barista_token, None).await;
+    assert_eq!(kds_after_dine_bump.status(), StatusCode::OK);
+    assert!(!body_json(kds_after_dine_bump)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["id"] == dine_ord_id));
 
     let cancel_dine = api_call(
         &state,
         "POST",
         &format!("/api/v1/pos/orders/{dine_ord_id}/cancel"),
         &cashier_token,
-        Some(json!({ "reason": "cleanup after barista dine_in forbid check" })),
+        Some(json!({ "reason": "cleanup after barista dine_in bump check" })),
     )
     .await;
     assert_eq!(cancel_dine.status(), StatusCode::OK);

@@ -274,6 +274,30 @@ pub struct WorkflowSettingsPayload {
     pub barista_auto_clear_minutes: i32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CashierPrintSettingsPayload {
+    pub cafe_name: String,
+    pub receipt_footer: String,
+    pub cafe_logo: String,
+    #[serde(default = "default_logo_size")]
+    pub logo_size: String,
+    pub qr_code_url: String,
+    #[serde(default = "default_barista_workflow_mode")]
+    pub barista_workflow_mode: String,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_customer_receipt: bool,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_kitchen_ticket: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_keyboard_bump: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_double_tap_bump: bool,
+    #[serde(default = "default_auto_clear_minutes")]
+    pub barista_auto_clear_minutes: i32,
+    #[serde(default)]
+    pub print_template_json: String,
+}
+
 impl Default for WorkflowSettingsPayload {
     fn default() -> Self {
         Self {
@@ -2197,6 +2221,112 @@ pub async fn update_owner_settings(
     tx.commit().await?;
 
     get_owner_settings(pool).await
+}
+
+pub async fn get_print_settings(
+    pool: &PgPool,
+) -> Result<CashierPrintSettingsPayload, PosRepoError> {
+    let base = get_owner_settings(pool).await?;
+    let template_json: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'print_template_config' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(CashierPrintSettingsPayload {
+        cafe_name: base.cafe_name,
+        receipt_footer: base.receipt_footer,
+        cafe_logo: base.cafe_logo,
+        logo_size: base.logo_size,
+        qr_code_url: base.qr_code_url,
+        barista_workflow_mode: base.barista_workflow_mode,
+        auto_print_customer_receipt: base.auto_print_customer_receipt,
+        auto_print_kitchen_ticket: base.auto_print_kitchen_ticket,
+        barista_enable_keyboard_bump: base.barista_enable_keyboard_bump,
+        barista_enable_double_tap_bump: base.barista_enable_double_tap_bump,
+        barista_auto_clear_minutes: base.barista_auto_clear_minutes,
+        print_template_json: template_json.flatten().unwrap_or_default(),
+    })
+}
+
+pub async fn update_print_settings(
+    pool: &PgPool,
+    payload: CashierPrintSettingsPayload,
+) -> Result<CashierPrintSettingsPayload, PosRepoError> {
+    let logo_size = match payload.logo_size.trim() {
+        "small" | "medium" | "large" => payload.logo_size.trim().to_string(),
+        _ => "medium".to_string(),
+    };
+    let workflow_mode = match payload.barista_workflow_mode.trim() {
+        "ticket_only" | "screen_only" | "screen_and_ticket" => {
+            payload.barista_workflow_mode.trim().to_string()
+        }
+        _ => {
+            return Err(PosRepoError::Validation(
+                "وضع تشغيل الباريستا غير صالح".to_string(),
+            ));
+        }
+    };
+    let auto_clear_mins = payload.barista_auto_clear_minutes.clamp(0, 720);
+    let cafe_logo = payload.cafe_logo.trim().to_string();
+    if cafe_logo.len() > 450_000 {
+        return Err(PosRepoError::Validation(
+            "حجم صورة الشعار كبير جداً (الحد الأقصى ~300 KB)".to_string(),
+        ));
+    }
+    let template_json = payload.print_template_json.trim().to_string();
+    if template_json.len() > 64_000 {
+        return Err(PosRepoError::Validation(
+            "حجم إعدادات قالب الفاتورة كبير جداً".to_string(),
+        ));
+    }
+
+    let flag_str = |v: bool| -> String {
+        if v { "true" } else { "false" }.to_string()
+    };
+
+    let entries = [
+        ("receipt_footer", payload.receipt_footer.trim().to_string()),
+        ("cafe_logo", cafe_logo),
+        ("logo_size", logo_size),
+        ("qr_code_url", payload.qr_code_url.trim().to_string()),
+        ("barista_workflow_mode", workflow_mode),
+        (
+            "auto_print_customer_receipt",
+            flag_str(payload.auto_print_customer_receipt),
+        ),
+        (
+            "auto_print_kitchen_ticket",
+            flag_str(payload.auto_print_kitchen_ticket),
+        ),
+        (
+            "barista_enable_keyboard_bump",
+            flag_str(payload.barista_enable_keyboard_bump),
+        ),
+        (
+            "barista_enable_double_tap_bump",
+            flag_str(payload.barista_enable_double_tap_bump),
+        ),
+        ("barista_auto_clear_minutes", auto_clear_mins.to_string()),
+        ("print_template_config", template_json),
+    ];
+
+    let mut tx = pool.begin().await?;
+    for (key, value) in entries {
+        sqlx::query(
+            "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (setting_key)
+             DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    get_print_settings(pool).await
 }
 
 pub async fn get_owner_branch_details(

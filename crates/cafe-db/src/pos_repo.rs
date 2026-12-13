@@ -148,6 +148,10 @@ pub struct EditOrderInput {
     pub user_id: i64,
     pub table_id: Option<i64>,
     pub notes: Option<String>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub customer_address: Option<String>,
+    pub driver_name: Option<String>,
     pub items: Vec<OrderItemInput>,
 }
 
@@ -1430,6 +1434,10 @@ struct EditOrderLockedRow {
     table_id: Option<i64>,
     status: String,
     order_type: String,
+    customer_name: Option<String>,
+    customer_phone: Option<String>,
+    customer_address: Option<String>,
+    driver_name: Option<String>,
 }
 
 pub async fn edit_existing_order(
@@ -1439,7 +1447,7 @@ pub async fn edit_existing_order(
     let mut tx = pool.begin().await?;
 
     let locked = sqlx::query_as::<_, EditOrderLockedRow>(
-        "SELECT id, table_id, status, order_type
+        "SELECT id, table_id, status, order_type, customer_name, customer_phone, customer_address, driver_name
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -1532,7 +1540,11 @@ pub async fn edit_existing_order(
         .execute(&mut *tx)
         .await?;
 
-    let item_status = if locked.status == OrderStatus::Delivered.as_str() {
+    let item_status = if matches!(locked.status.as_str(), "ready" | "delivered")
+        && resolved.iter().any(|l| l.requires_barista)
+    {
+        OrderStatus::Pending.as_str()
+    } else if locked.status == OrderStatus::Delivered.as_str() {
         OrderStatus::Ready.as_str()
     } else {
         locked.status.as_str()
@@ -1565,13 +1577,41 @@ pub async fn edit_existing_order(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let resolve_opt_str = |incoming: Option<String>, existing: Option<String>| -> Option<String> {
+        match incoming {
+            Some(val) => {
+                let t = val.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_string())
+                }
+            }
+            None => existing,
+        }
+    };
+    let next_customer_name = resolve_opt_str(input.customer_name, locked.customer_name);
+    let next_customer_phone = resolve_opt_str(input.customer_phone, locked.customer_phone);
+    let next_customer_address = resolve_opt_str(input.customer_address, locked.customer_address);
+    let next_driver_name = resolve_opt_str(input.driver_name, locked.driver_name);
+    let next_order_status = if edited_requires_barista && locked.status == OrderStatus::Ready.as_str() {
+        OrderStatus::Pending.as_str().to_string()
+    } else {
+        locked.status.clone()
+    };
+
     sqlx::query(
         "UPDATE orders
          SET amount = $1,
              table_id = $2,
              notes = $3,
-             requires_barista = $5,
-             barista_dismissed_at = $6,
+             status = $5,
+             requires_barista = $6,
+             barista_dismissed_at = $7,
+             customer_name = $8,
+             customer_phone = $9,
+             customer_address = $10,
+             driver_name = $11,
              updated_at = NOW()
          WHERE id = $4",
     )
@@ -1579,18 +1619,24 @@ pub async fn edit_existing_order(
     .bind(next_table_id)
     .bind(clean_notes)
     .bind(locked.id)
+    .bind(&next_order_status)
     .bind(edited_requires_barista)
     .bind(edited_dismissed_now)
+    .bind(next_customer_name.as_deref())
+    .bind(next_customer_phone.as_deref())
+    .bind(next_customer_address.as_deref())
+    .bind(next_driver_name.as_deref())
     .execute(&mut *tx)
     .await?;
 
     sqlx::query(
         "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
-         VALUES ($1, $2, $3, $3, 'تم تعديل أصناف وملاحظات الطلب')",
+         VALUES ($1, $2, $3, $4, 'تم تعديل أصناف وملاحظات الطلب')",
     )
     .bind(locked.id)
     .bind(input.user_id)
     .bind(&locked.status)
+    .bind(&next_order_status)
     .execute(&mut *tx)
     .await?;
 
@@ -2913,20 +2959,79 @@ pub async fn get_shift_summary(
     })
 }
 
-pub async fn list_delivery_drivers(
+pub async fn list_delivery_drivers_all(
     pool: &PgPool,
     branch_id: i64,
+    include_inactive: bool,
 ) -> Result<Vec<DeliveryDriverRecord>, PosRepoError> {
     let rows = sqlx::query_as::<_, DeliveryDriverRecord>(
         "SELECT id, branch_id, name, phone, is_active, created_at
          FROM delivery_drivers
-         WHERE branch_id = $1 AND is_active = TRUE
-         ORDER BY name ASC, id ASC",
+         WHERE branch_id = $1 AND ($2 OR is_active = TRUE)
+         ORDER BY is_active DESC, name ASC, id ASC",
     )
     .bind(branch_id)
+    .bind(include_inactive)
     .fetch_all(pool)
     .await?;
     Ok(rows)
+}
+
+pub async fn list_delivery_drivers(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<Vec<DeliveryDriverRecord>, PosRepoError> {
+    list_delivery_drivers_all(pool, branch_id, false).await
+}
+
+pub async fn update_delivery_driver(
+    pool: &PgPool,
+    branch_id: i64,
+    driver_id: i64,
+    name: &str,
+    phone: Option<&str>,
+    is_active: bool,
+) -> Result<DeliveryDriverRecord, PosRepoError> {
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الطيّار مطلوب".to_string()));
+    }
+    let clean_phone = phone.map(str::trim).filter(|s| !s.is_empty());
+
+    let duplicate: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM delivery_drivers WHERE branch_id = $1 AND name = $2 AND id <> $3 LIMIT 1",
+    )
+    .bind(branch_id)
+    .bind(clean_name)
+    .bind(driver_id)
+    .fetch_optional(pool)
+    .await?;
+
+    if duplicate.is_some() {
+        return Err(PosRepoError::Conflict(
+            "يوجد طيّار آخر مسجل بنفس الاسم في هذا الفرع".to_string(),
+        ));
+    }
+
+    let row = sqlx::query_as::<_, DeliveryDriverRecord>(
+        "UPDATE delivery_drivers
+         SET name = $3,
+             phone = $4,
+             is_active = $5,
+             updated_at = NOW()
+         WHERE id = $1 AND branch_id = $2
+         RETURNING id, branch_id, name, phone, is_active, created_at",
+    )
+    .bind(driver_id)
+    .bind(branch_id)
+    .bind(clean_name)
+    .bind(clean_phone)
+    .bind(is_active)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| PosRepoError::NotFound("الطيّار غير موجود في هذا الفرع".to_string()))?;
+
+    Ok(row)
 }
 
 pub async fn create_delivery_driver(

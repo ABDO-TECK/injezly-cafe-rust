@@ -11,14 +11,16 @@ pub use driver_profile::{
 pub use escpos::{columns_for_paper_width, Align, EscPosBuilder, TextSize};
 pub use html_templates::{
     build_kitchen_ticket_html, build_kitchen_ticket_html_with_layout, build_receipt_html,
-    build_receipt_html_with_layout, build_sample_preview_html, build_shift_report_html_with_layout,
-    build_test_slip_html,
+    build_receipt_html_with_layout, build_sample_preview_html,
+    build_sample_preview_html_with_settings, build_shift_report_html_with_layout,
+    build_test_slip_html, SamplePreviewSettings,
 };
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
-    build_test_slip_escpos, render_shift_report, KitchenTicketDocument, KitchenTicketLineItem,
-    PrinterProfile, ReceiptDocument, ReceiptLineItem, RenderedPrintJob, ShiftReportDocument,
-    ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
+    build_test_slip_escpos, render_shift_report, KitchenColumnsConfig, KitchenTicketDocument,
+    KitchenTicketLineItem, PrintTemplateSettings, PrinterProfile, ReceiptColumnsConfig,
+    ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot, ReceiptLineItem, RenderedPrintJob,
+    ShiftReportDocument, ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
     ShiftReportProductItem,
 };
 pub use transport::{
@@ -95,7 +97,9 @@ mod tests {
                 quantity: 2,
                 unit_price: dec!(50.00),
                 line_total: dec!(100.00),
+                notes: Some("Extra shot".to_string()),
             }],
+            template: PrintTemplateSettings::default(),
         };
 
         let profile80 = PrinterProfile {
@@ -184,6 +188,7 @@ mod tests {
                     notes: None,
                 },
             ],
+            template: PrintTemplateSettings::default(),
         };
         let profile = PrinterProfile {
             name: "Kitchen-80".to_string(),
@@ -327,5 +332,90 @@ mod tests {
         assert!(a4_html.contains("size: A4 portrait"));
         assert!(a4_html.contains("تقرير إغلاق ومراجعة الوردية رقم #42"));
         assert!(a4_html.contains("توقيع الكاشير المسؤول"));
+    }
+
+    #[test]
+    fn custom_receipt_template_applies_qr_size_columns_and_slot_alignment() {
+        let mut template = PrintTemplateSettings {
+            show_logo: false,
+            show_qr: true,
+            qr_size_mm: 38,
+            header_blocks: vec![
+                ReceiptFieldSlot {
+                    key: "cafe_name".to_string(),
+                    visible: true,
+                    align: "left".to_string(),
+                },
+                ReceiptFieldSlot {
+                    key: "branch_phone".to_string(),
+                    visible: true,
+                    align: "left".to_string(),
+                },
+            ],
+            detail_blocks: vec![ReceiptDetailSlot {
+                key: "cashier".to_string(),
+                visible: true,
+                align: "center".to_string(),
+                zone: "full".to_string(),
+            }],
+            receipt_columns: ReceiptColumnsConfig {
+                show_index: false,
+                show_product: true,
+                show_quantity: true,
+                show_unit_price: false,
+                show_line_total: true,
+                show_item_notes: true,
+            },
+            kitchen_columns: KitchenColumnsConfig {
+                show_index: false,
+                show_product: true,
+                show_quantity: true,
+                show_notes: false,
+            },
+        };
+        template = template.sanitized();
+
+        let layout = PrinterLayoutSettings::for_paper_width(80);
+        let html = build_sample_preview_html_with_settings(
+            "receipt",
+            &layout,
+            "Injezly Roastery",
+            "فرع المعادي",
+            SamplePreviewSettings {
+                template: &template,
+                cafe_logo: "",
+                logo_size: "medium",
+                qr_code_url: "https://injezly.example/menu",
+                receipt_footer: "أهلاً بكم",
+                branch_address: "شارع 9",
+                branch_phone: Some("01011223344"),
+            },
+        );
+        assert!(html.contains("width: 38mm !important;"));
+        assert!(html.contains("<h2 class=\"align-left\">Injezly Roastery</h2>"));
+        assert!(html.contains("<p class=\"align-left\">هاتف: 01011223344</p>"));
+        assert!(html.contains("info-row row-align-center full-span"));
+        assert!(html.contains("colspan=\"2\""));
+        assert!(!html.contains("<th>#</th>"));
+        assert!(!html.contains("<th>السعر</th>"));
+        assert!(html.contains("حليب قليل الدسم"));
+
+        let khtml = build_sample_preview_html_with_settings(
+            "kitchen",
+            &layout,
+            "Injezly Roastery",
+            "فرع المعادي",
+            SamplePreviewSettings {
+                template: &template,
+                cafe_logo: "",
+                logo_size: "medium",
+                qr_code_url: "",
+                receipt_footer: "",
+                branch_address: "",
+                branch_phone: None,
+            },
+        );
+        assert!(!khtml.contains("<th>الملاحظات</th>"));
+        assert!(!khtml.contains("<th>#</th>"));
     }
 }

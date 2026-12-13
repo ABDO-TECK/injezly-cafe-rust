@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   DataTable,
+  Input,
   Surface,
   useToast,
   type TableColumn,
@@ -192,33 +193,33 @@ export function ProfileWorkspaceView() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
         <Surface title={t('تعديل المعلومات الشخصية', 'Update Personal Info')}>
           <form onSubmit={handleSaveInfo} style={{ display: 'grid', gap: 12 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
-              <span>{t('الاسم الكامل', 'Full Name')}</span>
-              <input
-                className="ids-input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
-              <span>{t('البريد الإلكتروني', 'Email')}</span>
-              <input
-                className="ids-input"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
-              <span>{t('رقم الهاتف', 'Phone')}</span>
-              <input
-                className="ids-input"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
-            </label>
+            <Input
+              label={t('الاسم الكامل', 'Full Name')}
+              leadingIcon="users"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t('أدخل الاسم الكامل', 'Enter full name')}
+              required
+            />
+            <Input
+              label={t('البريد الإلكتروني', 'Email')}
+              leadingIcon="globe"
+              type="email"
+              dir="ltr"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@example.com"
+              required
+            />
+            <Input
+              label={t('رقم الهاتف', 'Phone')}
+              leadingIcon="phone"
+              dir="ltr"
+              mono
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="010..."
+            />
             <div>
               <Button type="submit" variant="primary" disabled={savingInfo || loading}>
                 {savingInfo ? t('جاري الحفظ...', 'Saving...') : t('حفظ التعديلات', 'Save Changes')}
@@ -229,38 +230,38 @@ export function ProfileWorkspaceView() {
 
         <Surface title={t('تغيير كلمة المرور', 'Change Password')}>
           <form onSubmit={handleChangePassword} style={{ display: 'grid', gap: 12 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
-              <span>{t('كلمة المرور الحالية', 'Current Password')}</span>
-              <input
-                className="ids-input"
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                required
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
-              <span>{t('كلمة المرور الجديدة', 'New Password')}</span>
-              <input
-                className="ids-input"
-                type="password"
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
-              <span>{t('تأكيد كلمة المرور الجديدة', 'Confirm New Password')}</span>
-              <input
-                className="ids-input"
-                type="password"
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-              />
-            </label>
+            <Input
+              label={t('كلمة المرور الحالية', 'Current Password')}
+              leadingIcon="key"
+              type="password"
+              dir="ltr"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="••••••••"
+              required
+            />
+            <Input
+              label={t('كلمة المرور الجديدة', 'New Password')}
+              leadingIcon="key"
+              type="password"
+              dir="ltr"
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder={t('8 أحرف على الأقل', 'At least 8 characters')}
+              required
+            />
+            <Input
+              label={t('تأكيد كلمة المرور الجديدة', 'Confirm New Password')}
+              leadingIcon="check"
+              type="password"
+              dir="ltr"
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder={t('أعد إدخال كلمة المرور', 'Repeat new password')}
+              required
+            />
             <div>
               <Button type="submit" variant="secondary" disabled={savingPassword || loading}>
                 {savingPassword ? t('جاري التحديث...', 'Updating...') : t('تحديث كلمة المرور', 'Update Password')}

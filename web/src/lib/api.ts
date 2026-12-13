@@ -765,6 +765,70 @@ export interface WorkflowSettingsPayload {
   barista_auto_clear_minutes: number;
 }
 
+export interface ReceiptFieldSlot {
+  key: 'logo' | 'cafe_name' | 'invoice_title' | 'branch_name' | 'branch_phone' | 'branch_address';
+  visible: boolean;
+  align: 'right' | 'center' | 'left';
+}
+
+export interface ReceiptDetailSlot {
+  key:
+    | 'date'
+    | 'time'
+    | 'cashier'
+    | 'branch'
+    | 'order_type'
+    | 'table_or_waiter'
+    | 'customer_name'
+    | 'customer_phone'
+    | 'customer_address'
+    | 'driver_name';
+  visible: boolean;
+  align: 'right' | 'center' | 'left';
+  zone: 'right' | 'left' | 'full';
+}
+
+export interface ReceiptColumnsConfig {
+  show_index: boolean;
+  show_product: boolean;
+  show_quantity: boolean;
+  show_unit_price: boolean;
+  show_line_total: boolean;
+  show_item_notes: boolean;
+}
+
+export interface KitchenColumnsConfig {
+  show_index: boolean;
+  show_product: boolean;
+  show_quantity: boolean;
+  show_notes: boolean;
+}
+
+export interface PrintTemplateSettings {
+  show_logo: boolean;
+  show_qr: boolean;
+  qr_size_mm: number;
+  header_blocks: ReceiptFieldSlot[];
+  detail_blocks: ReceiptDetailSlot[];
+  receipt_columns: ReceiptColumnsConfig;
+  kitchen_columns: KitchenColumnsConfig;
+}
+
+export interface CashierPrintSettingsPayload {
+  cafe_name: string;
+  receipt_footer: string;
+  cafe_logo: string;
+  logo_size: string;
+  qr_code_url: string;
+  barista_workflow_mode: 'ticket_only' | 'screen_only' | 'screen_and_ticket';
+  auto_print_customer_receipt: boolean;
+  auto_print_kitchen_ticket: boolean;
+  barista_enable_keyboard_bump: boolean;
+  barista_enable_double_tap_bump: boolean;
+  barista_auto_clear_minutes: number;
+  template: PrintTemplateSettings;
+}
+
 export interface SystemSettingsPayload {
   cafe_name: string;
   tax_rate: string;
@@ -1351,6 +1415,10 @@ export const apiClient = {
       branch_id?: number | null;
       table_id?: number | null;
       notes?: string;
+      customer_name?: string;
+      customer_phone?: string;
+      customer_address?: string;
+      driver_name?: string;
       items: OrderItemRequest[];
     },
   ) =>
@@ -1417,8 +1485,11 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
-  listDeliveryDrivers: (branchId?: number | null) => {
-    const qs = branchId ? `?branch_id=${branchId}` : '';
+  listDeliveryDrivers: (branchId?: number | null, includeInactive = false) => {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch_id', String(branchId));
+    if (includeInactive) params.set('include_inactive', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
     return apiFetch<DeliveryDriverRecord[]>(`/api/v1/pos/drivers${qs}`);
   },
   createDeliveryDriver: (payload: {
@@ -1427,6 +1498,19 @@ export const apiClient = {
     phone?: string;
   }) =>
     apiFetch<DeliveryDriverRecord>('/api/v1/pos/drivers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDeliveryDriver: (
+    driverId: number,
+    payload: {
+      branch_id?: number | null;
+      name: string;
+      phone?: string;
+      is_active?: boolean;
+    },
+  ) =>
+    apiFetch<DeliveryDriverRecord>(`/api/v1/pos/drivers/${driverId}/update`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -2093,6 +2177,12 @@ export const apiClient = {
     return apiFetch<PrinterRecord[]>(`/api/v1/printers${qs}`);
   },
   discoverSystemPrinters: () => apiFetch<SystemPrintersPayload>('/api/v1/printers/system'),
+  getPrinterSettings: () => apiFetch<CashierPrintSettingsPayload>('/api/v1/printers/settings'),
+  updatePrinterSettings: (payload: CashierPrintSettingsPayload) =>
+    apiFetch<CashierPrintSettingsPayload>('/api/v1/printers/settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   previewPrinterLayout: (payload: {
     branch_id?: number | null;
     sample_type: 'receipt' | 'kitchen';
@@ -2100,6 +2190,11 @@ export const apiClient = {
     auto_layout?: boolean;
     printer_kind?: PrinterKind;
     layout: PrinterLayoutSettings;
+    template?: PrintTemplateSettings;
+    qr_code_url?: string;
+    logo_size?: string;
+    cafe_logo?: string;
+    receipt_footer?: string;
   }) =>
     apiFetch<PrintHtmlPreviewPayload>('/api/v1/printers/preview-layout', {
       method: 'POST',

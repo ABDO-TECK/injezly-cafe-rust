@@ -14,10 +14,11 @@ use cafe_db::pos_repo::{
     get_active_cashier_shift as db_get_active_cashier_shift, get_branch_order_detail,
     get_invoice_receipt, get_shift_full_report as db_get_shift_full_report, get_shift_summary,
     list_branch_invoices, list_branch_orders, list_cashier_shifts as db_list_cashier_shifts,
-    list_delivery_drivers as db_list_delivery_drivers, list_pos_catalog,
+    list_delivery_drivers_all as db_list_delivery_drivers_all, list_pos_catalog,
     open_cashier_shift as db_open_cashier_shift, pay_existing_order, remove_item_from_order,
     restore_cancelled_order as db_restore_cancelled_order,
     search_delivery_customers as db_search_delivery_customers,
+    update_delivery_driver as db_update_delivery_driver,
     update_order_driver_name as db_update_order_driver_name,
     update_order_item as db_update_order_item, CashierShiftRecord, CreateOrderInput,
     DeliveryCustomerSuggestion, DeliveryDriverRecord, DirectCheckoutInput, EditOrderInput,
@@ -229,6 +230,14 @@ pub struct EditOrderRequest {
     pub branch_id: Option<i64>,
     pub table_id: Option<i64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub customer_name: Option<String>,
+    #[serde(default)]
+    pub customer_phone: Option<String>,
+    #[serde(default)]
+    pub customer_address: Option<String>,
+    #[serde(default)]
+    pub driver_name: Option<String>,
     pub items: Vec<OrderItemInput>,
 }
 
@@ -286,10 +295,24 @@ pub struct CompletePrepaidDeliveryRequest {
 }
 
 #[derive(Deserialize)]
+pub struct DriversQuery {
+    pub branch_id: Option<i64>,
+    pub include_inactive: Option<bool>,
+}
+
+#[derive(Deserialize)]
 pub struct CreateDriverRequest {
     pub branch_id: Option<i64>,
     pub name: String,
     pub phone: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateDriverRequest {
+    pub branch_id: Option<i64>,
+    pub name: String,
+    pub phone: Option<String>,
+    pub is_active: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -672,6 +695,10 @@ pub async fn edit_order(
             user_id: auth.0.id,
             table_id: payload.table_id,
             notes: payload.notes,
+            customer_name: payload.customer_name,
+            customer_phone: payload.customer_phone,
+            customer_address: payload.customer_address,
+            driver_name: payload.driver_name,
             items: payload.items,
         },
     )
@@ -931,12 +958,14 @@ pub async fn search_customers(
 pub async fn list_drivers(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
-    Query(query): Query<BranchQuery>,
+    Query(query): Query<DriversQuery>,
 ) -> Result<Json<Vec<DeliveryDriverRecord>>, ApiError> {
     require_floor_or_pos_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
-    let rows = db_list_delivery_drivers(pool, branch_id).await?;
+    let rows =
+        db_list_delivery_drivers_all(pool, branch_id, query.include_inactive.unwrap_or(false))
+            .await?;
     Ok(Json(rows))
 }
 
@@ -957,6 +986,33 @@ pub async fn create_driver(
         .await;
 
     Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn update_driver(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(driver_id): Path<i64>,
+    Json(payload): Json<UpdateDriverRequest>,
+) -> Result<Json<DeliveryDriverRecord>, ApiError> {
+    require_pos_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated = db_update_delivery_driver(
+        pool,
+        branch_id,
+        driver_id,
+        &payload.name,
+        payload.phone.as_deref(),
+        payload.is_active.unwrap_or(true),
+    )
+    .await?;
+
+    state
+        .realtime
+        .publish(branch_id, "drivers_updated", updated.id, Some("updated"))
+        .await;
+
+    Ok(Json(updated))
 }
 
 pub async fn delete_driver(

@@ -7,7 +7,10 @@ use axum::http::StatusCode;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::ops_repo::get_kds_ticket_by_order_id;
-use cafe_db::owner_repo::{get_owner_settings, get_workflow_settings};
+use cafe_db::owner_repo::{
+    get_owner_settings, get_print_settings, get_workflow_settings, update_print_settings,
+    CashierPrintSettingsPayload,
+};
 use cafe_db::pos_repo::{get_invoice_receipt, get_pos_config, get_shift_full_report};
 use cafe_db::printer_repo::{
     create_branch_printer, delete_branch_printer, get_branch_name, get_branch_printer,
@@ -18,14 +21,16 @@ use cafe_db::printer_repo::{
 use cafe_domain::UserRole;
 use cafe_printer::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_kitchen_ticket_html_with_layout,
-    build_receipt_escpos, build_receipt_html_with_layout, build_sample_preview_html,
-    build_shift_report_html_with_layout, build_test_slip_escpos, detect_lan_ipv4_addresses,
-    discover_system_printers_detailed, dispatch_escpos, layout_from_driver_metrics,
-    probe_system_printer_driver_metrics, render_shift_report, DetectedSystemPrinter,
-    DriverPaperMetrics, HtmlPrintRequest, KitchenTicketDocument, KitchenTicketLineItem,
-    PrinterConnectionType, PrinterError, PrinterLayoutSettings, PrinterPrintMode, PrinterProfile,
-    ReceiptDocument, ReceiptLineItem, RenderedPrintJob, ShiftReportDocument, ShiftReportDriverItem,
-    ShiftReportInvoiceItem, ShiftReportOrderTypeItem, ShiftReportProductItem,
+    build_receipt_escpos, build_receipt_html_with_layout,
+    build_sample_preview_html_with_settings, build_shift_report_html_with_layout,
+    build_test_slip_escpos, detect_lan_ipv4_addresses, discover_system_printers_detailed,
+    dispatch_escpos, layout_from_driver_metrics, probe_system_printer_driver_metrics,
+    render_shift_report, DetectedSystemPrinter, DriverPaperMetrics, HtmlPrintRequest,
+    KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings, PrinterConnectionType,
+    PrinterError, PrinterLayoutSettings, PrinterPrintMode, PrinterProfile, ReceiptDocument,
+    ReceiptLineItem, RenderedPrintJob, SamplePreviewSettings, ShiftReportDocument,
+    ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
+    ShiftReportProductItem,
 };
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -294,6 +299,86 @@ pub struct PreviewLayoutRequest {
     #[serde(default)]
     pub printer_kind: Option<String>,
     pub layout: PrinterLayoutSettings,
+    #[serde(default)]
+    pub template: Option<PrintTemplateSettings>,
+    #[serde(default)]
+    pub qr_code_url: Option<String>,
+    #[serde(default)]
+    pub logo_size: Option<String>,
+    #[serde(default)]
+    pub cafe_logo: Option<String>,
+    #[serde(default)]
+    pub receipt_footer: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrintSettingsApiPayload {
+    #[serde(default)]
+    pub cafe_name: String,
+    #[serde(default)]
+    pub receipt_footer: String,
+    #[serde(default)]
+    pub cafe_logo: String,
+    #[serde(default = "default_logo_size_api")]
+    pub logo_size: String,
+    #[serde(default)]
+    pub qr_code_url: String,
+    #[serde(default = "default_workflow_mode_api")]
+    pub barista_workflow_mode: String,
+    #[serde(default = "default_true")]
+    pub auto_print_customer_receipt: bool,
+    #[serde(default = "default_true")]
+    pub auto_print_kitchen_ticket: bool,
+    #[serde(default = "default_true")]
+    pub barista_enable_keyboard_bump: bool,
+    #[serde(default = "default_true")]
+    pub barista_enable_double_tap_bump: bool,
+    #[serde(default = "default_auto_clear_api")]
+    pub barista_auto_clear_minutes: i32,
+    #[serde(default)]
+    pub template: PrintTemplateSettings,
+}
+
+fn default_logo_size_api() -> String {
+    "medium".to_string()
+}
+
+fn default_workflow_mode_api() -> String {
+    "ticket_only".to_string()
+}
+
+fn default_auto_clear_api() -> i32 {
+    30
+}
+
+fn parse_template_or_default(raw: &str) -> PrintTemplateSettings {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return PrintTemplateSettings::default();
+    }
+    serde_json::from_str::<PrintTemplateSettings>(trimmed)
+        .map(|t| t.sanitized())
+        .unwrap_or_default()
+}
+
+impl From<CashierPrintSettingsPayload> for PrintSettingsApiPayload {
+    fn from(s: CashierPrintSettingsPayload) -> Self {
+        let template = parse_template_or_default(&s.print_template_json);
+        Self {
+            cafe_name: s.cafe_name,
+            receipt_footer: s.receipt_footer,
+            cafe_logo: s.cafe_logo,
+            logo_size: s.logo_size,
+            qr_code_url: s.qr_code_url,
+            barista_workflow_mode: s.barista_workflow_mode,
+            auto_print_customer_receipt: s.auto_print_customer_receipt,
+            auto_print_kitchen_ticket: s.auto_print_kitchen_ticket,
+            barista_enable_keyboard_bump: s.barista_enable_keyboard_bump,
+            barista_enable_double_tap_bump: s.barista_enable_double_tap_bump,
+            barista_auto_clear_minutes: s.barista_auto_clear_minutes,
+            template,
+        }
+    }
 }
 
 fn default_sample_type() -> String {
@@ -761,6 +846,69 @@ pub async fn post_test_printer(
     Ok(Json(res))
 }
 
+async fn load_print_template_from_db(pool: &sqlx::PgPool) -> PrintTemplateSettings {
+    get_print_settings(pool)
+        .await
+        .map(|s| parse_template_or_default(&s.print_template_json))
+        .unwrap_or_default()
+}
+
+pub async fn get_cashier_print_settings(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<PrintSettingsApiPayload>, ApiError> {
+    require_receipt_read_operator(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let data = get_print_settings(pool).await?;
+    Ok(Json(data.into()))
+}
+
+pub async fn post_cashier_print_settings(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<PrintSettingsApiPayload>,
+) -> Result<Json<PrintSettingsApiPayload>, ApiError> {
+    require_printer_admin(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let template_sanitized = payload.template.sanitized();
+    let template_json = serde_json::to_string(&template_sanitized)
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+
+    let updated = update_print_settings(
+        pool,
+        CashierPrintSettingsPayload {
+            cafe_name: payload.cafe_name,
+            receipt_footer: payload.receipt_footer,
+            cafe_logo: payload.cafe_logo,
+            logo_size: payload.logo_size,
+            qr_code_url: payload.qr_code_url,
+            barista_workflow_mode: payload.barista_workflow_mode,
+            auto_print_customer_receipt: payload.auto_print_customer_receipt,
+            auto_print_kitchen_ticket: payload.auto_print_kitchen_ticket,
+            barista_enable_keyboard_bump: payload.barista_enable_keyboard_bump,
+            barista_enable_double_tap_bump: payload.barista_enable_double_tap_bump,
+            barista_auto_clear_minutes: payload.barista_auto_clear_minutes,
+            print_template_json: template_json,
+        },
+    )
+    .await?;
+
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحديث إعدادات وتصميم الفاتورة والطباعة",
+        Some("تحديث إعدادات الطباعة وقالب الفاتورة من شاشة الكاشير"),
+        None,
+    )
+    .await;
+    state
+        .realtime
+        .publish_global("settings_updated", 0, Some("updated"))
+        .await;
+
+    Ok(Json(updated.into()))
+}
+
 async fn build_receipt_document_from_db(
     pool: &sqlx::PgPool,
     branch_id: i64,
@@ -768,6 +916,16 @@ async fn build_receipt_document_from_db(
 ) -> Result<ReceiptDocument, ApiError> {
     let receipt = get_invoice_receipt(pool, branch_id, invoice_id).await?;
     let qr_url = get_qr_code_url(pool).await.unwrap_or_default();
+    let template = load_print_template_from_db(pool).await;
+    let order_item_notes: Vec<Option<String>> = if let Some(oid) = receipt.invoice.order_id {
+        sqlx::query_scalar("SELECT notes FROM order_items WHERE order_id = $1 ORDER BY id ASC")
+            .bind(oid)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let (created_date_display, created_time_display) =
         format_time_for_receipt(receipt.invoice.created_at, &receipt.time_format);
 
@@ -811,13 +969,16 @@ async fn build_receipt_document_from_db(
         items: receipt
             .items
             .into_iter()
-            .map(|item| ReceiptLineItem {
+            .enumerate()
+            .map(|(idx, item)| ReceiptLineItem {
                 product_name: item.product_name,
                 quantity: item.quantity,
                 unit_price: item.price,
                 line_total: item.total,
+                notes: order_item_notes.get(idx).cloned().flatten(),
             })
             .collect(),
+        template,
     })
 }
 
@@ -828,6 +989,7 @@ async fn build_kitchen_document_from_db(
 ) -> Result<KitchenTicketDocument, ApiError> {
     let ticket = get_kds_ticket_by_order_id(pool, branch_id, order_id).await?;
     let branch_name = get_branch_name(pool, branch_id).await?;
+    let template = load_print_template_from_db(pool).await;
     let settings = get_owner_settings(pool).await.ok();
     let cafe_name = settings
         .as_ref()
@@ -901,6 +1063,7 @@ async fn build_kitchen_document_from_db(
                 notes: item.notes,
             })
             .collect(),
+        template,
     })
 }
 
@@ -1135,13 +1298,29 @@ pub async fn post_preview_printer_layout(
     require_printer_admin(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let cafe_name = get_owner_settings(pool)
-        .await
-        .map(|s| s.cafe_name)
-        .unwrap_or_else(|_| "injezly cafe".to_string());
-    let branch_name = get_branch_name(pool, branch_id)
-        .await
-        .unwrap_or_else(|_| "الفرع الرئيسي".to_string());
+    let saved_print_settings = get_print_settings(pool).await.ok();
+    let cafe_name = saved_print_settings
+        .as_ref()
+        .map(|s| s.cafe_name.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "injezly cafe".to_string());
+    let branch_meta: Option<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT name, address, phone FROM branches WHERE id = $1 LIMIT 1")
+            .bind(branch_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    let (branch_name, branch_address, branch_phone) = match branch_meta {
+        Some((n, addr, ph)) => (n, addr, ph),
+        None => (
+            get_branch_name(pool, branch_id)
+                .await
+                .unwrap_or_else(|_| "الفرع الرئيسي".to_string()),
+            "شارع التحرير الرئيسي".to_string(),
+            Some("01000000000".to_string()),
+        ),
+    };
 
     let printer_name = payload
         .printer_name
@@ -1163,11 +1342,46 @@ pub async fn post_preview_printer_layout(
         payload.layout.sanitized()
     };
 
-    let html = build_sample_preview_html(
+    let template = payload
+        .template
+        .map(|t| t.sanitized())
+        .unwrap_or_else(|| {
+            saved_print_settings
+                .as_ref()
+                .map(|s| parse_template_or_default(&s.print_template_json))
+                .unwrap_or_default()
+        });
+    let cafe_logo = payload
+        .cafe_logo
+        .or_else(|| saved_print_settings.as_ref().map(|s| s.cafe_logo.clone()))
+        .unwrap_or_default();
+    let logo_size = payload
+        .logo_size
+        .or_else(|| saved_print_settings.as_ref().map(|s| s.logo_size.clone()))
+        .unwrap_or_else(|| "medium".to_string());
+    let qr_code_url = payload
+        .qr_code_url
+        .or_else(|| saved_print_settings.as_ref().map(|s| s.qr_code_url.clone()))
+        .unwrap_or_default();
+    let receipt_footer = payload
+        .receipt_footer
+        .or_else(|| saved_print_settings.as_ref().map(|s| s.receipt_footer.clone()))
+        .unwrap_or_default();
+
+    let html = build_sample_preview_html_with_settings(
         &payload.sample_type,
         &effective_layout,
         &cafe_name,
         &branch_name,
+        SamplePreviewSettings {
+            template: &template,
+            cafe_logo: &cafe_logo,
+            logo_size: &logo_size,
+            qr_code_url: &qr_code_url,
+            receipt_footer: &receipt_footer,
+            branch_address: &branch_address,
+            branch_phone: branch_phone.as_deref(),
+        },
     );
     let title = if payload.sample_type.trim() == "kitchen" {
         "معاينة بون المطبخ / الباريستا".to_string()

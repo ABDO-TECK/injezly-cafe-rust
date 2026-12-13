@@ -16,17 +16,23 @@ import {
 import {
   apiClient,
   ApiError,
+  type CashierPrintSettingsPayload,
   type DetectedSystemPrinter,
   type DriverPaperMetrics,
+  type KitchenColumnsConfig,
   type NodeInfoPayload,
   type PrintDispatchPayload,
   type PrintJobRecord,
+  type PrintTemplateSettings,
   type PrinterConnectionType,
   type PrinterKind,
   type PrinterLayoutSettings,
   type PrinterPrintMode,
   type PrinterRecord,
   type PrinterRole,
+  type ReceiptColumnsConfig,
+  type ReceiptDetailSlot,
+  type ReceiptFieldSlot,
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -77,6 +83,46 @@ const DEFAULT_LAYOUT_BY_KIND: Record<PrinterKind, PrinterLayoutSettings> = {
     margin_mm: 2,
     print_scale: 100,
     line_height_pct: 125,
+  },
+};
+
+const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
+  show_logo: true,
+  show_qr: true,
+  qr_size_mm: 20,
+  header_blocks: [
+    { key: 'logo', visible: true, align: 'center' },
+    { key: 'cafe_name', visible: true, align: 'center' },
+    { key: 'invoice_title', visible: true, align: 'center' },
+    { key: 'branch_name', visible: false, align: 'center' },
+    { key: 'branch_phone', visible: false, align: 'center' },
+    { key: 'branch_address', visible: false, align: 'center' },
+  ],
+  detail_blocks: [
+    { key: 'date', visible: true, align: 'right', zone: 'right' },
+    { key: 'time', visible: true, align: 'right', zone: 'right' },
+    { key: 'cashier', visible: true, align: 'right', zone: 'right' },
+    { key: 'branch', visible: true, align: 'right', zone: 'left' },
+    { key: 'order_type', visible: true, align: 'right', zone: 'left' },
+    { key: 'table_or_waiter', visible: true, align: 'right', zone: 'left' },
+    { key: 'customer_name', visible: true, align: 'right', zone: 'left' },
+    { key: 'customer_phone', visible: true, align: 'right', zone: 'left' },
+    { key: 'customer_address', visible: true, align: 'right', zone: 'left' },
+    { key: 'driver_name', visible: true, align: 'right', zone: 'left' },
+  ],
+  receipt_columns: {
+    show_index: true,
+    show_product: true,
+    show_quantity: true,
+    show_unit_price: true,
+    show_line_total: true,
+    show_item_notes: true,
+  },
+  kitchen_columns: {
+    show_index: true,
+    show_product: true,
+    show_quantity: true,
+    show_notes: true,
   },
 };
 
@@ -147,6 +193,16 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
   const [previewDispatch, setPreviewDispatch] = useState<PrintDispatchPayload | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PrinterRecord | null>(null);
 
+  const [activeTab, setActiveTab] = useState<'printers' | 'design'>('printers');
+  const [printSettings, setPrintSettings] = useState<CashierPrintSettingsPayload | null>(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [designPreviewSample, setDesignPreviewSample] = useState<'receipt' | 'kitchen'>('receipt');
+  const [designPreviewHtml, setDesignPreviewHtml] = useState('');
+  const [designPreviewPdfUrl, setDesignPreviewPdfUrl] = useState<string | null>(null);
+  const [designPreviewEngine, setDesignPreviewEngine] = useState('html-fallback');
+  const [designPreviewLoading, setDesignPreviewLoading] = useState(false);
+  const designPdfUrlRef = useRef<string | null>(null);
+
   const canManage = userRole === 'cashier';
 
   const scanSystemPrinters = useCallback(
@@ -184,14 +240,21 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     setLoading(true);
     setError(null);
     try {
-      const [info, prnList, jobList] = await Promise.all([
+      const [info, prnList, jobList, cfg] = await Promise.all([
         apiClient.getNodeInfo(),
         branchId ? apiClient.getPrinters(branchId) : Promise.resolve([]),
         branchId ? apiClient.getPrintJobs(branchId, 40) : Promise.resolve([]),
+        apiClient.getPrinterSettings().catch(() => null),
       ]);
       setNodeInfo(info);
       setPrinters(prnList);
       setJobs(jobList);
+      if (cfg) {
+        setPrintSettings({
+          ...cfg,
+          template: cfg.template ?? DEFAULT_PRINT_TEMPLATE,
+        });
+      }
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -216,6 +279,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       (ev.branch_id === 0 || branchId === null || ev.branch_id === branchId) &&
       (ev.event === 'printers_updated' ||
         ev.event === 'print_job_created' ||
+        ev.event === 'settings_updated' ||
         ev.event === 'branch_updated'),
     () => {
       void loadAll();
@@ -234,8 +298,87 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
         URL.revokeObjectURL(pdfUrlRef.current);
         pdfUrlRef.current = null;
       }
+      if (designPdfUrlRef.current) {
+        URL.revokeObjectURL(designPdfUrlRef.current);
+        designPdfUrlRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'design' || !branchId || !printSettings) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setDesignPreviewLoading(true);
+      try {
+        const refPrinter =
+          printers.find(
+            (p) =>
+              p.is_active &&
+              (designPreviewSample === 'kitchen'
+                ? p.role === 'kitchen' || p.role === 'both'
+                : p.role === 'receipt' || p.role === 'both'),
+          ) ?? printers.find((p) => p.is_active);
+        const layoutToUse: PrinterLayoutSettings = refPrinter
+          ? {
+              paper_width_mm: refPrinter.paper_width_mm || 80,
+              printable_width_mm: refPrinter.printable_width_mm || 72,
+              font_size_px: refPrinter.font_size_px || 11,
+              font_weight: refPrinter.font_weight || 600,
+              border_width_pt: refPrinter.border_width_pt || 1,
+              margin_mm: refPrinter.margin_mm ?? 1,
+              print_scale: refPrinter.print_scale || 95,
+              line_height_pct: refPrinter.line_height_pct || 125,
+            }
+          : DEFAULT_LAYOUT_BY_KIND.thermal_80;
+        const res = await apiClient.previewPrinterLayout({
+          branch_id: branchId,
+          sample_type: designPreviewSample,
+          printer_name:
+            refPrinter?.connection_type === 'windows_spooler' && refPrinter.target.trim()
+              ? refPrinter.target.trim()
+              : undefined,
+          auto_layout: refPrinter?.auto_layout ?? false,
+          printer_kind: refPrinter?.printer_kind ?? 'thermal_80',
+          layout: layoutToUse,
+          template: printSettings.template,
+          qr_code_url: printSettings.qr_code_url,
+          logo_size: printSettings.logo_size,
+          cafe_logo: printSettings.cafe_logo,
+          receipt_footer: printSettings.receipt_footer,
+        });
+        if (active) {
+          setDesignPreviewHtml(res.html);
+          setDesignPreviewEngine(res.preview_engine ?? 'html-fallback');
+          if (res.pdf_base64) {
+            const nextUrl = base64ToPdfBlobUrl(res.pdf_base64);
+            if (designPdfUrlRef.current) {
+              URL.revokeObjectURL(designPdfUrlRef.current);
+            }
+            designPdfUrlRef.current = nextUrl;
+            setDesignPreviewPdfUrl(nextUrl);
+          } else {
+            if (designPdfUrlRef.current) {
+              URL.revokeObjectURL(designPdfUrlRef.current);
+              designPdfUrlRef.current = null;
+            }
+            setDesignPreviewPdfUrl(null);
+          }
+        }
+      } catch {
+        // Keep last preview rendered on transient error
+      } finally {
+        if (active) {
+          setDesignPreviewLoading(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, branchId, designPreviewSample, printers, printSettings]);
 
   useEffect(() => {
     if (!dialogOpen || !branchId) return;
@@ -538,6 +681,116 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     }
   }
 
+  function handleDesignLogoChange(file: File | undefined) {
+    if (!file || !printSettings) return;
+    if (file.size > 300 * 1024) {
+      pushToast(t('الحد الأقصى لحجم الشعار 300 كيلوبايت', 'Logo max size is 300 KB'), 'warn');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPrintSettings((prev) => (prev ? { ...prev, cafe_logo: reader.result as string } : prev));
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function handleSaveDesignSettings() {
+    if (!printSettings || !canManage) return;
+    setSettingsSaving(true);
+    try {
+      const updated = await apiClient.updatePrinterSettings(printSettings);
+      setPrintSettings(updated);
+      pushToast(
+        t('تم حفظ تصميم الفاتورة وإعدادات الطباعة بنجاح', 'Saved receipt design and print settings'),
+        'good',
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر حفظ إعدادات الطباعة', 'Failed saving print settings'),
+        'bad',
+      );
+    } finally {
+      setSettingsSaving(false);
+    }
+  }
+
+  function updateTemplate(updater: (prev: PrintTemplateSettings) => PrintTemplateSettings) {
+    setPrintSettings((prev) =>
+      prev
+        ? {
+            ...prev,
+            template: updater(prev.template ?? DEFAULT_PRINT_TEMPLATE),
+          }
+        : prev,
+    );
+  }
+
+  function moveHeaderBlock(idx: number, dir: -1 | 1) {
+    updateTemplate((tmpl) => {
+      const targetIdx = idx + dir;
+      if (targetIdx < 0 || targetIdx >= tmpl.header_blocks.length) return tmpl;
+      const next = [...tmpl.header_blocks];
+      const [item] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, item);
+      return { ...tmpl, header_blocks: next };
+    });
+  }
+
+  function moveDetailBlock(idx: number, dir: -1 | 1) {
+    updateTemplate((tmpl) => {
+      const targetIdx = idx + dir;
+      if (targetIdx < 0 || targetIdx >= tmpl.detail_blocks.length) return tmpl;
+      const next = [...tmpl.detail_blocks];
+      const [item] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, item);
+      return { ...tmpl, detail_blocks: next };
+    });
+  }
+
+  function headerSlotLabel(key: ReceiptFieldSlot['key']): string {
+    switch (key) {
+      case 'logo':
+        return t('شعار المقهى', 'Cafe Logo');
+      case 'cafe_name':
+        return t('اسم الكافيه', 'Cafe Name');
+      case 'invoice_title':
+        return t('عنوان ورقم الفاتورة', 'Invoice / Order Title');
+      case 'branch_name':
+        return t('اسم الفرع (في الرأس)', 'Branch Name (Header)');
+      case 'branch_phone':
+        return t('رقم هاتف الفرع (في الرأس)', 'Branch Phone (Header)');
+      case 'branch_address':
+        return t('عنوان الفرع (في الرأس)', 'Branch Address (Header)');
+    }
+  }
+
+  function detailSlotLabel(key: ReceiptDetailSlot['key']): string {
+    switch (key) {
+      case 'date':
+        return t('التاريخ', 'Date');
+      case 'time':
+        return t('الوقت', 'Time');
+      case 'cashier':
+        return t('اسم الكاشير', 'Cashier Name');
+      case 'branch':
+        return t('اسم الفرع', 'Branch');
+      case 'order_type':
+        return t('نوع الطلب', 'Order Type');
+      case 'table_or_waiter':
+        return t('الطاولة والنادل', 'Table & Waiter');
+      case 'customer_name':
+        return t('اسم العميل', 'Customer Name');
+      case 'customer_phone':
+        return t('هاتف العميل', 'Customer Phone');
+      case 'customer_address':
+        return t('عنوان العميل', 'Customer Address');
+      case 'driver_name':
+        return t('اسم الطيّار', 'Driver Name');
+    }
+  }
+
   const printerCols: TableColumn<PrinterRecord>[] = [
     {
       key: 'name',
@@ -715,13 +968,566 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
 
       {error && <Alert tone="bad">{error}</Alert>}
 
+      <div className="prn-tabs">
+        <Button
+          size="compact"
+          variant={activeTab === 'printers' ? 'primary' : 'secondary'}
+          icon="printer"
+          onClick={() => setActiveTab('printers')}
+        >
+          {t('الطابعات المتصلة ومعايرة الورق', 'Printers & Paper Calibration')}
+        </Button>
+        <Button
+          size="compact"
+          variant={activeTab === 'design' ? 'primary' : 'secondary'}
+          icon="edit"
+          onClick={() => setActiveTab('design')}
+        >
+          {t('تصميم الفاتورة وإعدادات الطباعة', 'Receipt Designer & Print Settings')}
+        </Button>
+      </div>
+
       {!branchId && (
         <Alert tone="warn">
           {t('اختر فرعاً محدداً من الشريط العلوي لعرض وإدارة طابعات الفرع.', 'Select a branch from the top bar to manage its printers.')}
         </Alert>
       )}
 
-      {canManage && detectedPrinters.length > 0 && (
+      {activeTab === 'design' && printSettings && (() => {
+        const tmpl = printSettings.template ?? DEFAULT_PRINT_TEMPLATE;
+        return (
+          <div className="prn-design-split">
+            <div style={{ display: 'grid', gap: 16 }}>
+              <Surface
+                title={t('الهوية والشعار والتذييل ورمز QR', 'Branding, Footer & QR Code')}
+                subtitle={t(
+                  'تحكم في الشعار والتذييل ورابط وحجم رمز QR Code الظاهر أسفل الفاتورة',
+                  'Manage receipt logo, footer message, and QR Code link & print size',
+                )}
+                action={
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      onClick={() => updateTemplate(() => DEFAULT_PRINT_TEMPLATE)}
+                    >
+                      {t('استعادة التصميم الافتراضي', 'Reset Layout')}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant="primary"
+                      icon="check"
+                      loading={settingsSaving}
+                      disabled={!canManage}
+                      onClick={() => void handleSaveDesignSettings()}
+                    >
+                      {t('حفظ جميع الإعدادات', 'Save All Settings')}
+                    </Button>
+                  </div>
+                }
+              >
+                <div className="prn-form-grid">
+                  <div className="prn-form-2">
+                    <Input
+                      label={t('رسالة تذييل الفاتورة', 'Receipt Footer Message')}
+                      value={printSettings.receipt_footer}
+                      onChange={(e) =>
+                        setPrintSettings({ ...printSettings, receipt_footer: e.target.value })
+                      }
+                    />
+                    <Input
+                      label={t('رابط رمز الاستجابة السريعة (QR)', 'QR Code URL (Optional)')}
+                      dir="ltr"
+                      mono
+                      placeholder="https://..."
+                      value={printSettings.qr_code_url}
+                      onChange={(e) =>
+                        setPrintSettings({ ...printSettings, qr_code_url: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="prn-form-2">
+                    <Select
+                      label={t('حجم الشعار', 'Logo Size')}
+                      value={printSettings.logo_size || 'medium'}
+                      onChange={(e) =>
+                        setPrintSettings({ ...printSettings, logo_size: e.target.value })
+                      }
+                      options={[
+                        { value: 'small', label: t('صغير', 'Small') },
+                        { value: 'medium', label: t('متوسط', 'Medium') },
+                        { value: 'large', label: t('كبير', 'Large') },
+                      ]}
+                    />
+                    <div className="prn-slider-field">
+                      <div className="prn-slider-head">
+                        <span>{t('حجم رمز QR Code في الفاتورة', 'QR Code Size')}</span>
+                        <strong>{tmpl.qr_size_mm} mm</strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={12}
+                        max={55}
+                        step={1}
+                        value={tmpl.qr_size_mm}
+                        onChange={(e) => {
+                          const nextVal = Number(e.target.value) || 20;
+                          updateTemplate((prev) => ({ ...prev, qr_size_mm: nextVal }));
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {[16, 20, 28, 38, 48].map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            className={`prn-mini-btn${tmpl.qr_size_mm === sz ? ' is-active' : ''}`}
+                            onClick={() => updateTemplate((prev) => ({ ...prev, qr_size_mm: sz }))}
+                          >
+                            {sz}mm
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="prn-switch-grid">
+                    <Switch
+                      checked={tmpl.show_logo}
+                      label={t('إظهار الشعار في الفاتورة', 'Show Logo on Receipt')}
+                      onChange={(v) => updateTemplate((prev) => ({ ...prev, show_logo: v }))}
+                    />
+                    <Switch
+                      checked={tmpl.show_qr}
+                      label={t('إظهار رمز QR في الفاتورة', 'Show QR Code on Receipt')}
+                      onChange={(v) => updateTemplate((prev) => ({ ...prev, show_qr: v }))}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: 10, borderRadius: 8, border: '1px solid var(--ids-border)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      {printSettings.cafe_logo && (
+                        <img
+                          src={printSettings.cafe_logo}
+                          alt="Cafe Logo"
+                          style={{ maxHeight: 50, maxWidth: 140, objectFit: 'contain', borderRadius: 4, background: '#fff', padding: 4 }}
+                        />
+                      )}
+                      <div>
+                        <strong style={{ fontSize: 13 }}>{t('شعار الفاتورة', 'Receipt Logo Image')}</strong>
+                        <div className="ids-muted" style={{ fontSize: 11.5 }}>
+                          {t('صيغة PNG أو JPG بحد أقصى 300 KB', 'PNG/JPG up to 300 KB')}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <label className="ids-btn ids-btn-secondary ids-btn-compact" style={{ cursor: 'pointer' }}>
+                        {t('رفع شعار', 'Upload Logo')}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          style={{ display: 'none' }}
+                          onChange={(e) => handleDesignLogoChange(e.target.files?.[0])}
+                        />
+                      </label>
+                      {printSettings.cafe_logo && (
+                        <Button
+                          size="compact"
+                          variant="danger"
+                          onClick={() => setPrintSettings({ ...printSettings, cafe_logo: '' })}
+                        >
+                          {t('حذف الشعار', 'Remove')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </Surface>
+
+              <Surface
+                title={t('تحريك ومحاذاة عناصر رأس الفاتورة', 'Header Elements Order & Alignment')}
+                subtitle={t(
+                  'رتّب العناصر بالأعلى/الأسفل وانقل اسم الكافيه أو الفرع أو الرقم لليمين أو المنتصف أو اليسار',
+                  'Reorder blocks and align cafe name, branch, phone, and address to Right, Center, or Left',
+                )}
+              >
+                <div className="prn-slot-list">
+                  {tmpl.header_blocks.map((slot, idx) => (
+                    <div key={slot.key} className="prn-slot-row">
+                      <div className="prn-slot-label">
+                        <Switch
+                          checked={slot.visible}
+                          label={headerSlotLabel(slot.key)}
+                          onChange={(vis) =>
+                            updateTemplate((prev) => ({
+                              ...prev,
+                              header_blocks: prev.header_blocks.map((item) =>
+                                item.key === slot.key ? { ...item, visible: vis } : item,
+                              ),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="prn-mini-group" title={t('المحاذاة', 'Alignment')}>
+                        {(
+                          [
+                            ['right', t('يمين', 'Right')],
+                            ['center', t('وسط', 'Center')],
+                            ['left', t('يسار', 'Left')],
+                          ] as const
+                        ).map(([alignVal, alignLbl]) => (
+                          <button
+                            key={alignVal}
+                            type="button"
+                            className={`prn-mini-btn${slot.align === alignVal ? ' is-active' : ''}`}
+                            onClick={() =>
+                              updateTemplate((prev) => ({
+                                ...prev,
+                                header_blocks: prev.header_blocks.map((item) =>
+                                  item.key === slot.key ? { ...item, align: alignVal } : item,
+                                ),
+                              }))
+                            }
+                          >
+                            {alignLbl}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="prn-mini-group">
+                        <button
+                          type="button"
+                          className="prn-mini-btn"
+                          disabled={idx === 0}
+                          onClick={() => moveHeaderBlock(idx, -1)}
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          className="prn-mini-btn"
+                          disabled={idx === tmpl.header_blocks.length - 1}
+                          onClick={() => moveHeaderBlock(idx, 1)}
+                        >
+                          ▼
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Surface>
+
+              <Surface
+                title={t('ترتيب ونقل حقول بيانات الفاتورة', 'Order Metadata Positioning & Alignment')}
+                subtitle={t(
+                  'انقل أي حقل إلى العمود الأيمن أو الأيسر أو على عرض الفاتورة بالكامل وحدد محاذاته',
+                  'Move any detail field between Right column, Left column, or Full-width row and set its alignment',
+                )}
+              >
+                <div className="prn-slot-list">
+                  {tmpl.detail_blocks.map((slot, idx) => (
+                    <div key={slot.key} className="prn-slot-row">
+                      <div className="prn-slot-label">
+                        <Switch
+                          checked={slot.visible}
+                          label={detailSlotLabel(slot.key)}
+                          onChange={(vis) =>
+                            updateTemplate((prev) => ({
+                              ...prev,
+                              detail_blocks: prev.detail_blocks.map((item) =>
+                                item.key === slot.key ? { ...item, visible: vis } : item,
+                              ),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="prn-mini-group" title={t('العمود', 'Column Zone')}>
+                        {(
+                          [
+                            ['right', t('عمود يمين', 'Right Col')],
+                            ['left', t('عمود يسار', 'Left Col')],
+                            ['full', t('سطر كامل', 'Full')],
+                          ] as const
+                        ).map(([zVal, zLbl]) => (
+                          <button
+                            key={zVal}
+                            type="button"
+                            className={`prn-mini-btn${slot.zone === zVal ? ' is-active' : ''}`}
+                            onClick={() =>
+                              updateTemplate((prev) => ({
+                                ...prev,
+                                detail_blocks: prev.detail_blocks.map((item) =>
+                                  item.key === slot.key ? { ...item, zone: zVal } : item,
+                                ),
+                              }))
+                            }
+                          >
+                            {zLbl}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="prn-mini-group" title={t('المحاذاة', 'Alignment')}>
+                        {(
+                          [
+                            ['right', t('يمين', 'R')],
+                            ['center', t('وسط', 'C')],
+                            ['left', t('يسار', 'L')],
+                          ] as const
+                        ).map(([aVal, aLbl]) => (
+                          <button
+                            key={aVal}
+                            type="button"
+                            className={`prn-mini-btn${slot.align === aVal ? ' is-active' : ''}`}
+                            onClick={() =>
+                              updateTemplate((prev) => ({
+                                ...prev,
+                                detail_blocks: prev.detail_blocks.map((item) =>
+                                  item.key === slot.key ? { ...item, align: aVal } : item,
+                                ),
+                              }))
+                            }
+                          >
+                            {aLbl}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="prn-mini-group">
+                        <button
+                          type="button"
+                          className="prn-mini-btn"
+                          disabled={idx === 0}
+                          onClick={() => moveDetailBlock(idx, -1)}
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          className="prn-mini-btn"
+                          disabled={idx === tmpl.detail_blocks.length - 1}
+                          onClick={() => moveDetailBlock(idx, 1)}
+                        >
+                          ▼
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Surface>
+
+              <Surface
+                title={t('إظهار وإخفاء أعمدة الجداول (الفاتورة والبون)', 'Table Columns Visibility (Receipt & Kitchen)')}
+              >
+                <div style={{ display: 'grid', gap: 14 }}>
+                  <div>
+                    <div className="ids-label" style={{ marginBottom: 8 }}>
+                      {t('أعمدة جدول فاتورة العميل', 'Customer Receipt Table Columns')}
+                    </div>
+                    <div className="prn-switch-grid">
+                      {(
+                        [
+                          ['show_index', t('عمود المسلسل (#)', 'Index (#)')],
+                          ['show_product', t('عمود المنتج', 'Product Name')],
+                          ['show_quantity', t('عمود الكمية', 'Quantity')],
+                          ['show_unit_price', t('عمود سعر الوحدة', 'Unit Price')],
+                          ['show_line_total', t('عمود الإجمالي', 'Line Total')],
+                          ['show_item_notes', t('إظهار ملاحظات كل منتج', 'Show Item Notes')],
+                        ] as const
+                      ).map(([colKey, colLabel]) => (
+                        <Switch
+                          key={colKey}
+                          checked={tmpl.receipt_columns[colKey]}
+                          label={colLabel}
+                          onChange={(val) =>
+                            updateTemplate((prev) => ({
+                              ...prev,
+                              receipt_columns: {
+                                ...prev.receipt_columns,
+                                [colKey]: val,
+                              } as ReceiptColumnsConfig,
+                            }))
+                          }
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="ids-label" style={{ marginBottom: 8 }}>
+                      {t('أعمدة جدول بون المطبخ / الباريستا', 'Kitchen / Barista Slip Table Columns')}
+                    </div>
+                    <div className="prn-switch-grid">
+                      {(
+                        [
+                          ['show_index', t('عمود المسلسل (#)', 'Index (#)')],
+                          ['show_product', t('عمود المنتج والحجم', 'Product & Size')],
+                          ['show_quantity', t('عمود الكمية', 'Quantity')],
+                          ['show_notes', t('عمود الملاحظات', 'Notes Column')],
+                        ] as const
+                      ).map(([colKey, colLabel]) => (
+                        <Switch
+                          key={colKey}
+                          checked={tmpl.kitchen_columns[colKey]}
+                          label={colLabel}
+                          onChange={(val) =>
+                            updateTemplate((prev) => ({
+                              ...prev,
+                              kitchen_columns: {
+                                ...prev.kitchen_columns,
+                                [colKey]: val,
+                              } as KitchenColumnsConfig,
+                            }))
+                          }
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </Surface>
+
+              <Surface
+                title={t('إعدادات الطباعة التلقائية وسير عمل الباريستا', 'Auto-Print & Barista Workflow Settings')}
+              >
+                <div className="prn-form-grid">
+                  <div className="prn-form-2">
+                    <Select
+                      label={t('وضع تشغيل الباريستا', 'Barista Workflow Mode')}
+                      value={printSettings.barista_workflow_mode ?? 'ticket_only'}
+                      onChange={(e) =>
+                        setPrintSettings({
+                          ...printSettings,
+                          barista_workflow_mode: e.target.value as CashierPrintSettingsPayload['barista_workflow_mode'],
+                        })
+                      }
+                      options={[
+                        { value: 'ticket_only', label: t('طباعة بون مطبخ تلقائياً', 'Ticket Only') },
+                        { value: 'screen_only', label: t('شاشة الباريستا فقط بدون بون', 'Screen Only') },
+                        { value: 'screen_and_ticket', label: t('شاشة الباريستا + بون معاً', 'Screen + Ticket') },
+                      ]}
+                    />
+                    <Input
+                      label={t('إخفاء تلقائي للتيك أواي المدفوع (دقائق)', 'Auto-Clear Paid Takeaway (min)')}
+                      type="number"
+                      min="0"
+                      max="720"
+                      mono
+                      value={String(printSettings.barista_auto_clear_minutes ?? 30)}
+                      onChange={(e) =>
+                        setPrintSettings({
+                          ...printSettings,
+                          barista_auto_clear_minutes: Math.max(0, Math.min(720, Number(e.target.value) || 0)),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="prn-switch-grid">
+                    <Switch
+                      checked={printSettings.auto_print_customer_receipt}
+                      label={t('طباعة الفاتورة تلقائياً عند التحصيل', 'Auto-Print Receipt on Pay')}
+                      onChange={(v) =>
+                        setPrintSettings({ ...printSettings, auto_print_customer_receipt: v })
+                      }
+                    />
+                    <Switch
+                      checked={printSettings.auto_print_kitchen_ticket}
+                      label={t('طباعة بون المطبخ تلقائياً للطلبات', 'Auto-Print Kitchen Slip')}
+                      onChange={(v) =>
+                        setPrintSettings({ ...printSettings, auto_print_kitchen_ticket: v })
+                      }
+                    />
+                    <Switch
+                      checked={printSettings.barista_enable_keyboard_bump}
+                      label={t('تفعيل الإنهاء برقم الطلب + Enter / Space', 'Enable Keypad & Space Bump')}
+                      onChange={(v) =>
+                        setPrintSettings({ ...printSettings, barista_enable_keyboard_bump: v })
+                      }
+                    />
+                    <Switch
+                      checked={printSettings.barista_enable_double_tap_bump}
+                      label={t('تفعيل النقر المزدوج عند الباريستا', 'Enable Double-Tap Bump')}
+                      onChange={(v) =>
+                        setPrintSettings({ ...printSettings, barista_enable_double_tap_bump: v })
+                      }
+                    />
+                  </div>
+                </div>
+              </Surface>
+            </div>
+
+            <div className="prn-preview-pane">
+              <div className="prn-preview-head">
+                <div>
+                  <strong style={{ fontSize: 13.5 }}>
+                    {t('معاينة فورية حية للتصميم', 'Live Receipt & Slip Preview')}
+                  </strong>
+                  <div className="ids-muted" style={{ fontSize: 11.5 }}>
+                    {designPreviewEngine === 'webview2-driver-pdf'
+                      ? t('مطابقة 100% لمخرجات الطباعة الفعلية', '100% Driver-Exact WYSIWYG')
+                      : t('معاينة HTML مباشرة للتصميم والترتيب', 'Instant HTML Layout Preview')}
+                  </div>
+                </div>
+                <div className="prn-segmented" style={{ minWidth: 190 }}>
+                  <button
+                    type="button"
+                    className={`prn-seg-btn${designPreviewSample === 'receipt' ? ' is-active' : ''}`}
+                    onClick={() => setDesignPreviewSample('receipt')}
+                  >
+                    {t('فاتورة العميل', 'Receipt')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`prn-seg-btn${designPreviewSample === 'kitchen' ? ' is-active' : ''}`}
+                    onClick={() => setDesignPreviewSample('kitchen')}
+                  >
+                    {t('بون المطبخ', 'Kitchen Slip')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="prn-html-frame-wrap" style={{ maxHeight: 620 }}>
+                {designPreviewLoading && !designPreviewHtml && !designPreviewPdfUrl ? (
+                  <div className="ids-muted" style={{ padding: 40 }}>
+                    {t('جاري توليد المعاينة الحية...', 'Generating live preview...')}
+                  </div>
+                ) : designPreviewPdfUrl ? (
+                  <iframe
+                    title="Design Live PDF Preview"
+                    className="prn-pdf-frame"
+                    style={{ height: 560 }}
+                    src={`${designPreviewPdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                  />
+                ) : (
+                  <iframe
+                    title="Design Live HTML Preview"
+                    className="prn-html-frame"
+                    style={{
+                      width: `${Math.min(540, Math.max(250, Math.round((80 + 4) * 3.9)))}px`,
+                      minHeight: 540,
+                    }}
+                    srcDoc={designPreviewHtml}
+                  />
+                )}
+              </div>
+
+              <Button
+                variant="primary"
+                icon="check"
+                fullWidth
+                loading={settingsSaving}
+                disabled={!canManage}
+                onClick={() => void handleSaveDesignSettings()}
+              >
+                {t('حفظ تصميم الفاتورة وإعدادات الطباعة', 'Save Receipt Design & Settings')}
+              </Button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {activeTab === 'printers' && canManage && detectedPrinters.length > 0 && (
         <Surface
           title={t('الطابعات المكتشفة على جهازك (معايرة تلقائية عبر التعريف)', 'Connected Device Printers (Auto-Calibrated via Driver)')}
           subtitle={t(
@@ -799,36 +1605,40 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
         </Surface>
       )}
 
-      <Surface
-        title={t('طابعات الفرع المفعلة', 'Registered Branch Printers')}
-        subtitle={t(
-          'يمكنك اختبار الطباعة أو تعديل حجم الورق والخط والسمك يدوياً مع معاينة مباشرة لأي طابعة.',
-          'Test print or customize exact paper size, font, thickness, and scaling with live preview.',
-        )}
-        noPadding
-      >
-        <DataTable
-          columns={printerCols}
-          rows={printers}
-          rowKey={(r) => String(r.id)}
-          loading={loading}
-          emptyTitle={t('لا توجد طابعات مضافة بعد — اختر طابعة من القائمة المكتشفة أعلاه', 'No printers added yet — pick a connected printer above')}
-        />
-      </Surface>
-
-      <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-        <Button
-          size="compact"
-          variant="secondary"
-          onClick={() => setShowTechSection((prev) => !prev)}
+      {activeTab === 'printers' && (
+        <Surface
+          title={t('طابعات الفرع المفعلة', 'Registered Branch Printers')}
+          subtitle={t(
+            'يمكنك اختبار الطباعة أو تعديل حجم الورق والخط والسمك يدوياً مع معاينة مباشرة لأي طابعة.',
+            'Test print or customize exact paper size, font, thickness, and scaling with live preview.',
+          )}
+          noPadding
         >
-          {showTechSection
-            ? t('إخفاء تفاصيل الشبكة المحلية وسجل الطباعة', 'Hide LAN Diagnostics & Print Log')
-            : t('إظهار تفاصيل الشبكة المحلية وسجل الطباعة', 'Show LAN Diagnostics & Print Log')}
-        </Button>
-      </div>
+          <DataTable
+            columns={printerCols}
+            rows={printers}
+            rowKey={(r) => String(r.id)}
+            loading={loading}
+            emptyTitle={t('لا توجد طابعات مضافة بعد — اختر طابعة من القائمة المكتشفة أعلاه', 'No printers added yet — pick a connected printer above')}
+          />
+        </Surface>
+      )}
 
-      {showTechSection && (
+      {activeTab === 'printers' && (
+        <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+          <Button
+            size="compact"
+            variant="secondary"
+            onClick={() => setShowTechSection((prev) => !prev)}
+          >
+            {showTechSection
+              ? t('إخفاء تفاصيل الشبكة المحلية وسجل الطباعة', 'Hide LAN Diagnostics & Print Log')
+              : t('إظهار تفاصيل الشبكة المحلية وسجل الطباعة', 'Show LAN Diagnostics & Print Log')}
+          </Button>
+        </div>
+      )}
+
+      {activeTab === 'printers' && showTechSection && (
         <>
           {nodeInfo && (
             <Surface

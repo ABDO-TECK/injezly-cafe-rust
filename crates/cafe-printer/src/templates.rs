@@ -7,7 +7,337 @@ use crate::html_templates::{
     build_shift_report_html_with_layout, build_test_slip_html,
 };
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+fn default_true_bool() -> bool {
+    true
+}
+
+fn default_align_center() -> String {
+    "center".to_string()
+}
+
+fn default_align_right() -> String {
+    "right".to_string()
+}
+
+fn default_zone_left() -> String {
+    "left".to_string()
+}
+
+fn default_qr_size_mm() -> i32 {
+    20
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptFieldSlot {
+    pub key: String,
+    #[serde(default = "default_true_bool")]
+    pub visible: bool,
+    #[serde(default = "default_align_center")]
+    pub align: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptDetailSlot {
+    pub key: String,
+    #[serde(default = "default_true_bool")]
+    pub visible: bool,
+    #[serde(default = "default_align_right")]
+    pub align: String,
+    #[serde(default = "default_zone_left")]
+    pub zone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptColumnsConfig {
+    #[serde(default = "default_true_bool")]
+    pub show_index: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_product: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_quantity: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_unit_price: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_line_total: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_item_notes: bool,
+}
+
+impl Default for ReceiptColumnsConfig {
+    fn default() -> Self {
+        Self {
+            show_index: true,
+            show_product: true,
+            show_quantity: true,
+            show_unit_price: true,
+            show_line_total: true,
+            show_item_notes: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KitchenColumnsConfig {
+    #[serde(default = "default_true_bool")]
+    pub show_index: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_product: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_quantity: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_notes: bool,
+}
+
+impl Default for KitchenColumnsConfig {
+    fn default() -> Self {
+        Self {
+            show_index: true,
+            show_product: true,
+            show_quantity: true,
+            show_notes: true,
+        }
+    }
+}
+
+fn default_header_blocks() -> Vec<ReceiptFieldSlot> {
+    vec![
+        ReceiptFieldSlot {
+            key: "logo".to_string(),
+            visible: true,
+            align: "center".to_string(),
+        },
+        ReceiptFieldSlot {
+            key: "cafe_name".to_string(),
+            visible: true,
+            align: "center".to_string(),
+        },
+        ReceiptFieldSlot {
+            key: "invoice_title".to_string(),
+            visible: true,
+            align: "center".to_string(),
+        },
+        ReceiptFieldSlot {
+            key: "branch_name".to_string(),
+            visible: false,
+            align: "center".to_string(),
+        },
+        ReceiptFieldSlot {
+            key: "branch_phone".to_string(),
+            visible: false,
+            align: "center".to_string(),
+        },
+        ReceiptFieldSlot {
+            key: "branch_address".to_string(),
+            visible: false,
+            align: "center".to_string(),
+        },
+    ]
+}
+
+fn default_detail_blocks() -> Vec<ReceiptDetailSlot> {
+    vec![
+        ReceiptDetailSlot {
+            key: "date".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "right".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "time".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "right".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "cashier".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "right".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "branch".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "order_type".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "table_or_waiter".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "customer_name".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "customer_phone".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "customer_address".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "driver_name".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PrintTemplateSettings {
+    #[serde(default = "default_true_bool")]
+    pub show_logo: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_qr: bool,
+    #[serde(default = "default_qr_size_mm")]
+    pub qr_size_mm: i32,
+    #[serde(default = "default_header_blocks")]
+    pub header_blocks: Vec<ReceiptFieldSlot>,
+    #[serde(default = "default_detail_blocks")]
+    pub detail_blocks: Vec<ReceiptDetailSlot>,
+    #[serde(default)]
+    pub receipt_columns: ReceiptColumnsConfig,
+    #[serde(default)]
+    pub kitchen_columns: KitchenColumnsConfig,
+}
+
+impl Default for PrintTemplateSettings {
+    fn default() -> Self {
+        Self {
+            show_logo: true,
+            show_qr: true,
+            qr_size_mm: default_qr_size_mm(),
+            header_blocks: default_header_blocks(),
+            detail_blocks: default_detail_blocks(),
+            receipt_columns: ReceiptColumnsConfig::default(),
+            kitchen_columns: KitchenColumnsConfig::default(),
+        }
+    }
+}
+
+impl PrintTemplateSettings {
+    pub fn sanitized(&self) -> Self {
+        let norm_align = |raw: &str, fallback: &str| -> String {
+            match raw.trim() {
+                "right" | "center" | "left" => raw.trim().to_string(),
+                _ => fallback.to_string(),
+            }
+        };
+        let norm_zone = |raw: &str, fallback: &str| -> String {
+            match raw.trim() {
+                "right" | "left" | "full" => raw.trim().to_string(),
+                _ => fallback.to_string(),
+            }
+        };
+
+        let mut header_blocks = Vec::new();
+        let mut seen_header = std::collections::BTreeSet::new();
+        for slot in &self.header_blocks {
+            let key = slot.key.trim();
+            if matches!(
+                key,
+                "logo"
+                    | "cafe_name"
+                    | "invoice_title"
+                    | "branch_name"
+                    | "branch_phone"
+                    | "branch_address"
+            ) && seen_header.insert(key.to_string())
+            {
+                header_blocks.push(ReceiptFieldSlot {
+                    key: key.to_string(),
+                    visible: slot.visible,
+                    align: norm_align(&slot.align, "center"),
+                });
+            }
+        }
+        for def in default_header_blocks() {
+            if seen_header.insert(def.key.clone()) {
+                header_blocks.push(def);
+            }
+        }
+
+        let mut detail_blocks = Vec::new();
+        let mut seen_detail = std::collections::BTreeSet::new();
+        for slot in &self.detail_blocks {
+            let key = slot.key.trim();
+            if matches!(
+                key,
+                "date"
+                    | "time"
+                    | "cashier"
+                    | "branch"
+                    | "order_type"
+                    | "table_or_waiter"
+                    | "customer_name"
+                    | "customer_phone"
+                    | "customer_address"
+                    | "driver_name"
+            ) && seen_detail.insert(key.to_string())
+            {
+                detail_blocks.push(ReceiptDetailSlot {
+                    key: key.to_string(),
+                    visible: slot.visible,
+                    align: norm_align(&slot.align, "right"),
+                    zone: norm_zone(&slot.zone, "left"),
+                });
+            }
+        }
+        for def in default_detail_blocks() {
+            if seen_detail.insert(def.key.clone()) {
+                detail_blocks.push(def);
+            }
+        }
+
+        let mut receipt_columns = self.receipt_columns.clone();
+        if !receipt_columns.show_index
+            && !receipt_columns.show_product
+            && !receipt_columns.show_quantity
+            && !receipt_columns.show_unit_price
+            && !receipt_columns.show_line_total
+        {
+            receipt_columns.show_product = true;
+        }
+
+        let mut kitchen_columns = self.kitchen_columns.clone();
+        if !kitchen_columns.show_index
+            && !kitchen_columns.show_product
+            && !kitchen_columns.show_quantity
+            && !kitchen_columns.show_notes
+        {
+            kitchen_columns.show_product = true;
+        }
+
+        Self {
+            show_logo: self.show_logo,
+            show_qr: self.show_qr,
+            qr_size_mm: self.qr_size_mm.clamp(12, 55),
+            header_blocks,
+            detail_blocks,
+            receipt_columns,
+            kitchen_columns,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct PrinterProfile {
@@ -48,6 +378,7 @@ pub struct ReceiptLineItem {
     pub quantity: i32,
     pub unit_price: Decimal,
     pub line_total: Decimal,
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +415,7 @@ pub struct ReceiptDocument {
     pub receipt_footer: String,
     pub qr_code_url: String,
     pub items: Vec<ReceiptLineItem>,
+    pub template: PrintTemplateSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +444,7 @@ pub struct KitchenTicketDocument {
     pub created_date_display: String,
     pub created_time_display: String,
     pub items: Vec<KitchenTicketLineItem>,
+    pub template: PrintTemplateSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -230,6 +563,9 @@ pub fn build_receipt_escpos(
         let item_title = format!("{}x {}", item.quantity, item.product_name);
         let item_total = format!("{} {}", fmt_money(item.line_total), doc.currency_symbol);
         b.left_right(&item_title, &item_total, cols);
+        if let Some(note) = item.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            b.line(&format!("   -> {note}"));
+        }
     }
 
     b.separator('-', cols);

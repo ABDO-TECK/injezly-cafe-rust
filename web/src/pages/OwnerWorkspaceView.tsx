@@ -741,21 +741,6 @@ export function OwnerWorkspaceView({
     }
   }
 
-  function handleLogoFileChange(file: File | undefined) {
-    if (!file || !settings) return;
-    if (file.size > 300 * 1024) {
-      pushToast(t('الحد الأقصى لحجم الشعار 300 كيلوبايت', 'Logo file size limit is 300 KB'), 'warn');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setSettings((prev) => (prev ? { ...prev, cafe_logo: reader.result as string } : prev));
-      }
-    };
-    reader.readAsDataURL(file);
-  }
-
   function openCurrencyModal(c: CurrencyRecord | null) {
     setEditingCurrency(c);
     setCurName(c?.name ?? '');
@@ -1683,9 +1668,10 @@ export function OwnerWorkspaceView({
                     onChange={(e) => setSettings({ ...settings, cafe_name: e.target.value })}
                   />
                   <Input
-                    label={t('تذييل الإيصال', 'Receipt Footer')}
-                    value={settings.receipt_footer}
-                    onChange={(e) => setSettings({ ...settings, receipt_footer: e.target.value })}
+                    label={t('المنطقة الزمنية', 'Timezone')}
+                    mono
+                    value={settings.timezone}
+                    onChange={(e) => setSettings({ ...settings, timezone: e.target.value })}
                   />
                 </div>
                 <div className="own-form-2">
@@ -1705,12 +1691,6 @@ export function OwnerWorkspaceView({
                   />
                 </div>
                 <div className="own-form-2">
-                  <Input
-                    label={t('المنطقة الزمنية', 'Timezone')}
-                    mono
-                    value={settings.timezone}
-                    onChange={(e) => setSettings({ ...settings, timezone: e.target.value })}
-                  />
                   <Select
                     label={t('تنسيق الوقت', 'Time Format')}
                     options={[
@@ -1720,153 +1700,28 @@ export function OwnerWorkspaceView({
                     value={settings.time_format}
                     onChange={(e) => setSettings({ ...settings, time_format: e.target.value })}
                   />
-                </div>
-                <div className="own-form-2">
-                  <Select
-                    label={t('حجم الشعار في الإيصال', 'Receipt Logo Size')}
-                    options={[
-                      { value: 'small', label: t('صغير', 'Small') },
-                      { value: 'medium', label: t('متوسط', 'Medium') },
-                      { value: 'large', label: t('كبير', 'Large') },
-                    ]}
-                    value={settings.logo_size || 'medium'}
-                    onChange={(e) => setSettings({ ...settings, logo_size: e.target.value })}
-                  />
-                  <Input
-                    label={t('رابط رمز الاستجابة السريعة QR', 'Receipt QR Code URL')}
-                    dir="ltr"
-                    mono
-                    placeholder="https://..."
-                    value={settings.qr_code_url}
-                    onChange={(e) => setSettings({ ...settings, qr_code_url: e.target.value })}
-                  />
-                </div>
-                <div style={{ display: 'grid', gap: 8, padding: 12, borderRadius: 8, border: '1px solid var(--ids-border)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <div>
-                      <strong style={{ fontSize: 13 }}>{t('شعار المقهى على الإيصالات', 'Cafe Receipt Logo')}</strong>
-                      <div className="ids-muted" style={{ fontSize: 12 }}>
-                        {t('صيغة PNG أو JPG بحد أقصى 300 كيلوبايت', 'PNG/JPG image up to 300 KB')}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <label className="ids-btn ids-btn-secondary ids-btn-compact" style={{ cursor: 'pointer' }}>
-                        {t('رفع شعار', 'Upload Logo')}
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                          style={{ display: 'none' }}
-                          onChange={(e) => handleLogoFileChange(e.target.files?.[0])}
-                        />
-                      </label>
-                      {settings.cafe_logo && (
-                        <Button
-                          size="compact"
-                          variant="danger"
-                          onClick={() => setSettings({ ...settings, cafe_logo: '' })}
-                        >
-                          {t('إزالة الشعار', 'Remove Logo')}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  {settings.cafe_logo && (
-                    <img
-                      src={settings.cafe_logo}
-                      alt={settings.cafe_name}
-                      style={{ maxHeight: 72, maxWidth: 200, objectFit: 'contain', borderRadius: 6 }}
+                  <div style={{ display: 'grid', gap: 10, alignContent: 'center' }}>
+                    <Switch
+                      checked={settings.show_kitchen_buttons}
+                      label={t('إظهار أزرار المطبخ السريعة', 'Show Kitchen Quick Buttons')}
+                      onChange={(v) => setSettings({ ...settings, show_kitchen_buttons: v })}
                     />
-                  )}
+                    <Switch
+                      checked={settings.show_financial_details}
+                      label={t('إظهار التفاصيل المالية في التقارير', 'Show Detailed Financials')}
+                      onChange={(v) => setSettings({ ...settings, show_financial_details: v })}
+                    />
+                  </div>
                 </div>
-                <div className="own-form-2">
-                  <Switch
-                    checked={settings.show_kitchen_buttons}
-                    label={t('إظهار أزرار المطبخ السريعة', 'Show Kitchen Quick Buttons')}
-                    onChange={(v) => setSettings({ ...settings, show_kitchen_buttons: v })}
-                  />
-                  <Switch
-                    checked={settings.show_financial_details}
-                    label={t('إظهار التفاصيل المالية في التقارير', 'Show Detailed Financials')}
-                    onChange={(v) => setSettings({ ...settings, show_financial_details: v })}
-                  />
-                </div>
-                <div
-                  style={{
-                    borderTop: '1px solid var(--border-subtle)',
-                    paddingTop: 14,
-                    marginTop: 6,
-                    display: 'grid',
-                    gap: 12,
-                  }}
+                <Alert
+                  tone="info"
+                  title={t('تم نقل جميع إعدادات الطباعة والفواتير للكاشير', 'Print & Receipt Settings Moved to Cashier')}
                 >
-                  <div className="ids-label">
-                    {t('سير عمل الباريستا والطباعة التلقائية', 'Barista Workflow & Auto-Printing')}
-                  </div>
-                  <div className="own-form-2">
-                    <Select
-                      label={t('وضع تشغيل الباريستا', 'Barista Workflow Mode')}
-                      value={settings.barista_workflow_mode ?? 'ticket_only'}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          barista_workflow_mode: e.target.value as SystemSettingsPayload['barista_workflow_mode'],
-                        })
-                      }
-                      options={[
-                        {
-                          value: 'ticket_only',
-                          label: t('طباعة بون مطبخ تلقائياً (الافتراضي)', 'Ticket Only (Default)'),
-                        },
-                        {
-                          value: 'screen_only',
-                          label: t('شاشة الباريستا فقط بدون بون', 'Barista Screen Only'),
-                        },
-                        {
-                          value: 'screen_and_ticket',
-                          label: t('شاشة الباريستا + طباعة بون معاً', 'Screen + Kitchen Ticket'),
-                        },
-                      ]}
-                    />
-                    <Input
-                      label={t('مسح تلقائي للتيك أواي المدفوع (دقائق، 0 = معطل)', 'Auto-Clear Paid Takeaway (min, 0 = off)')}
-                      type="number"
-                      min="0"
-                      max="720"
-                      mono
-                      value={String(settings.barista_auto_clear_minutes ?? 30)}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          barista_auto_clear_minutes: Math.max(0, Math.min(720, Number(e.target.value) || 0)),
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="own-form-2">
-                    <Switch
-                      checked={settings.auto_print_customer_receipt ?? true}
-                      label={t('طباعة فاتورة العميل تلقائياً عند الدفع', 'Auto-Print Customer Receipt on Payment')}
-                      onChange={(v) => setSettings({ ...settings, auto_print_customer_receipt: v })}
-                    />
-                    <Switch
-                      checked={settings.auto_print_kitchen_ticket ?? true}
-                      label={t('طباعة بون المطبخ/الباريستا تلقائياً للطلبات', 'Auto-Print Kitchen/Barista Ticket')}
-                      onChange={(v) => setSettings({ ...settings, auto_print_kitchen_ticket: v })}
-                    />
-                  </div>
-                  <div className="own-form-2">
-                    <Switch
-                      checked={settings.barista_enable_keyboard_bump ?? true}
-                      label={t('تفعيل لوحة الأرقام والمسطرة لإنهاء التيك أواي', 'Enable Multi-Digit Keypad & Space Bump')}
-                      onChange={(v) => setSettings({ ...settings, barista_enable_keyboard_bump: v })}
-                    />
-                    <Switch
-                      checked={settings.barista_enable_double_tap_bump ?? true}
-                      label={t('تفعيل النقر المزدوج باللمس على كارت التيك أواي', 'Enable Double-Tap Touch Bump')}
-                      onChange={(v) => setSettings({ ...settings, barista_enable_double_tap_bump: v })}
-                    />
-                  </div>
-                </div>
+                  {t(
+                    'الشعار، التذييل، رابط وحجم رمز QR، ترتيب ومحاذاة عناصر الفاتورة، أعمدة الجداول، وإعدادات الطباعة التلقائية تُدار الآن مباشرة من حساب الكاشير ← قسم الطابعات.',
+                    'Receipt logo, footer, QR URL & size, field positioning, table columns, and auto-print settings are now managed directly in the Cashier → Printers workspace.',
+                  )}
+                </Alert>
               </form>
             </Surface>
           )}

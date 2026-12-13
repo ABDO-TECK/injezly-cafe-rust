@@ -267,7 +267,7 @@ pub async fn list_recent_dismissed_kds(
            AND COALESCE(o.requires_barista, TRUE) = TRUE
            AND (
              (o.order_type = 'takeaway' AND COALESCE(o.payment_status, 'unpaid') = 'paid')
-             OR (o.order_type = 'delivery' AND o.barista_dismissed_at IS NOT NULL)
+             OR (o.order_type IN ('delivery', 'dine_in') AND o.barista_dismissed_at IS NOT NULL)
            )
            AND (
              (o.barista_dismissed_at IS NOT NULL AND o.barista_dismissed_at >= NOW() - INTERVAL '60 minutes')
@@ -1120,10 +1120,11 @@ async fn dismiss_barista_takeaway_conn(
 
     let is_paid_takeaway = order_type == "takeaway" && pay_status == "paid";
     let is_delivery = order_type == "delivery";
+    let is_dine_in = order_type == "dine_in";
 
-    if !is_paid_takeaway && !is_delivery {
+    if !is_paid_takeaway && !is_delivery && !is_dine_in {
         return Err(PosRepoError::Forbidden(
-            "يمكن للباريستا إخفاء طلبات التيك أواي المدفوعة وطلبات التوصيل فقط".to_string(),
+            "يمكن للباريستا إخفاء طلبات الصالة والتيك أواي المدفوعة والتوصيل فقط".to_string(),
         ));
     }
 
@@ -1184,13 +1185,19 @@ async fn dismiss_barista_takeaway_conn(
         .execute(&mut *tx)
         .await?;
 
+        let note_msg = if is_dine_in {
+            "تم إنهاء تحضير طلب الصالة وإخفاؤه من شاشة الباريستا (يبقى مفتوحاً لدى الكاشير والصالة)"
+        } else {
+            "تم إنهاء تحضير طلب التوصيل وإخفاؤه من شاشة الباريستا (يبقى مفتوحاً لدى الكاشير)"
+        };
         sqlx::query(
             "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
-             VALUES ($1, $2, $3, 'ready', 'تم إنهاء تحضير طلب التوصيل وإخفاؤه من شاشة الباريستا (يبقى مفتوحاً لدى الكاشير)')",
+             VALUES ($1, $2, $3, 'ready', $4)",
         )
         .bind(oid)
         .bind(user_id)
         .bind(&current_status)
+        .bind(note_msg)
         .execute(&mut *tx)
         .await?;
     }
@@ -1245,7 +1252,7 @@ pub async fn bump_barista_takeaway_by_number(
            AND deleted_at IS NULL
            AND (
              (order_type = 'takeaway' AND COALESCE(payment_status, 'unpaid') = 'paid')
-             OR order_type = 'delivery'
+             OR order_type IN ('delivery', 'dine_in')
            )
            AND barista_dismissed_at IS NULL
            AND status IN ('pending', 'preparing')
@@ -1259,7 +1266,7 @@ pub async fn bump_barista_takeaway_by_number(
 
     let Some(oid) = candidate_id else {
         return Err(PosRepoError::NotFound(format!(
-            "لا يوجد طلب تيك أواي مدفوع أو توصيل نشط برقم #{daily_order_number}"
+            "لا يوجد طلب نشط للباريستا برقم #{daily_order_number}"
         )));
     };
 
@@ -1298,10 +1305,11 @@ pub async fn undo_barista_takeaway(
 
     let is_paid_takeaway = locked.order_type == "takeaway" && locked.pay_status == "paid";
     let is_delivery = locked.order_type == "delivery";
+    let is_dine_in = locked.order_type == "dine_in";
 
-    if !is_paid_takeaway && !is_delivery {
+    if !is_paid_takeaway && !is_delivery && !is_dine_in {
         return Err(PosRepoError::Forbidden(
-            "التراجع متاح فقط لطلبات التيك أواي المدفوعة وطلبات التوصيل".to_string(),
+            "التراجع متاح فقط لطلبات الصالة والتيك أواي المدفوعة والتوصيل".to_string(),
         ));
     }
 
@@ -1313,6 +1321,11 @@ pub async fn undo_barista_takeaway(
     {
         return Err(PosRepoError::Conflict(
             "لا يمكن إعادة طلب توصيل خرج مع الطيّار أو تم إغلاقه لدى الكاشير".to_string(),
+        ));
+    }
+    if is_dine_in && locked.status == "completed" {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن إعادة طلب صالة تم تحصيله وإغلاقه لدى الكاشير".to_string(),
         ));
     }
 

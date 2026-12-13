@@ -52,7 +52,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '16', version: 'v0.2.0-beta.14', nameAr: 'الضبط الذكي لحجم الطباعة عبر التعريف والتحكم اليدوي وتبسيط الإعدادات', nameEn: 'Smart Driver Auto-Profiling, Manual Receipt Calibration & Simplified Printer UI', state: 'done' },
   { id: '17', version: 'v0.2.0-beta.15', nameAr: 'معاينة PDF مطابقة 100% لمحرك الطباعة وضبط تلقائي حي من تعريف الطابعة', nameEn: 'Driver-Exact WYSIWYG PDF Preview & Live GDI Driver Auto-Calibration', state: 'done' },
   { id: '18', version: 'v0.2.0-beta.16', nameAr: 'نظام الوردية وتقاريرها (حراري/A4)، إدخال الطيّار، وإنهاء التوصيل بالكيبورد للباريستا', nameEn: 'Cashier Shifts & Thermal/A4 Reports, Delivery Drivers Input & Barista KDS Delivery Bump', state: 'done' },
-  { id: '19', version: 'v0.2.0-beta.17', nameAr: 'جسر الاتصال الداخلي (IPC) وتجاوز تعارض المنافذ وبروكسي WebView2 لمنع خطأ NETWORK_UNREACHABLE نهائياً', nameEn: 'In-Process IPC Bridge, Smart Port Probe & WebView2 Proxy Bypass (Permanent Offline Fix)', state: 'current' },
+  { id: '19', version: 'v0.2.0-beta.17', nameAr: 'جسر الاتصال الداخلي (IPC) وتجاوز تعارض المنافذ وبروكسي WebView2 لمنع خطأ NETWORK_UNREACHABLE نهائياً', nameEn: 'In-Process IPC Bridge, Smart Port Probe & WebView2 Proxy Bypass (Permanent Offline Fix)', state: 'done' },
+  { id: '20', version: 'v0.2.0-beta.18', nameAr: 'إشعارات علوية متحركة، ملاحظات الأصناف، حفظ السلة، قسم الطيارين، تعديل الطلب بالباريستا، ومحرر تصميم الفاتورة وتكبير QR للكاشير', nameEn: 'Top-Center Brand Toasts, Item Notes, Persistent Cart, Cashier Drivers Hub, Order Edit, Barista Dine-in Bump & Receipt Designer', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -86,6 +87,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
       return [
         { id: 'overview', label: t('نقطة البيع والتحصيل', 'POS Terminal'), icon: 'pos' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
+        { id: 'drivers', label: t('الطيارين', 'Drivers'), icon: 'delivery' },
         { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
         { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
@@ -163,7 +165,7 @@ export function RoleWorkspacePage() {
   const hideOuterHead =
     isOwnerWorkspaceView ||
     isBranchManagerView ||
-    (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos')) ||
+    (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos' || activeNav === 'drivers')) ||
     isWaiterFloorView ||
     isKitchenView ||
     isPrintersView ||
@@ -292,7 +294,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.17'}
+              {health?.version ?? 'v0.2.0-beta.18'}
             </Badge>
           </div>
         </div>
@@ -351,11 +353,20 @@ export function RoleWorkspacePage() {
         />
       ) : isCashierPosView ? (
         <CashierPosView
-          tab={activeNav === 'orders' ? 'orders' : activeNav === 'shift' ? 'shift' : 'pos'}
+          tab={
+            activeNav === 'orders'
+              ? 'orders'
+              : activeNav === 'shift'
+                ? 'shift'
+                : activeNav === 'drivers'
+                  ? 'drivers'
+                  : 'pos'
+          }
           branchId={posBranchId}
           operatorName={user.name}
           readOnly={user.role !== 'cashier'}
           userRole={user.role}
+          onNavigateTab={(next) => setActiveNav(next)}
         />
       ) : activeNav !== 'overview' ? (
         <Surface

@@ -122,7 +122,7 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.17",
+        "0.2.0-beta.18",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -420,6 +420,109 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
         body_json(print_thermal).await["job"]["job_type"],
         "shift_report"
     );
+
+    // Update driver & include_inactive listing
+    let upd_drv = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/pos/drivers/{drv_id}/update"),
+        &cashier_token,
+        Some(json!({ "name": "خالد السريع المعدل", "phone": "01099988877", "is_active": false })),
+    )
+    .await;
+    assert_eq!(upd_drv.status(), StatusCode::OK);
+    let upd_drv_json = body_json(upd_drv).await;
+    assert_eq!(upd_drv_json["name"], "خالد السريع المعدل");
+    assert_eq!(upd_drv_json["is_active"], false);
+
+    let active_only_list = api_call(&state, "GET", "/api/v1/pos/drivers", &cashier_token, None).await;
+    assert!(!body_json(active_only_list)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["id"] == drv_id));
+
+    let all_drv_list = api_call(
+        &state,
+        "GET",
+        "/api/v1/pos/drivers?include_inactive=true",
+        &cashier_token,
+        None,
+    )
+    .await;
+    assert!(body_json(all_drv_list)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["id"] == drv_id && d["is_active"] == false));
+
+    // Cashier print settings & template update -> reflected in preview HTML
+    let get_ps = api_call(&state, "GET", "/api/v1/printers/settings", &cashier_token, None).await;
+    assert_eq!(get_ps.status(), StatusCode::OK);
+    let mut ps_json = body_json(get_ps).await;
+    ps_json["qr_code_url"] = json!("https://injezly.example/menu");
+    ps_json["template"]["qr_size_mm"] = json!(36);
+    let post_ps = api_call(
+        &state,
+        "POST",
+        "/api/v1/printers/settings",
+        &cashier_token,
+        Some(ps_json),
+    )
+    .await;
+    assert_eq!(post_ps.status(), StatusCode::OK);
+    let saved_ps = body_json(post_ps).await;
+    assert_eq!(saved_ps["template"]["qr_size_mm"], 36);
+
+    // Edit a fresh active delivery order with item note & driver update -> re-queued for Barista
+    let edit_target_resp = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/orders",
+        &cashier_token,
+        Some(json!({
+            "order_type": "delivery",
+            "customer_name": "سعيد عميل قبل التعديل",
+            "customer_phone": "01022233344",
+            "customer_address": "شارع النيل",
+            "driver_name": "خالد السريع",
+            "items": [{ "product_id": prod_id, "variant_id": var_id, "quantity": 1 }]
+        })),
+    )
+    .await;
+    assert_eq!(edit_target_resp.status(), StatusCode::CREATED);
+    let edit_target_id = body_json(edit_target_resp).await["id"].as_i64().unwrap();
+
+    let edit_del = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/pos/orders/{edit_target_id}/edit"),
+        &cashier_token,
+        Some(json!({
+            "driver_name": "طارق المعدل",
+            "customer_name": "سعيد عميل معدل",
+            "customer_phone": "01022233344",
+            "customer_address": "شارع التحرير",
+            "items": [{ "product_id": prod_id, "variant_id": var_id, "quantity": 1, "notes": "بدون سكر" }]
+        })),
+    )
+    .await;
+    assert_eq!(edit_del.status(), StatusCode::OK);
+    let edit_del_json = body_json(edit_del).await;
+    assert_eq!(edit_del_json["driver_name"], "طارق المعدل");
+    assert_eq!(edit_del_json["items"][0]["notes"], "بدون سكر");
+
+    let cleanup_edit_ord = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/pos/orders/{edit_target_id}/cancel"),
+        &cashier_token,
+        Some(json!({ "reason": "cleanup test order" })),
+    )
+    .await;
+    assert_eq!(cleanup_edit_ord.status(), StatusCode::OK);
 
     // Cleanup driver entry created manually
     let del_drv = api_call(

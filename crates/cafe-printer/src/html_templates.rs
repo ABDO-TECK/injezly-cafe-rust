@@ -3,8 +3,8 @@
 
 use crate::driver_profile::PrinterLayoutSettings;
 use crate::templates::{
-    KitchenTicketDocument, KitchenTicketLineItem, PrinterProfile, ReceiptDocument, ReceiptLineItem,
-    ShiftReportDocument,
+    KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings, PrinterProfile,
+    ReceiptDocument, ReceiptLineItem, ShiftReportDocument,
 };
 use rust_decimal::Decimal;
 use std::fmt::Write as _;
@@ -101,7 +101,27 @@ fn render_qr_svg(payload: &str) -> Option<String> {
     })
 }
 
-fn render_thermal_css(layout: &PrinterLayoutSettings, logo_height: &str) -> String {
+fn align_css_class(align: &str) -> &'static str {
+    match align.trim() {
+        "left" => "align-left",
+        "right" => "align-right",
+        _ => "align-center",
+    }
+}
+
+fn align_justify_class(align: &str) -> &'static str {
+    match align.trim() {
+        "left" => "row-align-left",
+        "center" => "row-align-center",
+        _ => "row-align-right",
+    }
+}
+
+fn render_thermal_css(
+    layout: &PrinterLayoutSettings,
+    logo_height: &str,
+    qr_size_mm: i32,
+) -> String {
     let l = layout.sanitized();
     let is_compact = l.printable_width_mm <= 54 || l.paper_width_mm <= 58;
     let is_a4 = l.paper_width_mm >= 200;
@@ -118,7 +138,8 @@ fn render_thermal_css(layout: &PrinterLayoutSettings, logo_height: &str) -> Stri
     let border_rule = format!("{:.2}pt solid #000000", l.border_width_pt);
     let line_height = format!("{:.2}", f64::from(l.line_height_pct) / 100.0);
     let cell_pad = if is_compact { "0.6mm" } else { "0.85mm" };
-    let qr_size = if is_compact { "15mm" } else { "18mm" };
+    let clamped_qr = qr_size_mm.clamp(12, l.printable_width_mm.max(12));
+    let qr_size = format!("{clamped_qr}mm");
     let printable_mm = l.printable_width_mm;
     let margin_mm = l.margin_mm;
 
@@ -260,6 +281,43 @@ html, body {{
 .text-center {{
     text-align: center !important;
 }}
+.align-right {{
+    text-align: right !important;
+}}
+.align-center {{
+    text-align: center !important;
+}}
+.align-left {{
+    text-align: left !important;
+}}
+.invoice-header .align-right img,
+.invoice-header img.align-right {{
+    margin: 0 0 1.5mm auto !important;
+}}
+.invoice-header .align-left img,
+.invoice-header img.align-left {{
+    margin: 0 auto 1.5mm 0 !important;
+}}
+.info-row.row-align-right {{
+    justify-content: flex-start !important;
+    text-align: right !important;
+}}
+.info-row.row-align-center {{
+    justify-content: center !important;
+    text-align: center !important;
+}}
+.info-row.row-align-left {{
+    justify-content: flex-end !important;
+    text-align: left !important;
+}}
+.invoice-details .full-span {{
+    grid-column: 1 / -1 !important;
+}}
+.item-note-sub {{
+    font-size: 0.85em !important;
+    margin-top: 0.5mm !important;
+    opacity: 0.9 !important;
+}}
 .fw-bold {{
     font-weight: {strong_weight} !important;
 }}
@@ -332,220 +390,344 @@ html, body {{
     )
 }
 
-/// Renders the exact customer receipt HTML/CSS document using full layout calibration settings.
+/// Renders the exact customer receipt HTML/CSS document using full layout & template calibration settings.
 pub fn build_receipt_html_with_layout(
     doc: &ReceiptDocument,
     layout: &PrinterLayoutSettings,
 ) -> String {
     let is_58 = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
+    let tmpl = doc.template.sanitized();
     let logo_h = logo_height_mm(&doc.logo_size, is_58);
-    let css = render_thermal_css(layout, logo_h);
+    let css = render_thermal_css(layout, logo_h, tmpl.qr_size_mm);
 
     let mut body = String::with_capacity(4096);
     body.push_str("<div class=\"invoice-container\">\n");
     body.push_str("  <div class=\"invoice-header\">\n");
 
-    if let Some(logo_src) = sanitize_logo_src(&doc.cafe_logo) {
-        let _ = writeln!(
-            body,
-            "    <img src=\"{}\" alt=\"شعار المقهى\" class=\"logo-image\" />",
-            escape_html(logo_src)
-        );
-    }
+    let mut phone_in_header = false;
+    let mut address_in_header = false;
 
-    let _ = writeln!(body, "    <h2>{}</h2>", escape_html(&doc.cafe_name));
-
-    body.push_str("    <div class=\"invoice-title\">");
-    if doc.is_manual_invoice {
-        let _ = write!(body, "رقم الفاتورة: {}", doc.invoice_id);
-    } else if let Some(daily_num) = doc.daily_order_number {
-        let _ = write!(body, "رقم الطلب: #{daily_num}");
-    } else {
-        let _ = write!(body, "رقم الفاتورة: #{}", doc.invoice_id);
+    for block in &tmpl.header_blocks {
+        if !block.visible {
+            continue;
+        }
+        let align_cls = align_css_class(&block.align);
+        match block.key.as_str() {
+            "logo" => {
+                if tmpl.show_logo {
+                    if let Some(logo_src) = sanitize_logo_src(&doc.cafe_logo) {
+                        let _ = writeln!(
+                            body,
+                            "    <div class=\"{align_cls}\"><img src=\"{}\" alt=\"شعار المقهى\" class=\"logo-image {align_cls}\" /></div>",
+                            escape_html(logo_src)
+                        );
+                    }
+                }
+            }
+            "cafe_name" => {
+                let _ = writeln!(
+                    body,
+                    "    <h2 class=\"{align_cls}\">{}</h2>",
+                    escape_html(&doc.cafe_name)
+                );
+            }
+            "invoice_title" => {
+                body.push_str(&format!("    <div class=\"invoice-title {align_cls}\">"));
+                if doc.is_manual_invoice {
+                    let _ = write!(body, "رقم الفاتورة: {}", doc.invoice_id);
+                } else if let Some(daily_num) = doc.daily_order_number {
+                    let _ = write!(body, "رقم الطلب: #{daily_num}");
+                } else {
+                    let _ = write!(body, "رقم الفاتورة: #{}", doc.invoice_id);
+                }
+                body.push_str("</div>\n");
+            }
+            "branch_name" => {
+                if !doc.branch_name.trim().is_empty() {
+                    let _ = writeln!(
+                        body,
+                        "    <p class=\"{align_cls}\"><strong>{}</strong></p>",
+                        escape_html(&doc.branch_name)
+                    );
+                }
+            }
+            "branch_phone" => {
+                if let Some(phone) = doc.branch_phone.as_deref().filter(|p| !p.trim().is_empty()) {
+                    phone_in_header = true;
+                    let _ = writeln!(
+                        body,
+                        "    <p class=\"{align_cls}\">هاتف: {}</p>",
+                        escape_html(phone)
+                    );
+                }
+            }
+            "branch_address" => {
+                if !doc.branch_address.trim().is_empty() {
+                    address_in_header = true;
+                    let _ = writeln!(
+                        body,
+                        "    <p class=\"{align_cls}\">{}</p>",
+                        escape_html(&doc.branch_address)
+                    );
+                }
+            }
+            _ => {}
+        }
     }
-    body.push_str("</div>\n");
     body.push_str("  </div>\n");
 
-    // Invoice 2-column details grid
-    body.push_str("  <div class=\"invoice-details\">\n");
-    body.push_str("    <div class=\"row\">\n");
-    body.push_str("      <div class=\"col-6\">\n");
-    let _ = writeln!(
-        body,
-        "        <div class=\"info-row\"><span>التاريخ :</span><span>{}</span></div>",
-        escape_html(&doc.created_date_display)
-    );
-    let _ = writeln!(
-        body,
-        "        <div class=\"info-row\"><span>الوقت :</span><span style=\"direction: ltr; text-align: right;\">{}</span></div>",
-        escape_html(&doc.created_time_display)
-    );
-    let _ = writeln!(
-        body,
-        "        <div class=\"info-row\"><span>الكاشير:</span><span>{}</span></div>",
-        escape_html(&doc.cashier_name)
-    );
-    body.push_str("      </div>\n");
+    let mut right_rows: Vec<String> = Vec::new();
+    let mut left_rows: Vec<String> = Vec::new();
+    let mut full_rows: Vec<String> = Vec::new();
 
-    body.push_str("      <div class=\"col-6\">\n");
-    let _ = writeln!(
-        body,
-        "        <div class=\"info-row\"><span>الفرع:</span><span>{}</span></div>",
-        escape_html(&doc.branch_name)
-    );
-
-    match doc.order_type.as_deref() {
-        Some("delivery") => {
-            body.push_str(
-                "        <div class=\"info-row\"><span>نوع الطلب:</span><span>دليفري</span></div>\n",
-            );
-            if let Some(cname) = doc
+    for slot in &tmpl.detail_blocks {
+        if !slot.visible {
+            continue;
+        }
+        let align_cls = align_justify_class(&slot.align);
+        let full_cls = if slot.zone == "full" {
+            " full-span"
+        } else {
+            ""
+        };
+        let row_html: Option<String> = match slot.key.as_str() {
+            "date" => Some(format!(
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>التاريخ :</span><span>{}</span></div>",
+                escape_html(&doc.created_date_display)
+            )),
+            "time" => Some(format!(
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>الوقت :</span><span style=\"direction: ltr; text-align: right;\">{}</span></div>",
+                escape_html(&doc.created_time_display)
+            )),
+            "cashier" => Some(format!(
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>الكاشير:</span><span>{}</span></div>",
+                escape_html(&doc.cashier_name)
+            )),
+            "branch" => Some(format!(
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>الفرع:</span><span>{}</span></div>",
+                escape_html(&doc.branch_name)
+            )),
+            "order_type" => {
+                let kind_label = match doc.order_type.as_deref() {
+                    Some("delivery") => Some("دليفري"),
+                    Some("takeaway") => Some("تيكاواي"),
+                    Some("dine_in") => Some("صالة"),
+                    _ => None,
+                };
+                kind_label.map(|lbl| {
+                    format!(
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>نوع الطلب:</span><span>{lbl}</span></div>"
+                    )
+                })
+            }
+            "table_or_waiter" => match doc.order_type.as_deref() {
+                Some("delivery") | Some("takeaway") => None,
+                _ => {
+                    let tbl_label = if doc.is_manual_invoice {
+                        "فاتورة يدوية".to_string()
+                    } else {
+                        doc.table_number
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| "-".to_string())
+                    };
+                    let mut buf = format!(
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>رقم الطاولة:</span><span>{}</span></div>",
+                        escape_html(&tbl_label)
+                    );
+                    if let Some(wname) = doc.waiter_name.as_deref().filter(|s| !s.trim().is_empty())
+                    {
+                        let _ = write!(
+                            buf,
+                            "\n        <div class=\"info-row {align_cls}{full_cls}\"><span>النادل:</span><span>{}</span></div>",
+                            escape_html(wname)
+                        );
+                    }
+                    Some(buf)
+                }
+            },
+            "customer_name" => doc
                 .customer_name
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-            {
-                let _ = writeln!(
-                    body,
-                    "        <div class=\"info-row\"><span>اسم العميل:</span><span>{}</span></div>",
-                    escape_html(cname)
-                );
-            }
-            if let Some(cphone) = doc
+                .map(|cname| {
+                    format!(
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>اسم العميل:</span><span>{}</span></div>",
+                        escape_html(cname)
+                    )
+                }),
+            "customer_phone" => doc
                 .customer_phone
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-            {
-                let _ = writeln!(
-                    body,
-                    "        <div class=\"info-row\"><span>رقم الهاتف:</span><span>{}</span></div>",
-                    escape_html(cphone)
-                );
-            }
-            if let Some(caddr) = doc
+                .map(|cphone| {
+                    format!(
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>رقم الهاتف:</span><span>{}</span></div>",
+                        escape_html(cphone)
+                    )
+                }),
+            "customer_address" => doc
                 .customer_address
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-            {
-                let _ = writeln!(
-                    body,
-                    "        <div class=\"info-row\"><span>العنوان:</span><span>{}</span></div>",
-                    escape_html(caddr)
-                );
-            }
-            if let Some(dname) = doc.driver_name.as_deref().filter(|s| !s.trim().is_empty()) {
-                let _ = writeln!(
-                    body,
-                    "        <div class=\"info-row\"><span>الطيار:</span><span>{}</span></div>",
-                    escape_html(dname)
-                );
-            }
-        }
-        Some("takeaway") => {
-            body.push_str(
-                "        <div class=\"info-row\"><span>نوع الطلب:</span><span>تيكاواي</span></div>\n",
-            );
-            if let Some(cname) = doc
-                .customer_name
+                .map(|caddr| {
+                    format!(
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>العنوان:</span><span>{}</span></div>",
+                        escape_html(caddr)
+                    )
+                }),
+            "driver_name" => doc
+                .driver_name
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-            {
-                let _ = writeln!(
-                    body,
-                    "        <div class=\"info-row\"><span>اسم العميل:</span><span>{}</span></div>",
-                    escape_html(cname)
-                );
-            }
-            if let Some(cphone) = doc
-                .customer_phone
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-            {
-                let _ = writeln!(
-                    body,
-                    "        <div class=\"info-row\"><span>رقم الهاتف:</span><span>{}</span></div>",
-                    escape_html(cphone)
-                );
-            }
-        }
-        _ => {
-            let tbl_label = if doc.is_manual_invoice {
-                "فاتورة يدوية".to_string()
-            } else {
-                doc.table_number
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "-".to_string())
-            };
-            let _ = writeln!(
-                body,
-                "        <div class=\"info-row\"><span>رقم الطاولة:</span><span>{}</span></div>",
-                escape_html(&tbl_label)
-            );
-            if let Some(wname) = doc.waiter_name.as_deref().filter(|s| !s.trim().is_empty()) {
-                let _ = writeln!(
-                    body,
-                    "        <div class=\"info-row\"><span>النادل:</span><span>{}</span></div>",
-                    escape_html(wname)
-                );
+                .map(|dname| {
+                    format!(
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>الطيار:</span><span>{}</span></div>",
+                        escape_html(dname)
+                    )
+                }),
+            _ => None,
+        };
+
+        if let Some(html_row) = row_html {
+            match slot.zone.as_str() {
+                "right" => right_rows.push(html_row),
+                "full" => full_rows.push(html_row),
+                _ => left_rows.push(html_row),
             }
         }
     }
 
+    body.push_str("  <div class=\"invoice-details\">\n");
+    body.push_str("    <div class=\"row\">\n");
+    body.push_str("      <div class=\"col-6\">\n");
+    for row in right_rows {
+        let _ = writeln!(body, "        {row}");
+    }
     body.push_str("      </div>\n");
+    body.push_str("      <div class=\"col-6\">\n");
+    for row in left_rows {
+        let _ = writeln!(body, "        {row}");
+    }
+    body.push_str("      </div>\n");
+    for row in full_rows {
+        let _ = writeln!(body, "      {row}");
+    }
     body.push_str("    </div>\n");
     body.push_str("  </div>\n");
 
-    // 5-column bordered table matching print_invoice.php
+    let rc = &tmpl.receipt_columns;
+    let visible_cols = [
+        rc.show_index,
+        rc.show_product,
+        rc.show_quantity,
+        rc.show_unit_price,
+        rc.show_line_total,
+    ]
+    .into_iter()
+    .filter(|&v| v)
+    .count()
+    .max(1);
+    let footer_label_span = visible_cols.saturating_sub(1).max(1);
+    let split_footer_row = visible_cols >= 2;
+
     body.push_str("  <table class=\"table\">\n");
     body.push_str("    <thead>\n");
     body.push_str("      <tr>\n");
-    body.push_str("        <th>#</th>\n");
-    body.push_str("        <th>المنتج</th>\n");
-    body.push_str("        <th class=\"text-center\">الكمية</th>\n");
-    body.push_str("        <th class=\"text-start\">السعر</th>\n");
-    body.push_str("        <th class=\"text-start\">الإجمالي</th>\n");
+    if rc.show_index {
+        body.push_str("        <th>#</th>\n");
+    }
+    if rc.show_product {
+        body.push_str("        <th>المنتج</th>\n");
+    }
+    if rc.show_quantity {
+        body.push_str("        <th class=\"text-center\">الكمية</th>\n");
+    }
+    if rc.show_unit_price {
+        body.push_str("        <th class=\"text-start\">السعر</th>\n");
+    }
+    if rc.show_line_total {
+        body.push_str("        <th class=\"text-start\">الإجمالي</th>\n");
+    }
     body.push_str("      </tr>\n");
     body.push_str("    </thead>\n");
     body.push_str("    <tbody>\n");
 
     if doc.items.is_empty() {
-        body.push_str(
-            "      <tr><td colspan=\"5\" class=\"text-center\">لا توجد منتجات في هذه الفاتورة</td></tr>\n",
+        let _ = writeln!(
+            body,
+            "      <tr><td colspan=\"{visible_cols}\" class=\"text-center\">لا توجد منتجات في هذه الفاتورة</td></tr>"
         );
     } else {
         for (idx, item) in doc.items.iter().enumerate() {
-            let _ = writeln!(
-                body,
-                "      <tr><td>{}</td><td>{}</td><td class=\"text-center\">{}</td><td class=\"text-start\">{}</td><td class=\"text-start\">{}</td></tr>",
-                idx + 1,
-                escape_html(&item.product_name),
-                item.quantity,
-                fmt_money(item.unit_price),
-                fmt_money(item.line_total),
-            );
+            body.push_str("      <tr>");
+            if rc.show_index {
+                let _ = write!(body, "<td>{}</td>", idx + 1);
+            }
+            if rc.show_product {
+                let note_sub = if rc.show_item_notes {
+                    item.notes
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|n| format!("<div class=\"item-note-sub\">↳ {}</div>", escape_html(n)))
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let _ = write!(body, "<td>{}{note_sub}</td>", escape_html(&item.product_name));
+            }
+            if rc.show_quantity {
+                let _ = write!(body, "<td class=\"text-center\">{}</td>", item.quantity);
+            }
+            if rc.show_unit_price {
+                let _ = write!(
+                    body,
+                    "<td class=\"text-start\">{}</td>",
+                    fmt_money(item.unit_price)
+                );
+            }
+            if rc.show_line_total {
+                let _ = write!(
+                    body,
+                    "<td class=\"text-start\">{}</td>",
+                    fmt_money(item.line_total)
+                );
+            }
+            body.push_str("</tr>\n");
         }
     }
     body.push_str("    </tbody>\n");
 
-    // Totals footer
     let has_discount = doc.discount > Decimal::ZERO;
     let has_service = doc.service_charge > Decimal::ZERO;
     let has_tax = doc.tax_rate > Decimal::ZERO || doc.tax_amount > Decimal::ZERO;
     let show_subtotal = has_discount || has_service || has_tax;
 
+    let write_total_row = |buf: &mut String, label: &str, val: &str, bold: bool| {
+        let cls = if bold { "text-start fw-bold" } else { "text-start" };
+        if split_footer_row {
+            let _ = writeln!(
+                buf,
+                "      <tr><th colspan=\"{footer_label_span}\" class=\"{cls}\">{label}</th><th class=\"{cls}\">{val}</th></tr>"
+            );
+        } else {
+            let _ = writeln!(
+                buf,
+                "      <tr><th class=\"{cls}\">{label}: {val}</th></tr>"
+            );
+        }
+    };
+
     body.push_str("    <tfoot>\n");
     if show_subtotal {
-        let _ = writeln!(
-            body,
-            "      <tr><th colspan=\"4\" class=\"text-start\">المجموع الفرعي</th><th class=\"text-start\">{}</th></tr>",
-            fmt_money(doc.subtotal)
-        );
+        write_total_row(&mut body, "المجموع الفرعي", &fmt_money(doc.subtotal), false);
     }
     if has_tax {
-        let _ = writeln!(
-            body,
-            "      <tr><th colspan=\"4\" class=\"text-start\">ضريبة القيمة المضافة ({}%)</th><th class=\"text-start\">{}</th></tr>",
-            doc.tax_rate,
-            fmt_money(doc.tax_amount)
+        write_total_row(
+            &mut body,
+            &format!("ضريبة القيمة المضافة ({}%)", doc.tax_rate),
+            &fmt_money(doc.tax_amount),
+            false,
         );
     }
     if has_service {
@@ -554,11 +736,11 @@ pub fn build_receipt_html_with_layout(
         } else {
             String::new()
         };
-        let _ = writeln!(
-            body,
-            "      <tr><th colspan=\"4\" class=\"text-start\">رسوم الخدمة{}</th><th class=\"text-start\">{}</th></tr>",
-            rate_suffix,
-            fmt_money(doc.service_charge)
+        write_total_row(
+            &mut body,
+            &format!("رسوم الخدمة{rate_suffix}"),
+            &fmt_money(doc.service_charge),
+            false,
         );
     }
     if has_discount {
@@ -567,11 +749,11 @@ pub fn build_receipt_html_with_layout(
         } else {
             Decimal::ZERO
         };
-        let _ = writeln!(
-            body,
-            "      <tr><th colspan=\"4\" class=\"text-start\">الخصم ({:.2}%)</th><th class=\"text-start\">{}</th></tr>",
-            pct,
-            fmt_money(doc.discount)
+        write_total_row(
+            &mut body,
+            &format!("الخصم ({pct:.2}%)"),
+            &fmt_money(doc.discount),
+            false,
         );
     }
 
@@ -580,21 +762,16 @@ pub fn build_receipt_html_with_layout(
     } else {
         "المجموع النهائي"
     };
-    let _ = writeln!(
-        body,
-        "      <tr><th colspan=\"4\" class=\"text-start fw-bold\">{}</th><th class=\"text-start fw-bold\">{}</th></tr>",
-        final_label,
-        fmt_money(doc.final_amount)
-    );
-    let _ = writeln!(
-        body,
-        "      <tr><th colspan=\"4\" class=\"text-start\">طريقة الدفع</th><th class=\"text-start\">{}</th></tr>",
-        escape_html(payment_method_ar(&doc.payment_method))
+    write_total_row(&mut body, final_label, &fmt_money(doc.final_amount), true);
+    write_total_row(
+        &mut body,
+        "طريقة الدفع",
+        &escape_html(payment_method_ar(&doc.payment_method)),
+        false,
     );
     body.push_str("    </tfoot>\n");
     body.push_str("  </table>\n");
 
-    // Receipt footer (QR Code + Branch Address/Phone + Message)
     let qr_payload = if doc.qr_code_url.trim().is_empty() {
         format!(
             "Invoice:{}|Date:{}|Amount:{:.2}",
@@ -605,33 +782,39 @@ pub fn build_receipt_html_with_layout(
     };
 
     body.push_str("  <div class=\"invoice-footer\">\n");
-    if let Some(qr_svg) = render_qr_svg(&qr_payload) {
-        body.push_str("    <div class=\"qr-code\">\n");
-        let _ = writeln!(body, "      {qr_svg}");
-        body.push_str("      <p>امسح الـ QR Code</p>\n");
-        body.push_str("    </div>\n");
+    if tmpl.show_qr {
+        if let Some(qr_svg) = render_qr_svg(&qr_payload) {
+            body.push_str("    <div class=\"qr-code\">\n");
+            let _ = writeln!(body, "      {qr_svg}");
+            body.push_str("      <p>امسح الـ QR Code</p>\n");
+            body.push_str("    </div>\n");
+        }
     }
 
-    if !doc.branch_address.trim().is_empty()
-        || doc
+    let show_footer_addr = !address_in_header && !doc.branch_address.trim().is_empty();
+    let show_footer_phone = !phone_in_header
+        && doc
             .branch_phone
             .as_deref()
-            .is_some_and(|p| !p.trim().is_empty())
-    {
+            .is_some_and(|p| !p.trim().is_empty());
+
+    if show_footer_addr || show_footer_phone {
         body.push_str("    <div class=\"branch-info\">\n");
-        if !doc.branch_address.trim().is_empty() {
+        if show_footer_addr {
             let _ = writeln!(
                 body,
                 "      <p><strong>العنوان:</strong> {}</p>",
                 escape_html(&doc.branch_address)
             );
         }
-        if let Some(phone) = doc.branch_phone.as_deref().filter(|p| !p.trim().is_empty()) {
-            let _ = writeln!(
-                body,
-                "      <p><strong>الهاتف:</strong> {}</p>",
-                escape_html(phone)
-            );
+        if show_footer_phone {
+            if let Some(phone) = doc.branch_phone.as_deref().filter(|p| !p.trim().is_empty()) {
+                let _ = writeln!(
+                    body,
+                    "      <p><strong>الهاتف:</strong> {}</p>",
+                    escape_html(phone)
+                );
+            }
         }
         body.push_str("    </div>\n");
     }
@@ -667,7 +850,8 @@ pub fn build_kitchen_ticket_html_with_layout(
     layout: &PrinterLayoutSettings,
 ) -> String {
     let is_58 = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
-    let css = render_thermal_css(layout, logo_height_mm("small", is_58));
+    let tmpl = doc.template.sanitized();
+    let css = render_thermal_css(layout, logo_height_mm("small", is_58), tmpl.qr_size_mm);
 
     let ticket_num = doc
         .daily_order_number
@@ -777,14 +961,22 @@ pub fn build_kitchen_ticket_html_with_layout(
     body.push_str("    </div>\n");
     body.push_str("  </div>\n");
 
-    // 4-column bordered table (#, المنتج, الكمية, الملاحظات)
+    let kc = &tmpl.kitchen_columns;
     body.push_str("  <table class=\"table\">\n");
     body.push_str("    <thead>\n");
     body.push_str("      <tr>\n");
-    body.push_str("        <th>#</th>\n");
-    body.push_str("        <th>المنتج</th>\n");
-    body.push_str("        <th class=\"text-center\">الكمية</th>\n");
-    body.push_str("        <th>الملاحظات</th>\n");
+    if kc.show_index {
+        body.push_str("        <th>#</th>\n");
+    }
+    if kc.show_product {
+        body.push_str("        <th>المنتج</th>\n");
+    }
+    if kc.show_quantity {
+        body.push_str("        <th class=\"text-center\">الكمية</th>\n");
+    }
+    if kc.show_notes {
+        body.push_str("        <th>الملاحظات</th>\n");
+    }
     body.push_str("      </tr>\n");
     body.push_str("    </thead>\n");
     body.push_str("    <tbody>\n");
@@ -804,14 +996,20 @@ pub fn build_kitchen_ticket_html_with_layout(
             .filter(|s| !s.is_empty())
             .unwrap_or("-");
 
-        let _ = writeln!(
-            body,
-            "      <tr><td>{}</td><td>{}</td><td class=\"text-center\">{}</td><td>{}</td></tr>",
-            idx + 1,
-            escape_html(&product_title),
-            item.quantity,
-            escape_html(note_cell)
-        );
+        body.push_str("      <tr>");
+        if kc.show_index {
+            let _ = write!(body, "<td>{}</td>", idx + 1);
+        }
+        if kc.show_product {
+            let _ = write!(body, "<td>{}</td>", escape_html(&product_title));
+        }
+        if kc.show_quantity {
+            let _ = write!(body, "<td class=\"text-center\">{}</td>", item.quantity);
+        }
+        if kc.show_notes {
+            let _ = write!(body, "<td>{}</td>", escape_html(note_cell));
+        }
+        body.push_str("</tr>\n");
     }
 
     body.push_str("    </tbody>\n");
@@ -853,13 +1051,25 @@ pub fn build_kitchen_ticket_html(doc: &KitchenTicketDocument, paper_width_mm: i3
     )
 }
 
-/// Renders a realistic Arabic receipt or kitchen ticket for instant live calibration preview.
-pub fn build_sample_preview_html(
+pub struct SamplePreviewSettings<'a> {
+    pub template: &'a PrintTemplateSettings,
+    pub cafe_logo: &'a str,
+    pub logo_size: &'a str,
+    pub qr_code_url: &'a str,
+    pub receipt_footer: &'a str,
+    pub branch_address: &'a str,
+    pub branch_phone: Option<&'a str>,
+}
+
+/// Renders a realistic Arabic receipt or kitchen ticket with full template & brand overrides.
+pub fn build_sample_preview_html_with_settings(
     sample_type: &str,
     layout: &PrinterLayoutSettings,
     cafe_name: &str,
     branch_name: &str,
+    settings: SamplePreviewSettings<'_>,
 ) -> String {
+    let tmpl = settings.template.sanitized();
     if sample_type.trim() == "kitchen" {
         let doc = KitchenTicketDocument {
             order_id: 108,
@@ -872,7 +1082,7 @@ pub fn build_sample_preview_html(
             staff_name: Some("أحمد".to_string()),
             customer_name: None,
             notes: Some("تحضير سريع مع تقليل السكر".to_string()),
-            receipt_footer: "شكراً لزيارتكم".to_string(),
+            receipt_footer: settings.receipt_footer.to_string(),
             created_at_display: "09:42 PM".to_string(),
             created_date_display: "2026-12-12".to_string(),
             created_time_display: "09:42 PM".to_string(),
@@ -892,6 +1102,7 @@ pub fn build_sample_preview_html(
                     notes: None,
                 },
             ],
+            template: tmpl,
         };
         build_kitchen_ticket_html_with_layout(&doc, layout)
     } else {
@@ -899,20 +1110,31 @@ pub fn build_sample_preview_html(
             invoice_id: 1042,
             daily_order_number: Some(24),
             cafe_name: cafe_name.to_string(),
-            cafe_logo: String::new(),
-            logo_size: "small".to_string(),
+            cafe_logo: settings.cafe_logo.to_string(),
+            logo_size: if settings.logo_size.trim().is_empty() {
+                "medium".to_string()
+            } else {
+                settings.logo_size.trim().to_string()
+            },
             branch_name: branch_name.to_string(),
-            branch_address: "شارع التحرير الرئيسي".to_string(),
-            branch_phone: Some("01000000000".to_string()),
+            branch_address: if settings.branch_address.trim().is_empty() {
+                "شارع التحرير الرئيسي".to_string()
+            } else {
+                settings.branch_address.trim().to_string()
+            },
+            branch_phone: settings
+                .branch_phone
+                .map(ToString::to_string)
+                .or_else(|| Some("01000000000".to_string())),
             cashier_name: "كاشير النظام".to_string(),
             payment_method: "cash".to_string(),
-            order_type: Some("dine_in".to_string()),
+            order_type: Some("delivery".to_string()),
             table_number: Some(5),
             waiter_name: Some("أحمد".to_string()),
-            customer_name: None,
-            customer_phone: None,
-            customer_address: None,
-            driver_name: None,
+            customer_name: Some("محمد علي".to_string()),
+            customer_phone: Some("01099887766".to_string()),
+            customer_address: Some("مدينة نصر - شارع عباس العقاد".to_string()),
+            driver_name: Some("كريم الطيّار".to_string()),
             is_manual_invoice: false,
             created_at_display: "2026-12-12 09:42 PM".to_string(),
             created_date_display: "2026-12-12".to_string(),
@@ -925,25 +1147,61 @@ pub fn build_sample_preview_html(
             service_charge_rate: Decimal::new(0, 2),
             final_amount: Decimal::new(17100, 2),
             currency_symbol: "ج.م".to_string(),
-            receipt_footer: "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً".to_string(),
-            qr_code_url: "Invoice:1042|Total:171.00".to_string(),
+            receipt_footer: if settings.receipt_footer.trim().is_empty() {
+                "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً".to_string()
+            } else {
+                settings.receipt_footer.trim().to_string()
+            },
+            qr_code_url: if settings.qr_code_url.trim().is_empty() {
+                "Invoice:1042|Total:171.00".to_string()
+            } else {
+                settings.qr_code_url.trim().to_string()
+            },
             items: vec![
                 ReceiptLineItem {
                     product_name: "فلات وايت - كبير".to_string(),
                     quantity: 2,
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(10000, 2),
+                    notes: Some("حليب قليل الدسم".to_string()),
                 },
                 ReceiptLineItem {
                     product_name: "كرواسون شوكولاتة".to_string(),
                     quantity: 1,
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(5000, 2),
+                    notes: None,
                 },
             ],
+            template: tmpl,
         };
         build_receipt_html_with_layout(&doc, layout)
     }
+}
+
+/// Renders a realistic Arabic receipt or kitchen ticket for instant live calibration preview.
+pub fn build_sample_preview_html(
+    sample_type: &str,
+    layout: &PrinterLayoutSettings,
+    cafe_name: &str,
+    branch_name: &str,
+) -> String {
+    let default_template = PrintTemplateSettings::default();
+    build_sample_preview_html_with_settings(
+        sample_type,
+        layout,
+        cafe_name,
+        branch_name,
+        SamplePreviewSettings {
+            template: &default_template,
+            cafe_logo: "",
+            logo_size: "small",
+            qr_code_url: "Invoice:1042|Total:171.00",
+            receipt_footer: "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً",
+            branch_address: "شارع التحرير الرئيسي",
+            branch_phone: Some("01000000000"),
+        },
+    )
 }
 
 /// Renders an Arabic/English thermal calibration slip using the embedded HTML engine.
@@ -956,7 +1214,7 @@ pub fn build_test_slip_html(
 ) -> String {
     let layout = profile.layout.sanitized();
     let is_compact = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
-    let css = render_thermal_css(&layout, logo_height_mm("small", is_compact));
+    let css = render_thermal_css(&layout, logo_height_mm("small", is_compact), 20);
     let width_label = format!(
         "{}mm (فعلي {}mm)",
         layout.paper_width_mm, layout.printable_width_mm
@@ -1034,7 +1292,7 @@ fn render_shift_report_thermal_html(
     layout: &PrinterLayoutSettings,
 ) -> String {
     let is_compact = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
-    let css = render_thermal_css(layout, logo_height_mm("small", is_compact));
+    let css = render_thermal_css(layout, logo_height_mm("small", is_compact), 20);
     let cur = escape_html(&doc.currency_symbol);
     let status_ar = if doc.status == "closed" {
         "مغلقة"
