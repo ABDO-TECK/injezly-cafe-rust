@@ -1,15 +1,39 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.18` (`Pre-release` منشور على GitHub عبر `Release Build` Run `49153409145`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.19` (`Pre-release` منشور على GitHub عبر `Release Build` Run `49324946671`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 20 (`v0.2.0-beta.18` — Issue `#12`) مكتملة ومنشورة — تحديثات تجربة المستخدم ونظام الإشعارات، قسم الطيارين في الكاشير، ملاحظات الأصناف وحفظ السلة وتعديل طلبات الباريستا، إزالة طلبات الصالة من شاشة الباريستا، ونقل إعدادات الطباعة للكاشير مع محرر تصميم الفاتورة وتكبير `QR Code`
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.18` ميدانياً (التوصيل، تعديل الطلبات، الطيارون، شاشة الباريستا للصالة، ومحرر قالب الفاتورة والـ QR عند الكاشير)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 21 (`v0.2.0-beta.19` — Issue `#13`) مكتملة ومنشورة — المخزون الشامل للمالك ومدير الفرع والمواد الخام والوصفات و17 وحدة قياس، البيع بالوزن والكميات العشرية، خيارات تعطيل المخزون والبيع بالسالب، توحيد شاشة المنتجات كبطاقات عند المالك ومدير الفرع مع تبسيط إضافة الفئات، إعدادات الفرع المستقلة، حارس الوردية المفتوحة وتصفير عداد الطلبات لكل وردية، إعادة اتصال `WebSocket` تلقائياً، وإظهار المدفوع والباقي في الفاتورة بأزرار مستقلة
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.19` ميدانياً (المخزون والمواد الخام والوصفات عند الأدمن ومدير الفرع، وحدات القياس والبيع بالوزن، إعدادات الفرع، حارس الوردية وتصفير العداد، استقرار `WebSocket`، وإظهار المدفوع/الباقي في الإيصال)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### تطوير المخزون الشامل، وحدات القياس والوصفات، إعدادات الفرع، حارس الوردية، استقرار WebSocket، والمدفوع/الباقي بالفاتورة (`v0.2.0-beta.19` · Issue `#13`) ✅
+- **ما تم تنفيذه:**
+  - **وحدات القياس الـ17 وتحويلاتها والمخزون العشري (`crates/cafe-domain/src/units.rs`, `0008_inventory_units_branch_settings_receipt.sql`, `web/src/lib/units.ts`):**
+    - دعم 17 وحدة قياس قياسية (`kg`, `g`, `mg`, `l`, `ml`, `m`, `cm`, `piece`, `cup`, `pack`, `box`, `bottle`, `can`, `bag`, `scoop`, `portion`, `dozen`) مع محرك تحويل دقيق بـ`Decimal` في `Rust` و`TypeScript`، وتحويل كميات المخزون والأصناف إلى `NUMERIC(12,3)` لدعم الكسور (مثل الجرامات والكيلوجرامات والأحجام).
+  - **المخزون الشامل للمالك ومدير الفرع والمواد الخام والوصفات (`owner_repo.rs`, `manager_repo.rs`, `pos_repo.rs`, `InventoryWorkspacePanel.tsx`):**
+    - إتاحة شاشة مخزون موحدة كاملة للمالك (`Owner`) ومدير الفرع (`Branch Manager`) تشمل مخزون المنتجات، المواد الخام (`inventory_materials` / `branch_material_stock`)، وصفات الأحجام (`variant_stock_recipes`)، المخزون المشترك على مستوى الصنف (`shared_product_stock`)، الخصم المتناسب لكل حجم/وصفة (مثلاً جرامات البُن من مخزون الكيلو أو المليلتر من اللتر)، حد التنبيه الأدنى (`min_stock_level`)، التكلفة لكل وحدة (`cost_per_unit`)، البيع بالوزن العشري في الكاشير (`sell_by_weight`)، والتحويل بين الفروع (`transfer_variant_stock` مع ربط الفرع المستلم تلقائياً).
+  - **توحيد كتالوج البطاقات وتبسيط الفئات وصلاحيات مدير الفرع (`CatalogManagerPanel.tsx`, `OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`):**
+    - بناء مكوّن البطاقات المرئية الموحد لكل من المالك ومدير الفرع، وتبسيط إضافة الفئة بالاسم فقط مع خيارات إضافية مطوية، وإتاحة إنشاء وتعديل وحذف الفئات والأصناف بالكامل لمدير الفرع داخل نطاق فرعه (`manager_repo.rs`, `manager.rs`).
+  - **إعدادات المخزون والوردية وإعدادات الفرع المستقلة (`owner_repo.rs`, `manager_repo.rs`, `pos_repo.rs`, `RoleWorkspacePage.tsx`):**
+    - إضافة خيارات `inventory_enabled` (تفعيل/إلغاء نظام المخزون بالكامل)، و`allow_negative_stock` (السماح بالبيع بالسالب)، و`require_open_shift_for_sales` (منع البيع بدون وردية مفتوحة `409 Conflict`)، و`reset_order_counter_on_shift` (تصفير رقم الطلب اليومي `#1` مع كل وردية جديدة).
+    - إضافة جدول `branch_settings` وواجهة إعدادات فرعية كاملة لمدير الفرع (`GET/POST /api/v1/manager/settings`, `POST /api/v1/manager/settings/reset`) ترث إعدادات النظام وتتحكم في فرعه فقط.
+  - **إصلاح انقطاع `WebSocket` وإظهار المدفوع/الباقي بالفاتورة (`realtime.ts`, `AppShell.tsx`, `crates/cafe-api/src/realtime.rs`, `templates.rs`, `html_templates.rs`, `CashierPosView.tsx`, `PrintersWorkspaceView.tsx`):**
+    - إضافة فحص نبض `WebSocket` كل 15 ثانية بمهلة رد 8 ثوانٍ ومحاولة إعادة اتصال مستمرة مع مستمعي استيقاظ النظام والشبكة (`online`/`focus`/`visibilitychange`) وPing دوري من الخادم (30 ثانية) وإعادة تحميل عند `ws_reconnected` وزر إعادة اتصال يدوي في الشريط العلوي.
+    - حفظ `amount_paid` و`change_amount` في الفاتورة وعرضهما في الإيصال الحراري والـ`HTML` مع خيارات منفصلة لكل صف في محرر تصميم الفاتورة عند الكاشير (`show_amount_paid`, `show_change_amount`, `show_payment_method`, `show_discount_row`, `show_tax_row`, `show_service_charge_row`).
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `49324156455` (على Commit `1356ae1`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في `17s`، `Tauri v2 Desktop Check (Windows)` في `2m9s`، `Rust Workspace + PostgreSQL Tests` في `3m17s` شاملة `clippy -D warnings` واختبارات `cafe-domain`/`cafe-printer` وجميع اختبارات التكامل `stage1`–`stage15` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `49324946671` للوسم `v0.2.0-beta.19`: نجح (`15m30s`) مع توليد والتحقق من ملف الفرق الثنائي `v0.2.0-beta.18 → v0.2.0-beta.19`، ونُشر على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.19`:
+    - `Injezly-Cafe-delta-0.2.0-beta.18-to-0.2.0-beta.19.injzpatch` (**4.75 MB** / `4,975,985` بايت)
+    - `Injezly-Cafe-0.2.0-beta.19-app-files.zip` (**14.91 MB** / `15,635,579` بايت)
+    - `Injezly-Cafe-0.2.0-beta.19-Windows-x64-Setup.exe` (**48.71 MB** / `51,073,148` بايت)
+    - `update-manifest.json` (`3,687` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#13` مغلقة بالإصدار `v0.2.0-beta.19`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### تحديثات الواجهة، قسم الطيارين، تعديل طلبات الباريستا، ومحرر قالب الفاتورة عند الكاشير (`v0.2.0-beta.18` · Issue `#12`) ✅
 - **ما تم تنفيذه:**
