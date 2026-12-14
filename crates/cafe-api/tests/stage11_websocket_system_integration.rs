@@ -1,5 +1,8 @@
 use axum::body::Body;
-use axum::http::{header::CONTENT_TYPE, Request, StatusCode};
+use axum::http::{
+    header::{AUTHORIZATION, CONTENT_TYPE},
+    Request, StatusCode,
+};
 use cafe_api::realtime::{execute_ws_rpc, RealtimeEvent, WsRpcRequest};
 use cafe_api::{build_api_router, build_router, AppState};
 use cafe_db::{run_migrations, seed::seed_defaults, system_repo};
