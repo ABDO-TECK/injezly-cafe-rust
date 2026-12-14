@@ -51,8 +51,8 @@ export function ClockTamperedPage() {
             <Alert tone="bad" title={t('توقفت الجلسات مؤقتاً', 'Sessions Suspended')}>
               {lastError ??
                 t(
-                  'تاريخ أو وقت جهاز التشغيل أقدم من آخر توقيت موثق في قاعدة البيانات. يرجى ضبط ساعة النظام الصحيحة ثم إعادة الفحص.',
-                  'The host system clock is earlier than the last valid recorded timestamp. Correct the OS clock and retry verification.',
+                  'تاريخ أو وقت جهاز التشغيل أقدم من آخر توقيت موثق بالنظام. يرجى ضبط ساعة الجهاز الصحيحة ثم إعادة المحاولة.',
+                  'The device clock is earlier than the last verified system timestamp. Correct the device clock and retry.',
                 )}
             </Alert>
 
@@ -73,7 +73,7 @@ export function ClockTamperedPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية السجلات المالية والفواتير', 'Invoice & Ledger Clock Integrity')}</span>
-            <span className="ids-num">v0.2.0-beta.19</span>
+            <span className="ids-num">v0.2.0-beta.20</span>
           </footer>
         </section>
       </main>

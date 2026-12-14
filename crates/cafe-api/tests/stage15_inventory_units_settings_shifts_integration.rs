@@ -148,7 +148,7 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.19",
+        "0.2.0-beta.20",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

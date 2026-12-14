@@ -531,7 +531,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           </Badge>
           <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
             {wsState === 'live'
-              ? t('بث مباشر WebSocket', 'WebSocket Live')
+              ? t('تحديث لحظي مباشر', 'Live Updates')
               : wsState === 'reconnecting'
                 ? t('إعادة اتصال...', 'Reconnecting...')
                 : t('غير متصل', 'Offline')}
@@ -770,6 +770,11 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                                 ? ` (${item.variant_size})`
                                 : ''}
                             </div>
+                            {item.modifiers && item.modifiers.length > 0 && (
+                              <div className="ops-ticket-note" style={{ color: 'var(--ids-accent)', fontWeight: 600 }}>
+                                {item.modifiers.map((m) => `+ ${m.modifier_name}`).join(' · ')}
+                              </div>
+                            )}
                             {item.notes && <div className="ops-ticket-note">↳ {item.notes}</div>}
                           </div>
                         </div>

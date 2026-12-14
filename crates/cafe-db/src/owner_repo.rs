@@ -1,3 +1,6 @@
+use crate::modifier_repo::{
+    sync_category_modifier_groups_conn, sync_product_modifier_groups_conn,
+};
 use crate::pos_repo::PosRepoError;
 use cafe_domain::units::{is_valid_unit, normalize_unit, serialize_qty_number, units_compatible};
 use cafe_domain::UserRole;
@@ -89,6 +92,7 @@ pub struct OwnerCategoryRow {
     pub description: Option<String>,
     pub availability: bool,
     pub branch_ids: Vec<i64>,
+    pub modifier_group_ids: Vec<i64>,
     pub product_count: i64,
 }
 
@@ -153,6 +157,7 @@ pub struct OwnerProductRow {
     pub sell_by_weight: bool,
     pub shared_product_stock: bool,
     pub branch_ids: Vec<i64>,
+    pub modifier_group_ids: Vec<i64>,
     pub variants: Vec<OwnerVariantRow>,
 }
 
@@ -169,6 +174,7 @@ pub struct CategoryUpsertInput {
     pub description: Option<String>,
     pub availability: bool,
     pub branch_ids: Vec<i64>,
+    pub modifier_group_ids: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -199,6 +205,7 @@ pub struct ProductUpsertInput {
     pub sell_by_weight: bool,
     pub shared_product_stock: bool,
     pub branch_ids: Vec<i64>,
+    pub modifier_group_ids: Option<Vec<i64>>,
     pub variants: Vec<ProductVariantInput>,
 }
 
@@ -1005,6 +1012,12 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
     .fetch_all(&mut *conn)
     .await?;
 
+    let cat_mod_links: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT category_id, modifier_group_id FROM category_modifier_groups ORDER BY modifier_group_id ASC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
     let categories = cats_raw
         .into_iter()
         .map(|c| OwnerCategoryRow {
@@ -1018,6 +1031,11 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
                 .iter()
                 .filter(|(cid, _)| *cid == c.id)
                 .map(|(_, bid)| *bid)
+                .collect(),
+            modifier_group_ids: cat_mod_links
+                .iter()
+                .filter(|(cid, _)| *cid == c.id)
+                .map(|(_, gid)| *gid)
                 .collect(),
             product_count: c.product_count,
         })
@@ -1049,6 +1067,12 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
         sqlx::query_as("SELECT product_id, branch_id FROM product_branches ORDER BY branch_id ASC")
             .fetch_all(&mut *conn)
             .await?;
+
+    let prod_mod_links: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT product_id, modifier_group_id FROM product_modifier_groups ORDER BY modifier_group_id ASC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
 
     let variants_raw = sqlx::query_as::<_, OwnerVariantDbRow>(
         "SELECT id, product_id, size, price, cost_price,
@@ -1133,6 +1157,11 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
                     .filter(|(pid, _)| *pid == p.id)
                     .map(|(_, bid)| *bid)
                     .collect(),
+                modifier_group_ids: prod_mod_links
+                    .iter()
+                    .filter(|(pid, _)| *pid == p.id)
+                    .map(|(_, gid)| *gid)
+                    .collect(),
                 variants: p_variants,
             }
         })
@@ -1216,6 +1245,9 @@ pub async fn create_category(
     };
 
     sync_category_branches_conn(&mut tx, cat_id, &input.branch_ids).await?;
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_category_modifier_groups_conn(&mut tx, cat_id, group_ids).await?;
+    }
     tx.commit().await?;
 
     let catalog = list_owner_catalog(pool).await?;
@@ -1294,6 +1326,9 @@ pub async fn update_category(
         .await?;
 
     sync_category_branches_conn(&mut tx, category_id, &input.branch_ids).await?;
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_category_modifier_groups_conn(&mut tx, category_id, group_ids).await?;
+    }
     tx.commit().await?;
 
     let catalog = list_owner_catalog(pool).await?;
@@ -1624,6 +1659,9 @@ pub async fn create_product(
         &stock_unit,
     )
     .await?;
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_product_modifier_groups_conn(&mut tx, prod_id, group_ids).await?;
+    }
     tx.commit().await?;
 
     let catalog = list_owner_catalog(pool).await?;
@@ -1763,6 +1801,9 @@ pub async fn update_product(
         &stock_unit,
     )
     .await?;
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_product_modifier_groups_conn(&mut tx, product_id, group_ids).await?;
+    }
     tx.commit().await?;
 
     let catalog = list_owner_catalog(pool).await?;

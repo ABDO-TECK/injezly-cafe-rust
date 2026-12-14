@@ -78,8 +78,8 @@ export function ActivationPage() {
           <form className="ids-auth-body" onSubmit={(e) => void handleSubmit(e)}>
             <Alert tone="info">
               {t(
-                'ارسل بصمة المعالج والقرص الصلب التالية للدعم الفني للحصول على مفتاح التفعيل المرتبط بهذا الجهاز.',
-                'Provide the hardware fingerprint below to receive the HMAC-signed serial key bound to this machine.',
+                'ارسل بصمة الجهاز التالية للدعم الفني للحصول على مفتاح التفعيل المخصص لهذا الجهاز.',
+                'Provide the hardware fingerprint below to receive the activation key for this machine.',
               )}
             </Alert>
 
@@ -159,8 +159,8 @@ export function ActivationPage() {
           </form>
 
           <footer className="ids-auth-footer">
-            <span>{t('تحقق الزمن الثابت HMAC-SHA256', 'Constant-time HMAC-SHA256 verification')}</span>
-            <span className="ids-num">v0.2.0-beta.19</span>
+            <span>{t('حماية وترخيص جهاز العمل', 'Hardware License Verification')}</span>
+            <span className="ids-num">v0.2.0-beta.20</span>
           </footer>
         </section>
       </main>

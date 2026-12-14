@@ -318,6 +318,11 @@ html, body {{
     margin-top: 0.5mm !important;
     opacity: 0.9 !important;
 }}
+.item-mod-sub {{
+    font-size: 0.88em !important;
+    margin-top: 0.45mm !important;
+    padding-inline-start: 2mm !important;
+}}
 .fw-bold {{
     font-weight: {strong_weight} !important;
 }}
@@ -658,6 +663,14 @@ pub fn build_receipt_html_with_layout(
                 let _ = write!(body, "<td>{}</td>", idx + 1);
             }
             if rc.show_product {
+                let mods_sub: String = item
+                    .modifiers
+                    .iter()
+                    .map(|m| m.trim())
+                    .filter(|m| !m.is_empty())
+                    .map(|m| format!("<div class=\"item-mod-sub\">+ {}</div>", escape_html(m)))
+                    .collect::<Vec<_>>()
+                    .join("");
                 let note_sub = if rc.show_item_notes {
                     item.notes
                         .as_deref()
@@ -670,7 +683,7 @@ pub fn build_receipt_html_with_layout(
                 };
                 let _ = write!(
                     body,
-                    "<td>{}{note_sub}</td>",
+                    "<td>{}{mods_sub}{note_sub}</td>",
                     escape_html(&item.product_name)
                 );
             }
@@ -1019,7 +1032,20 @@ pub fn build_kitchen_ticket_html_with_layout(
             let _ = write!(body, "<td>{}</td>", idx + 1);
         }
         if kc.show_product {
-            let _ = write!(body, "<td>{}</td>", escape_html(&product_title));
+            let mods_sub: String = item
+                .modifiers
+                .iter()
+                .map(|m| m.trim())
+                .filter(|m| !m.is_empty())
+                .map(|m| {
+                    format!(
+                        "<div class=\"item-mod-sub fw-bold\">+ {}</div>",
+                        escape_html(m)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            let _ = write!(body, "<td>{}{mods_sub}</td>", escape_html(&product_title));
         }
         if kc.show_quantity {
             let _ = write!(
@@ -1115,6 +1141,7 @@ pub fn build_sample_preview_html_with_settings(
                     variant_size: Some("كبير".to_string()),
                     quantity: Decimal::from(2),
                     notes: Some("حليب قليل الدسم".to_string()),
+                    modifiers: vec!["شوت إضافي".to_string()],
                 },
                 KitchenTicketLineItem {
                     category_name: "مخبوزات".to_string(),
@@ -1122,6 +1149,7 @@ pub fn build_sample_preview_html_with_settings(
                     variant_size: None,
                     quantity: Decimal::from(1),
                     notes: None,
+                    modifiers: Vec::new(),
                 },
             ],
             template: tmpl,
@@ -1188,6 +1216,7 @@ pub fn build_sample_preview_html_with_settings(
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(10000, 2),
                     notes: Some("حليب قليل الدسم".to_string()),
+                    modifiers: vec!["شوت إضافي (+10.00)".to_string()],
                 },
                 ReceiptLineItem {
                     product_name: "كرواسون شوكولاتة".to_string(),
@@ -1195,6 +1224,7 @@ pub fn build_sample_preview_html_with_settings(
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(5000, 2),
                     notes: None,
+                    modifiers: Vec::new(),
                 },
             ],
             template: tmpl,

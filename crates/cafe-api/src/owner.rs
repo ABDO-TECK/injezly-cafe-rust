@@ -8,6 +8,11 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
+use cafe_db::modifier_repo::{
+    create_modifier_group as db_create_modifier_group,
+    delete_modifier_group as db_delete_modifier_group, list_modifier_groups,
+    update_modifier_group as db_update_modifier_group, ModifierGroupRow, ModifierGroupUpsertInput,
+};
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
     create_material as db_create_material, delete_material as db_delete_material,
@@ -217,6 +222,8 @@ pub struct CategoryPayload {
     pub availability: bool,
     #[serde(default)]
     pub branch_ids: Vec<i64>,
+    #[serde(default)]
+    pub modifier_group_ids: Option<Vec<i64>>,
 }
 
 fn default_true() -> bool {
@@ -247,6 +254,7 @@ pub async fn post_create_category(
             description: payload.description,
             availability: payload.availability,
             branch_ids: payload.branch_ids,
+            modifier_group_ids: payload.modifier_group_ids,
         },
     )
     .await?;
@@ -278,6 +286,7 @@ pub async fn post_update_category(
             description: payload.description,
             availability: payload.availability,
             branch_ids: payload.branch_ids,
+            modifier_group_ids: payload.modifier_group_ids,
         },
     )
     .await?;
@@ -336,6 +345,8 @@ pub struct ProductPayload {
     #[serde(default)]
     pub branch_ids: Vec<i64>,
     #[serde(default)]
+    pub modifier_group_ids: Option<Vec<i64>>,
+    #[serde(default)]
     pub variants: Vec<ProductVariantInput>,
 }
 
@@ -362,6 +373,7 @@ pub async fn post_create_product(
             sell_by_weight: payload.sell_by_weight,
             shared_product_stock: payload.shared_product_stock,
             branch_ids: payload.branch_ids,
+            modifier_group_ids: payload.modifier_group_ids,
             variants: payload.variants,
         },
     )
@@ -401,6 +413,7 @@ pub async fn post_update_product(
             sell_by_weight: payload.sell_by_weight,
             shared_product_stock: payload.shared_product_stock,
             branch_ids: payload.branch_ids,
+            modifier_group_ids: payload.modifier_group_ids,
             variants: payload.variants,
         },
     )
@@ -1489,4 +1502,84 @@ pub async fn post_transfer_material(
         )
         .await;
     Ok(Json(OwnerMaterialTransferResponse { from, to }))
+}
+
+#[derive(Deserialize)]
+pub struct OwnerModifiersQuery {
+    pub branch_id: Option<i64>,
+    pub include_inactive: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerModifierGroupPayload {
+    pub branch_id: Option<i64>,
+    #[serde(flatten)]
+    pub input: ModifierGroupUpsertInput,
+}
+
+pub async fn get_modifiers(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<OwnerModifiersQuery>,
+) -> Result<Json<Vec<ModifierGroupRow>>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let groups =
+        list_modifier_groups(pool, query.branch_id, query.include_inactive.unwrap_or(true)).await?;
+    Ok(Json(groups))
+}
+
+pub async fn post_create_modifier(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OwnerModifierGroupPayload>,
+) -> Result<(StatusCode, Json<ModifierGroupRow>), ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let created = db_create_modifier_group(pool, payload.branch_id, payload.input).await?;
+    let details = format!("إضافة مجموعة إضافات: {}", created.name);
+    let _ = log_activity(pool, auth.0.id, "إضافة مجموعة إضافات", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", created.id, Some("modifier_created"))
+        .await;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn post_update_modifier(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(group_id): Path<i64>,
+    Json(payload): Json<ModifierGroupUpsertInput>,
+) -> Result<Json<ModifierGroupRow>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let updated = db_update_modifier_group(pool, None, group_id, payload).await?;
+    let details = format!("تحديث مجموعة إضافات: {}", updated.name);
+    let _ = log_activity(pool, auth.0.id, "تحديث مجموعة إضافات", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", updated.id, Some("modifier_updated"))
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_delete_modifier(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(group_id): Path<i64>,
+) -> Result<Json<OwnerActionResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let name = db_delete_modifier_group(pool, None, group_id).await?;
+    let details = format!("حذف مجموعة إضافات: {name}");
+    let _ = log_activity(pool, auth.0.id, "حذف مجموعة إضافات", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("catalog_updated", group_id, Some("modifier_deleted"))
+        .await;
+    Ok(Json(OwnerActionResponse {
+        success: true,
+        id: group_id,
+    }))
 }

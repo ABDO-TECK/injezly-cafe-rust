@@ -1,3 +1,7 @@
+use crate::modifier_repo::{
+    load_modifier_groups_conn, load_modifiers_for_order_items_conn, ModifierGroupRow,
+    OrderItemModifierDetail,
+};
 use cafe_domain::units::{
     convert_unit_quantity, format_qty_clean, normalize_unit, serialize_opt_qty_number,
     serialize_qty_number, unit_label_ar,
@@ -9,7 +13,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -119,6 +123,7 @@ pub struct PosProduct {
     pub sell_by_weight: bool,
     pub track_inventory: bool,
     pub shared_product_stock: bool,
+    pub modifier_group_ids: Vec<i64>,
     pub variants: Vec<PosVariant>,
 }
 
@@ -138,6 +143,7 @@ pub struct PosCatalog {
     pub categories: Vec<PosCategory>,
     pub products: Vec<PosProduct>,
     pub tables: Vec<PosTable>,
+    pub modifier_groups: Vec<ModifierGroupRow>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -146,6 +152,8 @@ pub struct OrderItemInput {
     pub variant_id: Option<i64>,
     pub quantity: Decimal,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub modifier_option_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -226,6 +234,8 @@ pub struct OrderItemDetail {
     pub price: Decimal,
     pub notes: Option<String>,
     pub status: String,
+    #[sqlx(skip)]
+    pub modifiers: Vec<OrderItemModifierDetail>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -293,6 +303,7 @@ pub struct InvoiceItemRow {
     pub quantity: Decimal,
     pub price: Decimal,
     pub total: Decimal,
+    pub modifiers_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -519,7 +530,18 @@ struct CatalogRecipeRow {
     branch_qty: Decimal,
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug, Clone)]
+struct ResolvedModifierSelection {
+    modifier_option_id: i64,
+    group_name: String,
+    modifier_name: String,
+    price: Decimal,
+    material_id: Option<i64>,
+    deduct_quantity: Decimal,
+    deduct_unit: String,
+}
+
+#[derive(Debug, Clone)]
 struct ResolvedLine {
     product_id: i64,
     variant_id: Option<i64>,
@@ -528,6 +550,7 @@ struct ResolvedLine {
     quantity: Decimal,
     notes: Option<String>,
     requires_barista: bool,
+    modifiers: Vec<ResolvedModifierSelection>,
 }
 
 pub(crate) fn parse_order_status(status: &str) -> Option<OrderStatus> {
@@ -827,8 +850,24 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
             .push(r);
     }
 
+    let modifier_groups: Vec<ModifierGroupRow> =
+        load_modifier_groups_conn(&mut conn, Some(branch_id), false)
+            .await?
+            .into_iter()
+            .filter(|g| !g.options.is_empty())
+            .collect();
+
     let mut products = Vec::with_capacity(product_rows.len());
     for p in product_rows {
+        let p_cat_id = p.category_id;
+        let modifier_group_ids: Vec<i64> = modifier_groups
+            .iter()
+            .filter(|g| {
+                g.product_ids.contains(&p.id)
+                    || p_cat_id.is_some_and(|cid| g.category_ids.contains(&cid))
+            })
+            .map(|g| g.id)
+            .collect();
         let p_var_rows: Vec<&VariantRow> = variant_rows
             .iter()
             .filter(|v| v.product_id == p.id)
@@ -940,6 +979,7 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
             sell_by_weight: p.sell_by_weight,
             track_inventory: p.track_inventory,
             shared_product_stock: p.shared_product_stock,
+            modifier_group_ids,
             variants,
         });
     }
@@ -960,6 +1000,7 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
         categories,
         products,
         tables,
+        modifier_groups,
     })
 }
 
@@ -967,6 +1008,7 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
 struct ProductLookupRow {
     id: i64,
     name: String,
+    category_id: Option<i64>,
     price: Option<Decimal>,
     requires_barista: bool,
     is_available: bool,
@@ -978,6 +1020,126 @@ struct VariantLookupRow {
     size: String,
     price: Decimal,
     is_available: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct AttachedModifierOptionRow {
+    option_id: i64,
+    group_id: i64,
+    group_name: String,
+    selection_mode: String,
+    is_required: bool,
+    max_selections: Option<i32>,
+    option_name: String,
+    price: Decimal,
+    material_id: Option<i64>,
+    deduct_quantity: Decimal,
+    deduct_unit: String,
+}
+
+async fn resolve_item_modifiers_conn(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    product_id: i64,
+    category_id: Option<i64>,
+    requested_option_ids: &[i64],
+) -> Result<(Vec<ResolvedModifierSelection>, Decimal), PosRepoError> {
+    let available = sqlx::query_as::<_, AttachedModifierOptionRow>(
+        "SELECT mo.id AS option_id,
+                mg.id AS group_id,
+                mg.name AS group_name,
+                mg.selection_mode,
+                mg.is_required,
+                mg.max_selections,
+                mo.name AS option_name,
+                mo.price,
+                mo.material_id,
+                mo.deduct_quantity,
+                mo.deduct_unit
+         FROM modifier_groups mg
+         INNER JOIN modifier_options mo ON mo.group_id = mg.id
+         WHERE mg.is_active = TRUE
+           AND mo.is_active = TRUE
+           AND (mg.branch_id IS NULL OR mg.branch_id = $1)
+           AND (
+             EXISTS (SELECT 1 FROM product_modifier_groups pmg WHERE pmg.product_id = $2 AND pmg.modifier_group_id = mg.id)
+             OR ($3::BIGINT IS NOT NULL AND EXISTS (SELECT 1 FROM category_modifier_groups cmg WHERE cmg.category_id = $3 AND cmg.modifier_group_id = mg.id))
+           )
+         ORDER BY mg.sort_order ASC, mg.id ASC, mo.sort_order ASC, mo.id ASC",
+    )
+    .bind(branch_id)
+    .bind(product_id)
+    .bind(category_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let mut unique_req = Vec::new();
+    let mut seen_req = HashSet::new();
+    for &oid in requested_option_ids {
+        if oid > 0 && seen_req.insert(oid) {
+            unique_req.push(oid);
+        }
+    }
+
+    if available.is_empty() && unique_req.is_empty() {
+        return Ok((Vec::new(), Decimal::ZERO));
+    }
+
+    let opt_map: HashMap<i64, &AttachedModifierOptionRow> =
+        available.iter().map(|r| (r.option_id, r)).collect();
+
+    let mut selected_by_group: HashMap<i64, usize> = HashMap::new();
+    let mut selected = Vec::with_capacity(unique_req.len());
+    let mut total_mod_price = Decimal::ZERO;
+
+    for oid in unique_req {
+        let Some(row) = opt_map.get(&oid) else {
+            return Err(PosRepoError::Validation(
+                "أحد خيارات الإضافات غير متاح أو غير مرتبط بهذا الصنف".to_string(),
+            ));
+        };
+        *selected_by_group.entry(row.group_id).or_insert(0) += 1;
+        total_mod_price += row.price;
+        selected.push(ResolvedModifierSelection {
+            modifier_option_id: row.option_id,
+            group_name: row.group_name.clone(),
+            modifier_name: row.option_name.clone(),
+            price: row.price,
+            material_id: row.material_id,
+            deduct_quantity: row.deduct_quantity,
+            deduct_unit: row.deduct_unit.clone(),
+        });
+    }
+
+    let mut checked_groups = HashSet::new();
+    for row in &available {
+        if !checked_groups.insert(row.group_id) {
+            continue;
+        }
+        let count = selected_by_group.get(&row.group_id).copied().unwrap_or(0);
+        if row.is_required && count == 0 {
+            return Err(PosRepoError::Validation(format!(
+                "يرجى اختيار إضافة مطلوبة من مجموعة '{}'",
+                row.group_name
+            )));
+        }
+        if row.selection_mode == "single" && count > 1 {
+            return Err(PosRepoError::Validation(format!(
+                "يُسمح باختيار عنصر واحد فقط من مجموعة '{}'",
+                row.group_name
+            )));
+        }
+        if let Some(max_sel) = row.max_selections {
+            if count > max_sel as usize {
+                return Err(PosRepoError::Validation(format!(
+                    "الحد الأقصى لاختيارات '{}' هو {max_sel}",
+                    row.group_name
+                )));
+            }
+        }
+    }
+
+    Ok((selected, total_mod_price.round_dp(2)))
 }
 
 async fn resolve_order_items_conn(
@@ -1002,7 +1164,7 @@ async fn resolve_order_items_conn(
         }
 
         let prod = sqlx::query_as::<_, ProductLookupRow>(
-            "SELECT p.id, p.name, p.price,
+            "SELECT p.id, p.name, p.category_id, p.price,
                     COALESCE(p.requires_barista, TRUE) AS requires_barista,
                     (p.availability
                      AND COALESCE(pba.is_available, TRUE)
@@ -1087,14 +1249,24 @@ async fn resolve_order_items_conn(
             }
         };
 
-        let line_total = (unit_price * item.quantity).round_dp(2);
+        let (modifiers, mod_unit_price) = resolve_item_modifiers_conn(
+            tx,
+            branch_id,
+            prod.id,
+            prod.category_id,
+            &item.modifier_option_ids,
+        )
+        .await?;
+
+        let final_unit_price = (unit_price + mod_unit_price).round_dp(2);
+        let line_total = (final_unit_price * item.quantity).round_dp(2);
         subtotal += line_total;
 
         resolved.push(ResolvedLine {
             product_id: prod.id,
             variant_id,
             display_name,
-            unit_price,
+            unit_price: final_unit_price,
             quantity: item.quantity.round_dp(3),
             notes: item
                 .notes
@@ -1103,6 +1275,7 @@ async fn resolve_order_items_conn(
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
             requires_barista: prod.requires_barista,
+            modifiers,
         });
     }
 
@@ -1328,6 +1501,235 @@ async fn apply_variant_stock_delta_conn(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+struct ModifierStockDeltaSpec<'a> {
+    material_id: i64,
+    modifier_name: &'a str,
+    deduct_quantity: Decimal,
+    deduct_unit: &'a str,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn apply_modifier_stock_delta_conn(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    user_id: i64,
+    specs: &[ModifierStockDeltaSpec<'_>],
+    item_qty_delta: Decimal,
+    display_name: &str,
+    history_note: &str,
+    config: &PosConfig,
+) -> Result<(), PosRepoError> {
+    if !config.inventory_enabled || item_qty_delta.is_zero() || specs.is_empty() {
+        return Ok(());
+    }
+
+    for spec in specs {
+        if spec.deduct_quantity <= Decimal::ZERO {
+            continue;
+        }
+        let mat_meta: Option<(String, String)> = sqlx::query_as(
+            "SELECT name, unit FROM inventory_materials WHERE id = $1 LIMIT 1",
+        )
+        .bind(spec.material_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((mat_name, mat_unit)) = mat_meta else {
+            continue;
+        };
+
+        let raw_qty = (spec.deduct_quantity * item_qty_delta).round_dp(3);
+        let needed = convert_unit_quantity(raw_qty, spec.deduct_unit, &mat_unit)
+            .map_err(PosRepoError::Validation)?;
+        if needed.is_zero() {
+            continue;
+        }
+
+        sqlx::query(
+            "INSERT INTO branch_material_stock (material_id, branch_id, quantity)
+             VALUES ($1, $2, 0)
+             ON CONFLICT (branch_id, material_id) DO NOTHING",
+        )
+        .bind(spec.material_id)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+
+        let (stock_id, old_qty): (i64, Decimal) = sqlx::query_as(
+            "SELECT id, quantity
+             FROM branch_material_stock
+             WHERE branch_id = $1 AND material_id = $2
+             FOR UPDATE",
+        )
+        .bind(branch_id)
+        .bind(spec.material_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if needed > Decimal::ZERO && old_qty < needed && !config.allow_negative_stock {
+            return Err(PosRepoError::InsufficientStock {
+                product_name: format!("{display_name} (+ {} / {mat_name})", spec.modifier_name),
+                available: old_qty,
+                requested: needed,
+                unit: unit_label_ar(&mat_unit).to_string(),
+            });
+        }
+
+        let new_qty = (old_qty - needed).round_dp(3);
+        sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
+            .bind(new_qty)
+            .bind(stock_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let change_type = if needed > Decimal::ZERO { "order" } else { "add" };
+        sqlx::query(
+            "INSERT INTO material_stock_history
+             (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(spec.material_id)
+        .bind(branch_id)
+        .bind(user_id)
+        .bind(-needed)
+        .bind(old_qty)
+        .bind(new_qty)
+        .bind(&mat_unit)
+        .bind(change_type)
+        .bind(format!("{history_note} — {display_name} (+ {})", spec.modifier_name))
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn apply_saved_item_modifiers_stock_conn(
+    tx: &mut PgConnection,
+    branch_id: i64,
+    user_id: i64,
+    order_item_id: i64,
+    qty_delta: Decimal,
+    history_note: &str,
+    config: &PosConfig,
+) -> Result<(), PosRepoError> {
+    if !config.inventory_enabled || qty_delta.is_zero() {
+        return Ok(());
+    }
+    let rows: Vec<(Option<i64>, String, Decimal, String)> = sqlx::query_as(
+        "SELECT material_id, modifier_name, deduct_quantity, deduct_unit
+         FROM order_item_modifiers
+         WHERE order_item_id = $1 AND material_id IS NOT NULL AND deduct_quantity > 0",
+    )
+    .bind(order_item_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let specs: Vec<ModifierStockDeltaSpec<'_>> = rows
+        .iter()
+        .filter_map(|(mid_opt, name, dq, du)| {
+            mid_opt.map(|mid| ModifierStockDeltaSpec {
+                material_id: mid,
+                modifier_name: name.as_str(),
+                deduct_quantity: *dq,
+                deduct_unit: du.as_str(),
+            })
+        })
+        .collect();
+
+    apply_modifier_stock_delta_conn(
+        tx,
+        branch_id,
+        user_id,
+        &specs,
+        qty_delta,
+        "إضافة",
+        history_note,
+        config,
+    )
+    .await
+}
+
+async fn insert_order_item_with_modifiers_conn(
+    tx: &mut PgConnection,
+    order_id: i64,
+    line: &ResolvedLine,
+    status: &str,
+) -> Result<i64, PosRepoError> {
+    let order_item_id: i64 = sqlx::query_scalar(
+        "INSERT INTO order_items
+         (order_id, product_id, product_variant_id, quantity, price, notes, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id",
+    )
+    .bind(order_id)
+    .bind(line.product_id)
+    .bind(line.variant_id)
+    .bind(line.quantity)
+    .bind(line.unit_price)
+    .bind(line.notes.as_deref())
+    .bind(status)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for m in &line.modifiers {
+        sqlx::query(
+            "INSERT INTO order_item_modifiers
+             (order_item_id, modifier_option_id, group_name, modifier_name, price, material_id, deduct_quantity, deduct_unit)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(order_item_id)
+        .bind(m.modifier_option_id)
+        .bind(&m.group_name)
+        .bind(&m.modifier_name)
+        .bind(m.price)
+        .bind(m.material_id)
+        .bind(m.deduct_quantity)
+        .bind(&m.deduct_unit)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    Ok(order_item_id)
+}
+
+fn format_resolved_modifiers_text(mods: &[ResolvedModifierSelection]) -> Option<String> {
+    if mods.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = mods
+        .iter()
+        .map(|m| {
+            if m.price > Decimal::ZERO {
+                format!("{} (+{:.2})", m.modifier_name, m.price)
+            } else {
+                m.modifier_name.clone()
+            }
+        })
+        .collect();
+    Some(lines.join("\n"))
+}
+
+fn format_detail_modifiers_text(mods: &[OrderItemModifierDetail]) -> Option<String> {
+    if mods.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = mods
+        .iter()
+        .map(|m| {
+            if m.price > Decimal::ZERO {
+                format!("{} (+{:.2})", m.modifier_name, m.price)
+            } else {
+                m.modifier_name.clone()
+            }
+        })
+        .collect();
+    Some(lines.join("\n"))
+}
+
 async fn resolve_and_deduct_items(
     tx: &mut PgConnection,
     branch_id: i64,
@@ -1350,6 +1752,29 @@ async fn resolve_and_deduct_items(
             )
             .await?;
         }
+        let mod_specs: Vec<ModifierStockDeltaSpec<'_>> = line
+            .modifiers
+            .iter()
+            .filter_map(|m| {
+                m.material_id.map(|mid| ModifierStockDeltaSpec {
+                    material_id: mid,
+                    modifier_name: m.modifier_name.as_str(),
+                    deduct_quantity: m.deduct_quantity,
+                    deduct_unit: m.deduct_unit.as_str(),
+                })
+            })
+            .collect();
+        apply_modifier_stock_delta_conn(
+            tx,
+            branch_id,
+            user_id,
+            &mod_specs,
+            line.quantity,
+            &line.display_name,
+            "خصم إضافة تلقائي عند الطلب",
+            config,
+        )
+        .await?;
     }
     Ok((resolved, subtotal))
 }
@@ -1510,7 +1935,7 @@ pub(crate) async fn load_order_detail_conn(
     .await?
     .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود".to_string()))?;
 
-    let items = sqlx::query_as::<_, OrderItemDetail>(
+    let mut items = sqlx::query_as::<_, OrderItemDetail>(
         "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
                 oi.product_variant_id, pv.size AS variant_size,
                 oi.quantity, oi.price, oi.notes, oi.status
@@ -1523,6 +1948,12 @@ pub(crate) async fn load_order_detail_conn(
     .bind(order_id)
     .fetch_all(&mut *conn)
     .await?;
+
+    let item_ids: Vec<i64> = items.iter().map(|it| it.id).collect();
+    let mut mod_map = load_modifiers_for_order_items_conn(conn, &item_ids).await?;
+    for it in &mut items {
+        it.modifiers = mod_map.remove(&it.id).unwrap_or_default();
+    }
 
     Ok(OrderDetail {
         order: header,
@@ -1555,7 +1986,7 @@ async fn load_invoice_receipt_conn(
     .ok_or_else(|| PosRepoError::NotFound("الفاتورة غير موجودة في هذا الفرع".to_string()))?;
 
     let items = sqlx::query_as::<_, InvoiceItemRow>(
-        "SELECT id, invoice_id, product_name, quantity, price, total
+        "SELECT id, invoice_id, product_name, quantity, price, total, modifiers_text
          FROM invoice_items
          WHERE invoice_id = $1
          ORDER BY id ASC",
@@ -1726,19 +2157,7 @@ pub async fn create_pos_order(
     }
 
     for line in &lines {
-        sqlx::query(
-            "INSERT INTO order_items
-             (order_id, product_id, product_variant_id, quantity, price, notes, status)
-             VALUES ($1, $2, $3, $4, $5, $6, 'pending')",
-        )
-        .bind(order_id)
-        .bind(line.product_id)
-        .bind(line.variant_id)
-        .bind(line.quantity)
-        .bind(line.unit_price)
-        .bind(line.notes.as_deref())
-        .execute(&mut *tx)
-        .await?;
+        insert_order_item_with_modifiers_conn(&mut tx, order_id, line, "pending").await?;
     }
 
     sqlx::query(
@@ -1812,19 +2231,7 @@ pub async fn add_items_to_order(
         resolve_and_deduct_items(&mut tx, branch_id, user_id, items, &config).await?;
 
     for line in &lines {
-        sqlx::query(
-            "INSERT INTO order_items
-             (order_id, product_id, product_variant_id, quantity, price, notes, status)
-             VALUES ($1, $2, $3, $4, $5, $6, 'pending')",
-        )
-        .bind(locked.id)
-        .bind(line.product_id)
-        .bind(line.variant_id)
-        .bind(line.quantity)
-        .bind(line.unit_price)
-        .bind(line.notes.as_deref())
-        .execute(&mut *tx)
-        .await?;
+        insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, "pending").await?;
     }
 
     let added_requires_barista = lines.iter().any(|l| l.requires_barista);
@@ -1906,16 +2313,28 @@ pub async fn edit_existing_order(
     let (resolved, subtotal) =
         resolve_order_items_conn(&mut tx, input.branch_id, &input.items).await?;
 
-    let old_rows: Vec<(Option<i64>, Decimal)> =
-        sqlx::query_as("SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1")
-            .bind(locked.id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let old_rows: Vec<(i64, Option<i64>, Decimal)> = sqlx::query_as(
+        "SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1",
+    )
+    .bind(locked.id)
+    .fetch_all(&mut *tx)
+    .await?;
 
     let mut old_by_var: BTreeMap<i64, Decimal> = BTreeMap::new();
-    for (vid_opt, qty) in old_rows {
+    let note_hist = format!("تعديل أصناف الطلب #{}", locked.id);
+    for (old_item_id, vid_opt, qty) in &old_rows {
+        apply_saved_item_modifiers_stock_conn(
+            &mut tx,
+            input.branch_id,
+            input.user_id,
+            *old_item_id,
+            -(*qty),
+            &note_hist,
+            &config,
+        )
+        .await?;
         if let Some(vid) = vid_opt {
-            *old_by_var.entry(vid).or_insert(Decimal::ZERO) += qty;
+            *old_by_var.entry(*vid).or_insert(Decimal::ZERO) += *qty;
         }
     }
 
@@ -1927,6 +2346,29 @@ pub async fn edit_existing_order(
                 .or_insert_with(|| (Decimal::ZERO, line.display_name.clone()));
             entry.0 += line.quantity;
         }
+        let mod_specs: Vec<ModifierStockDeltaSpec<'_>> = line
+            .modifiers
+            .iter()
+            .filter_map(|m| {
+                m.material_id.map(|mid| ModifierStockDeltaSpec {
+                    material_id: mid,
+                    modifier_name: m.modifier_name.as_str(),
+                    deduct_quantity: m.deduct_quantity,
+                    deduct_unit: m.deduct_unit.as_str(),
+                })
+            })
+            .collect();
+        apply_modifier_stock_delta_conn(
+            &mut tx,
+            input.branch_id,
+            input.user_id,
+            &mod_specs,
+            line.quantity,
+            &line.display_name,
+            &note_hist,
+            &config,
+        )
+        .await?;
     }
 
     let mut all_vars: Vec<i64> = old_by_var.keys().copied().collect();
@@ -1935,7 +2377,6 @@ pub async fn edit_existing_order(
             all_vars.push(*vid);
         }
     }
-    let note_hist = format!("تعديل أصناف الطلب #{}", locked.id);
     for vid in all_vars {
         let old_q = old_by_var.get(&vid).copied().unwrap_or(Decimal::ZERO);
         let (new_q, dname) = new_by_var
@@ -1988,20 +2429,7 @@ pub async fn edit_existing_order(
         locked.status.as_str()
     };
     for line in &resolved {
-        sqlx::query(
-            "INSERT INTO order_items
-             (order_id, product_id, product_variant_id, quantity, price, notes, status)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(locked.id)
-        .bind(line.product_id)
-        .bind(line.variant_id)
-        .bind(line.quantity)
-        .bind(line.unit_price)
-        .bind(line.notes.as_deref())
-        .bind(item_status)
-        .execute(&mut *tx)
-        .await?;
+        insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, item_status).await?;
     }
 
     let edited_requires_barista = resolved.iter().any(|l| l.requires_barista);
@@ -2141,8 +2569,8 @@ pub async fn remove_item_from_order(
         ));
     };
 
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
     if let Some(vid) = variant_opt {
-        let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
         apply_variant_stock_delta_conn(
             &mut tx,
             branch_id,
@@ -2155,6 +2583,16 @@ pub async fn remove_item_from_order(
         )
         .await?;
     }
+    apply_saved_item_modifiers_stock_conn(
+        &mut tx,
+        branch_id,
+        user_id,
+        item_id,
+        -qty,
+        &format!("استرجاع مخزون إضافات لحذف صنف من الطلب #{order_id}"),
+        &config,
+    )
+    .await?;
 
     sqlx::query("DELETE FROM order_items WHERE id = $1 AND order_id = $2")
         .bind(item_id)
@@ -2228,8 +2666,8 @@ pub async fn update_order_item(
 
     let diff = (target_qty - old_qty).round_dp(3);
     if diff != Decimal::ZERO {
+        let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
         if let Some(vid) = variant_opt {
-            let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
             let prod_name: String = sqlx::query_scalar("SELECT name FROM products WHERE id = $1")
                 .bind(product_id)
                 .fetch_optional(&mut *tx)
@@ -2247,6 +2685,16 @@ pub async fn update_order_item(
             )
             .await?;
         }
+        apply_saved_item_modifiers_stock_conn(
+            &mut tx,
+            input.branch_id,
+            input.user_id,
+            input.item_id,
+            diff,
+            &format!("تعديل كمية إضافات في الطلب #{}", locked.id),
+            &config,
+        )
+        .await?;
     }
 
     let clean_note = input
@@ -2359,7 +2807,7 @@ pub async fn restore_cancelled_order(
     }
 
     let items: Vec<(i64, Option<i64>, Decimal, String)> = sqlx::query_as(
-        "SELECT oi.product_id, oi.product_variant_id, oi.quantity, p.name
+        "SELECT oi.id, oi.product_variant_id, oi.quantity, p.name
          FROM order_items oi
          INNER JOIN products p ON p.id = oi.product_id
          WHERE oi.order_id = $1",
@@ -2369,7 +2817,7 @@ pub async fn restore_cancelled_order(
     .await?;
 
     let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
-    for (_pid, var_opt, qty, pname) in items {
+    for (oi_id, var_opt, qty, pname) in items {
         if let Some(vid) = var_opt {
             apply_variant_stock_delta_conn(
                 &mut tx,
@@ -2383,6 +2831,16 @@ pub async fn restore_cancelled_order(
             )
             .await?;
         }
+        apply_saved_item_modifiers_stock_conn(
+            &mut tx,
+            branch_id,
+            user_id,
+            oi_id,
+            qty,
+            &format!("إعادة خصم إضافات لاسترجاع الطلب #{oid}"),
+            &config,
+        )
+        .await?;
     }
 
     sqlx::query(
@@ -2615,20 +3073,7 @@ pub async fn direct_checkout(
     }
 
     for line in &lines {
-        sqlx::query(
-            "INSERT INTO order_items
-             (order_id, product_id, product_variant_id, quantity, price, notes, status)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(order_id)
-        .bind(line.product_id)
-        .bind(line.variant_id)
-        .bind(line.quantity)
-        .bind(line.unit_price)
-        .bind(line.notes.as_deref())
-        .bind(initial_status)
-        .execute(&mut *tx)
-        .await?;
+        insert_order_item_with_modifiers_conn(&mut tx, order_id, line, initial_status).await?;
     }
 
     let resolved_paid = input
@@ -2668,15 +3113,17 @@ pub async fn direct_checkout(
 
     for line in &lines {
         let line_total = (line.unit_price * line.quantity).round_dp(2);
+        let mods_text = format_resolved_modifiers_text(&line.modifiers);
         sqlx::query(
-            "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total)
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total, modifiers_text)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(invoice_id)
         .bind(&line.display_name)
         .bind(line.quantity)
         .bind(line.unit_price)
         .bind(line_total)
+        .bind(mods_text)
         .execute(&mut *tx)
         .await?;
     }
@@ -2756,7 +3203,7 @@ pub async fn pay_existing_order(
         ));
     }
 
-    let items = sqlx::query_as::<_, OrderItemDetail>(
+    let mut items = sqlx::query_as::<_, OrderItemDetail>(
         "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
                 oi.product_variant_id, pv.size AS variant_size,
                 oi.quantity, oi.price, oi.notes, oi.status
@@ -2769,6 +3216,12 @@ pub async fn pay_existing_order(
     .bind(order.id)
     .fetch_all(&mut *tx)
     .await?;
+
+    let item_ids: Vec<i64> = items.iter().map(|it| it.id).collect();
+    let mut mod_map = load_modifiers_for_order_items_conn(&mut tx, &item_ids).await?;
+    for it in &mut items {
+        it.modifiers = mod_map.remove(&it.id).unwrap_or_default();
+    }
 
     let subtotal = if items.is_empty() {
         order.amount
@@ -2850,15 +3303,17 @@ pub async fn pay_existing_order(
             _ => it.product_name.clone(),
         };
         let line_total = (it.price * it.quantity).round_dp(2);
+        let mods_text = format_detail_modifiers_text(&it.modifiers);
         sqlx::query(
-            "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total)
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total, modifiers_text)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(invoice_id)
         .bind(name)
         .bind(it.quantity)
         .bind(it.price)
         .bind(line_total)
+        .bind(mods_text)
         .execute(&mut *tx)
         .await?;
     }
@@ -3096,14 +3551,14 @@ pub async fn cancel_order(
         )));
     }
 
-    let order_items: Vec<(Option<i64>, Decimal)> =
-        sqlx::query_as("SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1")
+    let order_items: Vec<(i64, Option<i64>, Decimal)> =
+        sqlx::query_as("SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1")
             .bind(order.id)
             .fetch_all(&mut *tx)
             .await?;
 
     let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
-    for (variant_opt, qty) in order_items {
+    for (oi_id, variant_opt, qty) in order_items {
         if let Some(vid) = variant_opt {
             apply_variant_stock_delta_conn(
                 &mut tx,
@@ -3117,6 +3572,16 @@ pub async fn cancel_order(
             )
             .await?;
         }
+        apply_saved_item_modifiers_stock_conn(
+            &mut tx,
+            branch_id,
+            user_id,
+            oi_id,
+            -qty,
+            &format!("استرجاع مخزون إضافات لإلغاء الطلب #{order_id}"),
+            &config,
+        )
+        .await?;
     }
 
     sqlx::query("UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1")
@@ -3230,7 +3695,7 @@ pub async fn list_branch_orders(
 
     let mut out = Vec::with_capacity(headers.len());
     for h in headers {
-        let items = sqlx::query_as::<_, OrderItemDetail>(
+        let mut items = sqlx::query_as::<_, OrderItemDetail>(
             "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
                     oi.product_variant_id, pv.size AS variant_size,
                     oi.quantity, oi.price, oi.notes, oi.status
@@ -3243,6 +3708,12 @@ pub async fn list_branch_orders(
         .bind(h.id)
         .fetch_all(&mut *conn)
         .await?;
+
+        let item_ids: Vec<i64> = items.iter().map(|it| it.id).collect();
+        let mut mod_map = load_modifiers_for_order_items_conn(&mut conn, &item_ids).await?;
+        for it in &mut items {
+            it.modifiers = mod_map.remove(&it.id).unwrap_or_default();
+        }
 
         out.push(OrderDetail { order: h, items });
     }

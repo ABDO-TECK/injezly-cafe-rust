@@ -977,6 +977,14 @@ async fn build_receipt_document_from_db(
                 unit_price: item.price,
                 line_total: item.total,
                 notes: order_item_notes.get(idx).cloned().flatten(),
+                modifiers: item
+                    .modifiers_text
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect(),
             })
             .collect(),
         template,
@@ -1062,6 +1070,11 @@ async fn build_kitchen_document_from_db(
                 variant_size: item.variant_size,
                 quantity: item.quantity,
                 notes: item.notes,
+                modifiers: item
+                    .modifiers
+                    .into_iter()
+                    .map(|m| m.modifier_name)
+                    .collect(),
             })
             .collect(),
         template,

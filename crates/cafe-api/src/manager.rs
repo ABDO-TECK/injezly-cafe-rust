@@ -8,6 +8,11 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
+use cafe_db::modifier_repo::{
+    create_modifier_group as db_create_modifier_group,
+    delete_modifier_group as db_delete_modifier_group, list_modifier_groups,
+    update_modifier_group as db_update_modifier_group, ModifierGroupRow, ModifierGroupUpsertInput,
+};
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
     create_branch_category as db_create_branch_category,
@@ -767,6 +772,8 @@ pub struct ManagerProductRequest {
     #[serde(default = "default_false_mgr")]
     pub shared_product_stock: bool,
     #[serde(default)]
+    pub modifier_group_ids: Option<Vec<i64>>,
+    #[serde(default)]
     pub variants: Vec<ProductVariantInput>,
 }
 
@@ -779,6 +786,8 @@ pub struct ManagerCategoryRequest {
     pub description: Option<String>,
     #[serde(default = "default_true_mgr")]
     pub availability: bool,
+    #[serde(default)]
+    pub modifier_group_ids: Option<Vec<i64>>,
 }
 
 pub async fn get_catalog(
@@ -811,6 +820,7 @@ pub async fn post_create_category(
             description: payload.description,
             availability: payload.availability,
             branch_ids: vec![branch_id],
+            modifier_group_ids: payload.modifier_group_ids,
         },
     )
     .await?;
@@ -859,6 +869,7 @@ pub async fn post_update_category(
             description: payload.description,
             availability: payload.availability,
             branch_ids: vec![branch_id],
+            modifier_group_ids: payload.modifier_group_ids,
         },
     )
     .await?;
@@ -943,6 +954,7 @@ pub async fn post_create_product(
             sell_by_weight: payload.sell_by_weight,
             shared_product_stock: payload.shared_product_stock,
             branch_ids: vec![branch_id],
+            modifier_group_ids: payload.modifier_group_ids,
             variants: payload.variants,
         },
     )
@@ -988,6 +1000,7 @@ pub async fn post_update_product(
             sell_by_weight: payload.sell_by_weight,
             shared_product_stock: payload.shared_product_stock,
             branch_ids: vec![branch_id],
+            modifier_group_ids: payload.modifier_group_ids,
             variants: payload.variants,
         },
     )
@@ -1214,4 +1227,130 @@ pub async fn post_reset_branch_settings_handler(
         )
         .await;
     Ok(Json(reset))
+}
+
+#[derive(Deserialize)]
+pub struct ManagerModifierGroupPayload {
+    pub branch_id: Option<i64>,
+    #[serde(flatten)]
+    pub input: ModifierGroupUpsertInput,
+}
+
+pub async fn get_modifiers(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<Vec<ModifierGroupRow>>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    Ok(Json(list_modifier_groups(pool, Some(branch_id), true).await?))
+}
+
+pub async fn post_create_modifier(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<ManagerModifierGroupPayload>,
+) -> Result<(StatusCode, Json<ModifierGroupRow>), ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let created = db_create_modifier_group(pool, Some(branch_id), payload.input).await?;
+    let details = format!("إضافة مجموعة إضافات فرع #{branch_id}: {}", created.name);
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "إضافة مجموعة إضافات للفرع",
+        Some(&details),
+        None,
+    )
+    .await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "availability_updated",
+            created.id,
+            Some("modifier_created"),
+        )
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", created.id, Some("modifier_created"))
+        .await;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn post_update_modifier(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(group_id): Path<i64>,
+    Json(payload): Json<ManagerModifierGroupPayload>,
+) -> Result<Json<ModifierGroupRow>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated =
+        db_update_modifier_group(pool, Some(branch_id), group_id, payload.input).await?;
+    let details = format!("تحديث مجموعة إضافات فرع #{branch_id}: {}", updated.name);
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحديث مجموعة إضافات للفرع",
+        Some(&details),
+        None,
+    )
+    .await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "availability_updated",
+            updated.id,
+            Some("modifier_updated"),
+        )
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", updated.id, Some("modifier_updated"))
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_delete_modifier(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(group_id): Path<i64>,
+    payload: Option<Json<DeleteStaffRequest>>,
+) -> Result<Json<StaffActionResponse>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
+    let name = db_delete_modifier_group(pool, Some(branch_id), group_id).await?;
+    let details = format!("حذف مجموعة إضافات فرع #{branch_id}: {name}");
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "حذف مجموعة إضافات للفرع",
+        Some(&details),
+        None,
+    )
+    .await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "availability_updated",
+            group_id,
+            Some("modifier_deleted"),
+        )
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", group_id, Some("modifier_deleted"))
+        .await;
+    Ok(Json(StaffActionResponse {
+        success: true,
+        id: group_id,
+    }))
 }

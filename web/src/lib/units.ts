@@ -65,3 +65,23 @@ export function formatQty(val: number | string | null | undefined): string {
   const rounded = Math.round(num * 1000) / 1000;
   return Object.is(rounded, -0) ? '0' : String(rounded);
 }
+
+export function convertUnitQty(
+  qty: number,
+  fromCode: string | null | undefined,
+  toCode: string | null | undefined,
+): number | null {
+  if (!Number.isFinite(qty)) return null;
+  const from = getUnitDef(fromCode).code;
+  const to = getUnitDef(toCode).code;
+  if (from === to) return qty;
+  const weight: Record<string, number> = { kg: 1000, g: 1, mg: 0.001 };
+  const volume: Record<string, number> = { l: 1000, ml: 1 };
+  const length: Record<string, number> = { m: 100, cm: 1 };
+  if (from in weight && to in weight) return (qty * weight[from]) / weight[to];
+  if (from in volume && to in volume) return (qty * volume[from]) / volume[to];
+  if (from in length && to in length) return (qty * length[from]) / length[to];
+  if (from === 'dozen' && to === 'piece') return qty * 12;
+  if (from === 'piece' && to === 'dozen') return qty / 12;
+  return null;
+}

@@ -34,7 +34,13 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { reconcileCartWithCatalog } from '../lib/cartSync';
+import { reconcileCartWithCatalog, type SelectedCartModifier } from '../lib/cartSync';
+import {
+  buildCartLineKey,
+  getProductModifierGroups,
+  ProductCustomizeDialog,
+  productHasRequiredModifiers,
+} from '../components/ProductCustomizeDialog';
 import { useRealtimeReload } from '../lib/realtime';
 import { formatQty, isFractionalUnit, unitShortLabel } from '../lib/units';
 
@@ -44,7 +50,9 @@ interface CartEntry {
   variantId: number | null;
   productName: string;
   variantSize: string;
+  baseUnitPrice: number;
   unitPrice: number;
+  modifiers: SelectedCartModifier[];
   stockQty: number | null;
   trackInventory?: boolean;
   sellByWeight?: boolean;
@@ -203,6 +211,13 @@ export function CashierPosView({
   const [lastIssuedReceipt, setLastIssuedReceipt] = useState<InvoiceReceipt | null>(null);
   const [editingOrder, setEditingOrder] = useState<OrderDetail | null>(null);
   const [expandedItemNotes, setExpandedItemNotes] = useState<Record<string, boolean>>({});
+  const [customizeDialogState, setCustomizeDialogState] = useState<{
+    product: PosProduct;
+    initialVariantId: number | null;
+    initialModifierIds: number[];
+    initialNotes: string;
+    replaceKey?: string;
+  } | null>(null);
   const [deliveryExpanded, setDeliveryExpanded] = useState(true);
   const hydratedBranchRef = useRef<number | null>(null);
 
@@ -342,10 +357,21 @@ export function CashierPosView({
           const parsed = JSON.parse(raw) as Partial<PersistedPosDraft>;
           if (Array.isArray(parsed.cart)) {
             setCart(
-              parsed.cart.map((entry) => ({
-                ...entry,
-                notes: typeof entry.notes === 'string' ? entry.notes : '',
-              })),
+              parsed.cart.map((entry) => {
+                const modifiers = Array.isArray(entry.modifiers) ? entry.modifiers : [];
+                const unitPrice = Number(entry.unitPrice) || 0;
+                const modSum = modifiers.reduce((s, m) => s + (Number(m.price) || 0), 0);
+                const baseUnitPrice =
+                  typeof entry.baseUnitPrice === 'number'
+                    ? entry.baseUnitPrice
+                    : Math.max(0, round2(unitPrice - modSum));
+                return {
+                  ...entry,
+                  modifiers,
+                  baseUnitPrice,
+                  notes: typeof entry.notes === 'string' ? entry.notes : '',
+                };
+              }),
             );
           }
           if (parsed.orderType) setOrderType(parsed.orderType);
@@ -522,20 +548,24 @@ export function CashierPosView({
   useEffect(() => {
     if (!catalog?.products) return;
     setCart((prev) => {
-      const res = reconcileCartWithCatalog(prev, catalog.products);
+      const res = reconcileCartWithCatalog(
+        prev,
+        catalog.products,
+        catalog.modifier_groups ?? [],
+      );
       if (!res.changed) return prev;
       if (res.priceChangedCount > 0 || res.removedCount > 0) {
         pushToast(
           t(
-            'تم تحديث أسعار أو توفر بعض أصناف السلة تلقائياً عبر البث اللحظي',
-            'Cart prices or availability synced live via WebSocket',
+            'تم تحديث أسعار أو توفر بعض أصناف السلة تلقائياً',
+            'Cart prices or availability synced automatically',
           ),
           'warn',
         );
       }
       return res.nextLines;
     });
-  }, [catalog?.products, pushToast, t]);
+  }, [catalog?.products, catalog?.modifier_groups, pushToast, t]);
 
   useEffect(() => {
     if (tab !== 'pos') return;
@@ -572,7 +602,13 @@ export function CashierPosView({
     Boolean(catalog?.config.require_open_shift_for_sales) &&
     !activeShiftData?.active_shift;
 
-  function addVariantToCart(product: PosProduct, variant: PosVariant | null) {
+  function upsertConfiguredCartItem(
+    product: PosProduct,
+    variant: PosVariant | null,
+    modifiers: SelectedCartModifier[],
+    noteText: string,
+    replaceKey?: string,
+  ) {
     if (shiftRequiredAndMissing) {
       pushToast(
         t('يرجى فتح وردية جديدة أولاً قبل إضافة أصناف وبدء البيع', 'Please open a cashier shift before selling'),
@@ -586,14 +622,53 @@ export function CashierPosView({
       return;
     }
 
-    const key = `${product.id}:${variant ? variant.id : 'base'}`;
-    const unitPrice = Number(variant ? variant.price : product.base_price);
+    const modifierIds = modifiers.map((m) => m.id);
+    const key = buildCartLineKey(product.id, variant ? variant.id : null, modifierIds);
+    const baseUnitPrice = Number(variant ? variant.price : product.base_price) || 0;
+    const modSum = modifiers.reduce((s, m) => s + (Number(m.price) || 0), 0);
+    const unitPrice = round2(baseUnitPrice + modSum);
     const stockQty = variant ? (variant.available_servings ?? variant.stock_qty) : null;
     const checkStock = enforceStockLimits && product.track_inventory;
     const sizeLabel = variant ? variant.size : t('قياسي', 'Standard');
     const stepDefault = product.sell_by_weight ? 0.5 : 1;
 
     setCart((prev) => {
+      if (replaceKey) {
+        const editedLine = prev.find((item) => item.key === replaceKey);
+        if (!editedLine) return prev;
+        const targetConflict = replaceKey !== key ? prev.find((item) => item.key === key) : undefined;
+        if (targetConflict) {
+          const mergedQty = Math.round((targetConflict.quantity + editedLine.quantity) * 1000) / 1000;
+          return prev
+            .filter((item) => item.key !== replaceKey)
+            .map((item) =>
+              item.key === key
+                ? {
+                    ...item,
+                    quantity: mergedQty,
+                    notes: noteText.trim() || item.notes,
+                  }
+                : item,
+            );
+        }
+        return prev.map((item) =>
+          item.key === replaceKey
+            ? {
+                ...item,
+                key,
+                variantId: variant ? variant.id : null,
+                variantSize: sizeLabel,
+                baseUnitPrice,
+                unitPrice,
+                modifiers,
+                stockQty,
+                stockUnit: variant?.stock_unit || product.stock_unit,
+                notes: noteText,
+              }
+            : item,
+        );
+      }
+
       const existing = prev.find((item) => item.key === key);
       if (existing) {
         const nextQty = Math.round((existing.quantity + stepDefault) * 1000) / 1000;
@@ -622,32 +697,72 @@ export function CashierPosView({
           variantId: variant ? variant.id : null,
           productName: product.name,
           variantSize: sizeLabel,
+          baseUnitPrice,
           unitPrice,
+          modifiers,
           stockQty,
           trackInventory: product.track_inventory,
           sellByWeight: product.sell_by_weight,
           stockUnit: variant?.stock_unit || product.stock_unit,
           requiresBarista: product.requires_barista ?? true,
           quantity: stepDefault,
-          notes: '',
+          notes: noteText,
         },
       ];
     });
   }
 
-  function handleProductCardClick(product: PosProduct) {
-    if (!product.use_variants && product.variants.length <= 1) {
-      addVariantToCart(product, product.variants[0] ?? null);
+  function addVariantToCart(product: PosProduct, variant: PosVariant | null) {
+    if (shiftRequiredAndMissing) {
+      pushToast(
+        t('يرجى فتح وردية جديدة أولاً قبل إضافة أصناف وبدء البيع', 'Please open a cashier shift before selling'),
+        'warn',
+      );
+      setOpenShiftDialogOpen(true);
       return;
     }
+    const groups = catalog?.modifier_groups ?? [];
+    if (productHasRequiredModifiers(product, groups)) {
+      setCustomizeDialogState({
+        product,
+        initialVariantId: variant ? variant.id : null,
+        initialModifierIds: [],
+        initialNotes: '',
+      });
+      return;
+    }
+    upsertConfiguredCartItem(product, variant, [], '');
+  }
+
+  function handleProductCardClick(product: PosProduct) {
+    if (shiftRequiredAndMissing) {
+      pushToast(
+        t('يرجى فتح وردية جديدة أولاً قبل إضافة أصناف وبدء البيع', 'Please open a cashier shift before selling'),
+        'warn',
+      );
+      setOpenShiftDialogOpen(true);
+      return;
+    }
+    const groups = catalog?.modifier_groups ?? [];
+    const hasRequired = productHasRequiredModifiers(product, groups);
+    const hasMultiVariants = product.use_variants || product.variants.length > 1;
     const preferred =
       product.variants.find((v) => {
         const eff = v.available_servings ?? v.stock_qty;
         return v.is_available && (!enforceStockLimits || !product.track_inventory || eff === null || eff > 0);
       }) ?? product.variants[0] ?? null;
-    if (preferred) {
-      addVariantToCart(product, preferred);
+
+    if (hasMultiVariants || hasRequired) {
+      setCustomizeDialogState({
+        product,
+        initialVariantId: preferred ? preferred.id : null,
+        initialModifierIds: [],
+        initialNotes: '',
+      });
+      return;
     }
+
+    upsertConfiguredCartItem(product, preferred, [], '');
   }
 
   function updateCartItemNote(key: string, note: string) {
@@ -661,13 +776,26 @@ export function CashierPosView({
         it.product_variant_id != null
           ? catProduct?.variants.find((v) => v.id === it.product_variant_id) ?? null
           : null;
+      const modifiers: SelectedCartModifier[] = (it.modifiers ?? []).map((m) => ({
+        id: m.modifier_option_id ?? 0,
+        name: m.modifier_name,
+        price: Number(m.price) || 0,
+      })).filter((m) => m.id > 0);
+      const unitPrice = Number(it.price) || 0;
+      const modSum = modifiers.reduce((s, m) => s + m.price, 0);
       return {
-        key: `${it.product_id}:${it.product_variant_id ?? 'base'}`,
+        key: buildCartLineKey(
+          it.product_id,
+          it.product_variant_id,
+          modifiers.map((m) => m.id),
+        ),
         productId: it.product_id,
         variantId: it.product_variant_id,
         productName: it.product_name,
         variantSize: it.variant_size ?? t('قياسي', 'Standard'),
-        unitPrice: Number(it.price) || 0,
+        baseUnitPrice: Math.max(0, round2(unitPrice - modSum)),
+        unitPrice,
+        modifiers,
         stockQty: catVariant ? (catVariant.available_servings ?? catVariant.stock_qty) : null,
         trackInventory: catProduct?.track_inventory ?? true,
         sellByWeight: catProduct?.sell_by_weight ?? false,
@@ -969,6 +1097,7 @@ export function CashierPosView({
             variant_id: entry.variantId,
             quantity: entry.quantity,
             notes: entry.notes.trim() || undefined,
+            modifier_option_ids: (entry.modifiers ?? []).map((m) => m.id).filter((id) => id > 0),
           })),
         });
         pushToast(t(`تم إصدار الفاتورة #${issued.id}`, `Issued Invoice #${issued.id}`), 'good');
@@ -1031,6 +1160,7 @@ export function CashierPosView({
           variant_id: entry.variantId,
           quantity: entry.quantity,
           notes: entry.notes.trim() || undefined,
+          modifier_option_ids: (entry.modifiers ?? []).map((m) => m.id).filter((id) => id > 0),
         })),
       });
       setLastIssuedReceipt(issued);
@@ -1343,6 +1473,7 @@ export function CashierPosView({
           variant_id: entry.variantId,
           quantity: entry.quantity,
           notes: entry.notes.trim() || undefined,
+          modifier_option_ids: (entry.modifiers ?? []).map((m) => m.id).filter((id) => id > 0),
         })),
       });
       pushToast(
@@ -1378,6 +1509,7 @@ export function CashierPosView({
           variant_id: entry.variantId,
           quantity: entry.quantity,
           notes: entry.notes.trim() || undefined,
+          modifier_option_ids: (entry.modifiers ?? []).map((m) => m.id).filter((id) => id > 0),
         })),
       });
       pushToast(
@@ -1729,7 +1861,16 @@ export function CashierPosView({
     {
       key: 'items',
       header: t('الأصناف', 'Items'),
-      render: (row) => row.items.map((it) => `${it.quantity}× ${it.product_name}`).join(' · '),
+      render: (row) =>
+        row.items
+          .map((it) => {
+            const mods =
+              it.modifiers && it.modifiers.length > 0
+                ? ` (${it.modifiers.map((m) => `+${m.modifier_name}`).join(', ')})`
+                : '';
+            return `${it.quantity}× ${it.product_name}${mods}`;
+          })
+          .join(' · '),
     },
     {
       key: 'amount',
@@ -2573,6 +2714,11 @@ export function CashierPosView({
               ) : (
                 cart.map((entry) => {
                   const showNoteInput = Boolean(expandedItemNotes[entry.key] || entry.notes.trim());
+                  const matchedProd = catalog?.products.find((p) => p.id === entry.productId);
+                  const entryModifierGroups = matchedProd
+                    ? getProductModifierGroups(matchedProd, catalog?.modifier_groups ?? [])
+                    : [];
+                  const selectedMods = entry.modifiers ?? [];
                   return (
                     <div key={entry.key} className="pos-cart-item">
                       <div style={{ minWidth: 0 }}>
@@ -2581,6 +2727,11 @@ export function CashierPosView({
                           {entry.variantSize} · <span className="ids-num">{moneyFmt(entry.unitPrice)}</span>{' '}
                           {currencySymbol}
                         </div>
+                        {selectedMods.length > 0 && (
+                          <div className="ids-muted" style={{ fontSize: 11, marginTop: 2, color: 'var(--ids-accent)' }}>
+                            {selectedMods.map((m) => `+ ${m.name}`).join(' · ')}
+                          </div>
+                        )}
                         <div className="pos-qty-bar" style={{ flexWrap: 'wrap' }}>
                           {entry.sellByWeight || isFractionalUnit(entry.stockUnit, false) ? (
                             <>
@@ -2649,6 +2800,25 @@ export function CashierPosView({
                           >
                             {showNoteInput ? t('إخفاء الملاحظة', 'Hide note') : t('+ ملاحظة', '+ Note')}
                           </button>
+                          {matchedProd && (entryModifierGroups.length > 0 || matchedProd.variants.length > 1) && (
+                            <button
+                              type="button"
+                              className={`pos-item-note-btn${selectedMods.length > 0 ? ' has-note' : ''}`}
+                              onClick={() =>
+                                setCustomizeDialogState({
+                                  product: matchedProd,
+                                  initialVariantId: entry.variantId,
+                                  initialModifierIds: selectedMods.map((m) => m.id),
+                                  initialNotes: entry.notes,
+                                  replaceKey: entry.key,
+                                })
+                              }
+                            >
+                              {selectedMods.length > 0
+                                ? t(`إضافات (${selectedMods.length})`, `Add-ons (${selectedMods.length})`)
+                                : t('+ إضافات', '+ Add-ons')}
+                            </button>
+                          )}
                         </div>
                         {showNoteInput && (
                           <div className="pos-item-note-row">
@@ -3890,9 +4060,14 @@ export function CashierPosView({
 
             <div style={{ display: 'grid', gap: 6 }}>
               {receipt.items.map((item) => (
-                <div key={item.id} className="ids-kv-row">
+                <div key={item.id} className="ids-kv-row" style={{ alignItems: 'flex-start' }}>
                   <span>
                     <strong className="ids-num">{item.quantity}×</strong> {item.product_name}
+                    {item.modifiers_text && (
+                      <div className="ids-muted" style={{ fontSize: 11 }}>
+                        + {item.modifiers_text}
+                      </div>
+                    )}
                   </span>
                   <span className="ids-num">
                     {moneyFmt(item.total)} {receipt.currency_symbol}
@@ -4041,10 +4216,15 @@ export function CashierPosView({
             )}
             <div style={{ display: 'grid', gap: 6, borderTop: '1px solid var(--ids-border)', paddingTop: 8 }}>
               {orderDetailsTarget.items.map((it) => (
-                <div key={it.id} className="ids-kv-row">
+                <div key={it.id} className="ids-kv-row" style={{ alignItems: 'flex-start' }}>
                   <span>
                     <strong className="ids-num">{it.quantity}×</strong> {it.product_name}
                     {it.variant_size && it.variant_size !== 'قياسي' ? ` (${it.variant_size})` : ''}
+                    {it.modifiers && it.modifiers.length > 0 && (
+                      <div className="ids-muted" style={{ fontSize: 11 }}>
+                        {it.modifiers.map((m) => `+ ${m.modifier_name}`).join(' · ')}
+                      </div>
+                    )}
                   </span>
                   <span className="ids-num">
                     {moneyFmt(Number(it.price) * it.quantity)} {currencySymbol}
@@ -4518,6 +4698,30 @@ export function CashierPosView({
           />
         </div>
       </Dialog>
+
+      <ProductCustomizeDialog
+        open={Boolean(customizeDialogState)}
+        product={customizeDialogState?.product ?? null}
+        modifierGroups={catalog?.modifier_groups ?? []}
+        initialVariantId={customizeDialogState?.initialVariantId ?? null}
+        initialModifierIds={customizeDialogState?.initialModifierIds ?? []}
+        initialNotes={customizeDialogState?.initialNotes ?? ''}
+        currencySymbol={currencySymbol}
+        enforceStockLimits={enforceStockLimits}
+        mode={customizeDialogState?.replaceKey ? 'edit' : 'add'}
+        onClose={() => setCustomizeDialogState(null)}
+        onConfirm={(variant, modifiers, notesText) => {
+          if (!customizeDialogState) return;
+          upsertConfiguredCartItem(
+            customizeDialogState.product,
+            variant,
+            modifiers,
+            notesText,
+            customizeDialogState.replaceKey,
+          );
+          setCustomizeDialogState(null);
+        }}
+      />
     </>
   );
 }

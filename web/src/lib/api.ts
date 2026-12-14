@@ -141,6 +141,64 @@ export interface PosVariant {
   is_available: boolean;
 }
 
+export interface ModifierOption {
+  id: number;
+  group_id: number;
+  name: string;
+  price: string;
+  material_id: number | null;
+  material_name: string | null;
+  material_unit: string | null;
+  deduct_quantity: number;
+  deduct_unit: string;
+  sort_order: number;
+  is_active: boolean;
+}
+
+export interface ModifierGroup {
+  id: number;
+  branch_id: number | null;
+  name: string;
+  selection_mode: 'single' | 'multiple';
+  is_required: boolean;
+  max_selections: number | null;
+  sort_order: number;
+  is_active: boolean;
+  options: ModifierOption[];
+  category_ids: number[];
+  product_ids: number[];
+}
+
+export interface ModifierGroupUpsertPayload {
+  branch_id?: number | null;
+  name: string;
+  selection_mode: 'single' | 'multiple';
+  is_required: boolean;
+  max_selections?: number | null;
+  sort_order?: number;
+  is_active: boolean;
+  options: Array<{
+    id?: number | null;
+    name: string;
+    price: string | number;
+    material_id?: number | null;
+    deduct_quantity?: string | number;
+    deduct_unit?: string;
+    is_active?: boolean;
+  }>;
+  category_ids: number[];
+  product_ids: number[];
+}
+
+export interface OrderItemModifier {
+  id: number;
+  order_item_id: number;
+  modifier_option_id: number | null;
+  group_name: string;
+  modifier_name: string;
+  price: string;
+}
+
 export interface PosProduct {
   id: number;
   name: string;
@@ -154,6 +212,7 @@ export interface PosProduct {
   track_inventory: boolean;
   sell_by_weight: boolean;
   shared_product_stock: boolean;
+  modifier_group_ids: number[];
   variants: PosVariant[];
 }
 
@@ -171,6 +230,7 @@ export interface PosCatalogPayload {
   categories: PosCategory[];
   products: PosProduct[];
   tables: PosTable[];
+  modifier_groups: ModifierGroup[];
 }
 
 export interface OrderItemRequest {
@@ -178,6 +238,7 @@ export interface OrderItemRequest {
   variant_id: number | null;
   quantity: number;
   notes?: string;
+  modifier_option_ids?: number[];
 }
 
 export interface OrderItemDetail {
@@ -191,6 +252,7 @@ export interface OrderItemDetail {
   price: string;
   notes: string | null;
   status: string;
+  modifiers?: OrderItemModifier[];
 }
 
 export interface OrderDetail {
@@ -248,6 +310,7 @@ export interface InvoiceItemRow {
   quantity: number;
   price: string;
   total: string;
+  modifiers_text?: string | null;
 }
 
 export interface InvoiceReceipt extends InvoiceSummary {
@@ -417,6 +480,7 @@ export interface KdsTicketItem {
   quantity: number;
   notes: string | null;
   status: string;
+  modifiers?: OrderItemModifier[];
 }
 
 export interface KdsTicket {
@@ -735,6 +799,7 @@ export interface OwnerCategory {
   description: string | null;
   availability: boolean;
   branch_ids: number[];
+  modifier_group_ids?: number[];
   product_count: number;
 }
 
@@ -779,6 +844,7 @@ export interface OwnerProduct {
   sell_by_weight: boolean;
   shared_product_stock: boolean;
   branch_ids: number[];
+  modifier_group_ids?: number[];
   variants: OwnerVariant[];
 }
 
@@ -1879,6 +1945,7 @@ export const apiClient = {
     name_en?: string;
     description?: string;
     availability: boolean;
+    modifier_group_ids?: number[];
   }) =>
     apiFetch<OwnerCategory>('/api/v1/manager/categories', {
       method: 'POST',
@@ -1893,6 +1960,7 @@ export const apiClient = {
       name_en?: string;
       description?: string;
       availability: boolean;
+      modifier_group_ids?: number[];
     },
   ) =>
     apiFetch<OwnerCategory>(`/api/v1/manager/categories/${categoryId}/update`, {
@@ -1918,6 +1986,7 @@ export const apiClient = {
     track_inventory?: boolean;
     sell_by_weight?: boolean;
     shared_product_stock?: boolean;
+    modifier_group_ids?: number[];
     variants: Array<{
       id?: number | null;
       size: string;
@@ -1948,6 +2017,7 @@ export const apiClient = {
       track_inventory?: boolean;
       sell_by_weight?: boolean;
       shared_product_stock?: boolean;
+      modifier_group_ids?: number[];
       variants: Array<{
         id?: number | null;
         size: string;
@@ -1965,6 +2035,25 @@ export const apiClient = {
     }),
   deleteManagerProduct: (productId: number, branchId?: number | null) =>
     apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/products/${productId}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
+  getManagerModifiers: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<ModifierGroup[]>(`/api/v1/manager/modifiers${qs}`);
+  },
+  createManagerModifier: (payload: ModifierGroupUpsertPayload) =>
+    apiFetch<ModifierGroup>('/api/v1/manager/modifiers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateManagerModifier: (groupId: number, payload: ModifierGroupUpsertPayload) =>
+    apiFetch<ModifierGroup>(`/api/v1/manager/modifiers/${groupId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteManagerModifier: (groupId: number, branchId?: number | null) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/modifiers/${groupId}/delete`, {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
@@ -2257,6 +2346,7 @@ export const apiClient = {
     description?: string;
     availability: boolean;
     branch_ids: number[];
+    modifier_group_ids?: number[];
   }) =>
     apiFetch<OwnerCategory>('/api/v1/owner/categories', {
       method: 'POST',
@@ -2271,6 +2361,7 @@ export const apiClient = {
       description?: string;
       availability: boolean;
       branch_ids: number[];
+      modifier_group_ids?: number[];
     },
   ) =>
     apiFetch<OwnerCategory>(`/api/v1/owner/categories/${categoryId}/update`, {
@@ -2295,6 +2386,7 @@ export const apiClient = {
     sell_by_weight?: boolean;
     shared_product_stock?: boolean;
     branch_ids: number[];
+    modifier_group_ids?: number[];
     variants: Array<{
       id?: number | null;
       size: string;
@@ -2325,6 +2417,7 @@ export const apiClient = {
       sell_by_weight?: boolean;
       shared_product_stock?: boolean;
       branch_ids: number[];
+      modifier_group_ids?: number[];
       variants: Array<{
         id?: number | null;
         size: string;
@@ -2339,6 +2432,24 @@ export const apiClient = {
     apiFetch<OwnerProduct>(`/api/v1/owner/products/${productId}/update`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  getOwnerModifiers: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<ModifierGroup[]>(`/api/v1/owner/modifiers${qs}`);
+  },
+  createOwnerModifier: (payload: ModifierGroupUpsertPayload) =>
+    apiFetch<ModifierGroup>('/api/v1/owner/modifiers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOwnerModifier: (groupId: number, payload: ModifierGroupUpsertPayload) =>
+    apiFetch<ModifierGroup>(`/api/v1/owner/modifiers/${groupId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteOwnerModifier: (groupId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/modifiers/${groupId}/delete`, {
+      method: 'POST',
     }),
   getOwnerInventory: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';

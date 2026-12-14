@@ -1,3 +1,6 @@
+use crate::modifier_repo::{
+    sync_category_modifier_groups_conn, sync_product_modifier_groups_conn,
+};
 use crate::owner_repo::{
     get_branch_settings, list_owner_catalog, sync_variant_recipes_conn, CategoryUpsertInput,
     OwnerCatalog, OwnerCategoryRow, OwnerProductRow, ProductUpsertInput, ProductVariantInput,
@@ -2420,6 +2423,10 @@ pub async fn create_branch_category(
     .execute(&mut *tx)
     .await?;
 
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_category_modifier_groups_conn(&mut tx, cat_id, group_ids).await?;
+    }
+
     tx.commit().await?;
     let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
     cat.categories
@@ -2510,6 +2517,10 @@ pub async fn update_branch_category(
         .bind(category_id)
         .execute(&mut *tx)
         .await?;
+
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_category_modifier_groups_conn(&mut tx, category_id, group_ids).await?;
+    }
 
     tx.commit().await?;
     let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
@@ -2898,6 +2909,10 @@ pub async fn create_branch_product(
         .await?;
     }
 
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_product_modifier_groups_conn(&mut tx, prod_id, group_ids).await?;
+    }
+
     tx.commit().await?;
     let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
     cat.products
@@ -3048,6 +3063,10 @@ pub async fn update_branch_product(
     .bind(&kept_variant_ids)
     .execute(&mut *tx)
     .await?;
+
+    if let Some(group_ids) = input.modifier_group_ids.as_deref() {
+        sync_product_modifier_groups_conn(&mut tx, product_id, group_ids).await?;
+    }
 
     tx.commit().await?;
     let cat = list_branch_catalog_for_manager(pool, branch_id).await?;

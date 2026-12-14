@@ -668,7 +668,16 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
     {
       key: 'items',
       header: t('الأصناف', 'Items'),
-      render: (r) => r.items.map((it) => `${it.quantity}× ${it.product_name}`).join(' · '),
+      render: (r) =>
+        r.items
+          .map((it) => {
+            const mods =
+              it.modifiers && it.modifiers.length > 0
+                ? ` (${it.modifiers.map((m) => `+${m.modifier_name}`).join(', ')})`
+                : '';
+            return `${it.quantity}× ${it.product_name}${mods}`;
+          })
+          .join(' · '),
     },
     {
       key: 'amount',
@@ -866,6 +875,11 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
                   <span className="ids-muted"> ({it.variant_size})</span>
                 ) : null}
               </div>
+              {it.modifiers && it.modifiers.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--ids-accent)', marginTop: 2 }}>
+                  {it.modifiers.map((m) => `+ ${m.modifier_name}`).join(' · ')}
+                </div>
+              )}
               {it.notes && (
                 <div className="ids-muted" style={{ fontSize: 11.5 }}>
                   {it.notes}

@@ -100,6 +100,7 @@ mod tests {
                 unit_price: dec!(50.00),
                 line_total: dec!(100.00),
                 notes: Some("Extra shot".to_string()),
+                modifiers: vec!["Caramel (+5.00)".to_string()],
             }],
             template: PrintTemplateSettings::default(),
         };
@@ -181,6 +182,7 @@ mod tests {
                     variant_size: Some("Double".to_string()),
                     quantity: dec!(2),
                     notes: Some("Extra hot".to_string()),
+                    modifiers: vec!["Clove".to_string(), "Mint".to_string()],
                 },
                 KitchenTicketLineItem {
                     category_name: "Food".to_string(),
@@ -188,6 +190,7 @@ mod tests {
                     variant_size: None,
                     quantity: dec!(1),
                     notes: None,
+                    modifiers: Vec::new(),
                 },
             ],
             template: PrintTemplateSettings::default(),
@@ -208,6 +211,8 @@ mod tests {
         assert!(rendered.preview_text.contains("Extra hot"));
         assert!(!rendered.escpos_bytes.windows(2).any(|w| w == [0x1B, 0x70]));
         let html = rendered.html_document.as_deref().unwrap();
+        assert!(html.contains("+ Clove"));
+        assert!(html.contains("+ Mint"));
         assert!(html.contains("طلب مؤقت للمطبخ"));
         assert!(html.contains("Espresso - Double"));
         assert!(html.contains("Serve together"));

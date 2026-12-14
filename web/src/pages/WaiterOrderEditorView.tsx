@@ -9,7 +9,13 @@ import {
   type PosProduct,
   type PosVariant,
 } from '../lib/api';
-import { reconcileCartWithCatalog } from '../lib/cartSync';
+import { reconcileCartWithCatalog, type SelectedCartModifier } from '../lib/cartSync';
+import {
+  buildCartLineKey,
+  getProductModifierGroups,
+  ProductCustomizeDialog,
+  productHasRequiredModifiers,
+} from '../components/ProductCustomizeDialog';
 import { useI18n } from '../lib/i18n';
 
 interface EditorCartLine {
@@ -18,9 +24,15 @@ interface EditorCartLine {
   variantId: number | null;
   productName: string;
   variantSize: string | null;
+  baseUnitPrice: number;
   unitPrice: number;
+  modifiers: SelectedCartModifier[];
   quantity: number;
   notes: string;
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
 export interface WaiterOrderEditorViewProps {
@@ -65,19 +77,40 @@ export function WaiterOrderEditorView({
 
   const [cart, setCart] = useState<EditorCartLine[]>(() => {
     if (mode === 'edit' && editingOrder) {
-      return editingOrder.items.map((it, idx) => ({
-        lineId: `existing-${it.id}-${idx}`,
-        productId: it.product_id,
-        variantId: it.product_variant_id,
-        productName: it.product_name,
-        variantSize: it.variant_size,
-        unitPrice: Number(it.price) || 0,
-        quantity: it.quantity,
-        notes: it.notes ?? '',
-      }));
+      return editingOrder.items.map((it, idx) => {
+        const modifiers: SelectedCartModifier[] = (it.modifiers ?? [])
+          .map((m) => ({
+            id: m.modifier_option_id ?? 0,
+            name: m.modifier_name,
+            price: Number(m.price) || 0,
+          }))
+          .filter((m) => m.id > 0);
+        const unitPrice = Number(it.price) || 0;
+        const modSum = modifiers.reduce((s, m) => s + m.price, 0);
+        return {
+          lineId: `${buildCartLineKey(it.product_id, it.product_variant_id, modifiers.map((m) => m.id))}#${it.id}-${idx}`,
+          productId: it.product_id,
+          variantId: it.product_variant_id,
+          productName: it.product_name,
+          variantSize: it.variant_size,
+          baseUnitPrice: Math.max(0, round2(unitPrice - modSum)),
+          unitPrice,
+          modifiers,
+          quantity: it.quantity,
+          notes: it.notes ?? '',
+        };
+      });
     }
     return [];
   });
+
+  const [customizeDialogState, setCustomizeDialogState] = useState<{
+    product: PosProduct;
+    initialVariantId: number | null;
+    initialModifierIds: number[];
+    initialNotes: string;
+    replaceLineId?: string;
+  } | null>(null);
 
   const [orderNotes, setOrderNotes] = useState(() =>
     mode === 'edit' && editingOrder ? (editingOrder.notes ?? '') : '',
@@ -90,20 +123,24 @@ export function WaiterOrderEditorView({
 
   useEffect(() => {
     setCart((prev) => {
-      const res = reconcileCartWithCatalog(prev, catalog.products);
+      const res = reconcileCartWithCatalog(
+        prev,
+        catalog.products,
+        catalog.modifier_groups ?? [],
+      );
       if (!res.changed) return prev;
       if (res.priceChangedCount > 0 || res.removedCount > 0) {
         pushToast(
           t(
-            'تم تحديث أسعار أو توفر بعض أصناف السلة تلقائياً وفق آخر تعديل',
-            'Cart item prices or availability updated live via WebSocket',
+            'تم تحديث أسعار أو توفر بعض أصناف السلة تلقائياً',
+            'Cart item prices or availability updated automatically',
           ),
           'warn',
         );
       }
       return res.nextLines;
     });
-  }, [catalog.products, pushToast, t]);
+  }, [catalog.products, catalog.modifier_groups, pushToast, t]);
 
   const eligibleTables = useMemo(
     () =>
@@ -130,14 +167,40 @@ export function WaiterOrderEditorView({
     [cart],
   );
 
-  function addLine(prod: PosProduct, variant: PosVariant | null) {
+  function upsertConfiguredLine(
+    prod: PosProduct,
+    variant: PosVariant | null,
+    modifiers: SelectedCartModifier[],
+    noteText: string,
+    replaceLineId?: string,
+  ) {
     const vid = variant?.id ?? null;
     const size = variant?.size ?? null;
-    const price = Number(variant?.price ?? prod.base_price) || 0;
+    const baseUnitPrice = Number(variant?.price ?? prod.base_price) || 0;
+    const modSum = modifiers.reduce((s, m) => s + (Number(m.price) || 0), 0);
+    const unitPrice = round2(baseUnitPrice + modSum);
+    const configSig = buildCartLineKey(prod.id, vid, modifiers.map((m) => m.id));
 
     setCart((prev) => {
+      if (replaceLineId) {
+        return prev.map((l) =>
+          l.lineId === replaceLineId
+            ? {
+                ...l,
+                variantId: vid,
+                variantSize: size,
+                baseUnitPrice,
+                unitPrice,
+                modifiers,
+                notes: noteText,
+              }
+            : l,
+        );
+      }
       const existingIdx = prev.findIndex(
-        (l) => l.productId === prod.id && l.variantId === vid && l.notes.trim() === '',
+        (l) =>
+          buildCartLineKey(l.productId, l.variantId, l.modifiers.map((m) => m.id)) === configSig &&
+          l.notes.trim() === noteText.trim(),
       );
       if (existingIdx >= 0) {
         return prev.map((l, idx) =>
@@ -147,17 +210,33 @@ export function WaiterOrderEditorView({
       return [
         ...prev,
         {
-          lineId: `${prod.id}-${vid ?? 'base'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          lineId: `${configSig}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           productId: prod.id,
           variantId: vid,
           productName: prod.name,
           variantSize: size,
-          unitPrice: price,
+          baseUnitPrice,
+          unitPrice,
+          modifiers,
           quantity: 1,
-          notes: '',
+          notes: noteText,
         },
       ];
     });
+  }
+
+  function addLine(prod: PosProduct, variant: PosVariant | null) {
+    const groups = catalog.modifier_groups ?? [];
+    if (productHasRequiredModifiers(prod, groups)) {
+      setCustomizeDialogState({
+        product: prod,
+        initialVariantId: variant ? variant.id : null,
+        initialModifierIds: [],
+        initialNotes: '',
+      });
+      return;
+    }
+    upsertConfiguredLine(prod, variant, [], '');
   }
 
   function updateQty(lineId: string, delta: number) {
@@ -197,6 +276,7 @@ export function WaiterOrderEditorView({
         variant_id: l.variantId,
         quantity: l.quantity,
         notes: l.notes.trim() || undefined,
+        modifier_option_ids: l.modifiers.map((m) => m.id).filter((id) => id > 0),
       }));
 
       let savedOrder: OrderDetail;
@@ -409,13 +489,23 @@ export function WaiterOrderEditorView({
                 </div>
               ) : (
                 <div style={{ display: 'grid', gap: 10, maxHeight: '48vh', overflowY: 'auto' }}>
-                  {cart.map((line) => (
+                  {cart.map((line) => {
+                    const matchedProd = catalog.products.find((p) => p.id === line.productId);
+                    const lineGroups = matchedProd
+                      ? getProductModifierGroups(matchedProd, catalog.modifier_groups ?? [])
+                      : [];
+                    return (
                     <div key={line.lineId} className="ops-cart-line">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                         <div style={{ minWidth: 0 }}>
                           <strong style={{ fontSize: 14 }}>{line.productName}</strong>
                           {line.variantSize && line.variantSize !== 'قياسي' && (
                             <span className="ids-muted" style={{ fontSize: 12 }}> ({line.variantSize})</span>
+                          )}
+                          {line.modifiers.length > 0 && (
+                            <div style={{ fontSize: 11.5, color: 'var(--ids-accent)', marginTop: 2 }}>
+                              {line.modifiers.map((m) => `+ ${m.name}`).join(' · ')}
+                            </div>
                           )}
                           <div className="ids-muted ids-num" style={{ fontSize: 12 }}>
                             {moneyFmt(line.unitPrice)} × {line.quantity} ={' '}
@@ -426,6 +516,26 @@ export function WaiterOrderEditorView({
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                          {matchedProd && (lineGroups.length > 0 || matchedProd.variants.length > 1) && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="compact"
+                              onClick={() =>
+                                setCustomizeDialogState({
+                                  product: matchedProd,
+                                  initialVariantId: line.variantId,
+                                  initialModifierIds: line.modifiers.map((m) => m.id),
+                                  initialNotes: line.notes,
+                                  replaceLineId: line.lineId,
+                                })
+                              }
+                            >
+                              {line.modifiers.length > 0
+                                ? t(`إضافات (${line.modifiers.length})`, `Add-ons (${line.modifiers.length})`)
+                                : t('+ إضافات', '+ Add-ons')}
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             variant="secondary"
@@ -470,7 +580,8 @@ export function WaiterOrderEditorView({
                         onChange={(e) => updateLineNote(line.lineId, e.target.value)}
                       />
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -514,6 +625,32 @@ export function WaiterOrderEditorView({
           </Surface>
         </div>
       </div>
+      <ProductCustomizeDialog
+        open={Boolean(customizeDialogState)}
+        product={customizeDialogState?.product ?? null}
+        modifierGroups={catalog.modifier_groups ?? []}
+        initialVariantId={customizeDialogState?.initialVariantId ?? null}
+        initialModifierIds={customizeDialogState?.initialModifierIds ?? []}
+        initialNotes={customizeDialogState?.initialNotes ?? ''}
+        currencySymbol={currencySymbol}
+        enforceStockLimits={
+          (catalog.config.inventory_enabled ?? true) &&
+          !(catalog.config.allow_negative_stock ?? false)
+        }
+        mode={customizeDialogState?.replaceLineId ? 'edit' : 'add'}
+        onClose={() => setCustomizeDialogState(null)}
+        onConfirm={(variant, modifiers, notesText) => {
+          if (!customizeDialogState) return;
+          upsertConfiguredLine(
+            customizeDialogState.product,
+            variant,
+            modifiers,
+            notesText,
+            customizeDialogState.replaceLineId,
+          );
+          setCustomizeDialogState(null);
+        }}
+      />
     </form>
   );
 }

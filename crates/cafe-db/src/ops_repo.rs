@@ -1,3 +1,4 @@
+use crate::modifier_repo::{load_modifiers_for_order_items_conn, OrderItemModifierDetail};
 use crate::owner_repo::get_workflow_settings;
 use crate::pos_repo::{
     load_order_detail_conn, parse_order_status, OrderDetail, PosRepoError, PosTable,
@@ -20,6 +21,8 @@ pub struct KdsTicketItem {
     pub quantity: Decimal,
     pub notes: Option<String>,
     pub status: String,
+    #[sqlx(skip)]
+    pub modifiers: Vec<OrderItemModifierDetail>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -193,7 +196,7 @@ async fn hydrate_kds_tickets(
 ) -> Result<Vec<KdsTicket>, PosRepoError> {
     let mut out = Vec::with_capacity(headers.len());
     for header in headers {
-        let items = sqlx::query_as::<_, KdsTicketItem>(
+        let mut items = sqlx::query_as::<_, KdsTicketItem>(
             "SELECT oi.id, oi.order_id, oi.product_id, p.name AS product_name,
                     COALESCE(pc.name_ar, pc.name, p.category, 'عام') AS category_name,
                     pv.size AS variant_size, oi.quantity, oi.notes, oi.status
@@ -207,6 +210,12 @@ async fn hydrate_kds_tickets(
         .bind(header.id)
         .fetch_all(&mut *conn)
         .await?;
+
+        let item_ids: Vec<i64> = items.iter().map(|it| it.id).collect();
+        let mut mod_map = load_modifiers_for_order_items_conn(conn, &item_ids).await?;
+        for it in &mut items {
+            it.modifiers = mod_map.remove(&it.id).unwrap_or_default();
+        }
 
         out.push(KdsTicket {
             order: header,

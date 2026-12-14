@@ -1477,8 +1477,8 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   </strong>
                   <div className="ids-muted" style={{ fontSize: 11.5 }}>
                     {designPreviewEngine === 'webview2-driver-pdf'
-                      ? t('مطابقة 100% لمخرجات الطباعة الفعلية', '100% Driver-Exact WYSIWYG')
-                      : t('معاينة HTML مباشرة للتصميم والترتيب', 'Instant HTML Layout Preview')}
+                      ? t('معاينة دقيقة مطابقة للطباعة الفعلية', 'Exact Print Output Preview')
+                      : t('معاينة مباشرة للتصميم والترتيب', 'Instant Layout Preview')}
                   </div>
                 </div>
                 <div className="prn-segmented" style={{ minWidth: 190 }}>
@@ -2125,8 +2125,8 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 onClick={() => setShowAdvanced((prev) => !prev)}
               >
                 {showAdvanced
-                  ? t('إخفاء الخيارات المتقدمة (شبكة TCP / ESC/POS)', 'Hide Advanced Settings')
-                  : t('خيارات متقدمة (لطابعات الشبكة TCP/9100 أو USB الخام فقط)', 'Advanced Options (TCP/9100 or Raw USB)')}
+                  ? t('إخفاء الخيارات المتقدمة', 'Hide Advanced Settings')
+                  : t('خيارات التوصيل المتقدمة (طابعات الشبكة أو USB)', 'Advanced Connection Options (Network or USB)')}
               </Button>
             </div>
 
@@ -2137,8 +2137,8 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                     label={t('طريقة الاتصال', 'Connection Type')}
                     options={[
                       { value: 'windows_spooler', label: t('طابعة ويندوز (الموصى به)', 'Windows Printer (Recommended)') },
-                      { value: 'network_tcp', label: 'TCP/IP LAN (Port 9100)' },
-                      { value: 'raw_device', label: 'USB / Serial Path' },
+                      { value: 'network_tcp', label: t('طابعة شبكة محلية (LAN)', 'Network Printer (LAN)') },
+                      { value: 'raw_device', label: t('منفذ توصيل مباشر (USB)', 'Direct Port (USB)') },
                       { value: 'preview_only', label: t('معاينة فقط (بدون طباعة)', 'Preview Only') },
                     ]}
                     value={connType}
@@ -2155,8 +2155,8 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   <Select
                     label={t('محرك الطباعة', 'Print Engine')}
                     options={[
-                      { value: 'html_silent', label: t('تصميم عربي كامل صامت (WebView2)', 'Silent Arabic HTML (Recommended)') },
-                      { value: 'escpos_raw', label: 'ESC/POS Raw Bytes' },
+                      { value: 'html_silent', label: t('الطباعة الصامتة الموصى بها (دعم عربي كامل)', 'Silent Print Mode (Recommended)') },
+                      { value: 'escpos_raw', label: t('وضع الأوامر المباشرة للطابعات الحرارية', 'Direct Thermal Mode') },
                     ]}
                     value={printMode}
                     onChange={(e) => setPrintMode(e.target.value as PrinterPrintMode)}
@@ -2181,8 +2181,8 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 <strong style={{ fontSize: 13.5 }}>{t('معاينة فورية لشكل الورقة', 'Live Paper Preview')}</strong>
                 <Badge tone={previewEngine === 'webview2-driver-pdf' && pdfBlobUrl ? 'good' : 'neutral'}>
                   {previewEngine === 'webview2-driver-pdf' && pdfBlobUrl
-                    ? t('WYSIWYG مطابق 100% للدرايفر', '100% Driver-Exact PDF')
-                    : t('معاينة HTML تقريبية', 'HTML Fallback')}
+                    ? t('معاينة مطابقة تماماً للطابعة', 'Exact Printer Preview')
+                    : t('معاينة سريعة للتصميم', 'Quick Layout Preview')}
                 </Badge>
               </div>
               <div className="prn-segmented" style={{ width: 'auto' }}>

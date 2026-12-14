@@ -397,6 +397,7 @@ pub struct ReceiptLineItem {
     pub unit_price: Decimal,
     pub line_total: Decimal,
     pub notes: Option<String>,
+    pub modifiers: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -445,6 +446,7 @@ pub struct KitchenTicketLineItem {
     pub variant_size: Option<String>,
     pub quantity: Decimal,
     pub notes: Option<String>,
+    pub modifiers: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -593,6 +595,12 @@ pub fn build_receipt_escpos(
         let item_title = format!("{}x {}", fmt_qty_clean(item.quantity), item.product_name);
         let item_total = format!("{} {}", fmt_money(item.line_total), doc.currency_symbol);
         b.left_right(&item_title, &item_total, cols);
+        for m in &item.modifiers {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() {
+                b.line(&format!("   + {trimmed}"));
+            }
+        }
         if let Some(note) = item
             .notes
             .as_deref()
@@ -757,6 +765,12 @@ pub fn build_kitchen_ticket_escpos(
                 ))
                 .size(TextSize::Normal)
                 .bold(false);
+            for m in &item.modifiers {
+                let trimmed = m.trim();
+                if !trimmed.is_empty() {
+                    b.bold(true).line(&format!("   + {trimmed}")).bold(false);
+                }
+            }
             if let Some(note) = item.notes.as_deref().filter(|s| !s.trim().is_empty()) {
                 b.line(&format!("   -> {note}"));
             }

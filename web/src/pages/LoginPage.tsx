@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 
 export function LoginPage() {
-  const { health, login, refreshBootstrap } = useAuth();
+  const { login, refreshBootstrap } = useAuth();
   const { lang, toggleLang, t } = useI18n();
 
   const [username, setUsername] = useState('');
@@ -63,9 +63,6 @@ export function LoginPage() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Badge tone={health?.database === 'connected' ? 'good' : 'warn'} mono>
-            {health?.database === 'connected' ? 'PostgreSQL OK' : 'DB CHECK'}
-          </Badge>
           <Button variant="secondary" size="compact" icon="globe" onClick={toggleLang}>
             {lang === 'ar' ? 'English' : 'العربية'}
           </Button>
@@ -80,7 +77,7 @@ export function LoginPage() {
               <h1 id="login-heading">{t('تسجيل الدخول إلى النظام', 'Sign in to Terminal')}</h1>
             </div>
             <Badge tone="accent" mono>
-              v0.2.0-beta.19
+              v0.2.0-beta.20
             </Badge>
           </header>
 
@@ -151,8 +148,8 @@ export function LoginPage() {
           </form>
 
           <footer className="ids-auth-footer">
-            <span>{t('تشفير Argon2id وحماية عزل الفروع', 'Argon2id & Branch-Scoped Auth')}</span>
-            <span className="ids-num">Axum 0.8 · Rust</span>
+            <span>{t('نظام إنجزلي لإدارة الكافيهات والمطاعم', 'Injezly Cafe POS System')}</span>
+            <span className="ids-num">{new Date().getFullYear()}</span>
           </footer>
         </section>
       </main>

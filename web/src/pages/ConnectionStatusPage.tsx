@@ -10,45 +10,6 @@ import {
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 
-const STAGE_LABELS: Record<string, { ar: string; en: string }> = {
-  initializing: {
-    ar: 'تهيئة مسارات التطبيق وقراءة ملفات الإعداد...',
-    en: 'Initializing application directories and configuration...',
-  },
-  starting_postgres: {
-    ar: 'تشغيل خادم PostgreSQL المدمج وتجهيز قاعدة البيانات...',
-    en: 'Starting bundled PostgreSQL server and preparing cluster...',
-  },
-  connecting_db: {
-    ar: 'الاتصال بقاعدة بيانات PostgreSQL والتحقق من الجاهزية...',
-    en: 'Connecting to PostgreSQL database and verifying pool...',
-  },
-  running_migrations: {
-    ar: 'تطبيق تحديثات قاعدة البيانات التلقائية (Migrations)...',
-    en: 'Applying automatic database schema migrations...',
-  },
-  binding_server: {
-    ar: 'فتح خادم Rust المحلي على الشبكة...',
-    en: 'Binding local Rust HTTP/WebSocket server...',
-  },
-  ipc_ready: {
-    ar: 'تم تفعيل الاتصال الداخلي (IPC)، جاري فتح خادم الشبكة...',
-    en: 'In-process IPC bridge ready, binding LAN HTTP server...',
-  },
-  ready: {
-    ar: 'الخادم جاهز ومتصل.',
-    en: 'Server ready and connected.',
-  },
-  db_error: {
-    ar: 'خادم Rust يعمل لكن اتصال قاعدة البيانات فشل.',
-    en: 'Rust server is up, but database initialization failed.',
-  },
-  error: {
-    ar: 'توقف بدء التشغيل بسبب خطأ حرج.',
-    en: 'Startup stopped due to a critical error.',
-  },
-};
-
 const MONO_PANEL_STYLE: CSSProperties = {
   marginTop: 8,
   padding: '10px 12px',
@@ -95,6 +56,7 @@ export function ConnectionStatusPage() {
   const { lang, toggleLang, t } = useI18n();
   const [retrying, setRetrying] = useState(false);
   const [serverUrl, setServerUrl] = useState(() => getApiBaseUrl() || 'http://127.0.0.1:8080');
+  const [showTechDetails, setShowTechDetails] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -125,8 +87,8 @@ export function ConnectionStatusPage() {
   const errorCode = useMemo(() => {
     if (diagnostics?.error_code) return diagnostics.error_code;
     if (health?.database_error_code) return health.database_error_code;
-    if (isDbDown) return 'DB_CONNECTION_FAILED';
-    return 'NETWORK_UNREACHABLE';
+    if (isDbDown) return 'DATA_SERVICE_UNAVAILABLE';
+    return 'SERVICE_UNREACHABLE';
   }, [diagnostics, health, isDbDown]);
 
   const rawError = useMemo(() => {
@@ -140,55 +102,30 @@ export function ConnectionStatusPage() {
   }, [diagnostics, health, lastError]);
 
   const detectedSummary = useMemo(() => {
-    if (diagnostics) {
-      const s = lang === 'ar' ? diagnostics.summary_ar : diagnostics.summary_en;
-      if (s) return s;
-    }
     if (isDbDown) {
       return t(
-        `خادم Rust يعمل (${health?.version ?? ''}) لكن قاعدة البيانات في وضع: ${health?.database ?? 'unconfigured'}.`,
-        `Rust API is running (${health?.version ?? ''}), but database status is "${health?.database ?? 'unconfigured'}".`,
+        'تعذر الوصول إلى ملفات وبيانات النظام اللازمة للتشغيل.',
+        'Unable to reach the system data required to operate.',
       );
     }
-    const target = getApiBaseUrl() || window.location.origin;
     return t(
-      `لم يستجب خادم Rust المحلي على ${target}، قد يكون الخادم ما زال يبدأ التشغيل أو محجوباً على المنفذ أو متوقفاً.`,
-      `Local Rust server did not respond at ${target}. It may still be starting, blocked on the port, or stopped.`,
+      'تعذر الاتصال بخدمة النظام على هذا الجهاز. قد تكون قيد التشغيل الآن أو متوقفة.',
+      'Could not connect to the system service on this terminal. It may still be starting or stopped.',
     );
-  }, [diagnostics, health, isDbDown, lang, t]);
+  }, [isDbDown, t]);
 
   const suggestedFix = useMemo(() => {
-    if (diagnostics) {
-      const f = lang === 'ar' ? diagnostics.suggested_fix_ar : diagnostics.suggested_fix_en;
-      if (f) return f;
-    }
-    if (health) {
-      const hf = lang === 'ar' ? health.suggested_fix_ar : health.suggested_fix_en;
-      if (hf) return hf;
-    }
     if (isDbDown) {
       return t(
-        'تأكد من تشغيل خدمة PostgreSQL وصحة DATABASE_URL ثم اضغط إعادة المحاولة.',
-        'Ensure PostgreSQL is running and DATABASE_URL is valid, then retry.',
+        'أعد المحاولة بعد ثوانٍ أو تواصل مع الدعم الفني إذا استمرت المشكلة.',
+        'Wait a few seconds and retry, or contact technical support if the issue persists.',
       );
     }
     return t(
-      'تأكد من تشغيل InjezlyCafe.exe أو cafe-server.exe وعدم حجز المنفذ 8080، وإذا كان هذا جهازاً فرعياً أدخل IP الكاشير الرئيسي أدناه.',
-      'Ensure InjezlyCafe.exe or cafe-server.exe is running on port 8080, or enter the master cashier LAN IP below for client tablets.',
+      'اضغط على إعادة المحاولة، وإذا كان هذا جهازاً فرعياً فأدخل عنوان الكاشير الرئيسي أدناه.',
+      'Press Retry, or enter the master terminal network address below if this is a secondary device.',
     );
-  }, [diagnostics, health, isDbDown, lang, t]);
-
-  const stageDescription = useMemo(() => {
-    const stageKey = diagnostics?.stage ?? 'initializing';
-    const row = STAGE_LABELS[stageKey];
-    if (row) {
-      return lang === 'ar' ? row.ar : row.en;
-    }
-    return t(
-      'جاري تهيئة قاعدة البيانات وتشغيل خادم Rust المحلي والتحقق من التفعيل...',
-      'Initializing local PostgreSQL database, Rust server, and activation checks...',
-    );
-  }, [diagnostics?.stage, lang, t]);
+  }, [isDbDown, t]);
 
   async function handleCopyReport() {
     const freshDiag = (await getDesktopDiagnostics()) ?? diagnostics;
@@ -211,12 +148,85 @@ export function ConnectionStatusPage() {
   const bootLogsText =
     diagnostics?.boot_log_tail && diagnostics.boot_log_tail.length > 0
       ? diagnostics.boot_log_tail.join('\n')
-      : t('لا توجد سطور في boot.log بعد.', 'No entries in boot.log yet.');
+      : t('لا توجد سجلات متاحة بعد.', 'No startup logs recorded yet.');
 
   const pgLogsText =
     diagnostics?.pg_log_tail && diagnostics.pg_log_tail.length > 0
       ? diagnostics.pg_log_tail.join('\n')
-      : t('لا توجد سطور في pg.log بعد.', 'No entries in pg.log yet.');
+      : t('لا توجد سجلات خدمة البيانات بعد.', 'No data service logs recorded yet.');
+
+  if (isBooting) {
+    return (
+      <div className="ids-auth-stage">
+        <main
+          className="ids-auth-center"
+          style={{
+            minHeight: '100vh',
+            display: 'grid',
+            placeItems: 'center',
+            padding: 24,
+          }}
+        >
+          <div
+            style={{
+              display: 'grid',
+              justifyItems: 'center',
+              textAlign: 'center',
+              gap: 18,
+              maxWidth: 420,
+              padding: '40px 32px',
+              borderRadius: 20,
+              border: '1px solid var(--ids-border)',
+              background: 'var(--ids-surface)',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.35)',
+            }}
+          >
+            <BrandMark size={64} />
+            <div style={{ display: 'grid', gap: 6 }}>
+              <div className="ids-wordmark" style={{ fontSize: 28 }}>
+                injezly<b>.</b> cafe
+              </div>
+              <div className="ids-muted" style={{ fontSize: 14 }}>
+                {t('نظام إدارة الكافيهات والمطاعم ونقاط البيع', 'Hospitality & Point of Sale System')}
+              </div>
+            </div>
+
+            <div
+              style={{
+                width: '100%',
+                height: 4,
+                borderRadius: 999,
+                background: 'var(--ids-border)',
+                overflow: 'hidden',
+                marginTop: 6,
+              }}
+            >
+              <div
+                style={{
+                  width: '48%',
+                  height: '100%',
+                  borderRadius: 999,
+                  background: 'var(--ids-accent)',
+                  animation: 'ids-splash-bar 1.35s ease-in-out infinite alternate',
+                }}
+              />
+            </div>
+
+            <div className="ids-muted" style={{ fontSize: 13 }}>
+              {t('جاري تجهيز بيئة العمل وفتح النظام...', 'Preparing your workspace...')}
+            </div>
+
+            <style>{`
+              @keyframes ids-splash-bar {
+                from { transform: translateX(-20%); width: 32%; }
+                to { transform: translateX(130%); width: 52%; }
+              }
+            `}</style>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="ids-auth-stage">
@@ -228,7 +238,7 @@ export function ConnectionStatusPage() {
               injezly<b>.</b> cafe
             </div>
             <div className="ids-eyebrow">
-              {t('نقطة تشغيل الشبكة المحلية', 'LOCAL NETWORK NODE')}
+              {t('نقطة البيع والإدارة', 'POS & MANAGEMENT')}
             </div>
           </div>
         </div>
@@ -243,54 +253,47 @@ export function ConnectionStatusPage() {
           <header className="ids-auth-header">
             <div>
               <div className="ids-eyebrow">
-                {isBooting
-                  ? t('التحقق الأولي', 'SYSTEM BOOTSTRAP')
-                  : isDbDown
-                    ? t('اتصال قاعدة البيانات', 'DATABASE CONNECTION')
-                    : t('التشخيص التلقائي للخادم المحلي', 'LOCAL SERVER DIAGNOSTICS')}
+                {t('حالة التشغيل', 'SYSTEM STATUS')}
               </div>
               <h1>
-                {isBooting
-                  ? t('جاري فحص نواة الخادم...', 'Connecting to Rust Server...')
-                  : isDbDown
-                    ? t('قاعدة بيانات PostgreSQL غير متاحة', 'PostgreSQL Database Unavailable')
-                    : t('خادم Rust المحلي غير متصل', 'Local Rust Server Unreachable')}
+                {isDbDown
+                  ? t('تعذر تجهيز بيانات النظام', 'System Data Unavailable')
+                  : t('النظام غير متصل بالخدمة المحلية', 'Unable to Reach System Service')}
               </h1>
             </div>
-            <Badge tone={isBooting ? 'info' : 'bad'} mono>
-              {isBooting ? 'CHECK' : errorCode}
+            <Badge tone="bad" mono>
+              {errorCode}
             </Badge>
           </header>
 
           <div className="ids-auth-body">
-            {isBooting ? (
-              <Alert tone="info" title={diagnostics?.stage ? `Stage: ${diagnostics.stage}` : undefined}>
-                <div>{stageDescription}</div>
-                {diagnostics?.database_mode && diagnostics.database_mode !== 'unknown' && (
-                  <div style={{ marginTop: 6, fontSize: '0.82rem', opacity: 0.85 }} dir="ltr">
-                    DB Mode: {diagnostics.database_mode} ({diagnostics.database_source})
-                  </div>
-                )}
-              </Alert>
-            ) : (
-              <>
-                <Alert
-                  tone={isDbDown ? 'warn' : 'bad'}
-                  title={t(`السبب المكتشف (${errorCode})`, `Detected Cause (${errorCode})`)}
-                >
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    <div>{detectedSummary}</div>
-                    <div>
-                      <strong>{t('الحل المقترح:', 'Suggested Fix:')}</strong> {suggestedFix}
-                    </div>
-                    {rawError && (
-                      <div dir="ltr" style={MONO_PANEL_STYLE}>
-                        {rawError}
-                      </div>
-                    )}
-                  </div>
-                </Alert>
+            <Alert tone={isDbDown ? 'warn' : 'bad'} title={detectedSummary}>
+              <div>{suggestedFix}</div>
+            </Alert>
 
+            <form onSubmit={(e) => void handleSaveServer(e)} style={{ display: 'grid', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  icon="refresh"
+                  loading={retrying}
+                >
+                  {t('إعادة المحاولة الآن', 'Retry Connection')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  icon={showTechDetails ? 'eyeOff' : 'eye'}
+                  onClick={() => setShowTechDetails((prev) => !prev)}
+                >
+                  {showTechDetails
+                    ? t('إخفاء التفاصيل التقنية', 'Hide Technical Details')
+                    : t('تفاصيل تقنية للدعم الفني', 'Technical Details for Support')}
+                </Button>
+              </div>
+
+              {showTechDetails && (
                 <div
                   style={{
                     borderRadius: 10,
@@ -298,9 +301,22 @@ export function ConnectionStatusPage() {
                     background: 'rgba(255,255,255,0.025)',
                     padding: '12px 14px',
                     display: 'grid',
-                    gap: 10,
+                    gap: 12,
                   }}
                 >
+                  <Input
+                    label={t('عنوان الجهاز الرئيسي على الشبكة المحلية (اختياري)', 'Master Terminal Network URL (Optional)')}
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    dir="ltr"
+                    mono
+                    placeholder="http://127.0.0.1:8080"
+                    hint={t(
+                      'اتركه على http://127.0.0.1:8080 للجهاز الرئيسي أو ضع عنوان الكاشير الرئيسي للأجهزة الفرعية.',
+                      'Leave as http://127.0.0.1:8080 on the main cashier or enter the master LAN address.',
+                    )}
+                  />
+
                   <div
                     style={{
                       display: 'flex',
@@ -310,8 +326,8 @@ export function ConnectionStatusPage() {
                       flexWrap: 'wrap',
                     }}
                   >
-                    <strong style={{ fontSize: '0.92rem' }}>
-                      {t('تقرير التشخيص التلقائي', 'Auto-Diagnostic Report')}
+                    <strong style={{ fontSize: '0.88rem' }}>
+                      {t('تقرير الدعم الفني', 'Support Diagnostics')}
                     </strong>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <Button
@@ -321,9 +337,7 @@ export function ConnectionStatusPage() {
                         icon={showLogs ? 'eyeOff' : 'eye'}
                         onClick={() => setShowLogs((prev) => !prev)}
                       >
-                        {showLogs
-                          ? t('إخفاء السجلات', 'Hide Logs')
-                          : t('عرض السجلات', 'View Live Logs')}
+                        {showLogs ? t('إخفاء السجلات', 'Hide Logs') : t('عرض السجلات', 'View Logs')}
                       </Button>
                       <Button
                         type="button"
@@ -332,12 +346,28 @@ export function ConnectionStatusPage() {
                         icon={copied ? 'check' : 'copy'}
                         onClick={() => void handleCopyReport()}
                       >
-                        {copied
-                          ? t('تم النسخ ✓', 'Copied ✓')
-                          : t('نسخ تقرير التشخيص', 'Copy Diagnostic Report')}
+                        {copied ? t('تم النسخ ✓', 'Copied ✓') : t('نسخ التقرير', 'Copy Report')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="compact"
+                        onClick={() => {
+                          setApiBaseUrl('');
+                          setServerUrl('http://127.0.0.1:8080');
+                          void handleRetry();
+                        }}
+                      >
+                        {t('استعادة الافتراضي', 'Reset Default')}
                       </Button>
                     </div>
                   </div>
+
+                  {rawError && (
+                    <div dir="ltr" style={MONO_PANEL_STYLE}>
+                      {rawError}
+                    </div>
+                  )}
 
                   <div
                     dir="ltr"
@@ -345,150 +375,65 @@ export function ConnectionStatusPage() {
                       display: 'grid',
                       gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
                       gap: '6px 14px',
-                      fontSize: '0.8rem',
+                      fontSize: '0.78rem',
                       fontFamily: 'var(--font-mono, monospace)',
-                      opacity: 0.92,
+                      opacity: 0.9,
                     }}
                   >
+                    <div><strong>Stage:</strong> {diagnostics?.stage ?? phase}</div>
                     <div>
-                      <strong>Stage:</strong> {diagnostics?.stage ?? phase}
-                    </div>
-                    <div>
-                      <strong>HTTP Listener:</strong>{' '}
+                      <strong>Listener:</strong>{' '}
                       {diagnostics
                         ? diagnostics.server_listening
-                          ? `UP (${diagnostics.bind_address}${diagnostics.actual_port ? `, port ${diagnostics.actual_port}` : ''})`
+                          ? `UP (${diagnostics.bind_address}${diagnostics.actual_port ? `:${diagnostics.actual_port}` : ''})`
                           : `DOWN (${diagnostics.bind_address})`
                         : health
                           ? 'UP'
                           : 'UNREACHABLE'}
                     </div>
                     <div>
-                      <strong>IPC Bridge:</strong>{' '}
+                      <strong>Bridge:</strong>{' '}
                       {diagnostics
                         ? diagnostics.ipc_bridge_ready
                           ? isIpcTransportActive()
-                            ? 'ACTIVE (Direct IPC)'
-                            : 'READY (Fallback)'
-                          : 'NOT READY'
+                            ? 'IPC Active'
+                            : 'Ready'
+                          : 'Not Ready'
                         : 'N/A'}
                     </div>
-                    {diagnostics && (
-                      <div>
-                        <strong>Self-Probe:</strong>{' '}
-                        {diagnostics.self_probe_ok === null
-                          ? 'PENDING'
-                          : diagnostics.self_probe_ok
-                            ? 'OK'
-                            : `FAILED (${diagnostics.self_probe_detail ?? 'Blocked'})`}
-                      </div>
-                    )}
-                    {diagnostics && (
-                      <div>
-                        <strong>Windows Proxy:</strong>{' '}
-                        {diagnostics.windows_proxy ?? 'Direct (None)'}
-                      </div>
-                    )}
                     <div>
-                      <strong>Requested URL:</strong> {getApiBaseUrl() || window.location.origin}
-                    </div>
-                    <div>
-                      <strong>DB Mode:</strong>{' '}
+                      <strong>Data:</strong>{' '}
                       {diagnostics
                         ? `${diagnostics.database_mode} (${diagnostics.database_source})`
                         : health?.database_source ?? 'unknown'}
                     </div>
-                    {diagnostics?.database_url_masked && (
-                      <div style={{ gridColumn: '1 / -1', wordBreak: 'break-all' }}>
-                        <strong>DB Target:</strong> {diagnostics.database_url_masked}
-                      </div>
-                    )}
                     {diagnostics?.data_dir && (
                       <div style={{ gridColumn: '1 / -1', wordBreak: 'break-all' }}>
                         <strong>Data Dir:</strong> {diagnostics.data_dir}
                       </div>
                     )}
-                    <div style={{ gridColumn: '1 / -1', wordBreak: 'break-all' }}>
-                      <strong>Boot Log:</strong>{' '}
-                      {diagnostics?.boot_log_path ?? 'C:\\ProgramData\\InjezlyCafe\\boot.log'}
-                    </div>
                   </div>
-
-                  {diagnostics?.legacy_env_detected && (
-                    <div style={{ fontSize: '0.8rem', opacity: 0.88 }}>
-                      {t(
-                        `ملاحظة: تم رصد وتجاهل ملف إعدادات قديم (${diagnostics.legacy_env_detected}) لحماية قاعدة البيانات المدمجة.`,
-                        `Note: Ignored legacy config file (${diagnostics.legacy_env_detected}) to protect bundled PostgreSQL.`,
-                      )}
-                    </div>
-                  )}
 
                   {showLogs && (
                     <div style={{ display: 'grid', gap: 10 }}>
                       <div>
-                        <div style={{ fontSize: '0.78rem', opacity: 0.8 }} dir="ltr">
-                          boot.log (last lines)
-                        </div>
-                        <pre dir="ltr" style={MONO_PANEL_STYLE}>
-                          {bootLogsText}
-                        </pre>
+                        <div style={{ fontSize: '0.78rem', opacity: 0.8 }} dir="ltr">boot.log</div>
+                        <pre dir="ltr" style={MONO_PANEL_STYLE}>{bootLogsText}</pre>
                       </div>
                       <div>
-                        <div style={{ fontSize: '0.78rem', opacity: 0.8 }} dir="ltr">
-                          pg.log (last lines)
-                        </div>
-                        <pre dir="ltr" style={MONO_PANEL_STYLE}>
-                          {pgLogsText}
-                        </pre>
+                        <div style={{ fontSize: '0.78rem', opacity: 0.8 }} dir="ltr">pg.log</div>
+                        <pre dir="ltr" style={MONO_PANEL_STYLE}>{pgLogsText}</pre>
                       </div>
                     </div>
                   )}
                 </div>
-              </>
-            )}
-
-            {!isBooting && (
-              <form onSubmit={(e) => void handleSaveServer(e)} style={{ display: 'grid', gap: 12 }}>
-                <Input
-                  label={t('عنوان خادم الشبكة المحلية (اختياري)', 'LAN Server URL (Optional)')}
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  dir="ltr"
-                  mono
-                  placeholder="http://127.0.0.1:8080"
-                  hint={t(
-                    'اتركه على http://127.0.0.1:8080 للجهاز الرئيسي أو ضع IP الكاشير الرئيسي للأجهزة الفرعية.',
-                    'Use http://127.0.0.1:8080 on the master node, or enter the master LAN IP on client tablets.',
-                  )}
-                />
-
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    icon="refresh"
-                    loading={retrying}
-                  >
-                    {t('حفظ وإعادة المحاولة', 'Save & Retry Connection')}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setApiBaseUrl('');
-                      setServerUrl('http://127.0.0.1:8080');
-                      void handleRetry();
-                    }}
-                  >
-                    {t('استعادة الافتراضي', 'Reset Default')}
-                  </Button>
-                </div>
-              </form>
-            )}
+              )}
+            </form>
           </div>
 
           <footer className="ids-auth-footer">
-            <span>Injezly Cafe · Industrial Pro v1.0</span>
-            <span className="ids-num">v0.2.0-beta.19</span>
+            <span>Injezly Cafe POS</span>
+            <span className="ids-num">v0.2.0-beta.20</span>
           </footer>
         </section>
       </main>

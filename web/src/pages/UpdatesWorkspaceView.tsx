@@ -67,6 +67,7 @@ export function UpdatesWorkspaceView() {
   const [githubToken, setGithubToken] = useState('');
   const [autoCheck, setAutoCheck] = useState(true);
   const [localTargetVer, setLocalTargetVer] = useState('');
+  const [showAdvancedSource, setShowAdvancedSource] = useState(false);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -590,49 +591,68 @@ export function UpdatesWorkspaceView() {
           </Surface>
 
           <Surface
-            title={t('مصدر التحديثات وصلاحية الوصول', 'Update Feed & Repository Source')}
+            title={t('تفضيلات التحديث ومصدر الحزم', 'Update Preferences & Source')}
             subtitle={t(
-              'يدعم مستودعات GitHub (العامة أو الخاصة برمز القراءة) أو رابط تحديث مخصص',
-              'Supports GitHub Releases (public or private with read-only token) or custom HTTPS feed',
+              'التحكم في الفحص التلقائي للتحديثات (مع إعدادات المصدر المتقدمة للدعم الفني)',
+              'Automatic update checking and advanced support source settings',
             )}
           >
             <form onSubmit={(e) => void handleSaveSettings(e)} style={{ display: 'grid', gap: 10 }}>
-              <Input
-                label={t('مستودع GitHub (owner/repo)', 'GitHub Repository (owner/repo)')}
-                value={githubRepo}
-                onChange={(e) => setGithubRepo(e.target.value)}
-                dir="ltr"
-                mono
-              />
-              <Input
-                label={t('رابط خادم التحديثات المخصص (اختياري)', 'Custom HTTPS Feed URL (Optional)')}
-                value={customFeedUrl}
-                onChange={(e) => setCustomFeedUrl(e.target.value)}
-                dir="ltr"
-                mono
-                placeholder="https://updates.example.com/injezly/feed.json"
-              />
-              <Input
-                label={t(
-                  config?.has_github_token
-                    ? 'رمز GitHub للقراءة (محفوظ — اتركه فارغاً للإبقاء عليه)'
-                    : 'رمز GitHub للقراءة فقط (للمستودعات الخاصة)',
-                  config?.has_github_token
-                    ? 'GitHub Read Token (Stored — leave blank to keep)'
-                    : 'GitHub Read Token (for private repos)',
-                )}
-                type="password"
-                value={githubToken}
-                onChange={(e) => setGithubToken(e.target.value)}
-                dir="ltr"
-                mono
-                placeholder="github_pat_..."
-              />
               <Switch
                 checked={autoCheck}
                 onChange={setAutoCheck}
                 label={t('فحص التحديثات تلقائياً في الخلفية', 'Check for updates automatically')}
               />
+
+              <div>
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="ghost"
+                  onClick={() => setShowAdvancedSource((prev) => !prev)}
+                >
+                  {showAdvancedSource
+                    ? t('إخفاء إعدادات الدعم الفني المتقدمة', 'Hide Advanced Support Settings')
+                    : t('إعدادات متقدمة للدعم الفني (مصدر التحديث)', 'Advanced Support Settings (Update Source)')}
+                </Button>
+              </div>
+
+              {showAdvancedSource && (
+                <div style={{ display: 'grid', gap: 10, padding: 12, borderRadius: 10, border: '1px solid var(--ids-border)' }}>
+                  <Input
+                    label={t('مستودع GitHub (owner/repo)', 'GitHub Repository (owner/repo)')}
+                    value={githubRepo}
+                    onChange={(e) => setGithubRepo(e.target.value)}
+                    dir="ltr"
+                    mono
+                  />
+                  <Input
+                    label={t('رابط خادم التحديثات المخصص (اختياري)', 'Custom HTTPS Feed URL (Optional)')}
+                    value={customFeedUrl}
+                    onChange={(e) => setCustomFeedUrl(e.target.value)}
+                    dir="ltr"
+                    mono
+                    placeholder="https://updates.example.com/injezly/feed.json"
+                  />
+                  <Input
+                    label={t(
+                      config?.has_github_token
+                        ? 'رمز التحديث الخاص (محفوظ — اتركه فارغاً للإبقاء عليه)'
+                        : 'رمز الوصول الخاص للتحديثات (اختياري)',
+                      config?.has_github_token
+                        ? 'Private Update Token (Stored — leave blank to keep)'
+                        : 'Private Update Token (Optional)',
+                    )}
+                    type="password"
+                    value={githubToken}
+                    onChange={(e) => setGithubToken(e.target.value)}
+                    dir="ltr"
+                    mono
+                    placeholder="github_pat_..."
+                  />
+                </div>
+              )}
+
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button type="submit" variant="primary" loading={savingConfig}>
                   {t('حفظ الإعدادات', 'Save Feed Settings')}
