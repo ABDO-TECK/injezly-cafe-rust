@@ -227,10 +227,11 @@ async fn probe_loopback_injezly_health(port: u16) -> bool {
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await.ok()?;
         let text = String::from_utf8_lossy(&buf);
-        Some(
-            text.lines()
-                .any(|l| l.trim().to_ascii_lowercase().starts_with("x-injezly-instance-id:")),
-        )
+        Some(text.lines().any(|l| {
+            l.trim()
+                .to_ascii_lowercase()
+                .starts_with("x-injezly-instance-id:")
+        }))
     };
     matches!(
         tokio::time::timeout(Duration::from_millis(250), probe).await,

@@ -116,7 +116,14 @@ async fn stage17_inventory_capacity_node_ports_and_cookie_ws() {
     let mgr_token = login_as(&state, "stage17_mgr", "mgrPass#17", "10.0.17.2").await;
 
     // 1. Verify /api/v1/system/node-info exposes both bind_port and preferred_port
-    let node_resp = api_call(&state, "GET", "/api/v1/system/node-info", &owner_token, None).await;
+    let node_resp = api_call(
+        &state,
+        "GET",
+        "/api/v1/system/node-info",
+        &owner_token,
+        None,
+    )
+    .await;
     assert_eq!(node_resp.status(), StatusCode::OK);
     let node_json = body_json(node_resp).await;
     assert_eq!(node_json["bind_port"], 18080);
@@ -255,8 +262,7 @@ async fn stage17_inventory_capacity_node_ports_and_cookie_ws() {
     assert_eq!(adj_resp.status(), StatusCode::OK);
 
     // Verify Manager Inventory and Owner Inventory both return hydrated servings capacity
-    let mgr_inv_resp =
-        api_call(&state, "GET", "/api/v1/manager/inventory", &mgr_token, None).await;
+    let mgr_inv_resp = api_call(&state, "GET", "/api/v1/manager/inventory", &mgr_token, None).await;
     assert_eq!(mgr_inv_resp.status(), StatusCode::OK);
     let mgr_inv = body_json(mgr_inv_resp).await;
     let mgr_rows = mgr_inv.as_array().unwrap();
