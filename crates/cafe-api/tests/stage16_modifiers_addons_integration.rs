@@ -426,7 +426,7 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
 
     // Verify milk raw material deducted by 2 * 0.25 = 0.50 -> 9.50
     let milk_after_checkout: Decimal = sqlx::query_scalar(
-        "SELECT quantity FROM raw_material_branch_stocks WHERE branch_id = $1 AND material_id = $2",
+        "SELECT quantity FROM branch_material_stock WHERE branch_id = $1 AND material_id = $2",
     )
     .bind(seed.main_branch_id)
     .bind(milk_mat_id)
@@ -508,7 +508,7 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
     let order2_id = body_json(order2_resp).await["id"].as_i64().unwrap();
 
     let milk_before_cancel: Decimal = sqlx::query_scalar(
-        "SELECT quantity FROM raw_material_branch_stocks WHERE branch_id = $1 AND material_id = $2",
+        "SELECT quantity FROM branch_material_stock WHERE branch_id = $1 AND material_id = $2",
     )
     .bind(seed.main_branch_id)
     .bind(milk_mat_id)
@@ -528,7 +528,7 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
     assert_eq!(cancel_resp.status(), StatusCode::OK);
 
     let milk_after_cancel: Decimal = sqlx::query_scalar(
-        "SELECT quantity FROM raw_material_branch_stocks WHERE branch_id = $1 AND material_id = $2",
+        "SELECT quantity FROM branch_material_stock WHERE branch_id = $1 AND material_id = $2",
     )
     .bind(seed.main_branch_id)
     .bind(milk_mat_id)
