@@ -215,12 +215,11 @@ async fn validate_and_normalize_group_conn(
         };
 
         if let Some(mid) = material_id {
-            let mat_unit: Option<String> = sqlx::query_scalar(
-                "SELECT unit FROM inventory_materials WHERE id = $1 LIMIT 1",
-            )
-            .bind(mid)
-            .fetch_optional(&mut *conn)
-            .await?;
+            let mat_unit: Option<String> =
+                sqlx::query_scalar("SELECT unit FROM inventory_materials WHERE id = $1 LIMIT 1")
+                    .bind(mid)
+                    .fetch_optional(&mut *conn)
+                    .await?;
 
             let Some(m_unit) = mat_unit else {
                 return Err(PosRepoError::NotFound(
@@ -554,15 +553,16 @@ pub async fn update_modifier_group(
 ) -> Result<ModifierGroupRow, PosRepoError> {
     let mut tx = pool.begin().await?;
 
-    let existing_branch: Option<Option<i64>> = sqlx::query_scalar(
-        "SELECT branch_id FROM modifier_groups WHERE id = $1 LIMIT 1",
-    )
-    .bind(group_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing_branch: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT branch_id FROM modifier_groups WHERE id = $1 LIMIT 1")
+            .bind(group_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let Some(group_branch_id) = existing_branch else {
-        return Err(PosRepoError::NotFound("مجموعة الإضافات غير موجودة".to_string()));
+        return Err(PosRepoError::NotFound(
+            "مجموعة الإضافات غير موجودة".to_string(),
+        ));
     };
 
     if let Some(s_bid) = scope_branch_id {
@@ -685,15 +685,16 @@ pub async fn delete_modifier_group(
     group_id: i64,
 ) -> Result<String, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let existing: Option<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT name, branch_id FROM modifier_groups WHERE id = $1 LIMIT 1",
-    )
-    .bind(group_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT name, branch_id FROM modifier_groups WHERE id = $1 LIMIT 1")
+            .bind(group_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let Some((name, group_branch_id)) = existing else {
-        return Err(PosRepoError::NotFound("مجموعة الإضافات غير موجودة".to_string()));
+        return Err(PosRepoError::NotFound(
+            "مجموعة الإضافات غير موجودة".to_string(),
+        ));
     };
 
     if let Some(s_bid) = scope_branch_id {

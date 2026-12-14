@@ -8,11 +8,6 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
-use cafe_db::modifier_repo::{
-    create_modifier_group as db_create_modifier_group,
-    delete_modifier_group as db_delete_modifier_group, list_modifier_groups,
-    update_modifier_group as db_update_modifier_group, ModifierGroupRow, ModifierGroupUpsertInput,
-};
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
     create_branch_category as db_create_branch_category,
@@ -34,6 +29,11 @@ use cafe_db::manager_repo::{
     BranchAvailabilityCatalog, BranchOverview, BranchTableUpsertInput, CreateBranchStaffInput,
     InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow, MaterialHistoryRow,
     MaterialStockRow, MaterialUpsertInput, StaffMemberRow, UpdateBranchStaffInput,
+};
+use cafe_db::modifier_repo::{
+    create_modifier_group as db_create_modifier_group,
+    delete_modifier_group as db_delete_modifier_group, list_modifier_groups,
+    update_modifier_group as db_update_modifier_group, ModifierGroupRow, ModifierGroupUpsertInput,
 };
 use cafe_db::owner_repo::{
     get_branch_settings, get_financial_report, reset_branch_settings, update_branch_settings,
@@ -1244,7 +1244,9 @@ pub async fn get_modifiers(
     ensure_manager_or_owner(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
-    Ok(Json(list_modifier_groups(pool, Some(branch_id), true).await?))
+    Ok(Json(
+        list_modifier_groups(pool, Some(branch_id), true).await?,
+    ))
 }
 
 pub async fn post_create_modifier(
@@ -1290,8 +1292,7 @@ pub async fn post_update_modifier(
     ensure_manager_or_owner(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let updated =
-        db_update_modifier_group(pool, Some(branch_id), group_id, payload.input).await?;
+    let updated = db_update_modifier_group(pool, Some(branch_id), group_id, payload.input).await?;
     let details = format!("تحديث مجموعة إضافات فرع #{branch_id}: {}", updated.name);
     let _ = log_activity(
         pool,

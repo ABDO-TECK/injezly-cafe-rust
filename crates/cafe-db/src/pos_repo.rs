@@ -1528,12 +1528,11 @@ async fn apply_modifier_stock_delta_conn(
         if spec.deduct_quantity <= Decimal::ZERO {
             continue;
         }
-        let mat_meta: Option<(String, String)> = sqlx::query_as(
-            "SELECT name, unit FROM inventory_materials WHERE id = $1 LIMIT 1",
-        )
-        .bind(spec.material_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let mat_meta: Option<(String, String)> =
+            sqlx::query_as("SELECT name, unit FROM inventory_materials WHERE id = $1 LIMIT 1")
+                .bind(spec.material_id)
+                .fetch_optional(&mut *tx)
+                .await?;
 
         let Some((mat_name, mat_unit)) = mat_meta else {
             continue;
@@ -1577,13 +1576,19 @@ async fn apply_modifier_stock_delta_conn(
         }
 
         let new_qty = (old_qty - needed).round_dp(3);
-        sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
-            .bind(new_qty)
-            .bind(stock_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2",
+        )
+        .bind(new_qty)
+        .bind(stock_id)
+        .execute(&mut *tx)
+        .await?;
 
-        let change_type = if needed > Decimal::ZERO { "order" } else { "add" };
+        let change_type = if needed > Decimal::ZERO {
+            "order"
+        } else {
+            "add"
+        };
         sqlx::query(
             "INSERT INTO material_stock_history
              (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
@@ -3551,11 +3556,12 @@ pub async fn cancel_order(
         )));
     }
 
-    let order_items: Vec<(i64, Option<i64>, Decimal)> =
-        sqlx::query_as("SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1")
-            .bind(order.id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let order_items: Vec<(i64, Option<i64>, Decimal)> = sqlx::query_as(
+        "SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1",
+    )
+    .bind(order.id)
+    .fetch_all(&mut *tx)
+    .await?;
 
     let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
     for (oi_id, variant_opt, qty) in order_items {

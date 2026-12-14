@@ -143,8 +143,14 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
     let barista_token = login_as(&state, "stage16_barista", "barPass#16", "10.0.16.4").await;
 
     // Open an active shift for cashier if none is currently open
-    let active_shift_resp =
-        api_call(&state, "GET", "/api/v1/pos/shifts/active", &cashier_token, None).await;
+    let active_shift_resp = api_call(
+        &state,
+        "GET",
+        "/api/v1/pos/shifts/active",
+        &cashier_token,
+        None,
+    )
+    .await;
     if active_shift_resp.status() == StatusCode::OK {
         let active_json = body_json(active_shift_resp).await;
         if active_json["active_shift"].is_null() {

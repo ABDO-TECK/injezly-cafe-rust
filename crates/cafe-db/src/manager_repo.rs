@@ -1,6 +1,4 @@
-use crate::modifier_repo::{
-    sync_category_modifier_groups_conn, sync_product_modifier_groups_conn,
-};
+use crate::modifier_repo::{sync_category_modifier_groups_conn, sync_product_modifier_groups_conn};
 use crate::owner_repo::{
     get_branch_settings, list_owner_catalog, sync_variant_recipes_conn, CategoryUpsertInput,
     OwnerCatalog, OwnerCategoryRow, OwnerProductRow, ProductUpsertInput, ProductVariantInput,

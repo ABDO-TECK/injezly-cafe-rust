@@ -1,6 +1,4 @@
-use crate::modifier_repo::{
-    sync_category_modifier_groups_conn, sync_product_modifier_groups_conn,
-};
+use crate::modifier_repo::{sync_category_modifier_groups_conn, sync_product_modifier_groups_conn};
 use crate::pos_repo::PosRepoError;
 use cafe_domain::units::{is_valid_unit, normalize_unit, serialize_qty_number, units_compatible};
 use cafe_domain::UserRole;

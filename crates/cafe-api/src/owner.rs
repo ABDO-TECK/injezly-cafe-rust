@@ -8,11 +8,6 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
-use cafe_db::modifier_repo::{
-    create_modifier_group as db_create_modifier_group,
-    delete_modifier_group as db_delete_modifier_group, list_modifier_groups,
-    update_modifier_group as db_update_modifier_group, ModifierGroupRow, ModifierGroupUpsertInput,
-};
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
     create_material as db_create_material, delete_material as db_delete_material,
@@ -23,6 +18,11 @@ use cafe_db::manager_repo::{
     update_material as db_update_material, AdjustInventoryInput, AdjustMaterialStockInput,
     InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow, MaterialHistoryRow,
     MaterialStockRow, MaterialUpsertInput,
+};
+use cafe_db::modifier_repo::{
+    create_modifier_group as db_create_modifier_group,
+    delete_modifier_group as db_delete_modifier_group, list_modifier_groups,
+    update_modifier_group as db_update_modifier_group, ModifierGroupRow, ModifierGroupUpsertInput,
 };
 use cafe_db::owner_repo::{
     build_logical_snapshot_json, create_branch as db_create_branch,
@@ -1524,8 +1524,12 @@ pub async fn get_modifiers(
 ) -> Result<Json<Vec<ModifierGroupRow>>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let groups =
-        list_modifier_groups(pool, query.branch_id, query.include_inactive.unwrap_or(true)).await?;
+    let groups = list_modifier_groups(
+        pool,
+        query.branch_id,
+        query.include_inactive.unwrap_or(true),
+    )
+    .await?;
     Ok(Json(groups))
 }
 
