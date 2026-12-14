@@ -794,8 +794,6 @@ async fn hydrate_inventory_servings_conn(
 
         let (eff_qty, eff_unit) = if item.shared_product_stock {
             if let Some((q, u)) = shared_stock_map.get(&(item.branch_id, item.product_id)) {
-                item.quantity = *q;
-                item.unit = u.clone();
                 (*q, u.clone())
             } else {
                 (item.quantity, item.unit.clone())
