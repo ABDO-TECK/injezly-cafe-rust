@@ -291,15 +291,13 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
                     "size": "صغير",
                     "price": "30.00",
                     "stock_deduction_qty": "15",
-                    "stock_deduction_unit": "g",
-                    "recipes": [{ "material_id": milk_mat_id, "quantity_required": "150", "unit": "ml" }]
+                    "stock_deduction_unit": "g"
                 },
                 {
                     "size": "كبير",
                     "price": "45.00",
                     "stock_deduction_qty": "25",
-                    "stock_deduction_unit": "g",
-                    "recipes": [{ "material_id": milk_mat_id, "quantity_required": "250", "unit": "ml" }]
+                    "stock_deduction_unit": "g"
                 }
             ]
         })),
@@ -310,6 +308,44 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     let coffee_prod_id = coffee_prod["id"].as_i64().unwrap();
     let small_var_id = coffee_prod["variants"][0]["id"].as_i64().unwrap();
     let large_var_id = coffee_prod["variants"][1]["id"].as_i64().unwrap();
+
+    let latte_prod_resp = api_call(
+        &state,
+        "POST",
+        "/api/v1/owner/products",
+        &owner_token,
+        Some(json!({
+            "name": "لاتيه حليب طازج Stage15",
+            "category_id": mgr_cat_id,
+            "price": "40.00",
+            "use_variants": true,
+            "availability": true,
+            "requires_barista": true,
+            "stock_unit": "cup",
+            "track_inventory": true,
+            "sell_by_weight": false,
+            "shared_product_stock": false,
+            "branch_ids": [seed.main_branch_id],
+            "variants": [
+                {
+                    "size": "صغير",
+                    "price": "40.00",
+                    "recipes": [{ "material_id": milk_mat_id, "quantity_required": "150", "unit": "ml" }]
+                },
+                {
+                    "size": "كبير",
+                    "price": "55.00",
+                    "recipes": [{ "material_id": milk_mat_id, "quantity_required": "250", "unit": "ml" }]
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(latte_prod_resp.status(), StatusCode::CREATED);
+    let latte_prod = body_json(latte_prod_resp).await;
+    let latte_prod_id = latte_prod["id"].as_i64().unwrap();
+    let latte_small_var_id = latte_prod["variants"][0]["id"].as_i64().unwrap();
+    let latte_large_var_id = latte_prod["variants"][1]["id"].as_i64().unwrap();
 
     // Shared stock lives on first variant in kg: set 1.000 kg coffee beans
     let set_beans = api_call(
@@ -367,8 +403,9 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     assert_eq!(shift1_resp.status(), StatusCode::CREATED);
     let shift1_id = body_json(shift1_resp).await["id"].as_i64().unwrap();
 
-    // Sell 1 Small cup (15g beans + 150ml milk) + 1 Large cup (25g beans + 250ml milk) + 0.25 kg Cheese
-    // Also send amount_paid = 200.00 to verify paid & change persistence + receipt rendering
+    // Sell 1 Small cup + 1 Large cup Coffee (15g + 25g beans shared kg),
+    // 1 Small cup + 1 Large cup Latte (150ml + 250ml milk from 10L raw material), and 0.25 kg Cheese.
+    // Also send amount_paid = 300.00 to verify paid & change persistence + receipt rendering
     let sale1_resp = api_call(
         &state,
         "POST",
@@ -377,10 +414,12 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
         Some(json!({
             "order_type": "takeaway",
             "payment_method": "cash",
-            "amount_paid": "200.00",
+            "amount_paid": "300.00",
             "items": [
                 { "product_id": coffee_prod_id, "variant_id": small_var_id, "quantity": 1 },
                 { "product_id": coffee_prod_id, "variant_id": large_var_id, "quantity": 1 },
+                { "product_id": latte_prod_id, "variant_id": latte_small_var_id, "quantity": 1 },
+                { "product_id": latte_prod_id, "variant_id": latte_large_var_id, "quantity": 1 },
                 { "product_id": cheese_prod_id, "variant_id": cheese_var_id, "quantity": 0.25 }
             ]
         })),
@@ -390,9 +429,9 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     let sale1 = body_json(sale1_resp).await;
     let inv1_id = sale1["id"].as_i64().unwrap();
     let actual_paid: Decimal = sale1["amount_paid"].as_str().unwrap().parse().unwrap();
-    assert_eq!(actual_paid, Decimal::from(200));
+    assert_eq!(actual_paid, Decimal::from(300));
     let final_amt: Decimal = sale1["final_amount"].as_str().unwrap().parse().unwrap();
-    let expected_change = (Decimal::from(200) - final_amt).max(Decimal::ZERO).round_dp(2);
+    let expected_change = (Decimal::from(300) - final_amt).max(Decimal::ZERO).round_dp(2);
     let actual_change: Decimal = sale1["change_amount"].as_str().unwrap().parse().unwrap();
     assert_eq!(actual_change, expected_change);
 
