@@ -333,6 +333,7 @@ export function ModifiersManagerSection({
       <Dialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        size="xl"
         title={
           editingGroup
             ? t(`تعديل مجموعة الإضافات: ${editingGroup.name}`, `Edit Add-on Group: ${editingGroup.name}`)
@@ -349,54 +350,104 @@ export function ModifiersManagerSection({
           </>
         }
       >
-        <div className="mgr-form-grid" style={{ maxHeight: '72vh', overflowY: 'auto', paddingInlineEnd: 4 }}>
-          <Input
-            label={t('اسم المجموعة * (مثال: إضافات الشاي / نكهات القهوة)', 'Group Name * (e.g. Tea Add-ons)')}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            autoFocus
-          />
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <Select
-              label={t('طريقة الاختيار', 'Selection Mode')}
-              value={selectionMode}
-              onChange={(e) => setSelectionMode(e.target.value === 'single' ? 'single' : 'multiple')}
-              options={[
-                { value: 'multiple', label: t('اختيارات متعددة (مثلاً قرنفل + نعناع)', 'Multiple choices') },
-                { value: 'single', label: t('اختيار واحد فقط (مثلاً نوع الحليب)', 'Single choice only') },
-              ]}
+        <div className="ids-dialog-split">
+          <div style={{ display: 'grid', gap: 12 }}>
+            <Input
+              label={t('اسم المجموعة * (مثال: إضافات الشاي / نكهات القهوة)', 'Group Name * (e.g. Tea Add-ons)')}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
             />
-            {selectionMode === 'multiple' ? (
-              <Input
-                label={t('أقصى عدد للاختيارات (اختياري)', 'Max Selections (Optional)')}
-                type="number"
-                min="1"
-                placeholder={t('بدون حد', 'Unlimited')}
-                value={maxSelections}
-                onChange={(e) => setMaxSelections(e.target.value)}
-                dir="ltr"
+
+            <div className="ids-form-2">
+              <Select
+                label={t('طريقة الاختيار', 'Selection Mode')}
+                value={selectionMode}
+                onChange={(e) => setSelectionMode(e.target.value === 'single' ? 'single' : 'multiple')}
+                options={[
+                  { value: 'multiple', label: t('اختيارات متعددة (مثلاً قرنفل + نعناع)', 'Multiple choices') },
+                  { value: 'single', label: t('اختيار واحد فقط (مثلاً نوع الحليب)', 'Single choice only') },
+                ]}
               />
-            ) : (
-              <div style={{ alignSelf: 'end', paddingBottom: 6 }}>
-                <Badge tone="neutral">{t('حد أقصى: 1 تلقائياً', 'Max: 1 option')}</Badge>
+              {selectionMode === 'multiple' ? (
+                <Input
+                  label={t('أقصى عدد للاختيارات (اختياري)', 'Max Selections (Optional)')}
+                  type="number"
+                  min="1"
+                  placeholder={t('بدون حد', 'Unlimited')}
+                  value={maxSelections}
+                  onChange={(e) => setMaxSelections(e.target.value)}
+                  dir="ltr"
+                />
+              ) : (
+                <div style={{ alignSelf: 'end', paddingBottom: 6 }}>
+                  <Badge tone="neutral">{t('حد أقصى: 1 تلقائياً', 'Max: 1 option')}</Badge>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gap: 8, padding: 10, borderRadius: 10, border: '1px solid var(--ids-border)', background: 'var(--ids-raised)' }}>
+              <Switch
+                checked={isRequired}
+                onChange={setIsRequired}
+                label={t(
+                  'اختيار إجباري على الكاشير (يفتح نافذة الاختيار تلقائياً عند طلب الصنف)',
+                  'Required selection (auto-prompts Cashier on tap)',
+                )}
+              />
+              <Switch checked={isActive} onChange={setIsActive} label={t('تفعيل المجموعة', 'Active')} />
+            </div>
+
+            {categories.length > 0 && (
+              <div>
+                <div className="ids-field-label" style={{ marginBottom: 6 }}>
+                  {t('تطبيق على فئات كاملة (اختياري)', 'Attach to Whole Categories (Optional)')}
+                </div>
+                <div className="own-branch-checks">
+                  {categories.map((c) => (
+                    <label key={c.id} className="own-check-pill">
+                      <input
+                        type="checkbox"
+                        checked={linkedCats.includes(c.id)}
+                        onChange={(e) =>
+                          setLinkedCats((prev) =>
+                            e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
+                          )
+                        }
+                      />
+                      <span>{c.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {products.length > 0 && (
+              <div>
+                <div className="ids-field-label" style={{ marginBottom: 6 }}>
+                  {t('أو تطبيق على أصناف محددة (اختياري)', 'Or Attach to Specific Products (Optional)')}
+                </div>
+                <div className="own-branch-checks" style={{ maxHeight: 150, overflowY: 'auto' }}>
+                  {products.map((p) => (
+                    <label key={p.id} className="own-check-pill">
+                      <input
+                        type="checkbox"
+                        checked={linkedProds.includes(p.id)}
+                        onChange={(e) =>
+                          setLinkedProds((prev) =>
+                            e.target.checked ? [...prev, p.id] : prev.filter((id) => id !== p.id),
+                          )
+                        }
+                      />
+                      <span>{p.name}</span>
+                    </label>
+                  ))}
+                </div>
               </div>
             )}
           </div>
 
-          <div style={{ display: 'grid', gap: 8 }}>
-            <Switch
-              checked={isRequired}
-              onChange={setIsRequired}
-              label={t(
-                'اختيار إجباري على الكاشير (يفتح نافذة الاختيار تلقائياً عند طلب الصنف)',
-                'Required selection (auto-prompts Cashier on tap)',
-              )}
-            />
-            <Switch checked={isActive} onChange={setIsActive} label={t('تفعيل المجموعة', 'Active')} />
-          </div>
-
-          <div style={{ display: 'grid', gap: 8 }}>
+          <div style={{ display: 'grid', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong>{t('خيارات الإضافة *', 'Add-on Options *')}</strong>
               <Button size="compact" variant="secondary" icon="plus" onClick={addOptionRow}>
@@ -533,60 +584,13 @@ export function ModifiersManagerSection({
               );
             })}
           </div>
-
-          {categories.length > 0 && (
-            <div>
-              <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                {t('تطبيق على فئات كاملة (اختياري)', 'Attach to Whole Categories (Optional)')}
-              </div>
-              <div className="own-branch-checks">
-                {categories.map((c) => (
-                  <label key={c.id} className="own-check-pill">
-                    <input
-                      type="checkbox"
-                      checked={linkedCats.includes(c.id)}
-                      onChange={(e) =>
-                        setLinkedCats((prev) =>
-                          e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
-                        )
-                      }
-                    />
-                    <span>{c.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {products.length > 0 && (
-            <div>
-              <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                {t('أو تطبيق على أصناف محددة (اختياري)', 'Or Attach to Specific Products (Optional)')}
-              </div>
-              <div className="own-branch-checks" style={{ maxHeight: 150, overflowY: 'auto' }}>
-                {products.map((p) => (
-                  <label key={p.id} className="own-check-pill">
-                    <input
-                      type="checkbox"
-                      checked={linkedProds.includes(p.id)}
-                      onChange={(e) =>
-                        setLinkedProds((prev) =>
-                          e.target.checked ? [...prev, p.id] : prev.filter((id) => id !== p.id),
-                        )
-                      }
-                    />
-                    <span>{p.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </Dialog>
 
       <Dialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
+        size="sm"
         title={t('حذف مجموعة الإضافات', 'Delete Add-on Group')}
         footer={
           <>

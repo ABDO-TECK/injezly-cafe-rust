@@ -132,7 +132,7 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.20",
+        "0.2.0-beta.21",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   AppShell,
   Badge,
+  Button,
   StatCard,
   Surface,
   type NavItem,
 } from '../components/iids';
-import { type UserRole } from '../lib/api';
+import { apiClient, type NodeInfoPayload, type UserRole } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeState, appRealtime } from '../lib/realtime';
@@ -87,7 +88,27 @@ export function RoleWorkspacePage() {
 
   const [activeNav, setActiveNav] = useState('overview');
   const [loggingOut, setLoggingOut] = useState(false);
+  const [nodeInfo, setNodeInfo] = useState<NodeInfoPayload | null>(null);
+  const [portBannerDismissed, setPortBannerDismissed] = useState(false);
   const wsState = useRealtimeState();
+
+  useEffect(() => {
+    if (!user || (user.role !== 'owner' && user.role !== 'branch_manager' && user.role !== 'cashier')) {
+      return;
+    }
+    let active = true;
+    void apiClient
+      .getNodeInfo()
+      .then((info) => {
+        if (active) setNodeInfo(info);
+      })
+      .catch(() => {
+        // ignore non-critical node probe failures
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.role]);
 
   const navItems = useMemo(() => {
     if (!user) return [];
@@ -185,6 +206,34 @@ export function RoleWorkspacePage() {
       logoutLabel={t('خروج', 'Logout')}
       logoutLoading={loggingOut}
     >
+      {nodeInfo &&
+        nodeInfo.preferred_port &&
+        nodeInfo.bind_port !== nodeInfo.preferred_port &&
+        !portBannerDismissed && (
+          <div style={{ marginBottom: 12 }}>
+            <Alert
+              tone="warn"
+              title={t(
+                `يعمل النظام الآن على المنفذ ${nodeInfo.bind_port} بدلاً من ${nodeInfo.preferred_port}`,
+                `Server running on port ${nodeInfo.bind_port} instead of ${nodeInfo.preferred_port}`,
+              )}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <span>
+                  {t(
+                    `البورت الافتراضي (${nodeInfo.preferred_port}) مستخدم من برنامج آخر. استخدم الرابط التالي على شاشة الباريستا والأجهزة الفرعية: `,
+                    `Default port (${nodeInfo.preferred_port}) is occupied by another app. Use this URL on Kitchen/Waiter devices: `,
+                  )}
+                  <strong dir="ltr">{nodeInfo.lan_urls[0] ?? `http://127.0.0.1:${nodeInfo.bind_port}`}</strong>
+                </span>
+                <Button size="compact" variant="secondary" onClick={() => setPortBannerDismissed(true)}>
+                  {t('إخفاء', 'Dismiss')}
+                </Button>
+              </div>
+            </Alert>
+          </div>
+        )}
+
       {!hideOuterHead && (
         <div className="ids-page-head">
           <div>
@@ -201,7 +250,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.20'}
+              {health?.version ?? 'v0.2.0-beta.21'}
             </Badge>
           </div>
         </div>

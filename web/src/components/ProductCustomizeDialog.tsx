@@ -179,6 +179,7 @@ export function ProductCustomizeDialog({
     <Dialog
       open={open && Boolean(product)}
       onClose={onClose}
+      size="lg"
       title={
         product
           ? mode === 'edit'

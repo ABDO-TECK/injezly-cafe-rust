@@ -215,37 +215,116 @@ async fn is_loopback_port_shadowed(port: u16) -> bool {
     )
 }
 
+async fn probe_loopback_injezly_health(port: u16) -> bool {
+    let probe = async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .ok()?;
+        let req = format!(
+            "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.ok()?;
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.ok()?;
+        let text = String::from_utf8_lossy(&buf);
+        Some(
+            text.lines()
+                .any(|l| l.trim().to_ascii_lowercase().starts_with("x-injezly-instance-id:")),
+        )
+    };
+    matches!(
+        tokio::time::timeout(Duration::from_millis(250), probe).await,
+        Ok(Some(true))
+    )
+}
+
 async fn bind_smart_listener(
     bind_host: &str,
     preferred_port: u16,
     data_dir: &Path,
 ) -> Result<(tokio::net::TcpListener, u16), std::io::Error> {
-    let mut candidates = Vec::with_capacity(5);
+    let mut last_err: Option<std::io::Error> = None;
+
     if preferred_port != 0 {
-        candidates.push(preferred_port);
-    }
-    for fallback in [18080u16, 28080, 38080, 0] {
-        if !candidates.contains(&fallback) {
-            candidates.push(fallback);
+        for attempt in 0..12 {
+            let shadowed =
+                bind_host == "0.0.0.0" && is_loopback_port_shadowed(preferred_port).await;
+            if shadowed {
+                let is_previous_injezly = probe_loopback_injezly_health(preferred_port).await;
+                let msg = format!(
+                    "Port 127.0.0.1:{preferred_port} occupied (attempt {}/12, injezly_instance={is_previous_injezly})",
+                    attempt + 1
+                );
+                embedded_pg::append_boot_log(data_dir, &msg);
+                last_err = Some(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    format!("127.0.0.1:{preferred_port} occupied by another process"),
+                ));
+                if !is_previous_injezly && attempt >= 1 {
+                    // Third-party service holds the preferred port permanently; switch deterministically.
+                    break;
+                }
+                if attempt < 11 {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    continue;
+                }
+                break;
+            }
+
+            let addr_str = format!("{bind_host}:{preferred_port}");
+            let addr: SocketAddr = addr_str.parse().map_err(|err| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("Invalid bind address {addr_str}: {err}"),
+                )
+            })?;
+
+            match tokio::net::TcpListener::bind(addr).await {
+                Ok(listener) => {
+                    let bound_port = listener
+                        .local_addr()
+                        .map(|a| a.port())
+                        .unwrap_or(preferred_port);
+                    return Ok((listener, bound_port));
+                }
+                Err(err) => {
+                    embedded_pg::append_boot_log(
+                        data_dir,
+                        &format!(
+                            "Preferred port bind {addr} attempt {}/12 failed: {err}",
+                            attempt + 1
+                        ),
+                    );
+                    let retryable = err.kind() == std::io::ErrorKind::AddrInUse;
+                    last_err = Some(err);
+                    if retryable && attempt < 11 {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        continue;
+                    }
+                    break;
+                }
+            }
         }
     }
 
-    let mut last_err: Option<std::io::Error> = None;
-    for port in candidates {
-        if port != 0 && bind_host == "0.0.0.0" && is_loopback_port_shadowed(port).await {
+    // Deterministic fixed fallback ports only (never ephemeral port 0 so LAN URLs stay predictable).
+    for fallback in [18080u16, 28080, 38080] {
+        if fallback == preferred_port {
+            continue;
+        }
+        if bind_host == "0.0.0.0" && is_loopback_port_shadowed(fallback).await {
             let msg = format!(
-                "Port 127.0.0.1:{port} is already occupied by another process (port shadow detected); trying next candidate port"
+                "Fallback port 127.0.0.1:{fallback} is already occupied; trying next fixed candidate"
             );
             embedded_pg::append_boot_log(data_dir, &msg);
-            tracing::warn!("{msg}");
             last_err = Some(std::io::Error::new(
                 std::io::ErrorKind::AddrInUse,
-                format!("127.0.0.1:{port} shadowed by another process"),
+                format!("127.0.0.1:{fallback} occupied"),
             ));
             continue;
         }
 
-        let addr_str = format!("{bind_host}:{port}");
+        let addr_str = format!("{bind_host}:{fallback}");
         let addr: SocketAddr = addr_str.parse().map_err(|err| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -255,7 +334,7 @@ async fn bind_smart_listener(
 
         match tokio::net::TcpListener::bind(addr).await {
             Ok(listener) => {
-                let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+                let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(fallback);
                 return Ok((listener, bound_port));
             }
             Err(err) => {
@@ -503,7 +582,8 @@ fn spawn_embedded_server(ctx: EmbeddedServerContext) {
             .with_update_paths(install_dir, runtime.data_dir.join("updates"))
             .with_restart_trigger(restart_tx_slot)
             .with_html_printer(html_printer)
-            .with_node_meta("desktop-master", runtime.bind_host.clone(), active_port);
+            .with_node_meta("desktop-master", runtime.bind_host.clone(), active_port)
+            .with_preferred_port(runtime.preferred_port);
 
             if db_error.is_some() {
                 let code = db_error_code

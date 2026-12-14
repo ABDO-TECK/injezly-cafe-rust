@@ -110,8 +110,10 @@ export function CatalogManagerPanel({
   const [prodUseVariants, setProdUseVariants] = useState(false);
   const [prodAvailable, setProdAvailable] = useState(true);
   const [prodReqBarista, setProdReqBarista] = useState(true);
+  const [prodStockMode, setProdStockMode] = useState<'none' | 'direct' | 'recipe'>('direct');
+  const [customSingleDeduction, setCustomSingleDeduction] = useState(false);
+  const [activeRecipeVariantIdx, setActiveRecipeVariantIdx] = useState(0);
   const [prodStockUnit, setProdStockUnit] = useState('piece');
-  const [prodTrackInventory, setProdTrackInventory] = useState(true);
   const [prodSellByWeight, setProdSellByWeight] = useState(false);
   const [prodSharedStock, setProdSharedStock] = useState(false);
   const [prodBranches, setProdBranches] = useState<number[]>([]);
@@ -182,6 +184,34 @@ export function CatalogManagerPanel({
       }
     }
     return any ? Math.round(total * 100) / 100 : null;
+  }
+
+  function estimateRecipeRowServings(rec: RecipeDraftRow): number | null {
+    const qty = Number(rec.quantity);
+    if (!(qty > 0)) return null;
+    const mat = uniqueMaterials.find((m) => String(m.material_id) === rec.material_id);
+    if (!mat) return null;
+    const neededInMat = convertUnitQty(qty, rec.unit, mat.unit);
+    if (neededInMat == null || !(neededInMat > 0)) return null;
+    return Math.floor(Math.max(0, mat.quantity) / neededInMat);
+  }
+
+  function estimateRecipeCapacity(recipes: RecipeDraftRow[]): {
+    maxServings: number | null;
+    limitingName: string | null;
+  } {
+    let minSrv: number | null = null;
+    let limitName: string | null = null;
+    for (const r of recipes) {
+      const srv = estimateRecipeRowServings(r);
+      if (srv === null) continue;
+      const mat = uniqueMaterials.find((m) => String(m.material_id) === r.material_id);
+      if (minSrv === null || srv < minSrv) {
+        minSrv = srv;
+        limitName = mat?.name ?? null;
+      }
+    }
+    return { maxServings: minSrv, limitingName: limitName };
   }
 
   async function handleSaveQuickMaterial() {
@@ -417,8 +447,10 @@ export function CatalogManagerPanel({
     setProdUseVariants(false);
     setProdAvailable(true);
     setProdReqBarista(true);
+    setProdStockMode('direct');
+    setCustomSingleDeduction(false);
+    setActiveRecipeVariantIdx(0);
     setProdStockUnit('piece');
-    setProdTrackInventory(true);
     setProdSellByWeight(false);
     setProdSharedStock(false);
     setProdBranches(mode === 'owner' && branchId ? [branchId] : []);
@@ -459,8 +491,10 @@ export function CatalogManagerPanel({
     setProdAvailable(p.availability);
     setProdReqBarista(p.requires_barista ?? true);
     const unitCode = p.stock_unit || 'piece';
+    const hasAnyRecipes = p.variants.some((v) => (v.recipes?.length ?? 0) > 0);
+    setProdStockMode(!(p.track_inventory ?? true) ? 'none' : hasAnyRecipes ? 'recipe' : 'direct');
+    setActiveRecipeVariantIdx(0);
     setProdStockUnit(unitCode);
-    setProdTrackInventory(p.track_inventory ?? true);
     setProdSellByWeight(p.sell_by_weight ?? false);
     setProdSharedStock(p.shared_product_stock ?? false);
     setProdBranches(p.branch_ids);
@@ -468,6 +502,13 @@ export function CatalogManagerPanel({
     setQuickMatOpen(false);
 
     const firstVar = p.variants[0];
+    setCustomSingleDeduction(
+      Boolean(
+        firstVar &&
+          (firstVar.stock_deduction_qty !== 1 ||
+            (firstVar.stock_deduction_unit && firstVar.stock_deduction_unit !== unitCode)),
+      ),
+    );
     setSingleDeductionQty(String(firstVar?.stock_deduction_qty ?? 1));
     setSingleDeductionUnit(firstVar?.stock_deduction_unit || unitCode);
     setSingleRecipes(
@@ -513,6 +554,29 @@ export function CatalogManagerPanel({
       return;
     }
 
+    const isRecipeMode = prodStockMode === 'recipe';
+    const isDirectMode = prodStockMode === 'direct';
+    const resolvedTrackInventory = prodStockMode !== 'none';
+    const resolvedStockUnit = isRecipeMode ? 'cup' : prodStockUnit;
+    const resolvedSellByWeight = isDirectMode ? prodSellByWeight : false;
+    const resolvedSharedStock = isDirectMode && prodUseVariants ? prodSharedStock : false;
+
+    if (isRecipeMode) {
+      const hasAnyValidRecipe = prodUseVariants
+        ? prodVariants.some((v) => toRecipeInputs(v.recipes).length > 0)
+        : toRecipeInputs(singleRecipes).length > 0;
+      if (!hasAnyValidRecipe) {
+        pushToast(
+          t(
+            'أضف مكوّناً خاماً واحداً على الأقل للوصفة أو غيّر الوضع إلى "رصيد مباشر" أو "بدون تتبع"',
+            'Add at least one raw ingredient or switch stock mode',
+          ),
+          'warn',
+        );
+        return;
+      }
+    }
+
     const validVariants = prodUseVariants
       ? prodVariants
           .filter((v) => v.size.trim())
@@ -521,9 +585,9 @@ export function CatalogManagerPanel({
             size: v.size.trim(),
             price: v.price || '0',
             cost_price: v.cost_price.trim() || null,
-            stock_deduction_qty: Number(v.stock_deduction_qty) > 0 ? v.stock_deduction_qty : '1',
-            stock_deduction_unit: v.stock_deduction_unit || prodStockUnit,
-            recipes: toRecipeInputs(v.recipes),
+            stock_deduction_qty: isDirectMode && Number(v.stock_deduction_qty) > 0 ? v.stock_deduction_qty : '1',
+            stock_deduction_unit: isDirectMode ? (v.stock_deduction_unit || resolvedStockUnit) : resolvedStockUnit,
+            recipes: isRecipeMode ? toRecipeInputs(v.recipes) : [],
           }))
       : [
           {
@@ -531,9 +595,15 @@ export function CatalogManagerPanel({
             size: 'قياسي',
             price: prodPrice || '0',
             cost_price: prodCostPrice.trim() || null,
-            stock_deduction_qty: Number(singleDeductionQty) > 0 ? singleDeductionQty : '1',
-            stock_deduction_unit: singleDeductionUnit || prodStockUnit,
-            recipes: toRecipeInputs(singleRecipes),
+            stock_deduction_qty:
+              isDirectMode && customSingleDeduction && Number(singleDeductionQty) > 0
+                ? singleDeductionQty
+                : '1',
+            stock_deduction_unit:
+              isDirectMode && customSingleDeduction
+                ? (singleDeductionUnit || resolvedStockUnit)
+                : resolvedStockUnit,
+            recipes: isRecipeMode ? toRecipeInputs(singleRecipes) : [],
           },
         ];
 
@@ -553,10 +623,10 @@ export function CatalogManagerPanel({
         use_variants: prodUseVariants,
         availability: prodAvailable,
         requires_barista: prodReqBarista,
-        stock_unit: prodStockUnit,
-        track_inventory: prodTrackInventory,
-        sell_by_weight: prodSellByWeight,
-        shared_product_stock: prodSharedStock,
+        stock_unit: resolvedStockUnit,
+        track_inventory: resolvedTrackInventory,
+        sell_by_weight: resolvedSellByWeight,
+        shared_product_stock: resolvedSharedStock,
         modifier_group_ids: prodModGroups,
         variants: validVariants,
       };
@@ -1052,10 +1122,11 @@ export function CatalogManagerPanel({
         </div>
       </Dialog>
 
-      {/* Product Create/Edit Modal with Measurement Units, Shared Stock, and Variant Recipes */}
+      {/* Product Create/Edit Modal (Landscape 2-Column with 3-Mode Guided Stock & Recipe Builder) */}
       <Dialog
         open={prodModalOpen}
         onClose={() => setProdModalOpen(false)}
+        size="xl"
         title={
           editingProduct
             ? t(`تعديل الصنف: ${editingProduct.name}`, `Edit Product: ${editingProduct.name}`)
@@ -1072,165 +1143,479 @@ export function CatalogManagerPanel({
           </>
         }
       >
-        <div className="mgr-form-grid" style={{ maxHeight: '72vh', overflowY: 'auto', paddingInlineEnd: 4 }}>
-          <Input
-            label={t('اسم المنتج *', 'Product Name *')}
-            value={prodName}
-            onChange={(e) => setProdName(e.target.value)}
-          />
+        {(() => {
+          const safeVarIdx = Math.min(activeRecipeVariantIdx, Math.max(0, prodVariants.length - 1));
+          const activeVariant = prodVariants[safeVarIdx];
+          const activeRecipes = prodUseVariants ? (activeVariant?.recipes ?? []) : singleRecipes;
+          const activeRecipeTarget: 'single' | number = prodUseVariants ? safeVarIdx : 'single';
+          const estActiveCost = estimateRecipeCost(activeRecipes);
+          const capacityInfo = estimateRecipeCapacity(activeRecipes);
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <Select
-              label={t('الفئة', 'Category')}
-              value={prodCategoryId}
-              onChange={(e) => setProdCategoryId(e.target.value)}
-              options={[
-                { value: '', label: t('بدون فئة', 'No Category') },
-                ...catalog.categories.map((c) => ({ value: String(c.id), label: c.name })),
-              ]}
-            />
-            <Select
-              label={t('وحدة قياس المخزون', 'Stock Unit')}
-              value={prodStockUnit}
-              onChange={(e) => setProdStockUnit(e.target.value)}
-              options={unitOptions}
-            />
-          </div>
+          function updateActiveRecipes(updater: (prev: RecipeDraftRow[]) => RecipeDraftRow[]) {
+            if (prodUseVariants) {
+              setProdVariants((prev) =>
+                prev.map((item, idx) =>
+                  idx === safeVarIdx ? { ...item, recipes: updater(item.recipes) } : item,
+                ),
+              );
+            } else {
+              setSingleRecipes(updater);
+            }
+          }
 
-          <Input
-            label={t('وصف الصنف (اختياري)', 'Description (Optional)')}
-            value={prodDesc}
-            onChange={(e) => setProdDesc(e.target.value)}
-          />
-
-          <div
-            style={{
-              display: 'grid',
-              gap: 8,
-              padding: 10,
-              borderRadius: 10,
-              border: '1px solid var(--ids-border)',
-              background: 'var(--ids-raised)',
-            }}
-          >
-            <Switch
-              checked={prodAvailable}
-              onChange={setProdAvailable}
-              label={t('متاح للبيع', 'Available for Sale')}
-            />
-            <Switch
-              checked={prodReqBarista}
-              onChange={setProdReqBarista}
-              label={t('يرسل لشاشة الباريستا / المطبخ', 'Send to Barista / Kitchen KDS')}
-            />
-            <Switch
-              checked={prodTrackInventory}
-              onChange={setProdTrackInventory}
-              label={t('تتبع وخصم من المخزون عند البيع', 'Track & Deduct Inventory on Sale')}
-            />
-            <Switch
-              checked={prodSellByWeight}
-              onChange={setProdSellByWeight}
-              label={t(
-                'البيع بالوزن أو الكمية العشرية في الكاشير (مثل 0.25 كجم / 0.5 لتر)',
-                'Sell by Weight / Decimal Quantity in POS (e.g. 0.25 kg)',
-              )}
-            />
-            <Switch
-              checked={prodUseVariants}
-              onChange={setProdUseVariants}
-              label={t('تفعيل الأحجام المتعددة (صغير / وسط / كبير...)', 'Enable Multiple Sizes / Variants')}
-            />
-            {prodUseVariants && (
-              <Switch
-                checked={prodSharedStock}
-                onChange={setProdSharedStock}
-                label={t(
-                  'مخزون مشترك واحد لكل الأحجام (مثال: كمية بن بالكيلو تخصم لكل كوب حسب حجمه)',
-                  'Shared Stock Across All Sizes (e.g. Beans in kg deducted per cup size)',
-                )}
-              />
-            )}
-          </div>
-
-          {!prodUseVariants ? (
-            <div
-              style={{
-                display: 'grid',
-                gap: 10,
-                padding: 12,
-                borderRadius: 10,
-                border: '1px solid var(--ids-border)',
-              }}
-            >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <Input
-                  label={
-                    prodSellByWeight
-                      ? t(`سعر البيع لكل ${getUnitDef(prodStockUnit).label_ar}`, `Price per ${getUnitDef(prodStockUnit).label_en}`)
-                      : t('سعر البيع', 'Selling Price')
-                  }
-                  type="number"
-                  step="0.01"
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  dir="ltr"
-                />
-                <Input
-                  label={t('التكلفة (اختياري)', 'Cost Price (Optional)')}
-                  type="number"
-                  step="0.01"
-                  value={prodCostPrice}
-                  onChange={(e) => setProdCostPrice(e.target.value)}
-                  dir="ltr"
-                />
-              </div>
-
-              {prodTrackInventory && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          return (
+            <div className="ids-dialog-split">
+              {/* Column 1: Basic Info, Sizes/Pricing, Add-ons & Branches */}
+              <div style={{ display: 'grid', gap: 12 }}>
+                <div className="ids-form-2">
                   <Input
-                    label={t('كمية الخصم لكل عملية بيع', 'Stock Deducted Per Sale')}
-                    type="number"
-                    step="any"
-                    min="0.001"
-                    value={singleDeductionQty}
-                    onChange={(e) => setSingleDeductionQty(e.target.value)}
-                    dir="ltr"
+                    label={t('اسم المنتج *', 'Product Name *')}
+                    placeholder={t('مثال: فلات وايت، شاي بالنعناع...', 'e.g. Flat White, Tea...')}
+                    value={prodName}
+                    onChange={(e) => setProdName(e.target.value)}
                   />
                   <Select
-                    label={t('وحدة الخصم', 'Deduction Unit')}
-                    value={singleDeductionUnit}
-                    onChange={(e) => setSingleDeductionUnit(e.target.value)}
-                    options={compatUnitOptions}
+                    label={t('الفئة', 'Category')}
+                    value={prodCategoryId}
+                    onChange={(e) => setProdCategoryId(e.target.value)}
+                    options={[
+                      { value: '', label: t('بدون فئة', 'No Category') },
+                      ...catalog.categories.map((c) => ({ value: String(c.id), label: c.name })),
+                    ]}
                   />
                 </div>
-              )}
 
-              {prodTrackInventory && (() => {
-                const estCost = estimateRecipeCost(singleRecipes);
-                return (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gap: 8,
-                      marginTop: 4,
-                      padding: 10,
-                      borderRadius: 10,
-                      border: '1px dashed var(--ids-border)',
-                      background: 'var(--ids-surface)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Input
+                  label={t('وصف الصنف (اختياري)', 'Description (Optional)')}
+                  value={prodDesc}
+                  onChange={(e) => setProdDesc(e.target.value)}
+                />
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 14,
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    border: '1px solid var(--ids-border)',
+                    background: 'var(--ids-raised)',
+                  }}
+                >
+                  <Switch
+                    checked={prodAvailable}
+                    onChange={setProdAvailable}
+                    label={t('متاح للبيع', 'Available for Sale')}
+                  />
+                  <Switch
+                    checked={prodReqBarista}
+                    onChange={setProdReqBarista}
+                    label={t('يرسل لشاشة الباريستا / المطبخ', 'Send to Kitchen / Barista')}
+                  />
+                </div>
+
+                {/* Single vs Multi Size Switcher */}
+                <div style={{ display: 'grid', gap: 10, padding: 12, borderRadius: 10, border: '1px solid var(--ids-border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13.5 }}>{t('الأحجام والأسعار', 'Sizes & Pricing')}</strong>
+                    <div className="ids-tabs">
+                      <Button
+                        size="compact"
+                        variant={!prodUseVariants ? 'primary' : 'secondary'}
+                        onClick={() => setProdUseVariants(false)}
+                      >
+                        {t('حجم واحد قياسي', 'Single Size')}
+                      </Button>
+                      <Button
+                        size="compact"
+                        variant={prodUseVariants ? 'primary' : 'secondary'}
+                        onClick={() => setProdUseVariants(true)}
+                      >
+                        {t('أحجام متعددة', 'Multiple Sizes')}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {!prodUseVariants ? (
+                    <div className="ids-form-2">
+                      <Input
+                        label={
+                          prodStockMode === 'direct' && prodSellByWeight
+                            ? t(`سعر البيع لكل ${getUnitDef(prodStockUnit).label_ar}`, `Price per ${getUnitDef(prodStockUnit).label_en}`)
+                            : t('سعر البيع', 'Selling Price')
+                        }
+                        type="number"
+                        step="0.01"
+                        value={prodPrice}
+                        onChange={(e) => setProdPrice(e.target.value)}
+                        dir="ltr"
+                      />
                       <div>
-                        <strong style={{ fontSize: 13 }}>
-                          {t('مكونات المنتج (الوصفة - اختياري)', 'Product Ingredients / Recipe (Optional)')}
-                        </strong>
-                        {estCost !== null && (
-                          <span className="ids-muted ids-num" style={{ fontSize: 12, marginInlineStart: 8 }}>
-                            · {t('التكلفة التقديرية للمكونات:', 'Est. cost:')} {estCost.toFixed(2)}
-                          </span>
+                        <Input
+                          label={t('التكلفة (اختياري)', 'Cost Price (Optional)')}
+                          type="number"
+                          step="0.01"
+                          value={prodCostPrice}
+                          onChange={(e) => setProdCostPrice(e.target.value)}
+                          dir="ltr"
+                        />
+                        {prodStockMode === 'recipe' && estActiveCost !== null && (
+                          <button
+                            type="button"
+                            className="ids-link-btn"
+                            style={{ fontSize: 11, marginTop: 4 }}
+                            onClick={() => setProdCostPrice(estActiveCost.toFixed(2))}
+                          >
+                            {t(`استخدام تكلفة المكونات (${estActiveCost.toFixed(2)})`, `Apply recipe cost (${estActiveCost.toFixed(2)})`)}
+                          </button>
                         )}
                       </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      {prodVariants.map((v, vIdx) => (
+                        <div
+                          key={vIdx}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: '1.2fr 0.9fr 0.9fr auto',
+                            gap: 8,
+                            alignItems: 'end',
+                            padding: 8,
+                            borderRadius: 8,
+                            background: 'var(--ids-raised)',
+                            border: '1px solid var(--ids-border)',
+                          }}
+                        >
+                          <Input
+                            label={t('الحجم', 'Size')}
+                            placeholder={t('صغير / كبير...', 'Small / Large...')}
+                            value={v.size}
+                            onChange={(e) =>
+                              setProdVariants((prev) =>
+                                prev.map((item, i) => (i === vIdx ? { ...item, size: e.target.value } : item)),
+                              )
+                            }
+                          />
+                          <Input
+                            label={t('السعر', 'Price')}
+                            type="number"
+                            step="0.01"
+                            value={v.price}
+                            onChange={(e) =>
+                              setProdVariants((prev) =>
+                                prev.map((item, i) => (i === vIdx ? { ...item, price: e.target.value } : item)),
+                              )
+                            }
+                            dir="ltr"
+                          />
+                          <Input
+                            label={t('التكلفة', 'Cost')}
+                            type="number"
+                            step="0.01"
+                            value={v.cost_price}
+                            onChange={(e) =>
+                              setProdVariants((prev) =>
+                                prev.map((item, i) => (i === vIdx ? { ...item, cost_price: e.target.value } : item)),
+                              )
+                            }
+                            dir="ltr"
+                          />
+                          {prodVariants.length > 1 && (
+                            <Button
+                              size="compact"
+                              variant="danger"
+                              icon="trash"
+                              onClick={() => setProdVariants((prev) => prev.filter((_, i) => i !== vIdx))}
+                            >
+                              {t('حذف', 'Del')}
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                      <div>
+                        <Button
+                          size="compact"
+                          variant="secondary"
+                          icon="plus"
+                          onClick={() =>
+                            setProdVariants((prev) => [
+                              ...prev,
+                              {
+                                size: '',
+                                price: '0',
+                                cost_price: '',
+                                stock_deduction_qty: '1',
+                                stock_deduction_unit: compatibleProdUnits[0]?.code ?? prodStockUnit,
+                                recipes: [],
+                              },
+                            ])
+                          }
+                        >
+                          {t('إضافة حجم جديد', 'Add Size')}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {modifierGroups.length > 0 && (
+                  <div>
+                    <div className="ids-field-label" style={{ marginBottom: 6 }}>
+                      {t('مجموعات الإضافات المرتبطة (اختياري)', 'Attached Add-ons (Optional)')}
+                    </div>
+                    <div className="own-branch-checks">
+                      {modifierGroups.map((mg) => {
+                        const inherited = prodCategoryId
+                          ? mg.category_ids.includes(Number(prodCategoryId))
+                          : false;
+                        const checked = inherited || prodModGroups.includes(mg.id);
+                        return (
+                          <label key={mg.id} className="own-check-pill">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={inherited}
+                              onChange={(e) =>
+                                setProdModGroups((prev) =>
+                                  e.target.checked ? [...prev, mg.id] : prev.filter((id) => id !== mg.id),
+                                )
+                              }
+                            />
+                            <span>
+                              {mg.name}
+                              {inherited ? ` (${t('من الفئة', 'Category')})` : ''}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {mode === 'owner' && branches.length > 0 && (
+                  <div>
+                    <div className="ids-field-label" style={{ marginBottom: 6 }}>
+                      {t('نطاق الفروع (اتركه فارغاً لكل الفروع)', 'Branches (empty = all)')}
+                    </div>
+                    <div className="own-branch-checks">
+                      {branches.map((br) => (
+                        <label key={br.id} className="own-check-pill">
+                          <input
+                            type="checkbox"
+                            checked={prodBranches.includes(br.id)}
+                            onChange={(e) =>
+                              setProdBranches((prev) =>
+                                e.target.checked ? [...prev, br.id] : prev.filter((id) => id !== br.id),
+                              )
+                            }
+                          />
+                          <span>{br.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Column 2: 3-Mode Guided Stock & Ingredients Builder */}
+              <div style={{ display: 'grid', gap: 12 }}>
+                <div style={{ display: 'grid', gap: 8, padding: 12, borderRadius: 10, border: '1px solid var(--ids-border)' }}>
+                  <strong style={{ fontSize: 13.5 }}>
+                    {t('طريقة حساب المخزون عند البيع', 'Inventory & Deduction Mode')}
+                  </strong>
+                  <div className="ids-tabs">
+                    <Button
+                      size="compact"
+                      variant={prodStockMode === 'direct' ? 'primary' : 'secondary'}
+                      onClick={() => setProdStockMode('direct')}
+                    >
+                      {t('رصيد مباشر', 'Direct Stock')}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant={prodStockMode === 'recipe' ? 'primary' : 'secondary'}
+                      onClick={() => setProdStockMode('recipe')}
+                    >
+                      {t('مكونات خام (وصفة)', 'Ingredients (Recipe)')}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant={prodStockMode === 'none' ? 'primary' : 'secondary'}
+                      onClick={() => setProdStockMode('none')}
+                    >
+                      {t('بدون تتبع', 'No Tracking')}
+                    </Button>
+                  </div>
+
+                  {prodStockMode === 'none' && (
+                    <Alert tone="info">
+                      {t(
+                        'لا يتم خصم أي رصيد من المخزون عند بيع هذا الصنف (مناسب للإضافات الخدمية أو الأصناف المفتوحة).',
+                        'No inventory is tracked or deducted when selling this item.',
+                      )}
+                    </Alert>
+                  )}
+
+                  {prodStockMode === 'direct' && (
+                    <div style={{ display: 'grid', gap: 10, marginTop: 4 }}>
+                      <p className="ids-muted" style={{ margin: 0, fontSize: 12 }}>
+                        {t(
+                          'مناسب للمنتجات الجاهزة (علبة/قطعة) أو البيع بالوزن أو بُن يُخزَّن بالكيلو ويُخصم بالجرام.',
+                          'For ready items (pack/bottle), weight sales (kg), or shared bulk stock deducted per size.',
+                        )}
+                      </p>
+                      <Select
+                        label={t('وحدة تخزين الصنف في المخزون', 'Inventory Storage Unit')}
+                        value={prodStockUnit}
+                        onChange={(e) => setProdStockUnit(e.target.value)}
+                        options={unitOptions}
+                      />
+
+                      <div style={{ display: 'grid', gap: 6, padding: 10, borderRadius: 8, background: 'var(--ids-raised)', border: '1px solid var(--ids-border)' }}>
+                        <Switch
+                          checked={prodSellByWeight}
+                          onChange={setProdSellByWeight}
+                          label={t('البيع بالوزن أو الكمية العشرية في الكاشير (مثل 0.25 كجم)', 'Sell by Weight / Decimal in POS')}
+                        />
+                        {prodUseVariants && (
+                          <Switch
+                            checked={prodSharedStock}
+                            onChange={setProdSharedStock}
+                            label={t('مخزون مشترك واحد لكل الأحجام (مثال: بُن بالكيلو لكل الأكواب)', 'Shared Stock Pool Across All Sizes')}
+                          />
+                        )}
+                        {!prodUseVariants && (
+                          <Switch
+                            checked={customSingleDeduction}
+                            onChange={setCustomSingleDeduction}
+                            label={t('تخصيص كمية/وحدة خصم مختلفة لكل بيعة', 'Use Custom Deduction Qty/Unit per Sale')}
+                          />
+                        )}
+                      </div>
+
+                      {!prodUseVariants && customSingleDeduction && (
+                        <div className="ids-form-2">
+                          <Input
+                            label={t('كمية الخصم لكل عملية بيع', 'Qty Deducted per Sale')}
+                            type="number"
+                            step="any"
+                            min="0.001"
+                            value={singleDeductionQty}
+                            onChange={(e) => setSingleDeductionQty(e.target.value)}
+                            dir="ltr"
+                          />
+                          <Select
+                            label={t('وحدة الخصم', 'Deduction Unit')}
+                            value={singleDeductionUnit}
+                            onChange={(e) => setSingleDeductionUnit(e.target.value)}
+                            options={compatUnitOptions}
+                          />
+                        </div>
+                      )}
+
+                      {prodUseVariants && (
+                        <div style={{ display: 'grid', gap: 8 }}>
+                          <div className="ids-field-label">
+                            {t('الكمية المخصومة من المخزون عند بيع كل حجم:', 'Deduction from stock per size:')}
+                          </div>
+                          {prodVariants.map((v, vIdx) => (
+                            <div
+                              key={vIdx}
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: '0.9fr 0.8fr 1fr',
+                                gap: 8,
+                                alignItems: 'end',
+                              }}
+                            >
+                              <div style={{ fontSize: 13, fontWeight: 600, paddingBottom: 8 }}>
+                                {v.size.trim() || `#${vIdx + 1}`}
+                              </div>
+                              <Input
+                                label={t('الكمية', 'Qty')}
+                                type="number"
+                                step="any"
+                                min="0.001"
+                                value={v.stock_deduction_qty}
+                                onChange={(e) =>
+                                  setProdVariants((prev) =>
+                                    prev.map((item, i) =>
+                                      i === vIdx ? { ...item, stock_deduction_qty: e.target.value } : item,
+                                    ),
+                                  )
+                                }
+                                dir="ltr"
+                              />
+                              <Select
+                                label={t('وحدة الخصم', 'Unit')}
+                                value={v.stock_deduction_unit}
+                                onChange={(e) =>
+                                  setProdVariants((prev) =>
+                                    prev.map((item, i) =>
+                                      i === vIdx ? { ...item, stock_deduction_unit: e.target.value } : item,
+                                    ),
+                                  )
+                                }
+                                options={compatUnitOptions}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {prodStockMode === 'recipe' && (
+                    <div style={{ display: 'grid', gap: 10, marginTop: 4 }}>
+                      <p className="ids-muted" style={{ margin: 0, fontSize: 12 }}>
+                        {t(
+                          'مثال (فلات وايت): أضف 18 جم بُن + 180 مل حليب. يخصم النظام المواد الخام تلقائياً ويحسب لك كم كوب متاح للبيع.',
+                          'Example (Flat White): add 18g beans + 180ml milk. Stock and available cups calculate automatically.',
+                        )}
+                      </p>
+
+                      {prodUseVariants && prodVariants.length > 0 && (
+                        <div className="ids-tabs">
+                          {prodVariants.map((v, vIdx) => (
+                            <Button
+                              key={vIdx}
+                              size="compact"
+                              variant={safeVarIdx === vIdx ? 'primary' : 'secondary'}
+                              onClick={() => {
+                                setActiveRecipeVariantIdx(vIdx);
+                                setQuickMatOpen(false);
+                              }}
+                            >
+                              {v.size.trim() || `#${vIdx + 1}`} ({v.recipes.length})
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+
+                      {(capacityInfo.maxServings !== null || estActiveCost !== null) && (
+                        <Alert tone={capacityInfo.maxServings === 0 ? 'warn' : 'good'}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                            {capacityInfo.maxServings !== null && (
+                              <span>
+                                {t('متاح حالياً لتحضير:', 'Can currently make:')}{' '}
+                                <strong className="ids-num">{capacityInfo.maxServings}</strong>{' '}
+                                {t('بيعة', 'servings')}
+                                {capacityInfo.limitingName
+                                  ? ` · ${t('المحدِّد:', 'Limit:')} ${capacityInfo.limitingName}`
+                                  : ''}
+                              </span>
+                            )}
+                            {estActiveCost !== null && (
+                              <span>
+                                {t('تكلفة المكونات:', 'Recipe cost:')}{' '}
+                                <strong className="ids-num">{estActiveCost.toFixed(2)}</strong>
+                              </span>
+                            )}
+                          </div>
+                        </Alert>
+                      )}
+
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {uniqueMaterials.length > 0 && (
                           <Button
@@ -1240,7 +1625,7 @@ export function CatalogManagerPanel({
                             onClick={() => {
                               const firstMat = uniqueMaterials[0];
                               if (!firstMat) return;
-                              setSingleRecipes((prev) => [
+                              updateActiveRecipes((prev) => [
                                 ...prev,
                                 {
                                   material_id: String(firstMat.material_id),
@@ -1250,7 +1635,7 @@ export function CatalogManagerPanel({
                               ]);
                             }}
                           >
-                            {t('إضافة مكون', 'Add Ingredient')}
+                            {t('إضافة مكوّن خام', 'Add Ingredient')}
                           </Button>
                         )}
                         <Button
@@ -1258,412 +1643,116 @@ export function CatalogManagerPanel({
                           variant="ghost"
                           icon="plus"
                           onClick={() => {
-                            setQuickMatTargetVariantIdx('single');
-                            setQuickMatOpen((prev) => !prev || quickMatTargetVariantIdx !== 'single');
+                            setQuickMatTargetVariantIdx(activeRecipeTarget);
+                            setQuickMatOpen(
+                              (prev) => !prev || quickMatTargetVariantIdx !== activeRecipeTarget,
+                            );
                           }}
                         >
                           {t('+ مادة خام جديدة', '+ New Raw Material')}
                         </Button>
                       </div>
-                    </div>
 
-                    {uniqueMaterials.length === 0 && !quickMatOpen && (
-                      <div className="ids-muted" style={{ fontSize: 12 }}>
-                        {t(
-                          'اربط هذا المنتج بمكونات خام (مثل: بُن، حليب، سكر) لخصمها تلقائياً عند كل بيع، أو اضغط "+ مادة خام جديدة" لإضافتها الآن.',
-                          'Optional: link raw materials (e.g. coffee beans, milk) to deduct automatically on each sale.',
-                        )}
-                      </div>
-                    )}
-
-                    {quickMatOpen && quickMatTargetVariantIdx === 'single' && (
-                      <div
-                        style={{
-                          display: 'grid',
-                          gap: 8,
-                          padding: 10,
-                          borderRadius: 8,
-                          border: '1px solid var(--ids-accent)',
-                          background: 'var(--ids-raised)',
-                        }}
-                      >
-                        <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.9fr', gap: 8 }}>
-                          <Input
-                            label={t('اسم المادة الخام *', 'Material Name *')}
-                            placeholder={t('مثال: حليب، بُن، سكر...', 'e.g. Milk, Coffee Beans')}
-                            value={quickMatName}
-                            onChange={(e) => setQuickMatName(e.target.value)}
-                          />
-                          <Select
-                            label={t('وحدة التخزين', 'Unit')}
-                            value={quickMatUnit}
-                            onChange={(e) => setQuickMatUnit(e.target.value)}
-                            options={MEASUREMENT_UNITS.map((u) => ({
-                              value: u.code,
-                              label: isAr ? u.label_ar : u.label_en,
-                            }))}
-                          />
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
-                          <Input
-                            label={t('الرصيد الابتدائي', 'Initial Stock')}
-                            type="number"
-                            step="any"
-                            min="0"
-                            value={quickMatQty}
-                            onChange={(e) => setQuickMatQty(e.target.value)}
-                            dir="ltr"
-                          />
-                          <Input
-                            label={t('تكلفة الوحدة', 'Cost / Unit')}
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={quickMatCost}
-                            onChange={(e) => setQuickMatCost(e.target.value)}
-                            dir="ltr"
-                          />
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            <Button size="compact" variant="primary" loading={savingQuickMat} onClick={() => void handleSaveQuickMaterial()}>
-                              {t('حفظ وإضافة', 'Add')}
-                            </Button>
-                            <Button size="compact" variant="ghost" onClick={() => setQuickMatOpen(false)}>
-                              {t('إغلاق', 'Close')}
-                            </Button>
+                      {quickMatOpen && (
+                        <div
+                          style={{
+                            display: 'grid',
+                            gap: 8,
+                            padding: 10,
+                            borderRadius: 8,
+                            border: '1px solid var(--ids-accent)',
+                            background: 'var(--ids-raised)',
+                          }}
+                        >
+                          <div className="ids-form-2">
+                            <Input
+                              label={t('اسم المادة الخام *', 'Material Name *')}
+                              placeholder={t('مثال: حليب، بُن، سكر...', 'e.g. Milk, Coffee Beans')}
+                              value={quickMatName}
+                              onChange={(e) => setQuickMatName(e.target.value)}
+                            />
+                            <Select
+                              label={t('وحدة التخزين', 'Unit')}
+                              value={quickMatUnit}
+                              onChange={(e) => setQuickMatUnit(e.target.value)}
+                              options={MEASUREMENT_UNITS.map((u) => ({
+                                value: u.code,
+                                label: isAr ? u.label_ar : u.label_en,
+                              }))}
+                            />
                           </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {singleRecipes.map((rec, rIdx) => {
-                      const mat = uniqueMaterials.find((m) => String(m.material_id) === rec.material_id);
-                      const recUnits = compatibleUnits(mat?.unit ?? rec.unit);
-                      return (
-                        <div key={rIdx} style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.7fr 0.9fr auto', gap: 6, alignItems: 'end' }}>
-                          <Select
-                            label={t('المادة الخام', 'Material')}
-                            value={rec.material_id}
-                            onChange={(e) => {
-                              const nextMat = uniqueMaterials.find((m) => String(m.material_id) === e.target.value);
-                              setSingleRecipes((prev) =>
-                                prev.map((item, idx) =>
-                                  idx === rIdx
-                                    ? { ...item, material_id: e.target.value, unit: nextMat?.unit ?? item.unit }
-                                    : item,
-                                ),
-                              );
-                            }}
-                            options={uniqueMaterials.map((m) => ({
-                              value: String(m.material_id),
-                              label: `${m.name} (${unitShortLabel(m.unit, isAr)})`,
-                            }))}
-                          />
-                          <Input
-                            label={t('الكمية', 'Qty')}
-                            type="number"
-                            step="any"
-                            value={rec.quantity}
-                            onChange={(e) =>
-                              setSingleRecipes((prev) =>
-                                prev.map((item, idx) => (idx === rIdx ? { ...item, quantity: e.target.value } : item)),
-                              )
-                            }
-                            dir="ltr"
-                          />
-                          <Select
-                            label={t('الوحدة', 'Unit')}
-                            value={rec.unit}
-                            onChange={(e) =>
-                              setSingleRecipes((prev) =>
-                                prev.map((item, idx) => (idx === rIdx ? { ...item, unit: e.target.value } : item)),
-                              )
-                            }
-                            options={recUnits.map((u) => ({
-                              value: u.code,
-                              label: isAr ? u.symbol_ar : u.symbol_en,
-                            }))}
-                          />
-                          <Button
-                            size="compact"
-                            variant="danger"
-                            icon="trash"
-                            onClick={() => setSingleRecipes((prev) => prev.filter((_, idx) => idx !== rIdx))}
-                          >
-                            {t('حذف', 'Del')}
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong>{t('الأحجام، الأسعار، وحسبة خصم المخزون', 'Variants, Prices & Stock Deduction')}</strong>
-                <Button
-                  size="compact"
-                  variant="secondary"
-                  icon="plus"
-                  onClick={() =>
-                    setProdVariants((prev) => [
-                      ...prev,
-                      {
-                        size: '',
-                        price: '0',
-                        cost_price: '',
-                        stock_deduction_qty: '1',
-                        stock_deduction_unit: compatibleProdUnits[0]?.code ?? prodStockUnit,
-                        recipes: [],
-                      },
-                    ])
-                  }
-                >
-                  {t('حجم جديد', 'Add Size')}
-                </Button>
-              </div>
-
-              {prodVariants.map((v, vIdx) => (
-                <div
-                  key={vIdx}
-                  style={{
-                    padding: 10,
-                    borderRadius: 10,
-                    border: '1px solid var(--ids-border)',
-                    background: 'var(--ids-raised)',
-                    display: 'grid',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.9fr 0.9fr auto', gap: 8, alignItems: 'end' }}>
-                    <Input
-                      label={t('اسم الحجم', 'Size Name')}
-                      placeholder={t('صغير / كبير / علبة...', 'Small / Large...')}
-                      value={v.size}
-                      onChange={(e) =>
-                        setProdVariants((prev) =>
-                          prev.map((item, i) => (i === vIdx ? { ...item, size: e.target.value } : item)),
-                        )
-                      }
-                    />
-                    <Input
-                      label={t('السعر', 'Price')}
-                      type="number"
-                      step="0.01"
-                      value={v.price}
-                      onChange={(e) =>
-                        setProdVariants((prev) =>
-                          prev.map((item, i) => (i === vIdx ? { ...item, price: e.target.value } : item)),
-                        )
-                      }
-                      dir="ltr"
-                    />
-                    <Input
-                      label={t('التكلفة', 'Cost')}
-                      type="number"
-                      step="0.01"
-                      value={v.cost_price}
-                      onChange={(e) =>
-                        setProdVariants((prev) =>
-                          prev.map((item, i) => (i === vIdx ? { ...item, cost_price: e.target.value } : item)),
-                        )
-                      }
-                      dir="ltr"
-                    />
-                    {prodVariants.length > 1 && (
-                      <Button
-                        size="compact"
-                        variant="danger"
-                        icon="trash"
-                        onClick={() => setProdVariants((prev) => prev.filter((_, i) => i !== vIdx))}
-                      >
-                        {t('حذف', 'Del')}
-                      </Button>
-                    )}
-                  </div>
-
-                  {prodTrackInventory && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      <Input
-                        label={t('الكمية المخصومة عند بيع هذا الحجم', 'Qty Deducted on Sale')}
-                        type="number"
-                        step="any"
-                        min="0.001"
-                        value={v.stock_deduction_qty}
-                        onChange={(e) =>
-                          setProdVariants((prev) =>
-                            prev.map((item, i) =>
-                              i === vIdx ? { ...item, stock_deduction_qty: e.target.value } : item,
-                            ),
-                          )
-                        }
-                        dir="ltr"
-                      />
-                      <Select
-                        label={t('وحدة الخصم (مثال: جم بدلاً من كجم)', 'Deduction Unit (e.g. g vs kg)')}
-                        value={v.stock_deduction_unit}
-                        onChange={(e) =>
-                          setProdVariants((prev) =>
-                            prev.map((item, i) =>
-                              i === vIdx ? { ...item, stock_deduction_unit: e.target.value } : item,
-                            ),
-                          )
-                        }
-                        options={compatUnitOptions}
-                      />
-                    </div>
-                  )}
-
-                  {prodTrackInventory && (() => {
-                    const estVarCost = estimateRecipeCost(v.recipes);
-                    return (
-                      <div style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 8, border: '1px dashed var(--ids-border)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span className="ids-muted" style={{ fontSize: 12 }}>
-                            {t('مكونات الحجم (اختياري):', 'Size Ingredients (Optional):')}
-                            {estVarCost !== null ? ` · ${t('التكلفة:', 'Est:')} ${estVarCost.toFixed(2)}` : ''}
-                          </span>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {uniqueMaterials.length > 0 && (
-                              <Button
-                                size="compact"
-                                variant="ghost"
-                                icon="plus"
-                                onClick={() => {
-                                  const firstMat = uniqueMaterials[0];
-                                  if (!firstMat) return;
-                                  setProdVariants((prev) =>
-                                    prev.map((item, i) =>
-                                      i === vIdx
-                                        ? {
-                                            ...item,
-                                            recipes: [
-                                              ...item.recipes,
-                                              {
-                                                material_id: String(firstMat.material_id),
-                                                quantity: '1',
-                                                unit: firstMat.unit,
-                                              },
-                                            ],
-                                          }
-                                        : item,
-                                    ),
-                                  );
-                                }}
-                              >
-                                {t('إضافة مكون', 'Add Ingredient')}
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
+                            <Input
+                              label={t('الرصيد الابتدائي', 'Initial Stock')}
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={quickMatQty}
+                              onChange={(e) => setQuickMatQty(e.target.value)}
+                              dir="ltr"
+                            />
+                            <Input
+                              label={t('تكلفة الوحدة', 'Cost / Unit')}
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={quickMatCost}
+                              onChange={(e) => setQuickMatCost(e.target.value)}
+                              dir="ltr"
+                            />
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <Button size="compact" variant="primary" loading={savingQuickMat} onClick={() => void handleSaveQuickMaterial()}>
+                                {t('حفظ وإضافة', 'Add')}
                               </Button>
-                            )}
-                            <Button
-                              size="compact"
-                              variant="ghost"
-                              icon="plus"
-                              onClick={() => {
-                                setQuickMatTargetVariantIdx(vIdx);
-                                setQuickMatOpen((prev) => !prev || quickMatTargetVariantIdx !== vIdx);
-                              }}
-                            >
-                              {t('+ مادة خام', '+ Raw Material')}
-                            </Button>
+                              <Button size="compact" variant="ghost" onClick={() => setQuickMatOpen(false)}>
+                                {t('إغلاق', 'Close')}
+                              </Button>
+                            </div>
                           </div>
                         </div>
+                      )}
 
-                        {quickMatOpen && quickMatTargetVariantIdx === vIdx && (
+                      {activeRecipes.length === 0 && !quickMatOpen && (
+                        <div className="ids-muted" style={{ fontSize: 12 }}>
+                          {uniqueMaterials.length === 0
+                            ? t('لا توجد مواد خام بعد. اضغط "+ مادة خام جديدة" لإضافة أول مادة الآن.', 'No raw materials yet. Click "+ New Raw Material".')
+                            : t('اضغط "إضافة مكوّن خام" لاختيار المواد المطلوبة لهذا الصنف.', 'Click "Add Ingredient" to pick raw materials.')}
+                        </div>
+                      )}
+
+                      {activeRecipes.map((rec, rIdx) => {
+                        const mat = uniqueMaterials.find((m) => String(m.material_id) === rec.material_id);
+                        const recUnits = compatibleUnits(mat?.unit ?? rec.unit);
+                        const rowCap = estimateRecipeRowServings(rec);
+                        return (
                           <div
+                            key={rIdx}
                             style={{
                               display: 'grid',
-                              gap: 8,
+                              gap: 4,
                               padding: 8,
                               borderRadius: 8,
-                              border: '1px solid var(--ids-accent)',
-                              background: 'var(--ids-surface)',
+                              border: '1px solid var(--ids-border)',
+                              background: 'var(--ids-raised)',
                             }}
                           >
-                            <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.9fr', gap: 8 }}>
-                              <Input
-                                label={t('اسم المادة الخام *', 'Material Name *')}
-                                value={quickMatName}
-                                onChange={(e) => setQuickMatName(e.target.value)}
-                              />
-                              <Select
-                                label={t('الوحدة', 'Unit')}
-                                value={quickMatUnit}
-                                onChange={(e) => setQuickMatUnit(e.target.value)}
-                                options={MEASUREMENT_UNITS.map((u) => ({
-                                  value: u.code,
-                                  label: isAr ? u.label_ar : u.label_en,
-                                }))}
-                              />
-                            </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
-                              <Input
-                                label={t('الرصيد الابتدائي', 'Initial Stock')}
-                                type="number"
-                                step="any"
-                                min="0"
-                                value={quickMatQty}
-                                onChange={(e) => setQuickMatQty(e.target.value)}
-                                dir="ltr"
-                              />
-                              <Input
-                                label={t('تكلفة الوحدة', 'Cost / Unit')}
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                value={quickMatCost}
-                                onChange={(e) => setQuickMatCost(e.target.value)}
-                                dir="ltr"
-                              />
-                              <div style={{ display: 'flex', gap: 4 }}>
-                                <Button size="compact" variant="primary" loading={savingQuickMat} onClick={() => void handleSaveQuickMaterial()}>
-                                  {t('حفظ', 'Add')}
-                                </Button>
-                                <Button size="compact" variant="ghost" onClick={() => setQuickMatOpen(false)}>
-                                  {t('إغلاق', 'Close')}
-                                </Button>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {v.recipes.map((rec, rIdx) => {
-                          const mat = uniqueMaterials.find((m) => String(m.material_id) === rec.material_id);
-                          const recUnits = compatibleUnits(mat?.unit ?? rec.unit);
-                          return (
-                            <div
-                              key={rIdx}
-                              style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.7fr 0.9fr auto', gap: 6, alignItems: 'end' }}
-                            >
+                            <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.7fr 0.9fr auto', gap: 6, alignItems: 'end' }}>
                               <Select
                                 label={t('المادة الخام', 'Material')}
                                 value={rec.material_id}
                                 onChange={(e) => {
-                                  const nextMat = uniqueMaterials.find(
-                                    (m) => String(m.material_id) === e.target.value,
-                                  );
-                                  setProdVariants((prev) =>
-                                    prev.map((item, i) =>
-                                      i === vIdx
-                                        ? {
-                                            ...item,
-                                            recipes: item.recipes.map((r, ri) =>
-                                              ri === rIdx
-                                                ? {
-                                                    ...r,
-                                                    material_id: e.target.value,
-                                                    unit: nextMat?.unit ?? r.unit,
-                                                  }
-                                                : r,
-                                            ),
-                                          }
+                                  const nextMat = uniqueMaterials.find((m) => String(m.material_id) === e.target.value);
+                                  updateActiveRecipes((prev) =>
+                                    prev.map((item, idx) =>
+                                      idx === rIdx
+                                        ? { ...item, material_id: e.target.value, unit: nextMat?.unit ?? item.unit }
                                         : item,
                                     ),
                                   );
                                 }}
                                 options={uniqueMaterials.map((m) => ({
                                   value: String(m.material_id),
-                                  label: `${m.name} (${unitShortLabel(m.unit, isAr)})`,
+                                  label: `${m.name} (${formatQty(m.quantity)} ${unitShortLabel(m.unit, isAr)})`,
                                 }))}
                               />
                               <Input
@@ -1672,17 +1761,8 @@ export function CatalogManagerPanel({
                                 step="any"
                                 value={rec.quantity}
                                 onChange={(e) =>
-                                  setProdVariants((prev) =>
-                                    prev.map((item, i) =>
-                                      i === vIdx
-                                        ? {
-                                            ...item,
-                                            recipes: item.recipes.map((r, ri) =>
-                                              ri === rIdx ? { ...r, quantity: e.target.value } : r,
-                                            ),
-                                          }
-                                        : item,
-                                    ),
+                                  updateActiveRecipes((prev) =>
+                                    prev.map((item, idx) => (idx === rIdx ? { ...item, quantity: e.target.value } : item)),
                                   )
                                 }
                                 dir="ltr"
@@ -1691,17 +1771,8 @@ export function CatalogManagerPanel({
                                 label={t('الوحدة', 'Unit')}
                                 value={rec.unit}
                                 onChange={(e) =>
-                                  setProdVariants((prev) =>
-                                    prev.map((item, i) =>
-                                      i === vIdx
-                                        ? {
-                                            ...item,
-                                            recipes: item.recipes.map((r, ri) =>
-                                              ri === rIdx ? { ...r, unit: e.target.value } : r,
-                                            ),
-                                          }
-                                        : item,
-                                    ),
+                                  updateActiveRecipes((prev) =>
+                                    prev.map((item, idx) => (idx === rIdx ? { ...item, unit: e.target.value } : item)),
                                   )
                                 }
                                 options={recUnits.map((u) => ({
@@ -1713,93 +1784,44 @@ export function CatalogManagerPanel({
                                 size="compact"
                                 variant="danger"
                                 icon="trash"
-                                onClick={() =>
-                                  setProdVariants((prev) =>
-                                    prev.map((item, i) =>
-                                      i === vIdx
-                                        ? { ...item, recipes: item.recipes.filter((_, ri) => ri !== rIdx) }
-                                        : item,
-                                    ),
-                                  )
-                                }
+                                onClick={() => updateActiveRecipes((prev) => prev.filter((_, idx) => idx !== rIdx))}
                               >
                                 {t('حذف', 'Del')}
                               </Button>
                             </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
+                            {mat && (
+                              <div className="ids-muted" style={{ fontSize: 11.5 }}>
+                                {t('الرصيد المتاح:', 'Available:')}{' '}
+                                <strong className="ids-num">
+                                  {formatQty(mat.quantity)} {unitShortLabel(mat.unit, isAr)}
+                                </strong>
+                                {rowCap !== null && (
+                                  <>
+                                    {' · '}
+                                    {t('يكفي لـ', 'Enough for')}{' '}
+                                    <strong className="ids-num">{rowCap}</strong>{' '}
+                                    {t('بيعة', 'servings')}
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-
-          {modifierGroups.length > 0 && (
-            <div>
-              <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                {t('الإضافات الاختيارية المتاحة لهذا الصنف (اختياري)', 'Optional Add-ons Attached to This Product')}
-              </div>
-              <div className="own-branch-checks">
-                {modifierGroups.map((mg) => {
-                  const inherited = prodCategoryId
-                    ? mg.category_ids.includes(Number(prodCategoryId))
-                    : false;
-                  const checked = inherited || prodModGroups.includes(mg.id);
-                  return (
-                    <label key={mg.id} className="own-check-pill">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={inherited}
-                        onChange={(e) =>
-                          setProdModGroups((prev) =>
-                            e.target.checked ? [...prev, mg.id] : prev.filter((id) => id !== mg.id),
-                          )
-                        }
-                      />
-                      <span>
-                        {mg.name}
-                        {inherited ? ` (${t('من الفئة', 'Category')})` : ''}
-                      </span>
-                    </label>
-                  );
-                })}
               </div>
             </div>
-          )}
-
-          {mode === 'owner' && branches.length > 0 && (
-            <div>
-              <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                {t('نطاق الفروع (اتركه فارغاً لتوفيره بكل الفروع)', 'Branches (empty = all branches)')}
-              </div>
-              <div className="own-branch-checks">
-                {branches.map((br) => (
-                  <label key={br.id} className="own-check-pill">
-                    <input
-                      type="checkbox"
-                      checked={prodBranches.includes(br.id)}
-                      onChange={(e) =>
-                        setProdBranches((prev) =>
-                          e.target.checked ? [...prev, br.id] : prev.filter((id) => id !== br.id),
-                        )
-                      }
-                    />
-                    <span>{br.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+          );
+        })()}
       </Dialog>
 
       {/* Delete Category Confirm */}
       <Dialog
         open={Boolean(deleteCatTarget)}
         onClose={() => setDeleteCatTarget(null)}
+        size="sm"
         title={t('تأكيد حذف الفئة', 'Delete Category')}
         footer={
           <>
@@ -1828,6 +1850,7 @@ export function CatalogManagerPanel({
       <Dialog
         open={Boolean(deleteProdTarget)}
         onClose={() => setDeleteProdTarget(null)}
+        size="sm"
         title={t('تأكيد حذف الصنف', 'Delete Product')}
         footer={
           <>

@@ -2308,6 +2308,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       <Dialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
+        size="sm"
         title={t('حذف الطابعة', 'Delete Printer')}
         footer={
           <>

@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl';
+
 export interface DialogProps {
   open: boolean;
   onClose: () => void;
@@ -8,6 +10,7 @@ export interface DialogProps {
   footer?: ReactNode;
   closeLabel?: string;
   className?: string;
+  size?: DialogSize;
 }
 
 export function Dialog({
@@ -18,6 +21,7 @@ export function Dialog({
   footer,
   closeLabel = '✕',
   className,
+  size = 'md',
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -34,7 +38,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={`ids-dialog${className ? ` ${className}` : ''}`}
+      className={`ids-dialog ids-dialog--${size}${className ? ` ${className}` : ''}`}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

@@ -1336,6 +1336,7 @@ export function BranchManagerView({
       <Dialog
         open={addStaffOpen}
         onClose={() => setAddStaffOpen(false)}
+        size="lg"
         title={t('إضافة موظف جديد للفرع', 'Add New Branch Staff')}
         footer={
           <>
@@ -1349,45 +1350,51 @@ export function BranchManagerView({
         }
       >
         <form id="add-staff-form" className="mgr-form-grid" onSubmit={(e) => void handleCreateStaffSubmit(e)}>
-          <Input
-            label={t('الاسم الكامل', 'Full Name')}
-            required
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-          />
-          <Input
-            label={t('اسم المستخدم (للدخول)', 'Username')}
-            required
-            mono
-            value={newUsername}
-            onChange={(e) => setNewUsername(e.target.value)}
-          />
-          <Input
-            label={t('كلمة المرور (8 أحرف فأكثر)', 'Password (min 8 chars)')}
-            type="password"
-            minLength={8}
-            required
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-          />
-          <Select
-            label={t('الدور الوظيفي', 'Role')}
-            options={roleOptions}
-            value={newRole}
-            onChange={(e) => setNewRole(e.target.value as StaffEditableRole)}
-          />
-          <Input
-            label={t('رقم الهاتف (اختياري)', 'Phone (optional)')}
-            mono
-            value={newPhone}
-            onChange={(e) => setNewPhone(e.target.value)}
-          />
-          <Input
-            label={t('البريد الإلكتروني (اختياري)', 'Email (optional)')}
-            type="email"
-            value={newEmail}
-            onChange={(e) => setNewEmail(e.target.value)}
-          />
+          <div className="ids-form-2">
+            <Input
+              label={t('الاسم الكامل', 'Full Name')}
+              required
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <Input
+              label={t('اسم المستخدم (للدخول)', 'Username')}
+              required
+              mono
+              value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value)}
+            />
+          </div>
+          <div className="ids-form-2">
+            <Input
+              label={t('كلمة المرور (8 أحرف فأكثر)', 'Password (min 8 chars)')}
+              type="password"
+              minLength={8}
+              required
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+            <Select
+              label={t('الدور الوظيفي', 'Role')}
+              options={roleOptions}
+              value={newRole}
+              onChange={(e) => setNewRole(e.target.value as StaffEditableRole)}
+            />
+          </div>
+          <div className="ids-form-2">
+            <Input
+              label={t('رقم الهاتف (اختياري)', 'Phone (optional)')}
+              mono
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value)}
+            />
+            <Input
+              label={t('البريد الإلكتروني (اختياري)', 'Email (optional)')}
+              type="email"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+            />
+          </div>
         </form>
       </Dialog>
 
@@ -1395,6 +1402,7 @@ export function BranchManagerView({
       <Dialog
         open={Boolean(editTarget)}
         onClose={() => setEditTarget(null)}
+        size="lg"
         title={editTarget ? `${t('تعديل بيانات:', 'Edit Staff:')} @${editTarget.username}` : ''}
         footer={
           <>
@@ -1408,30 +1416,34 @@ export function BranchManagerView({
         }
       >
         <form id="edit-staff-form" className="mgr-form-grid" onSubmit={(e) => void handleEditStaffSubmit(e)}>
-          <Input
-            label={t('الاسم الكامل', 'Full Name')}
-            required
-            value={editName}
-            onChange={(e) => setEditName(e.target.value)}
-          />
-          <Select
-            label={t('الدور الوظيفي', 'Role')}
-            options={roleOptions}
-            value={editRole}
-            onChange={(e) => setEditRole(e.target.value as StaffEditableRole)}
-          />
-          <Input
-            label={t('رقم الهاتف', 'Phone')}
-            mono
-            value={editPhone}
-            onChange={(e) => setEditPhone(e.target.value)}
-          />
-          <Input
-            label={t('البريد الإلكتروني', 'Email')}
-            type="email"
-            value={editEmail}
-            onChange={(e) => setEditEmail(e.target.value)}
-          />
+          <div className="ids-form-2">
+            <Input
+              label={t('الاسم الكامل', 'Full Name')}
+              required
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+            />
+            <Select
+              label={t('الدور الوظيفي', 'Role')}
+              options={roleOptions}
+              value={editRole}
+              onChange={(e) => setEditRole(e.target.value as StaffEditableRole)}
+            />
+          </div>
+          <div className="ids-form-2">
+            <Input
+              label={t('رقم الهاتف', 'Phone')}
+              mono
+              value={editPhone}
+              onChange={(e) => setEditPhone(e.target.value)}
+            />
+            <Input
+              label={t('البريد الإلكتروني', 'Email')}
+              type="email"
+              value={editEmail}
+              onChange={(e) => setEditEmail(e.target.value)}
+            />
+          </div>
         </form>
       </Dialog>
 
@@ -1473,6 +1485,7 @@ export function BranchManagerView({
       <Dialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
+        size="sm"
         title={t('تأكيد حذف الموظف', 'Confirm Staff Removal')}
         footer={
           <>
@@ -1556,6 +1569,7 @@ export function BranchManagerView({
       <Dialog
         open={Boolean(deleteTableTarget)}
         onClose={() => !tableSubmitting && setDeleteTableTarget(null)}
+        size="sm"
         title={t('تأكيد حذف الطاولة', 'Delete Table')}
         footer={
           <>

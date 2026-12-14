@@ -188,11 +188,17 @@ export function InventoryWorkspacePanel({
     let totalValue = 0;
     for (const item of inventory) {
       if (item.track_inventory) {
-        if (item.quantity <= 0) out += 1;
-        else if (item.quantity <= item.min_stock_level) low += 1;
+        if (item.has_recipe) {
+          const cap = item.available_servings ?? 0;
+          if (cap <= 0) out += 1;
+          else if (cap <= 5) low += 1;
+        } else {
+          if (item.quantity <= 0) out += 1;
+          else if (item.quantity <= item.min_stock_level) low += 1;
+        }
       }
       const unitCost = Number(item.cost_per_unit ?? 0);
-      if (Number.isFinite(unitCost) && unitCost > 0 && item.quantity > 0) {
+      if (Number.isFinite(unitCost) && unitCost > 0 && item.quantity > 0 && !item.has_recipe) {
         totalValue += item.quantity * unitCost;
       }
     }
@@ -217,11 +223,19 @@ export function InventoryWorkspacePanel({
   const filteredInventory = useMemo(() => {
     const q = search.trim().toLowerCase();
     return inventory.filter((item) => {
-      if (stockFilter === 'low' && !(item.quantity > 0 && item.quantity <= item.min_stock_level)) {
-        return false;
+      if (stockFilter === 'low') {
+        if (!item.track_inventory) return false;
+        if (item.has_recipe) {
+          const cap = item.available_servings ?? 0;
+          if (!(cap > 0 && cap <= 5)) return false;
+        } else if (!(item.quantity > 0 && item.quantity <= item.min_stock_level)) {
+          return false;
+        }
       }
-      if (stockFilter === 'out' && item.quantity > 0) {
-        return false;
+      if (stockFilter === 'out') {
+        if (!item.track_inventory) return false;
+        const eff = item.has_recipe ? (item.available_servings ?? 0) : item.quantity;
+        if (eff > 0) return false;
       }
       if (!q) return true;
       return (
@@ -557,13 +571,67 @@ export function InventoryWorkspacePanel({
       key: 'qty',
       header: t('الرصيد الحالي', 'On Hand'),
       numeric: true,
-      render: (r) => (
-        <Badge tone={r.quantity <= 0 ? 'bad' : r.quantity <= r.min_stock_level ? 'warn' : 'good'}>
-          <span className="ids-num">
-            {formatQty(r.quantity)} {unitShortLabel(r.unit, isAr)}
-          </span>
-        </Badge>
-      ),
+      render: (r) => {
+        if (!r.track_inventory) {
+          return <Badge tone="neutral">{t('بدون تتبع', 'Untracked')}</Badge>;
+        }
+        if (r.has_recipe) {
+          return <Badge tone="info">{t('حسب الوصفة', 'Recipe-Based')}</Badge>;
+        }
+        return (
+          <Badge tone={r.quantity <= 0 ? 'bad' : r.quantity <= r.min_stock_level ? 'warn' : 'good'}>
+            <span className="ids-num">
+              {formatQty(r.quantity)} {unitShortLabel(r.unit, isAr)}
+            </span>
+          </Badge>
+        );
+      },
+    },
+    {
+      key: 'capacity',
+      header: t('يكفي لـ (القدرة البيعية)', 'Can Make'),
+      render: (r) => {
+        if (!r.track_inventory || r.available_servings === null || r.available_servings === undefined) {
+          return <span className="ids-muted">{t('غير محدود', 'Unlimited')}</span>;
+        }
+        const cap = r.available_servings;
+        const unitLabel = r.sell_by_weight ? unitShortLabel(r.unit, isAr) : t('بيعة', 'servings');
+        return (
+          <div style={{ display: 'grid', gap: 3 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Badge tone={cap <= 0 ? 'bad' : cap <= 5 ? 'warn' : 'good'}>
+                <span className="ids-num">
+                  {formatQty(cap)} {unitLabel}
+                </span>
+              </Badge>
+              {r.limiting_material_name && (
+                <span className="ids-muted" style={{ fontSize: 11.5 }}>
+                  {t('المحدِّد:', 'Limit:')} <strong>{r.limiting_material_name}</strong>
+                </span>
+              )}
+            </div>
+            {r.has_recipe && r.recipe_components && r.recipe_components.length > 0 && (
+              <div className="ids-muted" style={{ fontSize: 11 }}>
+                {r.recipe_components
+                  .map(
+                    (c) =>
+                      `${c.material_name}: ${formatQty(c.max_servings)} (${formatQty(c.required_qty)} ${unitShortLabel(c.required_unit, isAr)})`,
+                  )
+                  .join(' · ')}
+              </div>
+            )}
+            {!r.has_recipe && !r.sell_by_weight && r.stock_deduction_qty > 0 && (
+              <div className="ids-muted" style={{ fontSize: 11 }}>
+                {t('يخصم', 'Deducts')}{' '}
+                <span className="ids-num">
+                  {formatQty(r.stock_deduction_qty)} {unitShortLabel(r.stock_deduction_unit, isAr)}
+                </span>{' '}
+                {t('لكل بيعة', '/ sale')}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'min',
@@ -590,16 +658,24 @@ export function InventoryWorkspacePanel({
       header: t('إجراءات', 'Actions'),
       render: (r) => (
         <div className="mgr-row-actions">
-          <Button size="compact" variant="primary" onClick={() => openAdjustDialog(r, 'add')}>
-            {t('تعديل رصيد', 'Adjust')}
-          </Button>
-          <Button size="compact" variant="secondary" onClick={() => openMetaDialog(r)}>
-            {t('الوحدة/الحد', 'Meta')}
-          </Button>
-          {mode === 'owner' && branches.length > 1 && (
-            <Button size="compact" variant="ghost" onClick={() => openTransferVariant(r)}>
-              {t('تحويل فرع', 'Transfer')}
+          {r.has_recipe ? (
+            <Button size="compact" variant="secondary" onClick={() => setSubTab('materials')}>
+              {t('إدارة المواد الخام', 'Raw Materials')}
             </Button>
+          ) : (
+            <>
+              <Button size="compact" variant="primary" onClick={() => openAdjustDialog(r, 'add')}>
+                {t('تعديل رصيد', 'Adjust')}
+              </Button>
+              <Button size="compact" variant="secondary" onClick={() => openMetaDialog(r)}>
+                {t('الوحدة/الحد', 'Meta')}
+              </Button>
+              {mode === 'owner' && branches.length > 1 && (
+                <Button size="compact" variant="ghost" onClick={() => openTransferVariant(r)}>
+                  {t('تحويل فرع', 'Transfer')}
+                </Button>
+              )}
+            </>
           )}
         </div>
       ),
@@ -1185,6 +1261,7 @@ export function InventoryWorkspacePanel({
       <Dialog
         open={matModalOpen}
         onClose={() => setMatModalOpen(false)}
+        size="lg"
         title={
           editingMaterial ? t('تعديل مادة خام', 'Edit Raw Material') : t('إضافة مادة خام جديدة', 'Add Raw Material')
         }
@@ -1367,6 +1444,7 @@ export function InventoryWorkspacePanel({
       <Dialog
         open={Boolean(deleteMatTarget)}
         onClose={() => setDeleteMatTarget(null)}
+        size="sm"
         title={t('حذف مادة خام', 'Delete Material')}
         footer={
           <>

@@ -263,10 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       appRealtime.disconnect();
       return;
     }
-    const token = getStoredToken();
-    if (token) {
-      appRealtime.connect(token, selectedBranchId);
-    }
+    appRealtime.connect(getStoredToken(), selectedBranchId);
   }, [phase, user?.id]);
 
   useEffect(() => {
@@ -328,10 +325,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const res = await apiClient.postLogin(username, password);
       setStoredToken(res.token);
       appRealtime.connect(res.token, res.user.branch_id);
-      await appRealtime.waitUntilReady(600);
+      await Promise.all([
+        appRealtime.waitUntilReady(600),
+        loadBranchesForUser(res.user),
+      ]);
       setUser(res.user);
       setRedirectPath(res.redirect_path);
-      await loadBranchesForUser(res.user);
       setPhase('authenticated');
       syncHistoryPath(res.redirect_path);
     },

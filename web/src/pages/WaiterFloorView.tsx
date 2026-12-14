@@ -1519,6 +1519,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
       <Dialog
         open={cancelTarget !== null}
         onClose={() => !busy && setCancelTarget(null)}
+        size="sm"
         title={
           cancelTarget
             ? t(
@@ -1563,6 +1564,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
       <Dialog
         open={resDialogOpen}
         onClose={() => !busy && setResDialogOpen(false)}
+        size="lg"
         title={t('حجز طاولة', 'Book Table Reservation')}
         footer={
           <>
@@ -1579,7 +1581,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
           </>
         }
       >
-        <form onSubmit={(e) => void handleCreateReservation(e)} style={{ display: 'grid', gap: 10 }}>
+        <form onSubmit={(e) => void handleCreateReservation(e)} className="ids-form-2">
           <Input
             label={t('اسم العميل', 'Guest Name')}
             value={resCustomer}
@@ -1650,6 +1652,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
       <Dialog
         open={mergeResOpen}
         onClose={() => !busy && setMergeResOpen(false)}
+        size="lg"
         title={t('حجز مدمج لعدة طاولات', 'Merged Multi-Table Reservation')}
         footer={
           <>
@@ -1666,7 +1669,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
           </>
         }
       >
-        <form onSubmit={(e) => void handleCreateMergedReservation(e)} style={{ display: 'grid', gap: 10 }}>
+        <form onSubmit={(e) => void handleCreateMergedReservation(e)} style={{ display: 'grid', gap: 12 }}>
           <div>
             <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
               {t('اختر الطاولات المطلوب دمجها (طاولتان على الأقل):', 'Select tables to merge (min 2):')}
@@ -1699,33 +1702,35 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
               )}
             </div>
           </div>
-          <Input
-            label={t('اسم العميل', 'Guest Name')}
-            value={mergeCustomer}
-            onChange={(e) => setMergeCustomer(e.target.value)}
-            required
-          />
-          <Input
-            label={t('رقم الهاتف', 'Phone')}
-            value={mergePhone}
-            onChange={(e) => setMergePhone(e.target.value)}
-            dir="ltr"
-          />
-          <Input
-            label={t('عدد الأشخاص', 'Party Size')}
-            type="number"
-            min="1"
-            value={mergePersons}
-            onChange={(e) => setMergePersons(e.target.value)}
-            dir="ltr"
-          />
-          <Input
-            label={t('تاريخ ووقت الحجز', 'Date & Time')}
-            type="datetime-local"
-            value={mergeDateTime}
-            onChange={(e) => setMergeDateTime(e.target.value)}
-            dir="ltr"
-          />
+          <div className="ids-form-2">
+            <Input
+              label={t('اسم العميل', 'Guest Name')}
+              value={mergeCustomer}
+              onChange={(e) => setMergeCustomer(e.target.value)}
+              required
+            />
+            <Input
+              label={t('رقم الهاتف', 'Phone')}
+              value={mergePhone}
+              onChange={(e) => setMergePhone(e.target.value)}
+              dir="ltr"
+            />
+            <Input
+              label={t('عدد الأشخاص', 'Party Size')}
+              type="number"
+              min="1"
+              value={mergePersons}
+              onChange={(e) => setMergePersons(e.target.value)}
+              dir="ltr"
+            />
+            <Input
+              label={t('تاريخ ووقت الحجز', 'Date & Time')}
+              type="datetime-local"
+              value={mergeDateTime}
+              onChange={(e) => setMergeDateTime(e.target.value)}
+              dir="ltr"
+            />
+          </div>
           <Input label={t('ملاحظات', 'Notes')} value={mergeNotes} onChange={(e) => setMergeNotes(e.target.value)} />
         </form>
       </Dialog>

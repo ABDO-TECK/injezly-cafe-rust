@@ -968,9 +968,32 @@ select.ids-input option,
   border: 1px solid var(--ids-border-strong);
   border-radius: var(--ids-radius-dialog);
   color: var(--ids-text);
-  width: min(480px, calc(100vw - 32px));
-  padding: 22px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(90vh, 880px);
+  padding: 0;
+  overflow: hidden;
   box-shadow: 0 20px 70px #000a;
+}
+
+.ids-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.ids-dialog--sm {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.ids-dialog--md {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.ids-dialog--lg {
+  width: min(780px, calc(100vw - 32px));
+}
+
+.ids-dialog--xl {
+  width: min(1040px, calc(100vw - 28px));
 }
 
 .ids-dialog::backdrop {
@@ -982,8 +1005,9 @@ select.ids-input option,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 14px;
+  padding: 16px 22px 14px;
   border-bottom: 1px solid var(--ids-border);
+  flex-shrink: 0;
 }
 
 .ids-dialog-head h2 {
@@ -992,15 +1016,43 @@ select.ids-input option,
 }
 
 .ids-dialog-body {
-  padding-block: 16px;
+  padding: 16px 22px;
+  overflow-y: auto;
+  flex: 1 1 auto;
 }
 
 .ids-dialog-foot {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 12px;
+  padding: 12px 22px 16px;
   border-top: 1px solid var(--ids-border);
+  flex-shrink: 0;
+}
+
+.ids-dialog-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.ids-form-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 860px) {
+  .ids-dialog-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .ids-form-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ids-toast-stack {

@@ -593,6 +593,16 @@ export interface BranchOverview {
   recent_orders: ManagerRecentOrder[];
 }
 
+export interface InventoryRecipeComponent {
+  material_id: number;
+  material_name: string;
+  required_qty: number;
+  required_unit: string;
+  material_stock: number;
+  material_unit: string;
+  max_servings: number;
+}
+
 export interface InventoryItem {
   inventory_id: number | null;
   branch_id: number;
@@ -607,9 +617,15 @@ export interface InventoryItem {
   unit: string;
   min_stock_level: number;
   cost_per_unit: string | null;
+  stock_deduction_qty: number;
+  stock_deduction_unit: string;
   track_inventory: boolean;
   sell_by_weight: boolean;
   shared_product_stock: boolean;
+  has_recipe: boolean;
+  available_servings: number | null;
+  limiting_material_name: string | null;
+  recipe_components: InventoryRecipeComponent[];
   is_available: boolean;
   last_updated: string | null;
 }
@@ -1306,7 +1322,6 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     path.startsWith('/api/v1/') &&
     !isBootstrapPublicPath &&
     !ipcFallbackActive &&
-    Boolean(token) &&
     hasStringOrEmptyBody &&
     appRealtime.isLive()
   ) {
@@ -2880,6 +2895,7 @@ export interface NodeInfoPayload {
   platform: string;
   bind_host: string;
   bind_port: number;
+  preferred_port?: number;
   lan_urls: string[];
   backup_dir: string;
   uptime_seconds: number;

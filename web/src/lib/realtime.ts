@@ -59,7 +59,7 @@ type WsIncomingFrame =
       body: unknown;
     };
 
-function buildAppWsUrl(token: string, branchId: number | null): string | null {
+function buildAppWsUrl(token: string | null, branchId: number | null): string | null {
   const base = getApiBaseUrl();
   let httpOrigin: string;
   if (base) {
@@ -71,21 +71,26 @@ function buildAppWsUrl(token: string, branchId: number | null): string | null {
   }
 
   const wsOrigin = httpOrigin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-  const params = new URLSearchParams({ token });
+  const params = new URLSearchParams();
+  if (token && token.trim().length > 0) {
+    params.set('token', token.trim());
+  }
   if (branchId !== null && Number.isFinite(branchId)) {
     params.set('branch_id', String(branchId));
   }
-  return `${wsOrigin}/ws/app?${params.toString()}`;
+  const qs = params.toString();
+  return qs ? `${wsOrigin}/ws/app?${qs}` : `${wsOrigin}/ws/app`;
 }
 
 const CONNECT_TIMEOUT_MS = 10_000;
-const HEARTBEAT_INTERVAL_MS = 15_000;
-const PONG_TIMEOUT_MS = 8_000;
+const HEARTBEAT_INTERVAL_MS = 25_000;
+const PONG_TIMEOUT_MS = 12_000;
 const MAX_RETRY_DELAY_MS = 12_000;
 
 class AppRealtimeClient {
   private socket: WebSocket | null = null;
   private token: string | null = null;
+  private authenticated = false;
   private branchId: number | null = null;
   private state: RealtimeConnectionState = 'offline';
   private disposed = true;
@@ -109,7 +114,7 @@ class AppRealtimeClient {
     if (this.ipcEventBound || typeof window === 'undefined') return;
     this.ipcEventBound = true;
     window.addEventListener('injezly:realtime', (rawEvent: Event) => {
-      if (this.disposed || !this.token) return;
+      if (this.disposed || !this.authenticated) return;
       const custom = rawEvent as CustomEvent<RealtimeBranchEvent>;
       const ev = custom.detail;
       if (!ev || typeof ev.event !== 'string') return;
@@ -132,18 +137,21 @@ class AppRealtimeClient {
     this.lifecycleBound = true;
 
     const handleWakeOrOnline = () => {
-      if (this.disposed || !this.token) return;
+      if (this.disposed || !this.authenticated) return;
+      this.clearPongTimer();
       if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-        // Probe potentially half-open socket immediately on focus/online/wake
+        // Probe socket when returning to foreground/online; reset backoff on live channel.
+        this.retryDelayMs = 800;
         this.sendHeartbeatPing(this.socket);
         return;
       }
       if (!this.socket || this.socket.readyState >= WebSocket.CLOSING) {
-        this.retryDelayMs = 1200;
+        this.retryDelayMs = 800;
         if (this.retryTimer !== null) {
           window.clearTimeout(this.retryTimer);
           this.retryTimer = null;
         }
+        this.setState(isIpcTransportActive() && !hasCustomApiBaseUrl() ? 'live' : 'reconnecting');
         this.openSocket();
       }
     };
@@ -159,19 +167,23 @@ class AppRealtimeClient {
     }
   }
 
+  isAuthenticated(): boolean {
+    return this.authenticated;
+  }
+
   forceReconnect() {
-    if (!this.token) return;
+    if (!this.authenticated) return;
     this.disposed = false;
-    this.retryDelayMs = 1200;
+    this.retryDelayMs = 800;
     this.teardownSocket(false);
     this.ensureIpcEventListener();
     this.ensureLifecycleListeners();
-    this.setState('reconnecting');
+    this.setState(isIpcTransportActive() && !hasCustomApiBaseUrl() ? 'live' : 'reconnecting');
     this.openSocket();
   }
 
   getState(): RealtimeConnectionState {
-    if (!this.disposed && this.token && isIpcTransportActive() && !hasCustomApiBaseUrl()) {
+    if (!this.disposed && this.authenticated && isIpcTransportActive() && !hasCustomApiBaseUrl()) {
       return 'live';
     }
     return this.state;
@@ -212,12 +224,12 @@ class AppRealtimeClient {
     });
   }
 
-  connect(token: string, branchId: number | null) {
-    const normalizedToken = token.trim();
-    if (!normalizedToken) return;
+  connect(token: string | null, branchId: number | null) {
+    const normalizedToken = token?.trim() || null;
 
     const tokenChanged = this.token !== normalizedToken;
     this.token = normalizedToken;
+    this.authenticated = true;
     const branchChanged = this.branchId !== branchId;
     this.branchId = branchId;
 
@@ -235,7 +247,7 @@ class AppRealtimeClient {
 
     this.teardownSocket(false);
     this.disposed = false;
-    this.retryDelayMs = 1200;
+    this.retryDelayMs = 800;
     this.ensureIpcEventListener();
     this.ensureLifecycleListeners();
     if (isIpcTransportActive() && !hasCustomApiBaseUrl()) {
@@ -255,6 +267,7 @@ class AppRealtimeClient {
   }
 
   disconnect() {
+    this.authenticated = false;
     this.token = null;
     this.branchId = null;
     this.hasConnectedBefore = false;
@@ -295,7 +308,9 @@ class AppRealtimeClient {
     }
     try {
       ws.send(JSON.stringify({ type: 'ping' }));
-      if (this.pongTimer === null) {
+      const isHiddenTab =
+        typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (!isHiddenTab && this.pongTimer === null) {
         this.pongTimer = window.setTimeout(() => {
           this.pongTimer = null;
           if (this.socket === ws && !this.disposed) {
@@ -344,7 +359,7 @@ class AppRealtimeClient {
   }
 
   private scheduleReconnect() {
-    if (this.disposed || !this.token) return;
+    if (this.disposed || !this.authenticated) return;
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
     const delay = isIpcTransportActive() && !hasCustomApiBaseUrl()
       ? Math.max(4000, this.retryDelayMs)
@@ -357,7 +372,7 @@ class AppRealtimeClient {
   }
 
   private openSocket() {
-    if (this.disposed || !this.token) return;
+    if (this.disposed || !this.authenticated) return;
     if (
       this.socket &&
       (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)
@@ -553,7 +568,7 @@ class AppRealtimeClient {
 
   subscribeState(listener: (st: RealtimeConnectionState) => void): () => void {
     this.stateListeners.add(listener);
-    listener(this.state);
+    listener(this.getState());
     return () => {
       this.stateListeners.delete(listener);
     };
@@ -648,7 +663,7 @@ export function useBranchRealtime(
 
   useEffect(() => {
     const token = getStoredToken();
-    if (token && appRealtime.getState() === 'offline') {
+    if ((token || appRealtime.isAuthenticated()) && appRealtime.getState() === 'offline') {
       appRealtime.connect(token, branchId);
     }
   }, [branchId]);

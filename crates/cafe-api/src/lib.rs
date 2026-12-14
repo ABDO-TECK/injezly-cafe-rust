@@ -54,6 +54,7 @@ pub struct AppState {
     pub node_mode: &'static str,
     pub bind_host: String,
     pub bind_port: u16,
+    pub preferred_port: u16,
     pub started_at: chrono::DateTime<chrono::Utc>,
     pub instance_id: String,
 }
@@ -95,6 +96,7 @@ impl AppState {
             node_mode: "lan-server",
             bind_host: "0.0.0.0".to_string(),
             bind_port: 8080,
+            preferred_port: 8080,
             started_at: chrono::Utc::now(),
             instance_id: {
                 static INSTANCE_SEQ: std::sync::atomic::AtomicU64 =
@@ -157,6 +159,11 @@ impl AppState {
         self.node_mode = mode;
         self.bind_host = host;
         self.bind_port = port;
+        self
+    }
+
+    pub fn with_preferred_port(mut self, preferred_port: u16) -> Self {
+        self.preferred_port = preferred_port;
         self
     }
 }
@@ -747,7 +754,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.20",
+                "0.2.0-beta.21",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -782,7 +789,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.20",
+            "0.2.0-beta.21",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -869,7 +876,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.20",
+                "0.2.0-beta.21",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -899,7 +906,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.20",
+                "0.2.0-beta.21",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -937,7 +944,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.20",
+                "0.2.0-beta.21",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -966,7 +973,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.20",
+                "0.2.0-beta.21",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

@@ -5,14 +5,15 @@ use crate::owner_repo::{
 };
 use crate::pos_repo::{PosRepoError, PosTable};
 use cafe_domain::units::{
-    is_valid_unit, normalize_unit, serialize_opt_qty_number, serialize_qty_number, units_compatible,
+    convert_unit_quantity, is_valid_unit, normalize_unit, serialize_opt_qty_number,
+    serialize_qty_number, units_compatible,
 };
 use cafe_domain::{TableStatus, UserRole};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ManagerRecentOrder {
@@ -59,6 +60,20 @@ pub enum InventoryAdjustMode {
     Audit,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct InventoryRecipeComponent {
+    pub material_id: i64,
+    pub material_name: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub required_qty: Decimal,
+    pub required_unit: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub material_stock: Decimal,
+    pub material_unit: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub max_servings: Decimal,
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct InventoryItemRow {
     pub inventory_id: Option<i64>,
@@ -84,6 +99,13 @@ pub struct InventoryItemRow {
     pub shared_product_stock: bool,
     pub sell_by_weight: bool,
     pub has_recipe: bool,
+    #[sqlx(skip)]
+    #[serde(serialize_with = "serialize_opt_qty_number")]
+    pub available_servings: Option<Decimal>,
+    #[sqlx(skip)]
+    pub limiting_material_name: Option<String>,
+    #[sqlx(skip)]
+    pub recipe_components: Vec<InventoryRecipeComponent>,
     pub is_available: bool,
     pub last_updated: Option<DateTime<Utc>>,
 }
@@ -576,28 +598,258 @@ pub async fn get_branch_overview(
     })
 }
 
+#[derive(Debug, Clone, FromRow)]
+struct InvRecipeDbRow {
+    product_variant_id: i64,
+    material_id: i64,
+    material_name: String,
+    quantity_required: Decimal,
+    recipe_unit: String,
+    material_unit: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct InvBranchMaterialStockDbRow {
+    branch_id: i64,
+    material_id: i64,
+    quantity: Decimal,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct InvSharedPrimaryStockDbRow {
+    branch_id: i64,
+    product_id: i64,
+    quantity: Decimal,
+    unit: String,
+}
+
+async fn hydrate_inventory_servings_conn(
+    conn: &mut PgConnection,
+    items: &mut [InventoryItemRow],
+) -> Result<(), PosRepoError> {
+    if items.is_empty() {
+        return Ok(());
+    }
+
+    let branch_ids: Vec<i64> = items
+        .iter()
+        .map(|i| i.branch_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let recipe_variant_ids: Vec<i64> = items
+        .iter()
+        .filter(|i| i.has_recipe)
+        .map(|i| i.variant_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let shared_product_ids: Vec<i64> = items
+        .iter()
+        .filter(|i| i.shared_product_stock && !i.has_recipe)
+        .map(|i| i.product_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    let mut recipes_by_variant: HashMap<i64, Vec<InvRecipeDbRow>> = HashMap::new();
+    let mut mat_stock_map: HashMap<(i64, i64), Decimal> = HashMap::new();
+
+    if !recipe_variant_ids.is_empty() {
+        let recipe_rows: Vec<InvRecipeDbRow> = sqlx::query_as(
+            "SELECT r.product_variant_id,
+                    r.material_id,
+                    m.name AS material_name,
+                    r.quantity_required,
+                    COALESCE(NULLIF(r.unit, ''), m.unit, 'piece') AS recipe_unit,
+                    COALESCE(NULLIF(m.unit, ''), 'piece') AS material_unit
+             FROM variant_stock_recipes r
+             JOIN inventory_materials m ON m.id = r.material_id
+             WHERE r.product_variant_id = ANY($1)
+             ORDER BY r.id ASC",
+        )
+        .bind(&recipe_variant_ids)
+        .fetch_all(&mut *conn)
+        .await?;
+
+        let mat_ids: Vec<i64> = recipe_rows
+            .iter()
+            .map(|r| r.material_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        if !mat_ids.is_empty() {
+            let stock_rows: Vec<InvBranchMaterialStockDbRow> = sqlx::query_as(
+                "SELECT branch_id, material_id, quantity
+                 FROM branch_material_stock
+                 WHERE branch_id = ANY($1) AND material_id = ANY($2)",
+            )
+            .bind(&branch_ids)
+            .bind(&mat_ids)
+            .fetch_all(&mut *conn)
+            .await?;
+
+            for sr in stock_rows {
+                mat_stock_map.insert((sr.branch_id, sr.material_id), sr.quantity);
+            }
+        }
+
+        for r in recipe_rows {
+            recipes_by_variant
+                .entry(r.product_variant_id)
+                .or_default()
+                .push(r);
+        }
+    }
+
+    let mut shared_stock_map: HashMap<(i64, i64), (Decimal, String)> = HashMap::new();
+    if !shared_product_ids.is_empty() {
+        let shared_rows: Vec<InvSharedPrimaryStockDbRow> = sqlx::query_as(
+            "WITH primary_vars AS (
+                SELECT DISTINCT ON (product_id) product_id, id AS primary_variant_id
+                FROM product_variants
+                WHERE product_id = ANY($1)
+                ORDER BY product_id, id ASC
+             )
+             SELECT b.id AS branch_id,
+                    pv.product_id,
+                    COALESCE(inv.quantity, 0::NUMERIC) AS quantity,
+                    COALESCE(NULLIF(inv.unit, ''), p.stock_unit, 'piece') AS unit
+             FROM branches b
+             CROSS JOIN primary_vars pv
+             JOIN products p ON p.id = pv.product_id
+             LEFT JOIN inventory inv
+               ON inv.branch_id = b.id AND inv.product_variant_id = pv.primary_variant_id
+             WHERE b.id = ANY($2)",
+        )
+        .bind(&shared_product_ids)
+        .bind(&branch_ids)
+        .fetch_all(&mut *conn)
+        .await?;
+
+        for row in shared_rows {
+            shared_stock_map.insert((row.branch_id, row.product_id), (row.quantity, row.unit));
+        }
+    }
+
+    for item in items.iter_mut() {
+        if !item.track_inventory {
+            item.available_servings = None;
+            item.limiting_material_name = None;
+            item.recipe_components = Vec::new();
+            continue;
+        }
+
+        if item.has_recipe {
+            if let Some(recs) = recipes_by_variant.get(&item.variant_id) {
+                let mut components = Vec::with_capacity(recs.len());
+                let mut min_srv: Option<(Decimal, String)> = None;
+                for r in recs {
+                    let mat_stock = mat_stock_map
+                        .get(&(item.branch_id, r.material_id))
+                        .copied()
+                        .unwrap_or(Decimal::ZERO);
+                    let req_in_mat = convert_unit_quantity(
+                        r.quantity_required,
+                        &r.recipe_unit,
+                        &r.material_unit,
+                    )
+                    .unwrap_or(r.quantity_required);
+                    let max_srv = if req_in_mat > Decimal::ZERO {
+                        (mat_stock.max(Decimal::ZERO) / req_in_mat).floor()
+                    } else {
+                        Decimal::ZERO
+                    };
+                    match &min_srv {
+                        None => min_srv = Some((max_srv, r.material_name.clone())),
+                        Some((cur_min, _)) if max_srv < *cur_min => {
+                            min_srv = Some((max_srv, r.material_name.clone()));
+                        }
+                        _ => {}
+                    }
+                    components.push(InventoryRecipeComponent {
+                        material_id: r.material_id,
+                        material_name: r.material_name.clone(),
+                        required_qty: r.quantity_required,
+                        required_unit: r.recipe_unit.clone(),
+                        material_stock: mat_stock,
+                        material_unit: r.material_unit.clone(),
+                        max_servings: max_srv,
+                    });
+                }
+                item.available_servings = min_srv.as_ref().map(|(s, _)| *s);
+                item.limiting_material_name = min_srv.map(|(_, n)| n);
+                item.recipe_components = components;
+            } else {
+                item.available_servings = Some(Decimal::ZERO);
+                item.limiting_material_name = None;
+                item.recipe_components = Vec::new();
+            }
+            continue;
+        }
+
+        item.recipe_components = Vec::new();
+        item.limiting_material_name = None;
+
+        let (eff_qty, eff_unit) = if item.shared_product_stock {
+            if let Some((q, u)) = shared_stock_map.get(&(item.branch_id, item.product_id)) {
+                item.quantity = *q;
+                item.unit = u.clone();
+                (*q, u.clone())
+            } else {
+                (item.quantity, item.unit.clone())
+            }
+        } else {
+            (item.quantity, item.unit.clone())
+        };
+
+        if item.sell_by_weight {
+            item.available_servings = Some(eff_qty.max(Decimal::ZERO).round_dp(3));
+        } else {
+            let ded_in_stock = convert_unit_quantity(
+                item.stock_deduction_qty,
+                &item.stock_deduction_unit,
+                &eff_unit,
+            )
+            .unwrap_or(item.stock_deduction_qty);
+            item.available_servings = if ded_in_stock > Decimal::ZERO {
+                Some((eff_qty.max(Decimal::ZERO) / ded_in_stock).floor())
+            } else {
+                Some(eff_qty.max(Decimal::ZERO).floor())
+            };
+        }
+    }
+
+    Ok(())
+}
+
 pub async fn list_branch_inventory(
     pool: &PgPool,
     branch_id: i64,
 ) -> Result<Vec<InventoryItemRow>, PosRepoError> {
-    sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+    let mut items = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
         .bind(Some(branch_id))
         .bind(None::<i64>)
         .fetch_all(pool)
-        .await
-        .map_err(Into::into)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    hydrate_inventory_servings_conn(&mut conn, &mut items).await?;
+    Ok(items)
 }
 
 pub async fn list_owner_inventory(
     pool: &PgPool,
     branch_id: Option<i64>,
 ) -> Result<Vec<InventoryItemRow>, PosRepoError> {
-    sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+    let mut items = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
         .bind(branch_id)
         .bind(None::<i64>)
         .fetch_all(pool)
-        .await
-        .map_err(Into::into)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    hydrate_inventory_servings_conn(&mut conn, &mut items).await?;
+    Ok(items)
 }
 
 pub async fn list_inventory_history(
@@ -823,11 +1075,12 @@ pub async fn adjust_inventory(
         .await?;
     }
 
-    let item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+    let mut item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
         .bind(Some(input.branch_id))
         .bind(Some(input.variant_id))
         .fetch_one(&mut *tx)
         .await?;
+    hydrate_inventory_servings_conn(&mut tx, std::slice::from_mut(&mut item)).await?;
 
     tx.commit().await?;
     Ok(item)
@@ -903,11 +1156,12 @@ pub async fn update_inventory_item_meta(
         .execute(&mut *tx)
         .await?;
 
-    let item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+    let mut item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
         .bind(Some(branch_id))
         .bind(Some(variant_id))
         .fetch_one(&mut *tx)
         .await?;
+    hydrate_inventory_servings_conn(&mut tx, std::slice::from_mut(&mut item)).await?;
     tx.commit().await?;
     Ok(item)
 }
@@ -1092,16 +1346,18 @@ pub async fn transfer_variant_stock(
     .execute(&mut *tx)
     .await?;
 
-    let from_item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+    let mut from_item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
         .bind(Some(from_branch_id))
         .bind(Some(variant_id))
         .fetch_one(&mut *tx)
         .await?;
-    let to_item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+    let mut to_item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
         .bind(Some(to_branch_id))
         .bind(Some(variant_id))
         .fetch_one(&mut *tx)
         .await?;
+    hydrate_inventory_servings_conn(&mut tx, std::slice::from_mut(&mut from_item)).await?;
+    hydrate_inventory_servings_conn(&mut tx, std::slice::from_mut(&mut to_item)).await?;
 
     tx.commit().await?;
     Ok((from_item, to_item))

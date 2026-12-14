@@ -1514,6 +1514,7 @@ export function OwnerWorkspaceView({
       <Dialog
         open={Boolean(deleteBranchTarget)}
         onClose={() => setDeleteBranchTarget(null)}
+        size="sm"
         title={t('تأكيد حذف الفرع', 'Confirm Branch Deletion')}
         footer={
           <>
@@ -1537,6 +1538,7 @@ export function OwnerWorkspaceView({
       <Dialog
         open={userDialogOpen}
         onClose={() => setUserDialogOpen(false)}
+        size="lg"
         title={editingUser ? t('تعديل حساب المستخدم', 'Edit User') : t('إضافة مستخدم جديد', 'Create User')}
         footer={
           <>
@@ -1550,19 +1552,23 @@ export function OwnerWorkspaceView({
         }
       >
         <form id="owner-user-form" className="own-form-grid" onSubmit={(e) => void handleSaveUser(e)}>
-          <Input label={t('الاسم الكامل', 'Full Name')} required value={usrName} onChange={(e) => setUsrName(e.target.value)} />
-          {!editingUser && (
-            <>
+          {!editingUser ? (
+            <div className="own-form-2">
+              <Input label={t('الاسم الكامل', 'Full Name')} required value={usrName} onChange={(e) => setUsrName(e.target.value)} />
               <Input label={t('اسم المستخدم', 'Username')} required mono value={usrUsername} onChange={(e) => setUsrUsername(e.target.value)} />
-              <Input
-                label={t('كلمة المرور (8 أحرف فأكثر)', 'Password (min 8 chars)')}
-                type="password"
-                minLength={8}
-                required
-                value={usrPassword}
-                onChange={(e) => setUsrPassword(e.target.value)}
-              />
-            </>
+            </div>
+          ) : (
+            <Input label={t('الاسم الكامل', 'Full Name')} required value={usrName} onChange={(e) => setUsrName(e.target.value)} />
+          )}
+          {!editingUser && (
+            <Input
+              label={t('كلمة المرور (8 أحرف فأكثر)', 'Password (min 8 chars)')}
+              type="password"
+              minLength={8}
+              required
+              value={usrPassword}
+              onChange={(e) => setUsrPassword(e.target.value)}
+            />
           )}
           <div className="own-form-2">
             <Select
@@ -1618,6 +1624,7 @@ export function OwnerWorkspaceView({
       <Dialog
         open={Boolean(deleteUserTarget)}
         onClose={() => setDeleteUserTarget(null)}
+        size="sm"
         title={t('تأكيد حذف المستخدم', 'Confirm User Removal')}
         footer={
           <>

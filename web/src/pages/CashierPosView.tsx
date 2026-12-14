@@ -3797,6 +3797,7 @@ export function CashierPosView({
       <Dialog
         open={paymentDialogOpen}
         onClose={() => !submitting && setPaymentDialogOpen(false)}
+        size="lg"
         title={
           payingOrderTarget
             ? t(
@@ -3903,6 +3904,7 @@ export function CashierPosView({
       <Dialog
         open={clearConfirmOpen}
         onClose={() => setClearConfirmOpen(false)}
+        size="sm"
         title={t('تأكيد إفراغ السلة', 'Clear Current Ticket')}
         footer={
           <>
@@ -3930,6 +3932,7 @@ export function CashierPosView({
       <Dialog
         open={Boolean(cancelTarget)}
         onClose={() => !submitting && setCancelTarget(null)}
+        size="sm"
         title={t('تأكيد إلغاء الطلب', 'Cancel Open Order')}
         footer={
           <>
@@ -4394,6 +4397,7 @@ export function CashierPosView({
       <Dialog
         open={driversModalOpen}
         onClose={() => !driverManageBusy && setDriversModalOpen(false)}
+        size="lg"
         title={t('إدارة دليل الطيارين بالفرع', 'Branch Delivery Drivers')}
         footer={
           <Button variant="secondary" onClick={() => setDriversModalOpen(false)}>
@@ -4540,6 +4544,7 @@ export function CashierPosView({
       <Dialog
         open={Boolean(shiftReportTarget)}
         onClose={() => !shiftPrintBusy && setShiftReportTarget(null)}
+        size="xl"
         className="prn-dialog-wide"
         title={
           shiftReportTarget
