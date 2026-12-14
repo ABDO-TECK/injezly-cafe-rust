@@ -217,7 +217,8 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
                 {
                     "size": "قياسي",
                     "price": "20.00",
-                    "stock_qty": "0"
+                    "stock_deduction_qty": "1",
+                    "stock_deduction_unit": "cup"
                 }
             ]
         })),
