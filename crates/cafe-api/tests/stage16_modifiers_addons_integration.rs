@@ -521,7 +521,7 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
         &state,
         "POST",
         &format!("/api/v1/pos/orders/{order2_id}/cancel"),
-        &mgr_token,
+        &cashier_token,
         Some(json!({})),
     )
     .await;
