@@ -1333,9 +1333,17 @@ pub async fn delete_category(pool: &PgPool, category_id: i64) -> Result<String, 
     Ok(cat_name)
 }
 
+type NormalizedVariantsResult = (
+    Vec<ProductVariantInput>,
+    bool,
+    Decimal,
+    Option<Decimal>,
+    String,
+);
+
 fn normalize_product_variants(
     input: &ProductUpsertInput,
-) -> Result<(Vec<ProductVariantInput>, bool, Decimal, Option<Decimal>, String), PosRepoError> {
+) -> Result<NormalizedVariantsResult, PosRepoError> {
     let raw_unit = input.stock_unit.trim();
     if !raw_unit.is_empty() && !is_valid_unit(raw_unit) {
         return Err(PosRepoError::Validation(format!(

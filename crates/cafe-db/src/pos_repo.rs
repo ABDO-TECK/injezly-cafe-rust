@@ -606,7 +606,7 @@ async fn load_pos_config_for_branch_conn(
     let mut require_open_shift_for_sales = true;
     let mut reset_order_counter_on_shift = true;
 
-    for (key, val) in settings_rows.into_iter().chain(branch_rows.into_iter()) {
+    for (key, val) in settings_rows.into_iter().chain(branch_rows) {
         match key.as_str() {
             "tax_rate" => tax_rate = parse_decimal_setting(val, Decimal::ZERO),
             "service_fee_rate" => service_fee_rate = parse_decimal_setting(val, Decimal::ZERO),
@@ -1126,6 +1126,7 @@ struct RecipeDeductRow {
     recipe_unit: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_variant_stock_delta_conn(
     tx: &mut PgConnection,
     branch_id: i64,

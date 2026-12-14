@@ -262,7 +262,7 @@ async fn meta_enums() -> Json<EnumsResponse> {
 }
 
 async fn meta_units() -> Json<&'static [UnitDefinition]> {
-    Json(MEASUREMENT_UNITS)
+    Json(&MEASUREMENT_UNITS)
 }
 
 pub fn api_routes() -> Router<AppState> {
