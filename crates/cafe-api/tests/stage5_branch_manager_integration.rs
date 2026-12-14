@@ -104,13 +104,25 @@ async fn stage5_branch_manager_overview_inventory_availability_and_staff() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
 
     let manager_token = login_as(&state, "stage5_manager", "managerPass#5", "10.0.5.1").await;
     let cashier_token = login_as(&state, "stage5_cashier", "cashierPass#5", "10.0.5.2").await;
+    let _ = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/pos/shifts/open")
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::from(json!({ "opening_cash": "0" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     let mut rx = state.realtime.subscribe(seed.main_branch_id).await;
 
     // 1. RBAC & branch isolation checks

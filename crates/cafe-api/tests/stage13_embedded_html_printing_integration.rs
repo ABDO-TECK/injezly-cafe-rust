@@ -170,7 +170,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     let mock_engine = Arc::new(MockHtmlPrintEngine::default());
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )
@@ -178,6 +178,14 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     .with_html_printer(mock_engine.clone());
 
     let cashier_token = login_as(&state, "stage13_cashier", "cashierPass#13", "10.0.13.1").await;
+    let _ = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/shifts/open",
+        &cashier_token,
+        Some(json!({ "opening_cash": "0" })),
+    )
+    .await;
     let waiter_token = login_as(&state, "stage13_waiter", "waiterPass#13", "10.0.13.2").await;
 
     // 1. Node info exposes embedded HTML silent print engine availability
@@ -512,7 +520,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
     // 7. Failing backend records a failed print_job and returns 422
     let failing_state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

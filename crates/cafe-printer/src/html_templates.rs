@@ -675,7 +675,11 @@ pub fn build_receipt_html_with_layout(
                 );
             }
             if rc.show_quantity {
-                let _ = write!(body, "<td class=\"text-center\">{}</td>", item.quantity);
+                let _ = write!(
+                    body,
+                    "<td class=\"text-center\">{}</td>",
+                    crate::templates::fmt_qty_clean(item.quantity)
+                );
             }
             if rc.show_unit_price {
                 let _ = write!(
@@ -699,7 +703,9 @@ pub fn build_receipt_html_with_layout(
     let has_discount = doc.discount > Decimal::ZERO;
     let has_service = doc.service_charge > Decimal::ZERO;
     let has_tax = doc.tax_rate > Decimal::ZERO || doc.tax_amount > Decimal::ZERO;
-    let show_subtotal = has_discount || has_service || has_tax;
+    let show_subtotal = (has_discount && rc.show_discount_row)
+        || (has_service && rc.show_service_charge_row)
+        || (has_tax && rc.show_tax_row);
 
     let write_total_row = |buf: &mut String, label: &str, val: &str, bold: bool| {
         let cls = if bold {
@@ -724,7 +730,7 @@ pub fn build_receipt_html_with_layout(
     if show_subtotal {
         write_total_row(&mut body, "المجموع الفرعي", &fmt_money(doc.subtotal), false);
     }
-    if has_tax {
+    if has_tax && rc.show_tax_row {
         write_total_row(
             &mut body,
             &format!("ضريبة القيمة المضافة ({}%)", doc.tax_rate),
@@ -732,7 +738,7 @@ pub fn build_receipt_html_with_layout(
             false,
         );
     }
-    if has_service {
+    if has_service && rc.show_service_charge_row {
         let rate_suffix = if doc.service_charge_rate > Decimal::ZERO {
             format!(" ({}%)", doc.service_charge_rate)
         } else {
@@ -745,7 +751,7 @@ pub fn build_receipt_html_with_layout(
             false,
         );
     }
-    if has_discount {
+    if has_discount && rc.show_discount_row {
         let pct = if doc.subtotal > Decimal::ZERO {
             (doc.discount / doc.subtotal) * Decimal::from(100)
         } else {
@@ -759,18 +765,28 @@ pub fn build_receipt_html_with_layout(
         );
     }
 
-    let final_label = if has_tax {
+    let final_label = if has_tax && rc.show_tax_row {
         "المجموع مع الضريبة"
     } else {
         "المجموع النهائي"
     };
     write_total_row(&mut body, final_label, &fmt_money(doc.final_amount), true);
-    write_total_row(
-        &mut body,
-        "طريقة الدفع",
-        &escape_html(payment_method_ar(&doc.payment_method)),
-        false,
-    );
+    if rc.show_amount_paid {
+        let paid_val = doc.amount_paid.unwrap_or(doc.final_amount);
+        write_total_row(&mut body, "المدفوع من العميل", &fmt_money(paid_val), false);
+    }
+    if rc.show_change_amount {
+        let change_val = doc.change_amount.unwrap_or(Decimal::ZERO);
+        write_total_row(&mut body, "الباقي للعميل", &fmt_money(change_val), false);
+    }
+    if rc.show_payment_method {
+        write_total_row(
+            &mut body,
+            "طريقة الدفع",
+            &escape_html(payment_method_ar(&doc.payment_method)),
+            false,
+        );
+    }
     body.push_str("    </tfoot>\n");
     body.push_str("  </table>\n");
 
@@ -1006,7 +1022,11 @@ pub fn build_kitchen_ticket_html_with_layout(
             let _ = write!(body, "<td>{}</td>", escape_html(&product_title));
         }
         if kc.show_quantity {
-            let _ = write!(body, "<td class=\"text-center\">{}</td>", item.quantity);
+            let _ = write!(
+                body,
+                "<td class=\"text-center\">{}</td>",
+                crate::templates::fmt_qty_clean(item.quantity)
+            );
         }
         if kc.show_notes {
             let _ = write!(body, "<td>{}</td>", escape_html(note_cell));
@@ -1093,14 +1113,14 @@ pub fn build_sample_preview_html_with_settings(
                     category_name: "قهوة مختصة".to_string(),
                     product_name: "فلات وايت".to_string(),
                     variant_size: Some("كبير".to_string()),
-                    quantity: 2,
+                    quantity: Decimal::from(2),
                     notes: Some("حليب قليل الدسم".to_string()),
                 },
                 KitchenTicketLineItem {
                     category_name: "مخبوزات".to_string(),
                     product_name: "كرواسون شوكولاتة".to_string(),
                     variant_size: None,
-                    quantity: 1,
+                    quantity: Decimal::from(1),
                     notes: None,
                 },
             ],
@@ -1148,6 +1168,8 @@ pub fn build_sample_preview_html_with_settings(
             service_charge: Decimal::new(0, 2),
             service_charge_rate: Decimal::new(0, 2),
             final_amount: Decimal::new(17100, 2),
+            amount_paid: Some(Decimal::new(20000, 2)),
+            change_amount: Some(Decimal::new(2900, 2)),
             currency_symbol: "ج.م".to_string(),
             receipt_footer: if settings.receipt_footer.trim().is_empty() {
                 "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً".to_string()
@@ -1162,14 +1184,14 @@ pub fn build_sample_preview_html_with_settings(
             items: vec![
                 ReceiptLineItem {
                     product_name: "فلات وايت - كبير".to_string(),
-                    quantity: 2,
+                    quantity: Decimal::from(2),
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(10000, 2),
                     notes: Some("حليب قليل الدسم".to_string()),
                 },
                 ReceiptLineItem {
                     product_name: "كرواسون شوكولاتة".to_string(),
-                    quantity: 1,
+                    quantity: Decimal::from(1),
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(5000, 2),
                     notes: None,
@@ -1475,7 +1497,7 @@ fn render_shift_report_thermal_html(
                 body,
                 "      <tr><td>{}</td><td>{}</td><td>{}</td></tr>",
                 escape_html(&item.product_name),
-                item.quantity_sold,
+                crate::templates::fmt_qty_clean(item.quantity_sold),
                 fmt_money(item.revenue)
             );
         }
@@ -1796,7 +1818,7 @@ th {
                 body,
                 "      <tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{} {cur}</td></tr>",
                 escape_html(&item.product_name),
-                item.quantity_sold,
+                crate::templates::fmt_qty_clean(item.quantity_sold),
                 fmt_money(item.revenue)
             );
         }

@@ -64,6 +64,18 @@ pub struct ReceiptColumnsConfig {
     pub show_line_total: bool,
     #[serde(default = "default_true_bool")]
     pub show_item_notes: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_payment_method: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_amount_paid: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_change_amount: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_discount_row: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_tax_row: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_service_charge_row: bool,
 }
 
 impl Default for ReceiptColumnsConfig {
@@ -75,6 +87,12 @@ impl Default for ReceiptColumnsConfig {
             show_unit_price: true,
             show_line_total: true,
             show_item_notes: true,
+            show_payment_method: true,
+            show_amount_paid: true,
+            show_change_amount: true,
+            show_discount_row: true,
+            show_tax_row: true,
+            show_service_charge_row: true,
         }
     }
 }
@@ -375,7 +393,7 @@ pub struct RenderedPrintJob {
 #[derive(Debug, Clone)]
 pub struct ReceiptLineItem {
     pub product_name: String,
-    pub quantity: i32,
+    pub quantity: Decimal,
     pub unit_price: Decimal,
     pub line_total: Decimal,
     pub notes: Option<String>,
@@ -411,6 +429,8 @@ pub struct ReceiptDocument {
     pub service_charge: Decimal,
     pub service_charge_rate: Decimal,
     pub final_amount: Decimal,
+    pub amount_paid: Option<Decimal>,
+    pub change_amount: Option<Decimal>,
     pub currency_symbol: String,
     pub receipt_footer: String,
     pub qr_code_url: String,
@@ -423,7 +443,7 @@ pub struct KitchenTicketLineItem {
     pub category_name: String,
     pub product_name: String,
     pub variant_size: Option<String>,
-    pub quantity: i32,
+    pub quantity: Decimal,
     pub notes: Option<String>,
 }
 
@@ -457,7 +477,7 @@ pub struct ShiftReportOrderTypeItem {
 #[derive(Debug, Clone)]
 pub struct ShiftReportProductItem {
     pub product_name: String,
-    pub quantity_sold: i64,
+    pub quantity_sold: Decimal,
     pub revenue: Decimal,
 }
 
@@ -523,6 +543,16 @@ fn fmt_money(val: Decimal) -> String {
     format!("{:.2}", val)
 }
 
+pub(crate) fn fmt_qty_clean(val: Decimal) -> String {
+    let normalized = val.round_dp(3).normalize();
+    let s = normalized.to_string();
+    if s == "-0" {
+        "0".to_string()
+    } else {
+        s
+    }
+}
+
 /// Renders a customer thermal receipt in ESC/POS + human-readable preview text.
 pub fn build_receipt_escpos(
     doc: &ReceiptDocument,
@@ -560,7 +590,7 @@ pub fn build_receipt_escpos(
     b.separator('-', cols);
 
     for item in &doc.items {
-        let item_title = format!("{}x {}", item.quantity, item.product_name);
+        let item_title = format!("{}x {}", fmt_qty_clean(item.quantity), item.product_name);
         let item_total = format!("{} {}", fmt_money(item.line_total), doc.currency_symbol);
         b.left_right(&item_title, &item_total, cols);
         if let Some(note) = item
@@ -612,6 +642,24 @@ pub fn build_receipt_escpos(
         )
         .size(TextSize::Normal)
         .bold(false);
+
+    let rc = &doc.template.receipt_columns;
+    if rc.show_amount_paid {
+        let paid = doc.amount_paid.unwrap_or(doc.final_amount);
+        b.left_right(
+            "Paid",
+            &format!("{} {}", fmt_money(paid), doc.currency_symbol),
+            cols,
+        );
+    }
+    if rc.show_change_amount {
+        let change = doc.change_amount.unwrap_or(Decimal::ZERO);
+        b.left_right(
+            "Change",
+            &format!("{} {}", fmt_money(change), doc.currency_symbol),
+            cols,
+        );
+    }
 
     if !doc.qr_code_url.trim().is_empty() {
         b.empty_line()
@@ -703,7 +751,9 @@ pub fn build_kitchen_ticket_escpos(
                 .bold(true)
                 .line(&format!(
                     "{}x {}{}",
-                    item.quantity, item.product_name, variant
+                    fmt_qty_clean(item.quantity),
+                    item.product_name,
+                    variant
                 ))
                 .size(TextSize::Normal)
                 .bold(false);

@@ -9,22 +9,31 @@ use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::manager_repo::{
-    adjust_inventory as db_adjust_inventory, create_branch_product as db_create_branch_product,
+    adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
+    create_branch_category as db_create_branch_category,
+    create_branch_product as db_create_branch_product,
     create_branch_staff as db_create_branch_staff, create_branch_table as db_create_branch_table,
+    create_material as db_create_material, delete_branch_category as db_delete_branch_category,
+    delete_branch_product as db_delete_branch_product,
     delete_branch_staff as db_delete_branch_staff, delete_branch_table as db_delete_branch_table,
-    get_branch_overview, list_branch_availability, list_branch_catalog_for_manager,
-    list_branch_inventory, list_branch_staff, list_inventory_history,
+    delete_material as db_delete_material, get_branch_overview, list_branch_availability,
+    list_branch_catalog_for_manager, list_branch_inventory, list_branch_staff,
+    list_inventory_history, list_material_history, list_materials_with_stock,
     reset_branch_staff_password as db_reset_staff_password, set_category_availability,
     set_product_availability, set_variant_availability,
+    update_branch_category as db_update_branch_category,
     update_branch_product as db_update_branch_product,
     update_branch_staff as db_update_branch_staff, update_branch_table as db_update_branch_table,
-    AdjustInventoryInput, BranchAvailabilityCatalog, BranchOverview, BranchTableUpsertInput,
-    CreateBranchStaffInput, InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow,
-    StaffMemberRow, UpdateBranchStaffInput,
+    update_inventory_item_meta as db_update_inventory_item_meta,
+    update_material as db_update_material, AdjustInventoryInput, AdjustMaterialStockInput,
+    BranchAvailabilityCatalog, BranchOverview, BranchTableUpsertInput, CreateBranchStaffInput,
+    InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow, MaterialHistoryRow,
+    MaterialStockRow, MaterialUpsertInput, StaffMemberRow, UpdateBranchStaffInput,
 };
 use cafe_db::owner_repo::{
-    get_financial_report, FinancialReport, OwnerCatalog, OwnerProductRow, ProductUpsertInput,
-    ProductVariantInput,
+    get_branch_settings, get_financial_report, reset_branch_settings, update_branch_settings,
+    BranchSettingsPayload, CategoryUpsertInput, FinancialReport, OwnerCatalog, OwnerCategoryRow,
+    OwnerProductRow, ProductUpsertInput, ProductVariantInput,
 };
 use cafe_db::pos_repo::PosTable;
 use cafe_domain::{TableStatus, UserRole};
@@ -88,7 +97,11 @@ pub struct AdjustInventoryRequest {
     pub branch_id: Option<i64>,
     pub variant_id: i64,
     pub mode: InventoryAdjustMode,
-    pub amount: i32,
+    pub amount: Decimal,
+    #[serde(default)]
+    pub unit_cost: Option<Decimal>,
+    #[serde(default)]
+    pub min_stock_level: Option<Decimal>,
     pub notes: Option<String>,
 }
 
@@ -109,6 +122,8 @@ pub async fn post_adjust_inventory(
             variant_id: payload.variant_id,
             mode: payload.mode,
             amount: payload.amount,
+            unit_cost: payload.unit_cost,
+            min_stock_level: payload.min_stock_level,
             notes: payload.notes,
         },
     )
@@ -125,7 +140,7 @@ pub async fn post_adjust_inventory(
             branch_id,
             "inventory_updated",
             updated.variant_id,
-            Some(if updated.quantity > 0 {
+            Some(if updated.quantity > Decimal::ZERO {
                 "in_stock"
             } else {
                 "out_of_stock"
@@ -134,6 +149,246 @@ pub async fn post_adjust_inventory(
         .await;
 
     Ok(Json(updated))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateInventoryMetaRequest {
+    pub branch_id: Option<i64>,
+    pub variant_id: i64,
+    pub unit: Option<String>,
+    pub min_stock_level: Option<Decimal>,
+    pub cost_per_unit: Option<Decimal>,
+}
+
+pub async fn post_update_inventory_meta(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<UpdateInventoryMetaRequest>,
+) -> Result<Json<InventoryItemRow>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated = db_update_inventory_item_meta(
+        pool,
+        branch_id,
+        payload.variant_id,
+        payload.unit.as_deref(),
+        payload.min_stock_level,
+        payload.cost_per_unit,
+    )
+    .await?;
+    let details = format!(
+        "تحديث إعدادات مخزون {} ({})",
+        updated.product_name, updated.size
+    );
+    let _ = log_activity(pool, auth.0.id, "تحديث بيانات مخزون", Some(&details), None).await;
+    state
+        .realtime
+        .publish(branch_id, "inventory_updated", updated.variant_id, Some("meta"))
+        .await;
+    Ok(Json(updated))
+}
+
+fn default_piece_unit_mgr() -> String {
+    "piece".to_string()
+}
+
+fn default_false_mgr() -> bool {
+    false
+}
+
+#[derive(Deserialize)]
+pub struct ManagerMaterialRequest {
+    pub branch_id: Option<i64>,
+    pub name: String,
+    pub sku: Option<String>,
+    pub category: Option<String>,
+    #[serde(default = "default_piece_unit_mgr")]
+    pub unit: String,
+    #[serde(default)]
+    pub cost_per_unit: Decimal,
+    #[serde(default)]
+    pub min_stock_level: Decimal,
+    #[serde(default)]
+    pub initial_quantity: Decimal,
+    #[serde(default = "default_true_mgr")]
+    pub is_active: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ManagerAdjustMaterialRequest {
+    pub branch_id: Option<i64>,
+    pub material_id: i64,
+    pub mode: InventoryAdjustMode,
+    pub amount: Decimal,
+    pub unit_cost: Option<Decimal>,
+    pub notes: Option<String>,
+}
+
+pub async fn get_materials(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<Vec<MaterialStockRow>>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    Ok(Json(list_materials_with_stock(pool, Some(branch_id)).await?))
+}
+
+pub async fn post_create_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<ManagerMaterialRequest>,
+) -> Result<(StatusCode, Json<MaterialStockRow>), ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let created = db_create_material(
+        pool,
+        Some(branch_id),
+        auth.0.id,
+        MaterialUpsertInput {
+            name: payload.name,
+            sku: payload.sku,
+            category: payload.category,
+            unit: payload.unit,
+            cost_per_unit: payload.cost_per_unit,
+            min_stock_level: payload.min_stock_level,
+            initial_quantity: payload.initial_quantity,
+            is_active: payload.is_active,
+        },
+    )
+    .await?;
+    let details = format!("إضافة مادة خام لفرع #{branch_id}: {}", created.name);
+    let _ = log_activity(pool, auth.0.id, "إضافة مادة خام", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "inventory_updated",
+            created.material_id,
+            Some("material_created"),
+        )
+        .await;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn post_update_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(material_id): Path<i64>,
+    Json(payload): Json<ManagerMaterialRequest>,
+) -> Result<Json<MaterialStockRow>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated = db_update_material(
+        pool,
+        Some(branch_id),
+        material_id,
+        MaterialUpsertInput {
+            name: payload.name,
+            sku: payload.sku,
+            category: payload.category,
+            unit: payload.unit,
+            cost_per_unit: payload.cost_per_unit,
+            min_stock_level: payload.min_stock_level,
+            initial_quantity: payload.initial_quantity,
+            is_active: payload.is_active,
+        },
+    )
+    .await?;
+    let details = format!("تحديث مادة خام #{material_id}: {}", updated.name);
+    let _ = log_activity(pool, auth.0.id, "تحديث مادة خام", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "inventory_updated",
+            material_id,
+            Some("material_updated"),
+        )
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_delete_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(material_id): Path<i64>,
+    payload: Option<Json<DeleteStaffRequest>>,
+) -> Result<Json<StaffActionResponse>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
+    let name = db_delete_material(pool, Some(branch_id), material_id).await?;
+    let details = format!("حذف مادة خام: {name}");
+    let _ = log_activity(pool, auth.0.id, "حذف مادة خام", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "inventory_updated",
+            material_id,
+            Some("material_deleted"),
+        )
+        .await;
+    Ok(Json(StaffActionResponse {
+        success: true,
+        id: material_id,
+    }))
+}
+
+pub async fn post_adjust_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<ManagerAdjustMaterialRequest>,
+) -> Result<Json<MaterialStockRow>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated = db_adjust_material_stock(
+        pool,
+        AdjustMaterialStockInput {
+            branch_id,
+            user_id: auth.0.id,
+            material_id: payload.material_id,
+            mode: payload.mode,
+            amount: payload.amount,
+            unit_cost: payload.unit_cost,
+            notes: payload.notes,
+        },
+    )
+    .await?;
+    let details = format!(
+        "تعديل رصيد مادة خام {}: {} ({})",
+        updated.name, updated.quantity, updated.unit
+    );
+    let _ = log_activity(pool, auth.0.id, "تعديل مخزون مادة خام", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "inventory_updated",
+            updated.material_id,
+            Some("material_adjusted"),
+        )
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn get_material_history(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Json<Vec<MaterialHistoryRow>>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    Ok(Json(
+        list_material_history(pool, Some(branch_id), query.limit.unwrap_or(50)).await?,
+    ))
 }
 
 pub async fn get_availability(
@@ -489,8 +744,27 @@ pub struct ManagerProductRequest {
     pub availability: bool,
     #[serde(default = "default_true_mgr")]
     pub requires_barista: bool,
+    #[serde(default = "default_piece_unit_mgr")]
+    pub stock_unit: String,
+    #[serde(default = "default_true_mgr")]
+    pub track_inventory: bool,
+    #[serde(default = "default_false_mgr")]
+    pub sell_by_weight: bool,
+    #[serde(default = "default_false_mgr")]
+    pub shared_product_stock: bool,
     #[serde(default)]
     pub variants: Vec<ProductVariantInput>,
+}
+
+#[derive(Deserialize)]
+pub struct ManagerCategoryRequest {
+    pub branch_id: Option<i64>,
+    pub name: String,
+    pub name_ar: Option<String>,
+    pub name_en: Option<String>,
+    pub description: Option<String>,
+    #[serde(default = "default_true_mgr")]
+    pub availability: bool,
 }
 
 pub async fn get_catalog(
@@ -503,6 +777,102 @@ pub async fn get_catalog(
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
     let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
     Ok(Json(cat))
+}
+
+pub async fn post_create_category(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<ManagerCategoryRequest>,
+) -> Result<(StatusCode, Json<OwnerCategoryRow>), ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let created = db_create_branch_category(
+        pool,
+        branch_id,
+        CategoryUpsertInput {
+            name: payload.name,
+            name_ar: payload.name_ar,
+            name_en: payload.name_en,
+            description: payload.description,
+            availability: payload.availability,
+            branch_ids: vec![branch_id],
+        },
+    )
+    .await?;
+    let details = format!("إضافة فئة فرع #{branch_id}: {}", created.name);
+    let _ = log_activity(pool, auth.0.id, "إضافة فئة قائمة للفرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(branch_id, "availability_updated", created.id, Some("category"))
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", created.id, Some("category_created"))
+        .await;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn post_update_category(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(category_id): Path<i64>,
+    Json(payload): Json<ManagerCategoryRequest>,
+) -> Result<Json<OwnerCategoryRow>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let updated = db_update_branch_category(
+        pool,
+        branch_id,
+        category_id,
+        CategoryUpsertInput {
+            name: payload.name,
+            name_ar: payload.name_ar,
+            name_en: payload.name_en,
+            description: payload.description,
+            availability: payload.availability,
+            branch_ids: vec![branch_id],
+        },
+    )
+    .await?;
+    let details = format!("تحديث فئة فرع #{branch_id}: {}", updated.name);
+    let _ = log_activity(pool, auth.0.id, "تحديث فئة قائمة للفرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(branch_id, "availability_updated", updated.id, Some("category"))
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", updated.id, Some("category_updated"))
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_delete_category(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(category_id): Path<i64>,
+    payload: Option<Json<DeleteStaffRequest>>,
+) -> Result<Json<StaffActionResponse>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
+    let name = db_delete_branch_category(pool, branch_id, category_id).await?;
+    let details = format!("حذف/إزالة فئة فرع #{branch_id}: {name}");
+    let _ = log_activity(pool, auth.0.id, "حذف فئة قائمة للفرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(branch_id, "availability_updated", category_id, Some("category_deleted"))
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", category_id, Some("category_deleted"))
+        .await;
+    Ok(Json(StaffActionResponse {
+        success: true,
+        id: category_id,
+    }))
 }
 
 pub async fn post_create_product(
@@ -525,6 +895,10 @@ pub async fn post_create_product(
             use_variants: payload.use_variants,
             availability: payload.availability,
             requires_barista: payload.requires_barista,
+            stock_unit: payload.stock_unit,
+            track_inventory: payload.track_inventory,
+            sell_by_weight: payload.sell_by_weight,
+            shared_product_stock: payload.shared_product_stock,
             branch_ids: vec![branch_id],
             variants: payload.variants,
         },
@@ -566,6 +940,10 @@ pub async fn post_update_product(
             use_variants: payload.use_variants,
             availability: payload.availability,
             requires_barista: payload.requires_barista,
+            stock_unit: payload.stock_unit,
+            track_inventory: payload.track_inventory,
+            sell_by_weight: payload.sell_by_weight,
+            shared_product_stock: payload.shared_product_stock,
             branch_ids: vec![branch_id],
             variants: payload.variants,
         },
@@ -583,6 +961,32 @@ pub async fn post_update_product(
         )
         .await;
     Ok(Json(updated))
+}
+
+pub async fn post_delete_product(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(product_id): Path<i64>,
+    payload: Option<Json<DeleteStaffRequest>>,
+) -> Result<Json<StaffActionResponse>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
+    let name = db_delete_branch_product(pool, branch_id, product_id).await?;
+    let details = format!("حذف/إزالة صنف فرع #{branch_id}: {name}");
+    let _ = log_activity(pool, auth.0.id, "حذف صنف فرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(branch_id, "availability_updated", product_id, Some("deleted"))
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", product_id, Some("product_deleted"))
+        .await;
+    Ok(Json(StaffActionResponse {
+        success: true,
+        id: product_id,
+    }))
 }
 
 pub async fn post_create_table(
@@ -691,4 +1095,58 @@ pub async fn get_report_csv(
     Ok(build_financial_report_csv_response(
         &report, start_date, end_date,
     ))
+}
+
+pub async fn get_branch_settings_handler(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<BranchSettingsPayload>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    Ok(Json(get_branch_settings(pool, branch_id).await?))
+}
+
+pub async fn post_branch_settings_handler(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+    Json(payload): Json<BranchSettingsPayload>,
+) -> Result<Json<BranchSettingsPayload>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let requested = query
+        .branch_id
+        .or((payload.branch_id > 0).then_some(payload.branch_id));
+    let branch_id = resolve_branch_scope(&auth, requested)?;
+    let updated = update_branch_settings(pool, branch_id, auth.0.id, payload).await?;
+    let details = format!(
+        "فرع #{branch_id} | ضريبة: {}% | مخزون: {} | وردية إجبارية: {}",
+        updated.tax_rate, updated.inventory_enabled, updated.require_open_shift_for_sales
+    );
+    let _ = log_activity(pool, auth.0.id, "تحديث إعدادات الفرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(branch_id, "settings_updated", branch_id, Some("branch_updated"))
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_reset_branch_settings_handler(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    payload: Option<Json<DeleteStaffRequest>>,
+) -> Result<Json<BranchSettingsPayload>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
+    let reset = reset_branch_settings(pool, branch_id).await?;
+    let details = format!("استعادة إعدادات النظام الافتراضية للفرع #{branch_id}");
+    let _ = log_activity(pool, auth.0.id, "استعادة إعدادات الفرع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(branch_id, "settings_updated", branch_id, Some("branch_reset"))
+        .await;
+    Ok(Json(reset))
 }

@@ -1,7 +1,12 @@
 use crate::owner_repo::{
-    list_owner_catalog, OwnerCatalog, OwnerProductRow, ProductUpsertInput, ProductVariantInput,
+    get_branch_settings, list_owner_catalog, sync_variant_recipes_conn, CategoryUpsertInput,
+    OwnerCatalog, OwnerCategoryRow, OwnerProductRow, ProductUpsertInput, ProductVariantInput,
 };
 use crate::pos_repo::{PosRepoError, PosTable};
+use cafe_domain::units::{
+    is_valid_unit, normalize_unit, serialize_opt_qty_number, serialize_qty_number,
+    units_compatible,
+};
 use cafe_domain::{TableStatus, UserRole};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -50,18 +55,35 @@ pub enum InventoryAdjustMode {
     Add,
     Remove,
     Set,
+    Waste,
+    Audit,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct InventoryItemRow {
     pub inventory_id: Option<i64>,
+    pub branch_id: i64,
+    pub branch_name: String,
     pub variant_id: i64,
     pub product_id: i64,
     pub product_name: String,
     pub category_name: Option<String>,
     pub size: String,
     pub price: Decimal,
-    pub quantity: i32,
+    pub cost_price: Option<Decimal>,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub quantity: Decimal,
+    pub unit: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub min_stock_level: Decimal,
+    pub cost_per_unit: Option<Decimal>,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub stock_deduction_qty: Decimal,
+    pub stock_deduction_unit: String,
+    pub track_inventory: bool,
+    pub shared_product_stock: bool,
+    pub sell_by_weight: bool,
+    pub has_recipe: bool,
     pub is_available: bool,
     pub last_updated: Option<DateTime<Utc>>,
 }
@@ -70,14 +92,20 @@ pub struct InventoryItemRow {
 pub struct InventoryHistoryRow {
     pub id: i64,
     pub inventory_id: i64,
+    pub branch_id: i64,
+    pub branch_name: String,
     pub product_variant_id: i64,
     pub product_name: String,
     pub size: String,
     #[serde(rename = "type")]
     pub change_type: String,
-    pub change_amount: i32,
-    pub old_quantity: i32,
-    pub new_quantity: i32,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub change_amount: Decimal,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub old_quantity: Decimal,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub new_quantity: Decimal,
+    pub unit: String,
     pub notes: Option<String>,
     pub user_id: i64,
     pub user_name: String,
@@ -89,7 +117,73 @@ pub struct AdjustInventoryInput {
     pub user_id: i64,
     pub variant_id: i64,
     pub mode: InventoryAdjustMode,
-    pub amount: i32,
+    pub amount: Decimal,
+    pub unit_cost: Option<Decimal>,
+    pub min_stock_level: Option<Decimal>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct MaterialStockRow {
+    pub material_id: i64,
+    pub stock_id: Option<i64>,
+    pub branch_id: i64,
+    pub branch_name: String,
+    pub scope_branch_id: Option<i64>,
+    pub name: String,
+    pub sku: Option<String>,
+    pub category: Option<String>,
+    pub unit: String,
+    pub cost_per_unit: Decimal,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub quantity: Decimal,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub min_stock_level: Decimal,
+    pub is_active: bool,
+    pub linked_variants_count: i64,
+    pub last_updated: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct MaterialHistoryRow {
+    pub id: i64,
+    pub material_id: i64,
+    pub material_name: String,
+    pub branch_id: i64,
+    pub branch_name: String,
+    #[serde(rename = "type")]
+    pub change_type: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub change_amount: Decimal,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub old_quantity: Decimal,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub new_quantity: Decimal,
+    pub unit: String,
+    pub notes: Option<String>,
+    pub user_id: i64,
+    pub user_name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+pub struct MaterialUpsertInput {
+    pub name: String,
+    pub sku: Option<String>,
+    pub category: Option<String>,
+    pub unit: String,
+    pub cost_per_unit: Decimal,
+    pub min_stock_level: Decimal,
+    pub initial_quantity: Decimal,
+    pub is_active: bool,
+}
+
+pub struct AdjustMaterialStockInput {
+    pub branch_id: i64,
+    pub user_id: i64,
+    pub material_id: i64,
+    pub mode: InventoryAdjustMode,
+    pub amount: Decimal,
+    pub unit_cost: Option<Decimal>,
     pub notes: Option<String>,
 }
 
@@ -110,7 +204,12 @@ pub struct BranchVariantAvailability {
     pub product_id: i64,
     pub size: String,
     pub price: Decimal,
-    pub stock_qty: Option<i32>,
+    #[serde(serialize_with = "serialize_opt_qty_number")]
+    pub stock_qty: Option<Decimal>,
+    pub unit: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub stock_deduction_qty: Decimal,
+    pub stock_deduction_unit: String,
     pub is_available: bool,
 }
 
@@ -124,6 +223,11 @@ pub struct BranchProductAvailability {
     pub use_variants: bool,
     pub global_available: bool,
     pub is_available: bool,
+    pub requires_barista: bool,
+    pub stock_unit: String,
+    pub track_inventory: bool,
+    pub sell_by_weight: bool,
+    pub shared_product_stock: bool,
     pub variants: Vec<BranchVariantAvailability>,
 }
 
@@ -184,39 +288,58 @@ struct BranchProductAvailRow {
     use_variants: bool,
     global_available: bool,
     is_available: bool,
+    requires_barista: bool,
+    stock_unit: String,
+    track_inventory: bool,
+    sell_by_weight: bool,
+    shared_product_stock: bool,
 }
 
 const INVENTORY_ITEMS_SQL: &str = "
 SELECT inv.id AS inventory_id,
+       b.id AS branch_id,
+       b.name AS branch_name,
        pv.id AS variant_id,
        p.id AS product_id,
        p.name AS product_name,
        pc.name AS category_name,
        pv.size,
        pv.price,
-       COALESCE(inv.quantity, 0) AS quantity,
+       COALESCE(pv.cost_price, p.cost_price) AS cost_price,
+       COALESCE(inv.quantity, 0::NUMERIC) AS quantity,
+       COALESCE(NULLIF(inv.unit, ''), p.stock_unit, 'piece') AS unit,
+       COALESCE(inv.min_stock_level, 5::NUMERIC) AS min_stock_level,
+       COALESCE(inv.cost_per_unit, pv.cost_price, p.cost_price) AS cost_per_unit,
+       COALESCE(pv.stock_deduction_qty, 1::NUMERIC) AS stock_deduction_qty,
+       COALESCE(NULLIF(pv.stock_deduction_unit, ''), p.stock_unit, 'piece') AS stock_deduction_unit,
+       COALESCE(p.track_inventory, TRUE) AS track_inventory,
+       COALESCE(p.shared_product_stock, FALSE) AS shared_product_stock,
+       COALESCE(p.sell_by_weight, FALSE) AS sell_by_weight,
+       EXISTS (SELECT 1 FROM variant_stock_recipes r WHERE r.product_variant_id = pv.id) AS has_recipe,
        (p.availability
         AND COALESCE(pba.is_available, TRUE)
         AND COALESCE(cba.is_available, TRUE)
         AND COALESCE(pvba.is_available, TRUE)) AS is_available,
        inv.last_updated
-FROM product_variants pv
+FROM branches b
+JOIN product_variants pv ON TRUE
 JOIN products p ON p.id = pv.product_id
 LEFT JOIN product_categories pc ON pc.id = p.category_id
 LEFT JOIN inventory inv
-  ON inv.product_variant_id = pv.id AND inv.branch_id = $1
+  ON inv.product_variant_id = pv.id AND inv.branch_id = b.id
 LEFT JOIN product_branch_availability pba
-  ON pba.product_id = p.id AND pba.branch_id = $1
+  ON pba.product_id = p.id AND pba.branch_id = b.id
 LEFT JOIN category_branch_availability cba
-  ON cba.category_id = p.category_id AND cba.branch_id = $1
+  ON cba.category_id = p.category_id AND cba.branch_id = b.id
 LEFT JOIN product_variant_branch_availability pvba
-  ON pvba.product_variant_id = pv.id AND pvba.branch_id = $1
-WHERE (
-  NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
-  OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $1)
-)
+  ON pvba.product_variant_id = pv.id AND pvba.branch_id = b.id
+WHERE ($1::BIGINT IS NULL OR b.id = $1)
+  AND (
+    NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+    OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = b.id)
+  )
   AND ($2::BIGINT IS NULL OR pv.id = $2)
-ORDER BY COALESCE(inv.quantity, 0) ASC, p.name ASC, pv.price ASC, pv.id ASC";
+ORDER BY COALESCE(inv.quantity, 0::NUMERIC) ASC, b.id ASC, p.name ASC, pv.price ASC, pv.id ASC";
 
 const STAFF_SELECT_SQL: &str = "
 SELECT u.id,
@@ -361,21 +484,43 @@ pub async fn get_branch_overview(
     .fetch_one(&mut *conn)
     .await?;
 
-    let (low_stock_count, out_of_stock_count): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*) FILTER (WHERE COALESCE(inv.quantity, 0) > 0 AND COALESCE(inv.quantity, 0) <= 10),
-                COUNT(*) FILTER (WHERE COALESCE(inv.quantity, 0) = 0)
-         FROM product_variants pv
-         JOIN products p ON p.id = pv.product_id
-         LEFT JOIN inventory inv
-           ON inv.product_variant_id = pv.id AND inv.branch_id = $1
-         WHERE (
-           NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
-           OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $1)
-         )",
-    )
-    .bind(branch_id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let branch_cfg = get_branch_settings(pool, branch_id).await.ok();
+    let inv_enabled = branch_cfg.map(|c| c.inventory_enabled).unwrap_or(true);
+    let (low_stock_count, out_of_stock_count): (i64, i64) = if !inv_enabled {
+        (0, 0)
+    } else {
+        let (prod_low, prod_out): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*) FILTER (WHERE COALESCE(inv.quantity, 0::NUMERIC) > 0 AND COALESCE(inv.quantity, 0::NUMERIC) <= COALESCE(inv.min_stock_level, 5::NUMERIC)),
+                    COUNT(*) FILTER (WHERE COALESCE(inv.quantity, 0::NUMERIC) <= 0)
+             FROM product_variants pv
+             JOIN products p ON p.id = pv.product_id
+             LEFT JOIN inventory inv
+               ON inv.product_variant_id = pv.id AND inv.branch_id = $1
+             WHERE COALESCE(p.track_inventory, TRUE) = TRUE
+               AND NOT EXISTS (SELECT 1 FROM variant_stock_recipes r WHERE r.product_variant_id = pv.id)
+               AND (
+                 NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+                 OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $1)
+               )",
+        )
+        .bind(branch_id)
+        .fetch_one(&mut *conn)
+        .await?;
+
+        let (mat_low, mat_out): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*) FILTER (WHERE COALESCE(bms.quantity, 0::NUMERIC) > 0 AND COALESCE(bms.quantity, 0::NUMERIC) <= COALESCE(bms.min_stock_level, m.min_stock_level, 0::NUMERIC)),
+                    COUNT(*) FILTER (WHERE COALESCE(bms.quantity, 0::NUMERIC) <= 0)
+             FROM inventory_materials m
+             LEFT JOIN branch_material_stock bms ON bms.material_id = m.id AND bms.branch_id = $1
+             WHERE m.is_active = TRUE
+               AND (m.branch_id IS NULL OR m.branch_id = $1)",
+        )
+        .bind(branch_id)
+        .fetch_one(&mut *conn)
+        .await?;
+
+        (prod_low + mat_low, prod_out + mat_out)
+    };
 
     let unavailable_items_count: i64 = sqlx::query_scalar(
         "SELECT
@@ -436,6 +581,18 @@ pub async fn list_branch_inventory(
     branch_id: i64,
 ) -> Result<Vec<InventoryItemRow>, PosRepoError> {
     sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+        .bind(Some(branch_id))
+        .bind(None::<i64>)
+        .fetch_all(pool)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn list_owner_inventory(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+) -> Result<Vec<InventoryItemRow>, PosRepoError> {
+    sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
         .bind(branch_id)
         .bind(None::<i64>)
         .fetch_all(pool)
@@ -448,10 +605,20 @@ pub async fn list_inventory_history(
     branch_id: i64,
     limit: i64,
 ) -> Result<Vec<InventoryHistoryRow>, PosRepoError> {
-    let clamped = limit.clamp(1, 100);
+    list_owner_inventory_history(pool, Some(branch_id), limit).await
+}
+
+pub async fn list_owner_inventory_history(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+    limit: i64,
+) -> Result<Vec<InventoryHistoryRow>, PosRepoError> {
+    let clamped = limit.clamp(1, 200);
     sqlx::query_as::<_, InventoryHistoryRow>(
         "SELECT ih.id,
                 ih.inventory_id,
+                ih.branch_id,
+                b.name AS branch_name,
                 ih.product_variant_id,
                 p.name AS product_name,
                 pv.size,
@@ -459,15 +626,17 @@ pub async fn list_inventory_history(
                 ih.change_amount,
                 ih.old_quantity,
                 ih.new_quantity,
+                COALESCE(NULLIF(ih.unit, ''), p.stock_unit, 'piece') AS unit,
                 ih.notes,
                 ih.user_id,
                 COALESCE(u.name, 'النظام') AS user_name,
                 ih.created_at
          FROM inventory_history ih
+         JOIN branches b ON b.id = ih.branch_id
          JOIN product_variants pv ON pv.id = ih.product_variant_id
          JOIN products p ON p.id = pv.product_id
          LEFT JOIN users u ON u.id = ih.user_id
-         WHERE ih.branch_id = $1
+         WHERE ($1::BIGINT IS NULL OR ih.branch_id = $1)
          ORDER BY ih.created_at DESC, ih.id DESC
          LIMIT $2",
     )
@@ -478,29 +647,65 @@ pub async fn list_inventory_history(
     .map_err(Into::into)
 }
 
+async fn branch_allows_negative_stock_conn(
+    conn: &mut PgConnection,
+    branch_id: i64,
+) -> Result<bool, PosRepoError> {
+    let branch_val: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT setting_value FROM branch_settings WHERE branch_id = $1 AND setting_key = 'allow_negative_stock' LIMIT 1",
+    )
+    .bind(branch_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(Some(v)) = branch_val {
+        return Ok(v == "1" || v == "true");
+    }
+    let sys_val: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'allow_negative_stock' LIMIT 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(matches!(sys_val.flatten().as_deref(), Some("1" | "true")))
+}
+
 pub async fn adjust_inventory(
     pool: &PgPool,
     input: AdjustInventoryInput,
 ) -> Result<InventoryItemRow, PosRepoError> {
     match input.mode {
-        InventoryAdjustMode::Add | InventoryAdjustMode::Remove if input.amount <= 0 => {
+        InventoryAdjustMode::Add | InventoryAdjustMode::Remove | InventoryAdjustMode::Waste
+            if input.amount <= Decimal::ZERO =>
+        {
             return Err(PosRepoError::Validation(
                 "الكمية يجب أن تكون أكبر من صفر".to_string(),
             ));
         }
-        InventoryAdjustMode::Set if input.amount < 0 => {
+        InventoryAdjustMode::Set | InventoryAdjustMode::Audit
+            if input.amount < Decimal::ZERO =>
+        {
             return Err(PosRepoError::Validation(
-                "رصيد المخزون لا يمكن أن يكون سالباً".to_string(),
+                "رصيد المخزون لا يمكن أن يكون سالباً في الجرد المباشر".to_string(),
             ));
         }
         _ => {}
     }
+    if input.unit_cost.is_some_and(|c| c < Decimal::ZERO) {
+        return Err(PosRepoError::Validation(
+            "تكلفة الوحدة لا يمكن أن تكون سالبة".to_string(),
+        ));
+    }
+    if input.min_stock_level.is_some_and(|m| m < Decimal::ZERO) {
+        return Err(PosRepoError::Validation(
+            "حد التنبيه الأدنى لا يمكن أن يكون سالباً".to_string(),
+        ));
+    }
 
     let mut tx = pool.begin().await?;
     ensure_branch_exists(&mut tx, input.branch_id).await?;
+    let allow_negative = branch_allows_negative_stock_conn(&mut tx, input.branch_id).await?;
 
-    let scoped_variant: Option<i64> = sqlx::query_scalar(
-        "SELECT pv.id
+    let scoped_unit: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(p.stock_unit, 'piece')
          FROM product_variants pv
          JOIN products p ON p.id = pv.product_id
          WHERE pv.id = $1
@@ -515,65 +720,96 @@ pub async fn adjust_inventory(
     .fetch_optional(&mut *tx)
     .await?;
 
-    if scoped_variant.is_none() {
+    let Some(prod_unit) = scoped_unit else {
         return Err(PosRepoError::NotFound(
             "حجم الصنف غير موجود في هذا الفرع".to_string(),
         ));
-    }
+    };
 
     sqlx::query(
-        "INSERT INTO inventory (product_variant_id, branch_id, quantity)
-         VALUES ($1, $2, 0)
+        "INSERT INTO inventory (product_variant_id, branch_id, quantity, unit)
+         VALUES ($1, $2, 0, $3)
          ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
     )
     .bind(input.variant_id)
     .bind(input.branch_id)
+    .bind(&prod_unit)
     .execute(&mut *tx)
     .await?;
 
-    let (inventory_id, old_quantity): (i64, i32) = sqlx::query_as(
-        "SELECT id, quantity
+    let (inventory_id, old_quantity, inv_unit): (i64, Decimal, String) = sqlx::query_as(
+        "SELECT id, quantity, COALESCE(NULLIF(unit, ''), $3)
          FROM inventory
          WHERE branch_id = $1 AND product_variant_id = $2
          FOR UPDATE",
     )
     .bind(input.branch_id)
     .bind(input.variant_id)
+    .bind(&prod_unit)
     .fetch_one(&mut *tx)
     .await?;
 
+    let amt = input.amount.round_dp(3);
     let new_quantity = match input.mode {
-        InventoryAdjustMode::Add => old_quantity + input.amount,
-        InventoryAdjustMode::Remove => old_quantity - input.amount,
-        InventoryAdjustMode::Set => input.amount,
+        InventoryAdjustMode::Add => (old_quantity + amt).round_dp(3),
+        InventoryAdjustMode::Remove | InventoryAdjustMode::Waste => {
+            (old_quantity - amt).round_dp(3)
+        }
+        InventoryAdjustMode::Set | InventoryAdjustMode::Audit => amt,
     };
 
-    if new_quantity < 0 {
+    if new_quantity < Decimal::ZERO && !allow_negative {
         return Err(PosRepoError::Validation(
             "الكمية المطلوب خصمها أكبر من الرصيد الحالي".to_string(),
         ));
     }
 
-    sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
-        .bind(new_quantity)
-        .bind(inventory_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE inventory
+         SET quantity = $1,
+             cost_per_unit = COALESCE($2, cost_per_unit),
+             min_stock_level = COALESCE($3, min_stock_level),
+             last_updated = NOW()
+         WHERE id = $4",
+    )
+    .bind(new_quantity)
+    .bind(input.unit_cost)
+    .bind(input.min_stock_level.map(|m| m.round_dp(3)))
+    .bind(inventory_id)
+    .execute(&mut *tx)
+    .await?;
 
-    let delta = new_quantity - old_quantity;
-    if delta != 0 {
-        let change_type = if delta > 0 { "add" } else { "remove" };
+    let delta = (new_quantity - old_quantity).round_dp(3);
+    if !delta.is_zero() || input.mode == InventoryAdjustMode::Audit {
+        let change_type = match input.mode {
+            InventoryAdjustMode::Add => "add",
+            InventoryAdjustMode::Remove => "remove",
+            InventoryAdjustMode::Waste => "waste",
+            InventoryAdjustMode::Audit => "audit",
+            InventoryAdjustMode::Set => {
+                if delta >= Decimal::ZERO {
+                    "add"
+                } else {
+                    "remove"
+                }
+            }
+        };
+        let default_note = match input.mode {
+            InventoryAdjustMode::Waste => "تسجيل هالك / تالف",
+            InventoryAdjustMode::Audit => "جرد فعلي للمخزون",
+            _ => "تعديل مخزون من لوحة الإدارة",
+        };
         let notes = input
             .notes
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("تعديل مخزون من لوحة مدير الفرع");
+            .unwrap_or(default_note);
 
         sqlx::query(
             "INSERT INTO inventory_history
-             (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(inventory_id)
         .bind(input.variant_id)
@@ -582,6 +818,7 @@ pub async fn adjust_inventory(
         .bind(delta)
         .bind(old_quantity)
         .bind(new_quantity)
+        .bind(&inv_unit)
         .bind(change_type)
         .bind(notes)
         .execute(&mut *tx)
@@ -589,13 +826,842 @@ pub async fn adjust_inventory(
     }
 
     let item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
-        .bind(input.branch_id)
+        .bind(Some(input.branch_id))
         .bind(Some(input.variant_id))
         .fetch_one(&mut *tx)
         .await?;
 
     tx.commit().await?;
     Ok(item)
+}
+
+pub async fn update_inventory_item_meta(
+    pool: &PgPool,
+    branch_id: i64,
+    variant_id: i64,
+    unit: Option<&str>,
+    min_stock_level: Option<Decimal>,
+    cost_per_unit: Option<Decimal>,
+) -> Result<InventoryItemRow, PosRepoError> {
+    if min_stock_level.is_some_and(|m| m < Decimal::ZERO) {
+        return Err(PosRepoError::Validation(
+            "حد التنبيه الأدنى لا يمكن أن يكون سالباً".to_string(),
+        ));
+    }
+    if cost_per_unit.is_some_and(|c| c < Decimal::ZERO) {
+        return Err(PosRepoError::Validation(
+            "تكلفة الوحدة لا يمكن أن تكون سالبة".to_string(),
+        ));
+    }
+    let clean_unit = if let Some(u) = unit.map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_valid_unit(u) {
+            return Err(PosRepoError::Validation(format!(
+                "وحدة القياس '{u}' غير صالحة"
+            )));
+        }
+        Some(normalize_unit(u).to_string())
+    } else {
+        None
+    };
+
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, branch_id).await?;
+
+    let prod_info: Option<(i64, String)> = sqlx::query_as(
+        "SELECT p.id, COALESCE(p.stock_unit, 'piece')
+         FROM product_variants pv
+         JOIN products p ON p.id = pv.product_id
+         WHERE pv.id = $1 LIMIT 1",
+    )
+    .bind(variant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((product_id, existing_unit)) = prod_info else {
+        return Err(PosRepoError::NotFound("حجم الصنف غير موجود".to_string()));
+    };
+
+    let target_unit = clean_unit.unwrap_or(existing_unit);
+    sqlx::query(
+        "INSERT INTO inventory (product_variant_id, branch_id, quantity, unit, min_stock_level, cost_per_unit)
+         VALUES ($1, $2, 0, $3, COALESCE($4, 5::NUMERIC), $5)
+         ON CONFLICT (branch_id, product_variant_id)
+         DO UPDATE SET unit = $3,
+                       min_stock_level = COALESCE($4, inventory.min_stock_level),
+                       cost_per_unit = COALESCE($5, inventory.cost_per_unit),
+                       last_updated = NOW()",
+    )
+    .bind(variant_id)
+    .bind(branch_id)
+    .bind(&target_unit)
+    .bind(min_stock_level.map(|m| m.round_dp(3)))
+    .bind(cost_per_unit)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE products SET stock_unit = $1 WHERE id = $2")
+        .bind(&target_unit)
+        .bind(product_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+        .bind(Some(branch_id))
+        .bind(Some(variant_id))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(item)
+}
+
+pub async fn transfer_variant_stock(
+    pool: &PgPool,
+    user_id: i64,
+    from_branch_id: i64,
+    to_branch_id: i64,
+    variant_id: i64,
+    amount: Decimal,
+    notes: Option<&str>,
+) -> Result<(InventoryItemRow, InventoryItemRow), PosRepoError> {
+    if from_branch_id == to_branch_id {
+        return Err(PosRepoError::Validation(
+            "يجب اختيار فرع مختلف للتحويل إليه".to_string(),
+        ));
+    }
+    if amount <= Decimal::ZERO {
+        return Err(PosRepoError::Validation(
+            "كمية التحويل يجب أن تكون أكبر من صفر".to_string(),
+        ));
+    }
+    let amt = amount.round_dp(3);
+    let mut tx = pool.begin().await?;
+    let from_name = ensure_branch_exists(&mut tx, from_branch_id).await?;
+    let to_name = ensure_branch_exists(&mut tx, to_branch_id).await?;
+    let allow_neg = branch_allows_negative_stock_conn(&mut tx, from_branch_id).await?;
+
+    let prod_unit: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(p.stock_unit, 'piece')
+         FROM product_variants pv
+         JOIN products p ON p.id = pv.product_id
+         WHERE pv.id = $1 LIMIT 1",
+    )
+    .bind(variant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(unit) = prod_unit else {
+        return Err(PosRepoError::NotFound("حجم الصنف غير موجود".to_string()));
+    };
+
+    for bid in [from_branch_id, to_branch_id] {
+        sqlx::query(
+            "INSERT INTO inventory (product_variant_id, branch_id, quantity, unit)
+             VALUES ($1, $2, 0, $3)
+             ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+        )
+        .bind(variant_id)
+        .bind(bid)
+        .bind(&unit)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let first_bid = from_branch_id.min(to_branch_id);
+    let second_bid = from_branch_id.max(to_branch_id);
+    let r1: (i64, i64, Decimal, String) = sqlx::query_as(
+        "SELECT id, branch_id, quantity, COALESCE(NULLIF(unit, ''), $3)
+         FROM inventory WHERE branch_id = $1 AND product_variant_id = $2 FOR UPDATE",
+    )
+    .bind(first_bid)
+    .bind(variant_id)
+    .bind(&unit)
+    .fetch_one(&mut *tx)
+    .await?;
+    let r2: (i64, i64, Decimal, String) = sqlx::query_as(
+        "SELECT id, branch_id, quantity, COALESCE(NULLIF(unit, ''), $3)
+         FROM inventory WHERE branch_id = $1 AND product_variant_id = $2 FOR UPDATE",
+    )
+    .bind(second_bid)
+    .bind(variant_id)
+    .bind(&unit)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let (from_inv_id, _, from_old, from_unit) = if r1.1 == from_branch_id { r1 } else { r2 };
+    let (to_inv_id, _, to_old, to_unit) = if r1.1 == to_branch_id { r1 } else { r2 };
+
+    let from_new = (from_old - amt).round_dp(3);
+    if from_new < Decimal::ZERO && !allow_neg {
+        return Err(PosRepoError::Validation(
+            "رصيد الفرع المصدر غير كافٍ لإتمام التحويل".to_string(),
+        ));
+    }
+    let to_new = (to_old + amt).round_dp(3);
+
+    sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
+        .bind(from_new)
+        .bind(from_inv_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
+        .bind(to_new)
+        .bind(to_inv_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let clean_note = notes.map(str::trim).filter(|s| !s.is_empty());
+    let out_note = clean_note
+        .map(|n| format!("تحويل إلى فرع {to_name}: {n}"))
+        .unwrap_or_else(|| format!("تحويل صادر إلى فرع {to_name}"));
+    let in_note = clean_note
+        .map(|n| format!("تحويل من فرع {from_name}: {n}"))
+        .unwrap_or_else(|| format!("تحويل وارد من فرع {from_name}"));
+
+    sqlx::query(
+        "INSERT INTO inventory_history
+         (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'transfer_out', $9)",
+    )
+    .bind(from_inv_id)
+    .bind(variant_id)
+    .bind(from_branch_id)
+    .bind(user_id)
+    .bind(-amt)
+    .bind(from_old)
+    .bind(from_new)
+    .bind(&from_unit)
+    .bind(&out_note)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO inventory_history
+         (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'transfer_in', $9)",
+    )
+    .bind(to_inv_id)
+    .bind(variant_id)
+    .bind(to_branch_id)
+    .bind(user_id)
+    .bind(amt)
+    .bind(to_old)
+    .bind(to_new)
+    .bind(&to_unit)
+    .bind(&in_note)
+    .execute(&mut *tx)
+    .await?;
+
+    let from_item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+        .bind(Some(from_branch_id))
+        .bind(Some(variant_id))
+        .fetch_one(&mut *tx)
+        .await?;
+    let to_item = sqlx::query_as::<_, InventoryItemRow>(INVENTORY_ITEMS_SQL)
+        .bind(Some(to_branch_id))
+        .bind(Some(variant_id))
+        .fetch_one(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok((from_item, to_item))
+}
+
+const MATERIALS_STOCK_SQL: &str = "
+SELECT m.id AS material_id,
+       bms.id AS stock_id,
+       b.id AS branch_id,
+       b.name AS branch_name,
+       m.branch_id AS scope_branch_id,
+       m.name,
+       m.sku,
+       m.category,
+       m.unit,
+       m.cost_per_unit,
+       COALESCE(bms.quantity, 0::NUMERIC) AS quantity,
+       COALESCE(bms.min_stock_level, m.min_stock_level, 0::NUMERIC) AS min_stock_level,
+       m.is_active,
+       (SELECT COUNT(*) FROM variant_stock_recipes r WHERE r.material_id = m.id) AS linked_variants_count,
+       bms.last_updated
+FROM branches b
+JOIN inventory_materials m ON (m.branch_id IS NULL OR m.branch_id = b.id)
+LEFT JOIN branch_material_stock bms ON bms.material_id = m.id AND bms.branch_id = b.id
+WHERE ($1::BIGINT IS NULL OR b.id = $1)
+  AND ($2::BIGINT IS NULL OR m.id = $2)
+ORDER BY COALESCE(bms.quantity, 0::NUMERIC) ASC, m.name ASC, b.id ASC";
+
+pub async fn list_materials_with_stock(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+) -> Result<Vec<MaterialStockRow>, PosRepoError> {
+    sqlx::query_as::<_, MaterialStockRow>(MATERIALS_STOCK_SQL)
+        .bind(branch_id)
+        .bind(None::<i64>)
+        .fetch_all(pool)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn create_material(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+    user_id: i64,
+    input: MaterialUpsertInput,
+) -> Result<MaterialStockRow, PosRepoError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation(
+            "اسم المادة الخام مطلوب".to_string(),
+        ));
+    }
+    if !is_valid_unit(&input.unit) {
+        return Err(PosRepoError::Validation(format!(
+            "وحدة القياس '{}' غير صالحة",
+            input.unit
+        )));
+    }
+    if input.cost_per_unit < Decimal::ZERO
+        || input.min_stock_level < Decimal::ZERO
+        || input.initial_quantity < Decimal::ZERO
+    {
+        return Err(PosRepoError::Validation(
+            "الكميات والتكلفة وحد التنبيه لا يمكن أن تكون سالبة".to_string(),
+        ));
+    }
+    let unit = normalize_unit(&input.unit).to_string();
+    let sku = input.sku.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let category = input
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut tx = pool.begin().await?;
+    if let Some(bid) = branch_id {
+        ensure_branch_exists(&mut tx, bid).await?;
+    }
+
+    let mat_id: i64 = sqlx::query_scalar(
+        "INSERT INTO inventory_materials (name, sku, category, unit, cost_per_unit, min_stock_level, branch_id, is_active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(sku)
+    .bind(category)
+    .bind(&unit)
+    .bind(input.cost_per_unit)
+    .bind(input.min_stock_level.round_dp(3))
+    .bind(branch_id)
+    .bind(input.is_active)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let target_branches: Vec<i64> = if let Some(bid) = branch_id {
+        vec![bid]
+    } else {
+        sqlx::query_scalar::<_, i64>("SELECT id FROM branches ORDER BY id ASC")
+            .fetch_all(&mut *tx)
+            .await?
+    };
+
+    let init_qty = input.initial_quantity.round_dp(3);
+    for bid in &target_branches {
+        sqlx::query(
+            "INSERT INTO branch_material_stock (material_id, branch_id, quantity, min_stock_level)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (branch_id, material_id) DO NOTHING",
+        )
+        .bind(mat_id)
+        .bind(bid)
+        .bind(init_qty)
+        .bind(input.min_stock_level.round_dp(3))
+        .execute(&mut *tx)
+        .await?;
+
+        if init_qty > Decimal::ZERO {
+            sqlx::query(
+                "INSERT INTO material_stock_history
+                 (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+                 VALUES ($1, $2, $3, $4, 0, $4, $5, 'add', 'رصيد افتتاحي عند إنشاء المادة الخام')",
+            )
+            .bind(mat_id)
+            .bind(bid)
+            .bind(user_id)
+            .bind(init_qty)
+            .bind(&unit)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    let first_bid = target_branches.first().copied();
+    let row = sqlx::query_as::<_, MaterialStockRow>(MATERIALS_STOCK_SQL)
+        .bind(first_bid)
+        .bind(Some(mat_id))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn update_material(
+    pool: &PgPool,
+    scope_branch_id: Option<i64>,
+    material_id: i64,
+    input: MaterialUpsertInput,
+) -> Result<MaterialStockRow, PosRepoError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation(
+            "اسم المادة الخام مطلوب".to_string(),
+        ));
+    }
+    if !is_valid_unit(&input.unit) {
+        return Err(PosRepoError::Validation(format!(
+            "وحدة القياس '{}' غير صالحة",
+            input.unit
+        )));
+    }
+    if input.cost_per_unit < Decimal::ZERO || input.min_stock_level < Decimal::ZERO {
+        return Err(PosRepoError::Validation(
+            "التكلفة وحد التنبيه لا يمكن أن يكونا سالبين".to_string(),
+        ));
+    }
+    let next_unit = normalize_unit(&input.unit).to_string();
+    let sku = input.sku.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let category = input
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut tx = pool.begin().await?;
+    let existing: Option<(Option<i64>, String)> = sqlx::query_as(
+        "SELECT branch_id, unit FROM inventory_materials WHERE id = $1 LIMIT 1",
+    )
+    .bind(material_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((mat_branch_id, old_unit)) = existing else {
+        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+    };
+
+    if let Some(s_bid) = scope_branch_id {
+        if mat_branch_id != Some(s_bid) {
+            return Err(PosRepoError::Forbidden(
+                "لا يمكن تعديل مادة خام مركزية من لوحة الفرع (يمكنك تعديل رصيد فرعك فقط)".to_string(),
+            ));
+        }
+    }
+
+    if old_unit != next_unit && !units_compatible(&old_unit, &next_unit) {
+        let linked: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM variant_stock_recipes WHERE material_id = $1",
+        )
+        .bind(material_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if linked > 0 {
+            return Err(PosRepoError::Conflict(
+                "لا يمكن تغيير عائلة وحدة المادة الخام لأنها مرتبطة بوصفات منتجات حالية".to_string(),
+            ));
+        }
+    }
+
+    sqlx::query(
+        "UPDATE inventory_materials
+         SET name = $1, sku = $2, category = $3, unit = $4, cost_per_unit = $5,
+             min_stock_level = $6, is_active = $7, updated_at = NOW()
+         WHERE id = $8",
+    )
+    .bind(name)
+    .bind(sku)
+    .bind(category)
+    .bind(&next_unit)
+    .bind(input.cost_per_unit)
+    .bind(input.min_stock_level.round_dp(3))
+    .bind(input.is_active)
+    .bind(material_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let row = sqlx::query_as::<_, MaterialStockRow>(MATERIALS_STOCK_SQL)
+        .bind(scope_branch_id)
+        .bind(Some(material_id))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn delete_material(
+    pool: &PgPool,
+    scope_branch_id: Option<i64>,
+    material_id: i64,
+) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    let existing: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT name, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1",
+    )
+    .bind(material_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((mat_name, mat_branch_id)) = existing else {
+        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+    };
+
+    if let Some(s_bid) = scope_branch_id {
+        if mat_branch_id != Some(s_bid) {
+            return Err(PosRepoError::Forbidden(
+                "لا يمكن حذف مادة خام مركزية من لوحة مدير الفرع".to_string(),
+            ));
+        }
+    }
+
+    let linked_products: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.name
+         FROM variant_stock_recipes r
+         JOIN product_variants pv ON pv.id = r.product_variant_id
+         JOIN products p ON p.id = pv.product_id
+         WHERE r.material_id = $1
+         LIMIT 5",
+    )
+    .bind(material_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    if !linked_products.is_empty() {
+        return Err(PosRepoError::Conflict(format!(
+            "لا يمكن حذف المادة الخام '{mat_name}' لأنها مستخدمة في وصفات: {}",
+            linked_products.join("، ")
+        )));
+    }
+
+    sqlx::query("DELETE FROM inventory_materials WHERE id = $1")
+        .bind(material_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(mat_name)
+}
+
+pub async fn adjust_material_stock(
+    pool: &PgPool,
+    input: AdjustMaterialStockInput,
+) -> Result<MaterialStockRow, PosRepoError> {
+    match input.mode {
+        InventoryAdjustMode::Add | InventoryAdjustMode::Remove | InventoryAdjustMode::Waste
+            if input.amount <= Decimal::ZERO =>
+        {
+            return Err(PosRepoError::Validation(
+                "الكمية يجب أن تكون أكبر من صفر".to_string(),
+            ));
+        }
+        InventoryAdjustMode::Set | InventoryAdjustMode::Audit
+            if input.amount < Decimal::ZERO =>
+        {
+            return Err(PosRepoError::Validation(
+                "رصيد المخزون لا يمكن أن يكون سالباً في الجرد المباشر".to_string(),
+            ));
+        }
+        _ => {}
+    }
+
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, input.branch_id).await?;
+    let allow_negative = branch_allows_negative_stock_conn(&mut tx, input.branch_id).await?;
+
+    let mat_info: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT unit, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1",
+    )
+    .bind(input.material_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((mat_unit, scope_bid)) = mat_info else {
+        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+    };
+    if let Some(sb) = scope_bid {
+        if sb != input.branch_id {
+            return Err(PosRepoError::Forbidden(
+                "هذه المادة الخام مخصصة لفرع آخر".to_string(),
+            ));
+        }
+    }
+
+    sqlx::query(
+        "INSERT INTO branch_material_stock (material_id, branch_id, quantity)
+         VALUES ($1, $2, 0)
+         ON CONFLICT (branch_id, material_id) DO NOTHING",
+    )
+    .bind(input.material_id)
+    .bind(input.branch_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let (stock_id, old_qty): (i64, Decimal) = sqlx::query_as(
+        "SELECT id, quantity FROM branch_material_stock WHERE branch_id = $1 AND material_id = $2 FOR UPDATE",
+    )
+    .bind(input.branch_id)
+    .bind(input.material_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let amt = input.amount.round_dp(3);
+    let new_qty = match input.mode {
+        InventoryAdjustMode::Add => (old_qty + amt).round_dp(3),
+        InventoryAdjustMode::Remove | InventoryAdjustMode::Waste => (old_qty - amt).round_dp(3),
+        InventoryAdjustMode::Set | InventoryAdjustMode::Audit => amt,
+    };
+
+    if new_qty < Decimal::ZERO && !allow_negative {
+        return Err(PosRepoError::Validation(
+            "الكمية المطلوب خصمها أكبر من رصيد المادة الخام الحالي".to_string(),
+        ));
+    }
+
+    sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
+        .bind(new_qty)
+        .bind(stock_id)
+        .execute(&mut *tx)
+        .await?;
+
+    if let Some(cost) = input.unit_cost.filter(|c| *c >= Decimal::ZERO) {
+        sqlx::query("UPDATE inventory_materials SET cost_per_unit = $1, updated_at = NOW() WHERE id = $2")
+            .bind(cost)
+            .bind(input.material_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    let delta = (new_qty - old_qty).round_dp(3);
+    if !delta.is_zero() || input.mode == InventoryAdjustMode::Audit {
+        let change_type = match input.mode {
+            InventoryAdjustMode::Add => "add",
+            InventoryAdjustMode::Remove => "remove",
+            InventoryAdjustMode::Waste => "waste",
+            InventoryAdjustMode::Audit => "audit",
+            InventoryAdjustMode::Set => {
+                if delta >= Decimal::ZERO {
+                    "add"
+                } else {
+                    "remove"
+                }
+            }
+        };
+        let notes = input
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("تعديل رصيد مادة خام");
+
+        sqlx::query(
+            "INSERT INTO material_stock_history
+             (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(input.material_id)
+        .bind(input.branch_id)
+        .bind(input.user_id)
+        .bind(delta)
+        .bind(old_qty)
+        .bind(new_qty)
+        .bind(&mat_unit)
+        .bind(change_type)
+        .bind(notes)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let row = sqlx::query_as::<_, MaterialStockRow>(MATERIALS_STOCK_SQL)
+        .bind(Some(input.branch_id))
+        .bind(Some(input.material_id))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub async fn list_material_history(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+    limit: i64,
+) -> Result<Vec<MaterialHistoryRow>, PosRepoError> {
+    let clamped = limit.clamp(1, 200);
+    sqlx::query_as::<_, MaterialHistoryRow>(
+        "SELECT mh.id,
+                mh.material_id,
+                m.name AS material_name,
+                mh.branch_id,
+                b.name AS branch_name,
+                mh.type AS change_type,
+                mh.change_amount,
+                mh.old_quantity,
+                mh.new_quantity,
+                mh.unit,
+                mh.notes,
+                mh.user_id,
+                COALESCE(u.name, 'النظام') AS user_name,
+                mh.created_at
+         FROM material_stock_history mh
+         JOIN inventory_materials m ON m.id = mh.material_id
+         JOIN branches b ON b.id = mh.branch_id
+         LEFT JOIN users u ON u.id = mh.user_id
+         WHERE ($1::BIGINT IS NULL OR mh.branch_id = $1)
+         ORDER BY mh.created_at DESC, mh.id DESC
+         LIMIT $2",
+    )
+    .bind(branch_id)
+    .bind(clamped)
+    .fetch_all(pool)
+    .await
+    .map_err(Into::into)
+}
+
+pub async fn transfer_material_stock(
+    pool: &PgPool,
+    user_id: i64,
+    from_branch_id: i64,
+    to_branch_id: i64,
+    material_id: i64,
+    amount: Decimal,
+    notes: Option<&str>,
+) -> Result<(MaterialStockRow, MaterialStockRow), PosRepoError> {
+    if from_branch_id == to_branch_id {
+        return Err(PosRepoError::Validation(
+            "يجب اختيار فرع مختلف للتحويل إليه".to_string(),
+        ));
+    }
+    if amount <= Decimal::ZERO {
+        return Err(PosRepoError::Validation(
+            "كمية التحويل يجب أن تكون أكبر من صفر".to_string(),
+        ));
+    }
+    let amt = amount.round_dp(3);
+    let mut tx = pool.begin().await?;
+    let from_name = ensure_branch_exists(&mut tx, from_branch_id).await?;
+    let to_name = ensure_branch_exists(&mut tx, to_branch_id).await?;
+    let allow_neg = branch_allows_negative_stock_conn(&mut tx, from_branch_id).await?;
+
+    let mat_info: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT unit, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1",
+    )
+    .bind(material_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((mat_unit, scope_bid)) = mat_info else {
+        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+    };
+    if scope_bid.is_some() {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن تحويل مادة خام مقيدة بفرع واحد؛ أنشئها كمادة عامة أولاً".to_string(),
+        ));
+    }
+
+    for bid in [from_branch_id, to_branch_id] {
+        sqlx::query(
+            "INSERT INTO branch_material_stock (material_id, branch_id, quantity)
+             VALUES ($1, $2, 0)
+             ON CONFLICT (branch_id, material_id) DO NOTHING",
+        )
+        .bind(material_id)
+        .bind(bid)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let first_bid = from_branch_id.min(to_branch_id);
+    let second_bid = from_branch_id.max(to_branch_id);
+    let r1: (i64, i64, Decimal) = sqlx::query_as(
+        "SELECT id, branch_id, quantity FROM branch_material_stock WHERE branch_id = $1 AND material_id = $2 FOR UPDATE",
+    )
+    .bind(first_bid)
+    .bind(material_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let r2: (i64, i64, Decimal) = sqlx::query_as(
+        "SELECT id, branch_id, quantity FROM branch_material_stock WHERE branch_id = $1 AND material_id = $2 FOR UPDATE",
+    )
+    .bind(second_bid)
+    .bind(material_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let (from_stock_id, _, from_old) = if r1.1 == from_branch_id { r1 } else { r2 };
+    let (to_stock_id, _, to_old) = if r1.1 == to_branch_id { r1 } else { r2 };
+
+    let from_new = (from_old - amt).round_dp(3);
+    if from_new < Decimal::ZERO && !allow_neg {
+        return Err(PosRepoError::Validation(
+            "رصيد المادة الخام في الفرع المصدر غير كافٍ للتحويل".to_string(),
+        ));
+    }
+    let to_new = (to_old + amt).round_dp(3);
+
+    sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
+        .bind(from_new)
+        .bind(from_stock_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
+        .bind(to_new)
+        .bind(to_stock_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let clean_note = notes.map(str::trim).filter(|s| !s.is_empty());
+    let out_note = clean_note
+        .map(|n| format!("تحويل إلى فرع {to_name}: {n}"))
+        .unwrap_or_else(|| format!("تحويل صادر إلى فرع {to_name}"));
+    let in_note = clean_note
+        .map(|n| format!("تحويل من فرع {from_name}: {n}"))
+        .unwrap_or_else(|| format!("تحويل وارد من فرع {from_name}"));
+
+    sqlx::query(
+        "INSERT INTO material_stock_history
+         (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'transfer_out', $8)",
+    )
+    .bind(material_id)
+    .bind(from_branch_id)
+    .bind(user_id)
+    .bind(-amt)
+    .bind(from_old)
+    .bind(from_new)
+    .bind(&mat_unit)
+    .bind(&out_note)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO material_stock_history
+         (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'transfer_in', $8)",
+    )
+    .bind(material_id)
+    .bind(to_branch_id)
+    .bind(user_id)
+    .bind(amt)
+    .bind(to_old)
+    .bind(to_new)
+    .bind(&mat_unit)
+    .bind(&in_note)
+    .execute(&mut *tx)
+    .await?;
+
+    let from_row = sqlx::query_as::<_, MaterialStockRow>(MATERIALS_STOCK_SQL)
+        .bind(Some(from_branch_id))
+        .bind(Some(material_id))
+        .fetch_one(&mut *tx)
+        .await?;
+    let to_row = sqlx::query_as::<_, MaterialStockRow>(MATERIALS_STOCK_SQL)
+        .bind(Some(to_branch_id))
+        .bind(Some(material_id))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((from_row, to_row))
 }
 
 pub async fn list_branch_availability(
@@ -639,7 +1705,12 @@ pub async fn list_branch_availability(
                 p.price,
                 p.use_variants,
                 p.availability AS global_available,
-                COALESCE(pba.is_available, TRUE) AS is_available
+                COALESCE(pba.is_available, TRUE) AS is_available,
+                COALESCE(p.requires_barista, TRUE) AS requires_barista,
+                COALESCE(p.stock_unit, 'piece') AS stock_unit,
+                COALESCE(p.track_inventory, TRUE) AS track_inventory,
+                COALESCE(p.sell_by_weight, FALSE) AS sell_by_weight,
+                COALESCE(p.shared_product_stock, FALSE) AS shared_product_stock
          FROM products p
          LEFT JOIN product_categories pc ON pc.id = p.category_id
          LEFT JOIN product_branch_availability pba
@@ -658,8 +1729,12 @@ pub async fn list_branch_availability(
                 pv.size,
                 pv.price,
                 inv.quantity AS stock_qty,
+                COALESCE(NULLIF(inv.unit, ''), p.stock_unit, 'piece') AS unit,
+                COALESCE(pv.stock_deduction_qty, 1::NUMERIC) AS stock_deduction_qty,
+                COALESCE(NULLIF(pv.stock_deduction_unit, ''), p.stock_unit, 'piece') AS stock_deduction_unit,
                 COALESCE(pvba.is_available, TRUE) AS is_available
          FROM product_variants pv
+         JOIN products p ON p.id = pv.product_id
          LEFT JOIN inventory inv
            ON inv.product_variant_id = pv.id AND inv.branch_id = $1
          LEFT JOIN product_variant_branch_availability pvba
@@ -687,6 +1762,11 @@ pub async fn list_branch_availability(
                 use_variants: p.use_variants,
                 global_available: p.global_available,
                 is_available: p.is_available,
+                requires_barista: p.requires_barista,
+                stock_unit: p.stock_unit,
+                track_inventory: p.track_inventory,
+                sell_by_weight: p.sell_by_weight,
+                shared_product_stock: p.shared_product_stock,
                 variants,
             }
         })
@@ -1219,15 +2299,365 @@ pub async fn list_branch_catalog_for_manager(
     })
 }
 
+pub async fn create_branch_category(
+    pool: &PgPool,
+    branch_id: i64,
+    input: CategoryUpsertInput,
+) -> Result<OwnerCategoryRow, PosRepoError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الفئة مطلوب".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, branch_id).await?;
+
+    let name_ar = input
+        .name_ar
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(name);
+    let name_en = input
+        .name_en
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let res = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO product_categories (branch_id, name, name_ar, name_en, description, availability)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id",
+    )
+    .bind(branch_id)
+    .bind(name)
+    .bind(name_ar)
+    .bind(name_en)
+    .bind(desc)
+    .bind(input.availability)
+    .fetch_one(&mut *tx)
+    .await;
+
+    let cat_id = match res {
+        Ok(id) => id,
+        Err(sqlx::Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
+            return Err(PosRepoError::Conflict("اسم الفئة موجود بالفعل".to_string()));
+        }
+        Err(err) => return Err(PosRepoError::Database(err)),
+    };
+
+    sqlx::query(
+        "INSERT INTO category_branches (category_id, branch_id)
+         VALUES ($1, $2)
+         ON CONFLICT (category_id, branch_id) DO NOTHING",
+    )
+    .bind(cat_id)
+    .bind(branch_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
+    cat.categories
+        .into_iter()
+        .find(|c| c.id == cat_id)
+        .ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة".to_string()))
+}
+
+pub async fn update_branch_category(
+    pool: &PgPool,
+    branch_id: i64,
+    category_id: i64,
+    input: CategoryUpsertInput,
+) -> Result<OwnerCategoryRow, PosRepoError> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الفئة مطلوب".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, branch_id).await?;
+
+    let visible: Option<i64> = sqlx::query_scalar(
+        "SELECT c.id
+         FROM product_categories c
+         WHERE c.id = $1
+           AND (
+             NOT EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id)
+             OR EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id AND cb.branch_id = $2)
+           )
+         LIMIT 1",
+    )
+    .bind(category_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if visible.is_none() {
+        return Err(PosRepoError::NotFound(
+            "الفئة غير موجودة في هذا الفرع".to_string(),
+        ));
+    }
+
+    let name_ar = input
+        .name_ar
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(name);
+    let name_en = input
+        .name_en
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let desc = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let res = sqlx::query(
+        "UPDATE product_categories
+         SET name = $1, name_ar = $2, name_en = $3, description = $4, availability = $5, updated_at = NOW()
+         WHERE id = $6",
+    )
+    .bind(name)
+    .bind(name_ar)
+    .bind(name_en)
+    .bind(desc)
+    .bind(input.availability)
+    .bind(category_id)
+    .execute(&mut *tx)
+    .await;
+
+    if let Err(err) = res {
+        if let sqlx::Error::Database(db_err) = &err {
+            if db_err.code().as_deref() == Some("23505") {
+                return Err(PosRepoError::Conflict(
+                    "اسم الفئة مستخدم بالفعل".to_string(),
+                ));
+            }
+        }
+        return Err(PosRepoError::Database(err));
+    }
+
+    sqlx::query("UPDATE products SET category = $1 WHERE category_id = $2")
+        .bind(name)
+        .bind(category_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    let cat = list_branch_catalog_for_manager(pool, branch_id).await?;
+    cat.categories
+        .into_iter()
+        .find(|c| c.id == category_id)
+        .ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة".to_string()))
+}
+
+pub async fn delete_branch_category(
+    pool: &PgPool,
+    branch_id: i64,
+    category_id: i64,
+) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, branch_id).await?;
+
+    let cat_name: Option<String> = sqlx::query_scalar(
+        "SELECT c.name
+         FROM product_categories c
+         WHERE c.id = $1
+           AND (
+             NOT EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id)
+             OR EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id AND cb.branch_id = $2)
+           )
+         LIMIT 1",
+    )
+    .bind(category_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let name = cat_name.ok_or_else(|| {
+        PosRepoError::NotFound("الفئة غير موجودة في هذا الفرع".to_string())
+    })?;
+
+    let linked_here: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM products p
+         WHERE p.category_id = $1
+           AND (
+             NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+             OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $2)
+           )",
+    )
+    .bind(category_id)
+    .bind(branch_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if linked_here > 0 {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن حذف فئة تحتوي على أصناف مرتبطة في هذا الفرع".to_string(),
+        ));
+    }
+
+    let scoped_branches: Vec<i64> = sqlx::query_scalar(
+        "SELECT branch_id FROM category_branches WHERE category_id = $1",
+    )
+    .bind(category_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let other_branches: Vec<i64> = if scoped_branches.is_empty() {
+        sqlx::query_scalar("SELECT id FROM branches WHERE id <> $1")
+            .bind(branch_id)
+            .fetch_all(&mut *tx)
+            .await?
+    } else {
+        scoped_branches
+            .into_iter()
+            .filter(|bid| *bid != branch_id)
+            .collect()
+    };
+
+    if other_branches.is_empty() {
+        sqlx::query("DELETE FROM product_categories WHERE id = $1")
+            .bind(category_id)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        for other_bid in other_branches {
+            sqlx::query(
+                "INSERT INTO category_branches (category_id, branch_id)
+                 VALUES ($1, $2)
+                 ON CONFLICT (category_id, branch_id) DO NOTHING",
+            )
+            .bind(category_id)
+            .bind(other_bid)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("DELETE FROM category_branches WHERE category_id = $1 AND branch_id = $2")
+            .bind(category_id)
+            .bind(branch_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    tx.commit().await?;
+    Ok(name)
+}
+
+pub async fn delete_branch_product(
+    pool: &PgPool,
+    branch_id: i64,
+    product_id: i64,
+) -> Result<String, PosRepoError> {
+    let mut tx = pool.begin().await?;
+    ensure_branch_exists(&mut tx, branch_id).await?;
+
+    let prod_name: Option<String> = sqlx::query_scalar(
+        "SELECT p.name
+         FROM products p
+         WHERE p.id = $1
+           AND (
+             NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+             OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $2)
+           )
+         LIMIT 1",
+    )
+    .bind(product_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let name = prod_name.ok_or_else(|| {
+        PosRepoError::NotFound("الصنف غير موجود في هذا الفرع".to_string())
+    })?;
+
+    let scoped_branches: Vec<i64> = sqlx::query_scalar(
+        "SELECT branch_id FROM product_branches WHERE product_id = $1",
+    )
+    .bind(product_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let other_branches: Vec<i64> = if scoped_branches.is_empty() {
+        sqlx::query_scalar("SELECT id FROM branches WHERE id <> $1")
+            .bind(branch_id)
+            .fetch_all(&mut *tx)
+            .await?
+    } else {
+        scoped_branches
+            .into_iter()
+            .filter(|bid| *bid != branch_id)
+            .collect()
+    };
+
+    if other_branches.is_empty() {
+        let has_orders: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM order_items WHERE product_id = $1)")
+                .bind(product_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if has_orders {
+            return Err(PosRepoError::Conflict(
+                "لا يمكن حذف صنف مرتبط بطلبات سابقة؛ يمكنك إيقاف توفره بدلاً من ذلك".to_string(),
+            ));
+        }
+        sqlx::query("DELETE FROM products WHERE id = $1")
+            .bind(product_id)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        for other_bid in other_branches {
+            sqlx::query(
+                "INSERT INTO product_branches (product_id, branch_id)
+                 VALUES ($1, $2)
+                 ON CONFLICT (product_id, branch_id) DO NOTHING",
+            )
+            .bind(product_id)
+            .bind(other_bid)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("DELETE FROM product_branches WHERE product_id = $1 AND branch_id = $2")
+            .bind(product_id)
+            .bind(branch_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    tx.commit().await?;
+    Ok(name)
+}
+
 fn validate_branch_variants(
     input: &ProductUpsertInput,
-) -> Result<(Vec<ProductVariantInput>, bool, Decimal, Option<Decimal>), PosRepoError> {
+) -> Result<(Vec<ProductVariantInput>, bool, Decimal, Option<Decimal>, String), PosRepoError> {
+    let raw_unit = input.stock_unit.trim();
+    if !raw_unit.is_empty() && !is_valid_unit(raw_unit) {
+        return Err(PosRepoError::Validation(format!(
+            "وحدة القياس '{raw_unit}' غير صالحة"
+        )));
+    }
+    let stock_unit = normalize_unit(raw_unit).to_string();
+
     let mut variants = if input.variants.is_empty() {
         vec![ProductVariantInput {
             id: None,
             size: "قياسي".to_string(),
             price: input.price,
             cost_price: input.cost_price,
+            stock_deduction_qty: Decimal::ONE,
+            stock_deduction_unit: stock_unit.clone(),
+            recipes: Vec::new(),
         }]
     } else {
         input.variants.clone()
@@ -1246,6 +2676,26 @@ fn validate_branch_variants(
                 "الأسعار والتكلفة لا يمكن أن تكون سالبة".to_string(),
             ));
         }
+        if v.stock_deduction_qty <= Decimal::ZERO {
+            v.stock_deduction_qty = Decimal::ONE;
+        }
+        let ded_raw = v.stock_deduction_unit.trim();
+        let ded_unit = if ded_raw.is_empty() {
+            stock_unit.clone()
+        } else if !is_valid_unit(ded_raw) {
+            return Err(PosRepoError::Validation(format!(
+                "وحدة الخصم '{ded_raw}' غير صالحة"
+            )));
+        } else {
+            normalize_unit(ded_raw).to_string()
+        };
+        if v.recipes.is_empty() && !units_compatible(&ded_unit, &stock_unit) {
+            return Err(PosRepoError::Validation(format!(
+                "وحدة الخصم ({ded_unit}) للحجم '{trimmed}' غير متوافقة مع وحدة مخزون الصنف ({stock_unit})"
+            )));
+        }
+        v.stock_deduction_unit = ded_unit;
+
         if !seen_sizes.insert(trimmed.to_lowercase()) {
             return Err(PosRepoError::Validation(
                 "لا يمكن تكرار اسم الحجم داخل نفس الصنف".to_string(),
@@ -1260,7 +2710,7 @@ fn validate_branch_variants(
         .and_then(|v| v.cost_price)
         .or(input.cost_price);
     let use_variants = input.use_variants || variants.len() > 1;
-    Ok((variants, use_variants, base_price, base_cost))
+    Ok((variants, use_variants, base_price, base_cost, stock_unit))
 }
 
 async fn resolve_branch_category_name(
@@ -1301,7 +2751,8 @@ pub async fn create_branch_product(
     if name.is_empty() {
         return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
     }
-    let (variants, use_variants, base_price, base_cost) = validate_branch_variants(&input)?;
+    let (variants, use_variants, base_price, base_cost, stock_unit) =
+        validate_branch_variants(&input)?;
     let desc = input
         .description
         .as_deref()
@@ -1314,8 +2765,9 @@ pub async fn create_branch_product(
 
     let prod_id: i64 = sqlx::query_scalar(
         "INSERT INTO products
-         (name, description, category, category_id, price, cost_price, use_variants, availability, requires_barista)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         (name, description, category, category_id, price, cost_price, use_variants, availability, requires_barista,
+          stock_unit, track_inventory, sell_by_weight, shared_product_stock)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING id",
     )
     .bind(&name)
@@ -1327,6 +2779,10 @@ pub async fn create_branch_product(
     .bind(use_variants)
     .bind(input.availability)
     .bind(input.requires_barista)
+    .bind(&stock_unit)
+    .bind(input.track_inventory)
+    .bind(input.sell_by_weight)
+    .bind(input.shared_product_stock)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -1342,24 +2798,29 @@ pub async fn create_branch_product(
 
     for v in variants {
         let vid: i64 = sqlx::query_scalar(
-            "INSERT INTO product_variants (product_id, size, price, cost_price)
-             VALUES ($1, $2, $3, $4)
+            "INSERT INTO product_variants (product_id, size, price, cost_price, stock_deduction_qty, stock_deduction_unit)
+             VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING id",
         )
         .bind(prod_id)
         .bind(&v.size)
         .bind(v.price)
         .bind(v.cost_price)
+        .bind(v.stock_deduction_qty.round_dp(3))
+        .bind(&v.stock_deduction_unit)
         .fetch_one(&mut *tx)
         .await?;
 
+        sync_variant_recipes_conn(&mut tx, vid, &v.recipes).await?;
+
         sqlx::query(
-            "INSERT INTO inventory (product_variant_id, branch_id, quantity)
-             VALUES ($1, $2, 0)
-             ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+            "INSERT INTO inventory (product_variant_id, branch_id, quantity, unit)
+             VALUES ($1, $2, 0, $3)
+             ON CONFLICT (branch_id, product_variant_id) DO UPDATE SET unit = EXCLUDED.unit",
         )
         .bind(vid)
         .bind(branch_id)
+        .bind(&stock_unit)
         .execute(&mut *tx)
         .await?;
     }
@@ -1382,7 +2843,8 @@ pub async fn update_branch_product(
     if name.is_empty() {
         return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
     }
-    let (variants, use_variants, base_price, base_cost) = validate_branch_variants(&input)?;
+    let (variants, use_variants, base_price, base_cost, stock_unit) =
+        validate_branch_variants(&input)?;
     let desc = input
         .description
         .as_deref()
@@ -1424,9 +2886,13 @@ pub async fn update_branch_product(
              use_variants = $7,
              availability = $8,
              requires_barista = $9,
+             stock_unit = $10,
+             track_inventory = $11,
+             sell_by_weight = $12,
+             shared_product_stock = $13,
              version = version + 1,
              updated_at = NOW()
-         WHERE id = $10",
+         WHERE id = $14",
     )
     .bind(&name)
     .bind(desc)
@@ -1437,6 +2903,10 @@ pub async fn update_branch_product(
     .bind(use_variants)
     .bind(input.availability)
     .bind(input.requires_barista)
+    .bind(&stock_unit)
+    .bind(input.track_inventory)
+    .bind(input.sell_by_weight)
+    .bind(input.shared_product_stock)
     .bind(product_id)
     .execute(&mut *tx)
     .await?;
@@ -1446,13 +2916,15 @@ pub async fn update_branch_product(
         let vid: i64 = if let Some(existing_vid) = v.id {
             let updated: Option<i64> = sqlx::query_scalar(
                 "UPDATE product_variants
-                 SET size = $1, price = $2, cost_price = $3, updated_at = NOW()
-                 WHERE id = $4 AND product_id = $5
+                 SET size = $1, price = $2, cost_price = $3, stock_deduction_qty = $4, stock_deduction_unit = $5, updated_at = NOW()
+                 WHERE id = $6 AND product_id = $7
                  RETURNING id",
             )
             .bind(&v.size)
             .bind(v.price)
             .bind(v.cost_price)
+            .bind(v.stock_deduction_qty.round_dp(3))
+            .bind(&v.stock_deduction_unit)
             .bind(existing_vid)
             .bind(product_id)
             .fetch_optional(&mut *tx)
@@ -1461,11 +2933,13 @@ pub async fn update_branch_product(
                 .ok_or_else(|| PosRepoError::NotFound("أحد أحجام الصنف غير موجود".to_string()))?
         } else {
             sqlx::query_scalar(
-                "INSERT INTO product_variants (product_id, size, price, cost_price)
-                 VALUES ($1, $2, $3, $4)
+                "INSERT INTO product_variants (product_id, size, price, cost_price, stock_deduction_qty, stock_deduction_unit)
+                 VALUES ($1, $2, $3, $4, $5, $6)
                  ON CONFLICT (product_id, size)
                  DO UPDATE SET price = EXCLUDED.price,
                                cost_price = EXCLUDED.cost_price,
+                               stock_deduction_qty = EXCLUDED.stock_deduction_qty,
+                               stock_deduction_unit = EXCLUDED.stock_deduction_unit,
                                updated_at = NOW()
                  RETURNING id",
             )
@@ -1473,18 +2947,22 @@ pub async fn update_branch_product(
             .bind(&v.size)
             .bind(v.price)
             .bind(v.cost_price)
+            .bind(v.stock_deduction_qty.round_dp(3))
+            .bind(&v.stock_deduction_unit)
             .fetch_one(&mut *tx)
             .await?
         };
+        sync_variant_recipes_conn(&mut tx, vid, &v.recipes).await?;
         kept_variant_ids.push(vid);
 
         sqlx::query(
-            "INSERT INTO inventory (product_variant_id, branch_id, quantity)
-             VALUES ($1, $2, 0)
-             ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+            "INSERT INTO inventory (product_variant_id, branch_id, quantity, unit)
+             VALUES ($1, $2, 0, $3)
+             ON CONFLICT (branch_id, product_variant_id) DO UPDATE SET unit = EXCLUDED.unit",
         )
         .bind(vid)
         .bind(branch_id)
+        .bind(&stock_unit)
         .execute(&mut *tx)
         .await?;
     }

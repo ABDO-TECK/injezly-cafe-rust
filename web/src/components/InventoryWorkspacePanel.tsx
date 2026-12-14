@@ -1,0 +1,1390 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  Input,
+  Select,
+  StatCard,
+  Surface,
+  Switch,
+  useToast,
+  type TableColumn,
+} from './iids';
+import {
+  apiClient,
+  ApiError,
+  type InventoryAdjustMode,
+  type InventoryHistoryEntry,
+  type InventoryItem,
+  type MaterialHistoryEntry,
+  type MaterialStockItem,
+  type OwnerBranch,
+} from '../lib/api';
+import { useI18n } from '../lib/i18n';
+import { useRealtimeReload } from '../lib/realtime';
+import { formatQty, MEASUREMENT_UNITS, unitShortLabel } from '../lib/units';
+
+export interface InventoryWorkspacePanelProps {
+  mode: 'owner' | 'manager';
+  branchId: number | null;
+  branches?: OwnerBranch[];
+  inventoryEnabled?: boolean;
+  allowNegativeStock?: boolean;
+  currencySymbol?: string;
+}
+
+type InventorySubTab = 'products' | 'materials' | 'history';
+type StockFilterMode = 'all' | 'low' | 'out';
+
+function historyTone(type: string): 'good' | 'warn' | 'bad' | 'info' {
+  switch (type) {
+    case 'add':
+    case 'transfer_in':
+      return 'good';
+    case 'order':
+    case 'audit':
+      return 'info';
+    case 'waste':
+      return 'warn';
+    default:
+      return 'bad';
+  }
+}
+
+export function InventoryWorkspacePanel({
+  mode,
+  branchId,
+  branches = [],
+  inventoryEnabled = true,
+  allowNegativeStock = false,
+  currencySymbol = 'ج.م',
+}: InventoryWorkspacePanelProps) {
+  const { isAr, t } = useI18n();
+  const { pushToast } = useToast();
+
+  const [subTab, setSubTab] = useState<InventorySubTab>('products');
+  const [loading, setLoading] = useState(true);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [history, setHistory] = useState<InventoryHistoryEntry[]>([]);
+  const [materials, setMaterials] = useState<MaterialStockItem[]>([]);
+  const [materialHistory, setMaterialHistory] = useState<MaterialHistoryEntry[]>([]);
+
+  const [search, setSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState<StockFilterMode>('all');
+  const [historyKind, setHistoryKind] = useState<'products' | 'materials'>('products');
+
+  // Product Adjust Dialog
+  const [adjustTarget, setAdjustTarget] = useState<InventoryItem | null>(null);
+  const [adjustMode, setAdjustMode] = useState<InventoryAdjustMode>('add');
+  const [adjustAmount, setAdjustAmount] = useState('1');
+  const [adjustNotes, setAdjustNotes] = useState('');
+  const [savingAdjust, setSavingAdjust] = useState(false);
+
+  // Product Inventory Meta Dialog (unit, min stock, cost)
+  const [metaTarget, setMetaTarget] = useState<InventoryItem | null>(null);
+  const [metaUnit, setMetaUnit] = useState('piece');
+  const [metaMinStock, setMetaMinStock] = useState('5');
+  const [metaCost, setMetaCost] = useState('');
+  const [savingMeta, setSavingMeta] = useState(false);
+
+  // Transfer Variant Dialog (Owner only)
+  const [transferVarTarget, setTransferVarTarget] = useState<InventoryItem | null>(null);
+  const [transferToBranch, setTransferToBranch] = useState('');
+  const [transferAmount, setTransferAmount] = useState('1');
+  const [transferNotes, setTransferNotes] = useState('');
+  const [savingTransfer, setSavingTransfer] = useState(false);
+
+  // Material CRUD Modal
+  const [matModalOpen, setMatModalOpen] = useState(false);
+  const [editingMaterial, setEditingMaterial] = useState<MaterialStockItem | null>(null);
+  const [matName, setMatName] = useState('');
+  const [matSku, setMatSku] = useState('');
+  const [matCategory, setMatCategory] = useState('');
+  const [matUnit, setMatUnit] = useState('kg');
+  const [matCost, setMatCost] = useState('0');
+  const [matMinStock, setMatMinStock] = useState('1');
+  const [matInitQty, setMatInitQty] = useState('0');
+  const [matBranchScope, setMatBranchScope] = useState<string>('');
+  const [matActive, setMatActive] = useState(true);
+  const [savingMat, setSavingMat] = useState(false);
+  const [deleteMatTarget, setDeleteMatTarget] = useState<MaterialStockItem | null>(null);
+  const [deletingMat, setDeletingMat] = useState(false);
+
+  // Material Adjust Dialog
+  const [adjustMatTarget, setAdjustMatTarget] = useState<MaterialStockItem | null>(null);
+  const [adjustMatMode, setAdjustMatMode] = useState<InventoryAdjustMode>('add');
+  const [adjustMatAmount, setAdjustMatAmount] = useState('1');
+  const [adjustMatNotes, setAdjustMatNotes] = useState('');
+  const [savingAdjustMat, setSavingAdjustMat] = useState(false);
+
+  // Material Transfer Dialog (Owner only)
+  const [transferMatTarget, setTransferMatTarget] = useState<MaterialStockItem | null>(null);
+  const [transferMatToBranch, setTransferMatToBranch] = useState('');
+  const [transferMatAmount, setTransferMatAmount] = useState('1');
+  const [transferMatNotes, setTransferMatNotes] = useState('');
+  const [savingMatTransfer, setSavingMatTransfer] = useState(false);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      if (mode === 'owner') {
+        const [inv, hist, mats, matHist] = await Promise.all([
+          apiClient.getOwnerInventory(branchId),
+          apiClient.getOwnerInventoryHistory(branchId, 80),
+          apiClient.getOwnerMaterials(branchId),
+          apiClient.getOwnerMaterialHistory(branchId, 80),
+        ]);
+        setInventory(inv);
+        setHistory(hist);
+        setMaterials(mats);
+        setMaterialHistory(matHist);
+      } else {
+        const [inv, hist, mats, matHist] = await Promise.all([
+          apiClient.getManagerInventory(branchId),
+          apiClient.getManagerInventoryHistory(branchId, 80),
+          apiClient.getManagerMaterials(branchId),
+          apiClient.getManagerMaterialHistory(branchId, 80),
+        ]);
+        setInventory(inv);
+        setHistory(hist);
+        setMaterials(mats);
+        setMaterialHistory(matHist);
+      }
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر تحميل بيانات المخزون', 'Failed to load inventory'),
+        'bad',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [mode, branchId, pushToast, t]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  useRealtimeReload(
+    (ev) =>
+      ev.event === 'inventory_updated' ||
+      ev.event === 'order_created' ||
+      ev.event === 'order_paid' ||
+      ev.event === 'order_cancelled' ||
+      ev.event === 'catalog_updated' ||
+      ev.event === 'availability_updated' ||
+      ev.event === 'settings_updated',
+    () => {
+      void loadData();
+    },
+    220,
+  );
+
+  const stats = useMemo(() => {
+    let low = 0;
+    let out = 0;
+    let totalValue = 0;
+    for (const item of inventory) {
+      if (item.track_inventory) {
+        if (item.quantity <= 0) out += 1;
+        else if (item.quantity <= item.min_stock_level) low += 1;
+      }
+      const unitCost = Number(item.cost_per_unit ?? 0);
+      if (Number.isFinite(unitCost) && unitCost > 0 && item.quantity > 0) {
+        totalValue += item.quantity * unitCost;
+      }
+    }
+    let matAlerts = 0;
+    for (const m of materials) {
+      if (m.quantity <= m.min_stock_level) matAlerts += 1;
+      const mc = Number(m.cost_per_unit ?? 0);
+      if (Number.isFinite(mc) && mc > 0 && m.quantity > 0) {
+        totalValue += m.quantity * mc;
+      }
+    }
+    return {
+      totalItems: inventory.length,
+      low,
+      out,
+      matAlerts,
+      totalMaterials: materials.length,
+      totalValue,
+    };
+  }, [inventory, materials]);
+
+  const filteredInventory = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return inventory.filter((item) => {
+      if (stockFilter === 'low' && !(item.quantity > 0 && item.quantity <= item.min_stock_level)) {
+        return false;
+      }
+      if (stockFilter === 'out' && item.quantity > 0) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.product_name.toLowerCase().includes(q) ||
+        item.size.toLowerCase().includes(q) ||
+        (item.category_name ?? '').toLowerCase().includes(q) ||
+        item.branch_name.toLowerCase().includes(q)
+      );
+    });
+  }, [inventory, search, stockFilter]);
+
+  const filteredMaterials = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return materials.filter((m) => {
+      if (stockFilter === 'low' && !(m.quantity > 0 && m.quantity <= m.min_stock_level)) {
+        return false;
+      }
+      if (stockFilter === 'out' && m.quantity > 0) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        (m.sku ?? '').toLowerCase().includes(q) ||
+        (m.category ?? '').toLowerCase().includes(q) ||
+        m.branch_name.toLowerCase().includes(q)
+      );
+    });
+  }, [materials, search, stockFilter]);
+
+  function openAdjustDialog(item: InventoryItem, presetMode: InventoryAdjustMode = 'add') {
+    setAdjustTarget(item);
+    setAdjustMode(presetMode);
+    setAdjustAmount(presetMode === 'set' || presetMode === 'audit' ? String(item.quantity) : '1');
+    setAdjustNotes('');
+  }
+
+  async function handleSaveAdjust() {
+    if (!adjustTarget) return;
+    const num = Number(adjustAmount);
+    if (!Number.isFinite(num) || num < 0) {
+      pushToast(t('يرجى إدخال كمية صالحة', 'Enter a valid quantity'), 'warn');
+      return;
+    }
+    setSavingAdjust(true);
+    try {
+      if (mode === 'owner') {
+        await apiClient.adjustOwnerInventory({
+          branch_id: adjustTarget.branch_id,
+          variant_id: adjustTarget.variant_id,
+          mode: adjustMode,
+          amount: adjustAmount,
+          notes: adjustNotes.trim() || undefined,
+        });
+      } else {
+        await apiClient.adjustManagerInventory({
+          branch_id: adjustTarget.branch_id,
+          variant_id: adjustTarget.variant_id,
+          mode: adjustMode,
+          amount: adjustAmount,
+          notes: adjustNotes.trim() || undefined,
+        });
+      }
+      pushToast(t('تم تحديث رصيد المخزون بنجاح', 'Inventory updated'), 'good');
+      setAdjustTarget(null);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل تعديل المخزون', 'Adjustment failed'), 'bad');
+    } finally {
+      setSavingAdjust(false);
+    }
+  }
+
+  function openMetaDialog(item: InventoryItem) {
+    setMetaTarget(item);
+    setMetaUnit(item.unit || 'piece');
+    setMetaMinStock(String(item.min_stock_level ?? 5));
+    setMetaCost(item.cost_per_unit ?? '');
+  }
+
+  async function handleSaveMeta() {
+    if (!metaTarget) return;
+    setSavingMeta(true);
+    try {
+      const payload = {
+        branch_id: metaTarget.branch_id,
+        variant_id: metaTarget.variant_id,
+        unit: metaUnit,
+        min_stock_level: metaMinStock || '0',
+        cost_per_unit: metaCost.trim() || null,
+      };
+      if (mode === 'owner') {
+        await apiClient.updateOwnerInventoryMeta(payload);
+      } else {
+        await apiClient.updateManagerInventoryMeta(payload);
+      }
+      pushToast(t('تم تحديث بيانات الصنف بنجاح', 'Item settings updated'), 'good');
+      setMetaTarget(null);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل التحديث', 'Update failed'), 'bad');
+    } finally {
+      setSavingMeta(false);
+    }
+  }
+
+  function openTransferVariant(item: InventoryItem) {
+    setTransferVarTarget(item);
+    const other = branches.find((b) => b.id !== item.branch_id);
+    setTransferToBranch(other ? String(other.id) : '');
+    setTransferAmount('1');
+    setTransferNotes('');
+  }
+
+  async function handleConfirmTransferVariant() {
+    if (!transferVarTarget || !transferToBranch) return;
+    setSavingTransfer(true);
+    try {
+      await apiClient.transferOwnerInventory({
+        from_branch_id: transferVarTarget.branch_id,
+        to_branch_id: Number(transferToBranch),
+        variant_id: transferVarTarget.variant_id,
+        amount: transferAmount,
+        notes: transferNotes.trim() || undefined,
+      });
+      pushToast(t('تم تحويل المخزون بين الفروع بنجاح', 'Stock transferred across branches'), 'good');
+      setTransferVarTarget(null);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل التحويل', 'Transfer failed'), 'bad');
+    } finally {
+      setSavingTransfer(false);
+    }
+  }
+
+  function openCreateMaterial() {
+    setEditingMaterial(null);
+    setMatName('');
+    setMatSku('');
+    setMatCategory('');
+    setMatUnit('kg');
+    setMatCost('0');
+    setMatMinStock('1');
+    setMatInitQty('0');
+    setMatBranchScope(branchId ? String(branchId) : '');
+    setMatActive(true);
+    setMatModalOpen(true);
+  }
+
+  function openEditMaterial(m: MaterialStockItem) {
+    setEditingMaterial(m);
+    setMatName(m.name);
+    setMatSku(m.sku ?? '');
+    setMatCategory(m.category ?? '');
+    setMatUnit(m.unit || 'kg');
+    setMatCost(m.cost_per_unit ?? '0');
+    setMatMinStock(String(m.min_stock_level ?? 0));
+    setMatInitQty(String(m.quantity ?? 0));
+    setMatBranchScope(m.scope_branch_id ? String(m.scope_branch_id) : '');
+    setMatActive(m.is_active);
+    setMatModalOpen(true);
+  }
+
+  async function handleSaveMaterial() {
+    const clean = matName.trim();
+    if (!clean) {
+      pushToast(t('اسم المادة الخام مطلوب', 'Material name is required'), 'warn');
+      return;
+    }
+    setSavingMat(true);
+    try {
+      if (mode === 'owner') {
+        const scope = matBranchScope ? Number(matBranchScope) : null;
+        if (editingMaterial) {
+          await apiClient.updateOwnerMaterial(editingMaterial.material_id, {
+            branch_id: scope,
+            name: clean,
+            sku: matSku.trim() || undefined,
+            category: matCategory.trim() || undefined,
+            unit: matUnit,
+            cost_per_unit: matCost || '0',
+            min_stock_level: matMinStock || '0',
+            is_active: matActive,
+          });
+        } else {
+          await apiClient.createOwnerMaterial({
+            branch_id: scope,
+            name: clean,
+            sku: matSku.trim() || undefined,
+            category: matCategory.trim() || undefined,
+            unit: matUnit,
+            cost_per_unit: matCost || '0',
+            min_stock_level: matMinStock || '0',
+            initial_quantity: matInitQty || '0',
+            is_active: matActive,
+          });
+        }
+      } else {
+        if (editingMaterial) {
+          await apiClient.updateManagerMaterial(editingMaterial.material_id, {
+            branch_id: branchId,
+            name: clean,
+            sku: matSku.trim() || undefined,
+            category: matCategory.trim() || undefined,
+            unit: matUnit,
+            cost_per_unit: matCost || '0',
+            min_stock_level: matMinStock || '0',
+            is_active: matActive,
+          });
+        } else {
+          await apiClient.createManagerMaterial({
+            branch_id: branchId,
+            name: clean,
+            sku: matSku.trim() || undefined,
+            category: matCategory.trim() || undefined,
+            unit: matUnit,
+            cost_per_unit: matCost || '0',
+            min_stock_level: matMinStock || '0',
+            initial_quantity: matInitQty || '0',
+            is_active: matActive,
+          });
+        }
+      }
+      pushToast(
+        editingMaterial
+          ? t('تم تحديث المادة الخام بنجاح', 'Material updated')
+          : t('تمت إضافة المادة الخام بنجاح', 'Material created'),
+        'good',
+      );
+      setMatModalOpen(false);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ المادة الخام', 'Failed to save material'), 'bad');
+    } finally {
+      setSavingMat(false);
+    }
+  }
+
+  async function handleConfirmDeleteMaterial() {
+    if (!deleteMatTarget) return;
+    setDeletingMat(true);
+    try {
+      if (mode === 'owner') {
+        await apiClient.deleteOwnerMaterial(deleteMatTarget.material_id);
+      } else {
+        await apiClient.deleteManagerMaterial(deleteMatTarget.material_id, branchId);
+      }
+      pushToast(t('تم حذف المادة الخام بنجاح', 'Material deleted'), 'good');
+      setDeleteMatTarget(null);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حذف المادة الخام', 'Delete failed'), 'bad');
+    } finally {
+      setDeletingMat(false);
+    }
+  }
+
+  async function handleSaveAdjustMaterial() {
+    if (!adjustMatTarget) return;
+    setSavingAdjustMat(true);
+    try {
+      const payload = {
+        branch_id: adjustMatTarget.branch_id,
+        material_id: adjustMatTarget.material_id,
+        mode: adjustMatMode,
+        amount: adjustMatAmount,
+        notes: adjustMatNotes.trim() || undefined,
+      };
+      if (mode === 'owner') {
+        await apiClient.adjustOwnerMaterial(payload);
+      } else {
+        await apiClient.adjustManagerMaterial(payload);
+      }
+      pushToast(t('تم تعديل رصيد المادة الخام بنجاح', 'Material stock updated'), 'good');
+      setAdjustMatTarget(null);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تعديل الرصيد', 'Adjustment failed'), 'bad');
+    } finally {
+      setSavingAdjustMat(false);
+    }
+  }
+
+  async function handleConfirmTransferMaterial() {
+    if (!transferMatTarget || !transferMatToBranch) return;
+    setSavingMatTransfer(true);
+    try {
+      await apiClient.transferOwnerMaterial({
+        from_branch_id: transferMatTarget.branch_id,
+        to_branch_id: Number(transferMatToBranch),
+        material_id: transferMatTarget.material_id,
+        amount: transferMatAmount,
+        notes: transferMatNotes.trim() || undefined,
+      });
+      pushToast(t('تم تحويل المادة الخام بين الفروع بنجاح', 'Material transferred'), 'good');
+      setTransferMatTarget(null);
+      await loadData();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('فشل التحويل', 'Transfer failed'), 'bad');
+    } finally {
+      setSavingMatTransfer(false);
+    }
+  }
+
+  const unitOptions = useMemo(
+    () =>
+      MEASUREMENT_UNITS.map((u) => ({
+        value: u.code,
+        label: isAr ? u.label_ar : u.label_en,
+      })),
+    [isAr],
+  );
+
+  const inventoryColumns: TableColumn<InventoryItem>[] = [
+    {
+      key: 'prod',
+      header: t('المنتج والحجم', 'Product & Size'),
+      render: (r) => (
+        <div>
+          <strong>{r.product_name}</strong>
+          <div className="ids-muted" style={{ fontSize: 12 }}>
+            {r.size}
+            {r.category_name ? ` · ${r.category_name}` : ''}
+            {r.shared_product_stock ? ` · ${t('مخزون موحد', 'Shared')}` : ''}
+          </div>
+        </div>
+      ),
+    },
+    ...(mode === 'owner' && branchId === null
+      ? [{ key: 'br', header: t('الفرع', 'Branch'), render: (r: InventoryItem) => r.branch_name }]
+      : []),
+    {
+      key: 'qty',
+      header: t('الرصيد الحالي', 'On Hand'),
+      numeric: true,
+      render: (r) => (
+        <Badge tone={r.quantity <= 0 ? 'bad' : r.quantity <= r.min_stock_level ? 'warn' : 'good'}>
+          <span className="ids-num">
+            {formatQty(r.quantity)} {unitShortLabel(r.unit, isAr)}
+          </span>
+        </Badge>
+      ),
+    },
+    {
+      key: 'min',
+      header: t('الحد الأدنى', 'Min Level'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {formatQty(r.min_stock_level)} {unitShortLabel(r.unit, isAr)}
+        </span>
+      ),
+    },
+    {
+      key: 'cost',
+      header: t('تكلفة الوحدة', 'Unit Cost'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {r.cost_per_unit ? `${r.cost_per_unit} ${currencySymbol}` : '—'}
+        </span>
+      ),
+    },
+    {
+      key: 'act',
+      header: t('إجراءات', 'Actions'),
+      render: (r) => (
+        <div className="mgr-row-actions">
+          <Button size="compact" variant="primary" onClick={() => openAdjustDialog(r, 'add')}>
+            {t('تعديل رصيد', 'Adjust')}
+          </Button>
+          <Button size="compact" variant="secondary" onClick={() => openMetaDialog(r)}>
+            {t('الوحدة/الحد', 'Meta')}
+          </Button>
+          {mode === 'owner' && branches.length > 1 && (
+            <Button size="compact" variant="ghost" onClick={() => openTransferVariant(r)}>
+              {t('تحويل فرع', 'Transfer')}
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const materialColumns: TableColumn<MaterialStockItem>[] = [
+    {
+      key: 'name',
+      header: t('المادة الخام', 'Raw Material'),
+      render: (r) => (
+        <div>
+          <strong>{r.name}</strong>
+          <div className="ids-muted" style={{ fontSize: 12 }}>
+            {r.category ? `${r.category} · ` : ''}
+            {r.sku ? `SKU: ${r.sku} · ` : ''}
+            <span className="ids-num">{r.linked_variants_count}</span> {t('وصفات مرتبطة', 'recipes')}
+          </div>
+        </div>
+      ),
+    },
+    ...(mode === 'owner' && branchId === null
+      ? [{ key: 'br', header: t('الفرع', 'Branch'), render: (r: MaterialStockItem) => r.branch_name }]
+      : []),
+    {
+      key: 'qty',
+      header: t('الرصيد', 'Stock'),
+      numeric: true,
+      render: (r) => (
+        <Badge tone={r.quantity <= 0 ? 'bad' : r.quantity <= r.min_stock_level ? 'warn' : 'good'}>
+          <span className="ids-num">
+            {formatQty(r.quantity)} {unitShortLabel(r.unit, isAr)}
+          </span>
+        </Badge>
+      ),
+    },
+    {
+      key: 'min',
+      header: t('الحد الأدنى', 'Min'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {formatQty(r.min_stock_level)} {unitShortLabel(r.unit, isAr)}
+        </span>
+      ),
+    },
+    {
+      key: 'cost',
+      header: t('التكلفة / وحدة', 'Unit Cost'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {r.cost_per_unit} {currencySymbol}
+        </span>
+      ),
+    },
+    {
+      key: 'act',
+      header: t('إجراءات', 'Actions'),
+      render: (r) => (
+        <div className="mgr-row-actions">
+          <Button
+            size="compact"
+            variant="primary"
+            onClick={() => {
+              setAdjustMatTarget(r);
+              setAdjustMatMode('add');
+              setAdjustMatAmount('1');
+              setAdjustMatNotes('');
+            }}
+          >
+            {t('حركة رصيد', 'Adjust')}
+          </Button>
+          <Button size="compact" variant="secondary" onClick={() => openEditMaterial(r)}>
+            {t('تعديل', 'Edit')}
+          </Button>
+          {mode === 'owner' && branches.length > 1 && (
+            <Button
+              size="compact"
+              variant="ghost"
+              onClick={() => {
+                setTransferMatTarget(r);
+                const other = branches.find((b) => b.id !== r.branch_id);
+                setTransferMatToBranch(other ? String(other.id) : '');
+                setTransferMatAmount('1');
+                setTransferMatNotes('');
+              }}
+            >
+              {t('تحويل فرع', 'Transfer')}
+            </Button>
+          )}
+          <Button size="compact" variant="danger" icon="trash" onClick={() => setDeleteMatTarget(r)}>
+            {t('حذف', 'Del')}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const historyCols: TableColumn<InventoryHistoryEntry>[] = [
+    {
+      key: 'item',
+      header: t('الصنف', 'Product'),
+      render: (r) => (
+        <div>
+          <strong>{r.product_name}</strong>
+          <div className="ids-muted" style={{ fontSize: 12 }}>
+            {r.size} {mode === 'owner' && branchId === null ? `· ${r.branch_name}` : ''}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'type',
+      header: t('النوع', 'Type'),
+      render: (r) => <Badge tone={historyTone(r.type)}>{r.type}</Badge>,
+    },
+    {
+      key: 'delta',
+      header: t('التغيير', 'Delta'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {r.change_amount > 0 ? `+${formatQty(r.change_amount)}` : formatQty(r.change_amount)}{' '}
+          {unitShortLabel(r.unit, isAr)}
+        </span>
+      ),
+    },
+    {
+      key: 'after',
+      header: t('من -> إلى', 'Before -> After'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {formatQty(r.old_quantity)} → {formatQty(r.new_quantity)}
+        </span>
+      ),
+    },
+    {
+      key: 'notes',
+      header: t('الملاحظات / المنفذ', 'Notes & User'),
+      render: (r) => (
+        <div>
+          <div>{r.notes ?? '—'}</div>
+          <div className="ids-muted" style={{ fontSize: 11 }}>
+            {r.user_name} · {new Date(r.created_at).toLocaleString()}
+          </div>
+        </div>
+      ),
+    },
+  ];
+
+  const materialHistoryCols: TableColumn<MaterialHistoryEntry>[] = [
+    {
+      key: 'mat',
+      header: t('المادة الخام', 'Material'),
+      render: (r) => (
+        <div>
+          <strong>{r.material_name}</strong>
+          {mode === 'owner' && branchId === null && (
+            <div className="ids-muted" style={{ fontSize: 12 }}>
+              {r.branch_name}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'type',
+      header: t('النوع', 'Type'),
+      render: (r) => <Badge tone={historyTone(r.type)}>{r.type}</Badge>,
+    },
+    {
+      key: 'delta',
+      header: t('التغيير', 'Delta'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {r.change_amount > 0 ? `+${formatQty(r.change_amount)}` : formatQty(r.change_amount)}{' '}
+          {unitShortLabel(r.unit, isAr)}
+        </span>
+      ),
+    },
+    {
+      key: 'after',
+      header: t('من -> إلى', 'Before -> After'),
+      numeric: true,
+      render: (r) => (
+        <span className="ids-num">
+          {formatQty(r.old_quantity)} → {formatQty(r.new_quantity)}
+        </span>
+      ),
+    },
+    {
+      key: 'notes',
+      header: t('الملاحظات / المنفذ', 'Notes & User'),
+      render: (r) => (
+        <div>
+          <div>{r.notes ?? '—'}</div>
+          <div className="ids-muted" style={{ fontSize: 11 }}>
+            {r.user_name} · {new Date(r.created_at).toLocaleString()}
+          </div>
+        </div>
+      ),
+    },
+  ];
+
+  const adjustModeOptions: Array<{ value: InventoryAdjustMode; label: string }> = [
+    { value: 'add', label: t('إضافة / توريد (+)', 'Add / Restock (+)') },
+    { value: 'remove', label: t('خصم يدوي (-)', 'Remove (-)') },
+    { value: 'set', label: t('تعيين رصيد (=)', 'Set Exact (=)') },
+    { value: 'waste', label: t('هالك / تالف', 'Waste / Spoilage') },
+    { value: 'audit', label: t('جرد فعلي', 'Stock Audit') },
+  ];
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      {!inventoryEnabled && (
+        <Alert tone="warn">
+          {t(
+            'نظام المخزون معطل حالياً من الإعدادات: لن يتم خصم الكميات أو منع البيع عند الكاشير، لكن يمكنك متابعة الأرصدة أو إعادة تفعيل المخزون في أي وقت.',
+            'Inventory tracking is currently disabled in settings: POS sales will not deduct or block stock.',
+          )}
+        </Alert>
+      )}
+      {inventoryEnabled && allowNegativeStock && (
+        <Alert tone="info">
+          {t(
+            'البيع بالسالب مفعّل: سيسمح النظام بالبيع حتى لو وصل رصيد المخزون إلى صفر أو أقل.',
+            'Negative stock sales are allowed in settings.',
+          )}
+        </Alert>
+      )}
+
+      <div className="ids-stat-grid">
+        <StatCard
+          label={t('أصناف المخزون', 'Product SKUs')}
+          value={<span className="ids-num">{stats.totalItems}</span>}
+          hint={t(`${stats.out} نافذ · ${stats.low} منخفض`, `${stats.out} out · ${stats.low} low`)}
+          icon="layers"
+          tone={stats.out > 0 ? 'bad' : stats.low > 0 ? 'warn' : 'good'}
+        />
+        <StatCard
+          label={t('تنبيهات الحد الأدنى', 'Low Stock Alerts')}
+          value={<span className="ids-num">{stats.low + stats.out}</span>}
+          hint={t('أصناف تحت الحد المحدد', 'Items at or below min threshold')}
+          icon="shield"
+          tone={stats.low + stats.out > 0 ? 'warn' : 'good'}
+        />
+        <StatCard
+          label={t('المواد الخام والمكونات', 'Raw Materials')}
+          value={<span className="ids-num">{stats.totalMaterials}</span>}
+          hint={t(`${stats.matAlerts} تنبيه نقص`, `${stats.matAlerts} low alerts`)}
+          icon="coffee"
+          tone={stats.matAlerts > 0 ? 'warn' : 'accent'}
+        />
+        <StatCard
+          label={t('تقييم المخزون بالتكلفة', 'Stock Value (Cost)')}
+          value={
+            <span className="ids-num">
+              {stats.totalValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+              {currencySymbol}
+            </span>
+          }
+          hint={t('بناءً على تكلفة الوحدة المسجلة', 'Calculated from unit cost')}
+          icon="cash"
+          tone="info"
+        />
+      </div>
+
+      {/* Sub-navigation */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="mgr-filter-chips">
+          <Button
+            size="compact"
+            variant={subTab === 'products' ? 'primary' : 'secondary'}
+            onClick={() => setSubTab('products')}
+          >
+            {t('مخزون المنتجات', 'Products Stock')} ({inventory.length})
+          </Button>
+          <Button
+            size="compact"
+            variant={subTab === 'materials' ? 'primary' : 'secondary'}
+            onClick={() => setSubTab('materials')}
+          >
+            {t('المواد الخام والوصفات', 'Raw Materials & Recipes')} ({materials.length})
+          </Button>
+          <Button
+            size="compact"
+            variant={subTab === 'history' ? 'primary' : 'secondary'}
+            onClick={() => setSubTab('history')}
+          >
+            {t('سجل الحركات والتحويلات', 'Movement & Transfer Log')}
+          </Button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          {subTab === 'materials' && (
+            <Button size="compact" variant="primary" icon="plus" onClick={openCreateMaterial}>
+              {t('إضافة مادة خام', 'Add Raw Material')}
+            </Button>
+          )}
+          <Button size="compact" variant="secondary" icon="refresh" loading={loading} onClick={() => void loadData()}>
+            {t('تحديث', 'Refresh')}
+          </Button>
+        </div>
+      </div>
+
+      {subTab !== 'history' && (
+        <Surface noPadding>
+          <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--ids-border)' }}>
+            <div className="mgr-filter-row" style={{ marginBottom: 0 }}>
+              <div style={{ minWidth: 260, flex: '1 1 280px', maxWidth: 420 }}>
+                <Input
+                  label={t('بحث في المخزون', 'Search Inventory')}
+                  placeholder={t('الاسم، الفئة، الفرع، SKU...', 'Name, category, branch, SKU...')}
+                  leadingIcon="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <div className="mgr-filter-chips">
+                <Button
+                  size="compact"
+                  variant={stockFilter === 'all' ? 'primary' : 'secondary'}
+                  onClick={() => setStockFilter('all')}
+                >
+                  {t('الكل', 'All')}
+                </Button>
+                <Button
+                  size="compact"
+                  variant={stockFilter === 'low' ? 'primary' : 'secondary'}
+                  onClick={() => setStockFilter('low')}
+                >
+                  {t('قارب على النفاد', 'Low Stock')}
+                </Button>
+                <Button
+                  size="compact"
+                  variant={stockFilter === 'out' ? 'primary' : 'secondary'}
+                  onClick={() => setStockFilter('out')}
+                >
+                  {t('نافذ / سالب', 'Out / Negative')}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {subTab === 'products' ? (
+            <DataTable
+              columns={inventoryColumns}
+              rows={filteredInventory}
+              rowKey={(r) => `${r.branch_id}-${r.variant_id}`}
+              loading={loading}
+              emptyTitle={t('لا توجد أصناف مخزون مطابقة', 'No matching inventory rows')}
+            />
+          ) : (
+            <DataTable
+              columns={materialColumns}
+              rows={filteredMaterials}
+              rowKey={(r) => `${r.branch_id}-${r.material_id}`}
+              loading={loading}
+              emptyTitle={t('لا توجد مواد خام مسجلة بعد', 'No raw materials yet')}
+            />
+          )}
+        </Surface>
+      )}
+
+      {subTab === 'history' && (
+        <Surface
+          title={t('سجل حركات المخزون', 'Stock Audit & Movement Log')}
+          action={
+            <div className="mgr-filter-chips">
+              <Button
+                size="compact"
+                variant={historyKind === 'products' ? 'primary' : 'secondary'}
+                onClick={() => setHistoryKind('products')}
+              >
+                {t('حركات المنتجات', 'Product Movements')}
+              </Button>
+              <Button
+                size="compact"
+                variant={historyKind === 'materials' ? 'primary' : 'secondary'}
+                onClick={() => setHistoryKind('materials')}
+              >
+                {t('حركات المواد الخام', 'Material Movements')}
+              </Button>
+            </div>
+          }
+          noPadding
+        >
+          {historyKind === 'products' ? (
+            <DataTable
+              columns={historyCols}
+              rows={history}
+              rowKey={(r) => String(r.id)}
+              loading={loading}
+              emptyTitle={t('لا توجد حركات مسجلة', 'No product movements')}
+            />
+          ) : (
+            <DataTable
+              columns={materialHistoryCols}
+              rows={materialHistory}
+              rowKey={(r) => String(r.id)}
+              loading={loading}
+              emptyTitle={t('لا توجد حركات مواد خام مسجلة', 'No material movements')}
+            />
+          )}
+        </Surface>
+      )}
+
+      {/* Product Adjust Dialog */}
+      <Dialog
+        open={Boolean(adjustTarget)}
+        onClose={() => setAdjustTarget(null)}
+        title={
+          adjustTarget
+            ? t(
+                `حركة مخزون: ${adjustTarget.product_name} (${adjustTarget.size})`,
+                `Adjust Stock: ${adjustTarget.product_name} (${adjustTarget.size})`,
+              )
+            : ''
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAdjustTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="primary" loading={savingAdjust} onClick={() => void handleSaveAdjust()}>
+              {t('تأكيد الحركة', 'Apply Adjustment')}
+            </Button>
+          </>
+        }
+      >
+        <div className="mgr-form-grid">
+          {adjustTarget && (
+            <Alert tone="info">
+              {t(
+                `الرصيد الحالي في ${adjustTarget.branch_name}: ${formatQty(adjustTarget.quantity)} ${unitShortLabel(adjustTarget.unit, isAr)}`,
+                `Current stock at ${adjustTarget.branch_name}: ${formatQty(adjustTarget.quantity)} ${unitShortLabel(adjustTarget.unit, isAr)}`,
+              )}
+            </Alert>
+          )}
+          <Select
+            label={t('نوع الحركة', 'Operation Mode')}
+            value={adjustMode}
+            onChange={(e) => setAdjustMode(e.target.value as InventoryAdjustMode)}
+            options={adjustModeOptions}
+          />
+          <Input
+            label={
+              adjustMode === 'set' || adjustMode === 'audit'
+                ? t(`الرصيد الجديد (${unitShortLabel(adjustTarget?.unit, isAr)})`, 'New Quantity')
+                : t(`الكمية (${unitShortLabel(adjustTarget?.unit, isAr)})`, 'Quantity')
+            }
+            type="number"
+            step="any"
+            min="0"
+            value={adjustAmount}
+            onChange={(e) => setAdjustAmount(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('السبب / الملاحظة (اختياري)', 'Reason / Notes (Optional)')}
+            value={adjustNotes}
+            onChange={(e) => setAdjustNotes(e.target.value)}
+          />
+        </div>
+      </Dialog>
+
+      {/* Product Inventory Meta Dialog */}
+      <Dialog
+        open={Boolean(metaTarget)}
+        onClose={() => setMetaTarget(null)}
+        title={
+          metaTarget
+            ? t(
+                `إعدادات المخزون: ${metaTarget.product_name} (${metaTarget.size})`,
+                `Inventory Meta: ${metaTarget.product_name}`,
+              )
+            : ''
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setMetaTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="primary" loading={savingMeta} onClick={() => void handleSaveMeta()}>
+              {t('حفظ', 'Save')}
+            </Button>
+          </>
+        }
+      >
+        <div className="mgr-form-grid">
+          <Select
+            label={t('وحدة القياس', 'Measurement Unit')}
+            value={metaUnit}
+            onChange={(e) => setMetaUnit(e.target.value)}
+            options={unitOptions}
+          />
+          <Input
+            label={t('تنبيه الحد الأدنى للطلب', 'Minimum Stock Alert Threshold')}
+            type="number"
+            step="any"
+            min="0"
+            value={metaMinStock}
+            onChange={(e) => setMetaMinStock(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('تكلفة الوحدة (اختياري)', 'Unit Cost (Optional)')}
+            type="number"
+            step="0.01"
+            min="0"
+            value={metaCost}
+            onChange={(e) => setMetaCost(e.target.value)}
+            dir="ltr"
+          />
+        </div>
+      </Dialog>
+
+      {/* Transfer Variant Dialog (Owner) */}
+      <Dialog
+        open={Boolean(transferVarTarget)}
+        onClose={() => setTransferVarTarget(null)}
+        title={
+          transferVarTarget
+            ? t(
+                `تحويل مخزون: ${transferVarTarget.product_name} (${transferVarTarget.size})`,
+                `Transfer Stock: ${transferVarTarget.product_name}`,
+              )
+            : ''
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setTransferVarTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={savingTransfer}
+              onClick={() => void handleConfirmTransferVariant()}
+            >
+              {t('تنفيذ التحويل', 'Transfer Stock')}
+            </Button>
+          </>
+        }
+      >
+        <div className="mgr-form-grid">
+          {transferVarTarget && (
+            <Alert tone="info">
+              {t(
+                `الفرع المصدر: ${transferVarTarget.branch_name} (${formatQty(transferVarTarget.quantity)} ${unitShortLabel(transferVarTarget.unit, isAr)})`,
+                `From ${transferVarTarget.branch_name}`,
+              )}
+            </Alert>
+          )}
+          <Select
+            label={t('الفرع المستلم', 'Destination Branch')}
+            value={transferToBranch}
+            onChange={(e) => setTransferToBranch(e.target.value)}
+            options={branches
+              .filter((b) => b.id !== transferVarTarget?.branch_id)
+              .map((b) => ({ value: String(b.id), label: b.name }))}
+          />
+          <Input
+            label={t(`الكمية المحولة (${unitShortLabel(transferVarTarget?.unit, isAr)})`, 'Quantity to Transfer')}
+            type="number"
+            step="any"
+            min="0.001"
+            value={transferAmount}
+            onChange={(e) => setTransferAmount(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('ملاحظات التحويل (اختياري)', 'Transfer Notes')}
+            value={transferNotes}
+            onChange={(e) => setTransferNotes(e.target.value)}
+          />
+        </div>
+      </Dialog>
+
+      {/* Raw Material Create/Edit Dialog */}
+      <Dialog
+        open={matModalOpen}
+        onClose={() => setMatModalOpen(false)}
+        title={
+          editingMaterial ? t('تعديل مادة خام', 'Edit Raw Material') : t('إضافة مادة خام جديدة', 'Add Raw Material')
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setMatModalOpen(false)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="primary" loading={savingMat} onClick={() => void handleSaveMaterial()}>
+              {t('حفظ', 'Save')}
+            </Button>
+          </>
+        }
+      >
+        <div className="mgr-form-grid">
+          <Input
+            label={t('اسم المادة الخام *', 'Material Name *')}
+            placeholder={t('مثال: حبوب بن إسبريسو، حليب طازج، سكر، أكواب ورقية...', 'e.g. Espresso Beans, Milk...')}
+            value={matName}
+            onChange={(e) => setMatName(e.target.value)}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <Select
+              label={t('وحدة القياس', 'Unit')}
+              value={matUnit}
+              onChange={(e) => setMatUnit(e.target.value)}
+              options={unitOptions}
+            />
+            <Input
+              label={t('التكلفة لكل وحدة', 'Cost Per Unit')}
+              type="number"
+              step="0.01"
+              min="0"
+              value={matCost}
+              onChange={(e) => setMatCost(e.target.value)}
+              dir="ltr"
+            />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <Input
+              label={t('الحد الأدنى للتنبيه', 'Min Alert Stock')}
+              type="number"
+              step="any"
+              min="0"
+              value={matMinStock}
+              onChange={(e) => setMatMinStock(e.target.value)}
+              dir="ltr"
+            />
+            {!editingMaterial && (
+              <Input
+                label={t('الرصيد الافتتاحي', 'Initial Stock')}
+                type="number"
+                step="any"
+                min="0"
+                value={matInitQty}
+                onChange={(e) => setMatInitQty(e.target.value)}
+                dir="ltr"
+              />
+            )}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <Input
+              label={t('الفئة (اختياري)', 'Category (Optional)')}
+              value={matCategory}
+              onChange={(e) => setMatCategory(e.target.value)}
+            />
+            <Input
+              label={t('الكود / SKU (اختياري)', 'SKU (Optional)')}
+              value={matSku}
+              onChange={(e) => setMatSku(e.target.value)}
+              dir="ltr"
+            />
+          </div>
+          {mode === 'owner' && !editingMaterial && branches.length > 0 && (
+            <Select
+              label={t('الفرع', 'Branch Scope')}
+              value={matBranchScope}
+              onChange={(e) => setMatBranchScope(e.target.value)}
+              options={[
+                { value: '', label: t('كل الفروع', 'All Branches') },
+                ...branches.map((b) => ({ value: String(b.id), label: b.name })),
+              ]}
+            />
+          )}
+          <Switch checked={matActive} onChange={setMatActive} label={t('المادة مفعلة', 'Active')} />
+        </div>
+      </Dialog>
+
+      {/* Adjust Material Dialog */}
+      <Dialog
+        open={Boolean(adjustMatTarget)}
+        onClose={() => setAdjustMatTarget(null)}
+        title={adjustMatTarget ? t(`تعديل رصيد: ${adjustMatTarget.name}`, `Adjust: ${adjustMatTarget.name}`) : ''}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAdjustMatTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="primary" loading={savingAdjustMat} onClick={() => void handleSaveAdjustMaterial()}>
+              {t('تطبيق', 'Apply')}
+            </Button>
+          </>
+        }
+      >
+        <div className="mgr-form-grid">
+          {adjustMatTarget && (
+            <Alert tone="info">
+              {t(
+                `الرصيد الحالي: ${formatQty(adjustMatTarget.quantity)} ${unitShortLabel(adjustMatTarget.unit, isAr)}`,
+                `Current: ${formatQty(adjustMatTarget.quantity)} ${unitShortLabel(adjustMatTarget.unit, isAr)}`,
+              )}
+            </Alert>
+          )}
+          <Select
+            label={t('نوع الحركة', 'Operation Mode')}
+            value={adjustMatMode}
+            onChange={(e) => setAdjustMatMode(e.target.value as InventoryAdjustMode)}
+            options={adjustModeOptions}
+          />
+          <Input
+            label={t(`الكمية (${unitShortLabel(adjustMatTarget?.unit, isAr)})`, 'Amount')}
+            type="number"
+            step="any"
+            min="0"
+            value={adjustMatAmount}
+            onChange={(e) => setAdjustMatAmount(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('ملاحظات (اختياري)', 'Notes (Optional)')}
+            value={adjustMatNotes}
+            onChange={(e) => setAdjustMatNotes(e.target.value)}
+          />
+        </div>
+      </Dialog>
+
+      {/* Transfer Material Dialog (Owner) */}
+      <Dialog
+        open={Boolean(transferMatTarget)}
+        onClose={() => setTransferMatTarget(null)}
+        title={transferMatTarget ? t(`تحويل مادة خام: ${transferMatTarget.name}`, `Transfer: ${transferMatTarget.name}`) : ''}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setTransferMatTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="primary" loading={savingMatTransfer} onClick={() => void handleConfirmTransferMaterial()}>
+              {t('تحويل', 'Transfer')}
+            </Button>
+          </>
+        }
+      >
+        <div className="mgr-form-grid">
+          <Select
+            label={t('الفرع المستلم', 'Destination Branch')}
+            value={transferMatToBranch}
+            onChange={(e) => setTransferMatToBranch(e.target.value)}
+            options={branches
+              .filter((b) => b.id !== transferMatTarget?.branch_id)
+              .map((b) => ({ value: String(b.id), label: b.name }))}
+          />
+          <Input
+            label={t(`الكمية (${unitShortLabel(transferMatTarget?.unit, isAr)})`, 'Quantity')}
+            type="number"
+            step="any"
+            min="0.001"
+            value={transferMatAmount}
+            onChange={(e) => setTransferMatAmount(e.target.value)}
+            dir="ltr"
+          />
+          <Input
+            label={t('ملاحظات (اختياري)', 'Notes')}
+            value={transferMatNotes}
+            onChange={(e) => setTransferMatNotes(e.target.value)}
+          />
+        </div>
+      </Dialog>
+
+      {/* Delete Material Confirm */}
+      <Dialog
+        open={Boolean(deleteMatTarget)}
+        onClose={() => setDeleteMatTarget(null)}
+        title={t('حذف مادة خام', 'Delete Material')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteMatTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button variant="danger" loading={deletingMat} onClick={() => void handleConfirmDeleteMaterial()}>
+              {t('تأكيد الحذف', 'Confirm')}
+            </Button>
+          </>
+        }
+      >
+        {deleteMatTarget && (
+          <Alert tone="bad">
+            {t(`هل تريد حذف المادة الخام "${deleteMatTarget.name}"؟`, `Delete "${deleteMatTarget.name}"?`)}
+          </Alert>
+        )}
+      </Dialog>
+    </div>
+  );
+}

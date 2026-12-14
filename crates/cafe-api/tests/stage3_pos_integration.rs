@@ -5,6 +5,7 @@ use cafe_db::{run_migrations, seed::seed_defaults, system_repo};
 use cafe_security::activation::{generate_serial, read_hardware_fingerprint};
 use cafe_security::password::hash_password;
 use http_body_util::BodyExt;
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -95,13 +96,30 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
 
     let cashier_token = login_as(&state, "pos_cashier", "cashierPass#3", "10.0.3.1").await;
     let waiter_token = login_as(&state, "pos_waiter", "waiterPass#3", "10.0.3.2").await;
+
+    let open_shift_resp = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/pos/shifts/open")
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::from(json!({ "opening_cash": "0" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        open_shift_resp.status(),
+        StatusCode::CREATED | StatusCode::CONFLICT
+    ));
 
     // 1. Load branch POS catalog
     let cat_resp = build_router(state.clone(), None)
@@ -142,7 +160,7 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
         .await
         .unwrap();
     }
-    let stock_before: i32 = sqlx::query_scalar(
+    let stock_before: Decimal = sqlx::query_scalar(
         "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
     )
     .bind(seed.main_branch_id)
@@ -183,7 +201,7 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
     assert_eq!(receipt["discount"], "5.00");
     assert_eq!(receipt["items"].as_array().unwrap().len(), 1);
 
-    let stock_after_checkout: i32 = sqlx::query_scalar(
+    let stock_after_checkout: Decimal = sqlx::query_scalar(
         "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
     )
     .bind(seed.main_branch_id)
@@ -191,7 +209,7 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(stock_after_checkout, stock_before - 2);
+    assert_eq!(stock_after_checkout, stock_before - Decimal::from(2));
 
     // 3. Create dine-in order -> table occupied -> pay existing order -> table available -> replay 409
     let create_resp = build_router(state.clone(), None)
@@ -268,7 +286,7 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
     assert_eq!(double_pay.status(), StatusCode::CONFLICT);
 
     // 4. Create & cancel order restores stock
-    let stock_before_cancel: i32 = sqlx::query_scalar(
+    let stock_before_cancel: Decimal = sqlx::query_scalar(
         "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
     )
     .bind(seed.main_branch_id)
@@ -315,7 +333,7 @@ async fn stage3_cashier_pos_catalog_orders_checkout_and_stock_integrity() {
     assert_eq!(cancel_resp.status(), StatusCode::OK);
     assert_eq!(body_json(cancel_resp).await["status"], "cancelled");
 
-    let stock_after_cancel: i32 = sqlx::query_scalar(
+    let stock_after_cancel: Decimal = sqlx::query_scalar(
         "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
     )
     .bind(seed.main_branch_id)

@@ -139,7 +139,7 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -205,6 +205,18 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
 
     let owner_token = login_as(&state, "admin", "admin123", "10.0.8.1").await;
     let cashier_token = login_as(&state, "stage8_cashier", "cashierPass#8", "10.0.8.2").await;
+    let _ = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/pos/shifts/open")
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::from(json!({ "opening_cash": "0" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     let b2_mgr_token = login_as(&state, "stage8_b2_mgr", "managerPass#8", "10.0.8.3").await;
     let revoke_token = login_as(&state, "stage8_revoke_user", "staffPass#8", "10.0.8.4").await;
 
@@ -353,7 +365,7 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
         vec![StatusCode::CREATED, StatusCode::UNPROCESSABLE_ENTITY]
     );
 
-    let remaining_qty: i32 = sqlx::query_scalar(
+    let remaining_qty: Decimal = sqlx::query_scalar(
         "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
     )
     .bind(seed.main_branch_id)
@@ -361,7 +373,7 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(remaining_qty, 1);
+    assert_eq!(remaining_qty, Decimal::from(1));
 
     // 4. Exact base-10 decimal precision verification with tax=14.50% and service=12.25%
     sqlx::query(

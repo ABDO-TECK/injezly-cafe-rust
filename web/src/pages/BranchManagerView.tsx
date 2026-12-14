@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -13,20 +13,22 @@ import {
   useToast,
   type TableColumn,
 } from '../components/iids';
+import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
+import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
 import {
   apiClient,
   ApiError,
   type BranchAvailabilityCatalog,
   type BranchOverview,
+  type BranchSettingsPayload,
   type FinancialDailyRow,
   type FinancialReport,
   type FloorTableSummary,
   type InventoryAdjustMode,
-  type InventoryHistoryEntry,
   type InventoryItem,
   type ManagerRecentOrder,
+  type MaterialStockItem,
   type OwnerCatalog,
-  type OwnerProduct,
   type PaymentBreakdownRow,
   type StaffMember,
   type TableStatus,
@@ -41,7 +43,8 @@ export type ManagerTab =
   | 'availability'
   | 'staff'
   | 'tables'
-  | 'reports';
+  | 'reports'
+  | 'settings';
 
 export interface BranchManagerViewProps {
   tab: ManagerTab;
@@ -84,14 +87,16 @@ export function BranchManagerView({
   currentUserId,
   onNavigateTab,
 }: BranchManagerViewProps) {
-  const { isAr, t, roleLabel } = useI18n();
+  const { t, roleLabel } = useI18n();
   const { pushToast } = useToast();
 
   const [overview, setOverview] = useState<BranchOverview | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
-  const [history, setHistory] = useState<InventoryHistoryEntry[]>([]);
   const [availability, setAvailability] = useState<BranchAvailabilityCatalog | null>(null);
   const [managerCatalog, setManagerCatalog] = useState<OwnerCatalog | null>(null);
+  const [managerMaterials, setManagerMaterials] = useState<MaterialStockItem[]>([]);
+  const [branchSettings, setBranchSettings] = useState<BranchSettingsPayload | null>(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [tables, setTables] = useState<FloorTableSummary[]>([]);
   const [report, setReport] = useState<FinancialReport | null>(null);
@@ -100,12 +105,9 @@ export function BranchManagerView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [invSearch, setInvSearch] = useState('');
-  const [invFilter, setInvFilter] = useState<'all' | 'low' | 'out'>('all');
-  const [availSearch, setAvailSearch] = useState('');
   const [busySwitchKey, setBusySwitchKey] = useState<string | null>(null);
 
-  // Inventory adjust modal state
+  // Inventory adjust modal state (quick watch on overview)
   const [adjustTarget, setAdjustTarget] = useState<InventoryItem | null>(null);
   const [adjustMode, setAdjustMode] = useState<InventoryAdjustMode>('add');
   const [adjustAmount, setAdjustAmount] = useState('10');
@@ -132,22 +134,6 @@ export function BranchManagerView({
   const [resetPassword, setResetPassword] = useState('');
 
   const [deleteTarget, setDeleteTarget] = useState<StaffMember | null>(null);
-
-  // Branch Product & Pricing Modal State
-  const [prodDialogOpen, setProdDialogOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<OwnerProduct | null>(null);
-  const [prodName, setProdName] = useState('');
-  const [prodDesc, setProdDesc] = useState('');
-  const [prodCategoryId, setProdCategoryId] = useState('');
-  const [prodPrice, setProdPrice] = useState('0');
-  const [prodCostPrice, setProdCostPrice] = useState('');
-  const [prodUseVariants, setProdUseVariants] = useState(false);
-  const [prodAvail, setProdAvail] = useState(true);
-  const [prodRequiresBarista, setProdRequiresBarista] = useState(true);
-  const [prodVariants, setProdVariants] = useState<Array<{ size: string; price: string; cost_price: string }>>([
-    { size: 'وسط', price: '0', cost_price: '' },
-  ]);
-  const [prodSubmitting, setProdSubmitting] = useState(false);
 
   // Tables CRUD Modal State
   const [tableDialogOpen, setTableDialogOpen] = useState(false);
@@ -176,19 +162,24 @@ export function BranchManagerView({
         setAvailability(av);
         setStaff(st);
       } else if (tab === 'inventory') {
-        const [inv, hist] = await Promise.all([
-          apiClient.getManagerInventory(branchId),
-          apiClient.getManagerInventoryHistory(branchId, 50),
+        const [ov, cfg] = await Promise.all([
+          apiClient.getManagerOverview(branchId),
+          apiClient.getBranchSettings(branchId),
         ]);
-        setInventory(inv);
-        setHistory(hist);
+        setOverview(ov);
+        setBranchSettings(cfg);
       } else if (tab === 'availability') {
-        const [av, cat] = await Promise.all([
+        const [av, cat, mats] = await Promise.all([
           apiClient.getManagerAvailability(branchId),
           apiClient.getManagerCatalog(branchId),
+          apiClient.getManagerMaterials(branchId),
         ]);
         setAvailability(av);
         setManagerCatalog(cat);
+        setManagerMaterials(mats);
+      } else if (tab === 'settings') {
+        const cfg = await apiClient.getBranchSettings(branchId);
+        setBranchSettings(cfg);
       } else if (tab === 'staff') {
         const st = await apiClient.getManagerStaff(branchId);
         setStaff(st);
@@ -244,32 +235,6 @@ export function BranchManagerView({
     150,
   );
 
-  const filteredInventory = useMemo(() => {
-    const q = invSearch.trim().toLowerCase();
-    return inventory.filter((item) => {
-      if (invFilter === 'low' && !(item.quantity > 0 && item.quantity <= 10)) return false;
-      if (invFilter === 'out' && item.quantity > 0) return false;
-      if (!q) return true;
-      return (
-        item.product_name.toLowerCase().includes(q) ||
-        item.size.toLowerCase().includes(q) ||
-        (item.category_name ?? '').toLowerCase().includes(q)
-      );
-    });
-  }, [inventory, invFilter, invSearch]);
-
-  const filteredProducts = useMemo(() => {
-    const prods = availability?.products ?? [];
-    const q = availSearch.trim().toLowerCase();
-    if (!q) return prods;
-    return prods.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.category_name ?? '').toLowerCase().includes(q) ||
-        p.variants.some((v) => v.size.toLowerCase().includes(q)),
-    );
-  }, [availability, availSearch]);
-
   function openAdjustDialog(item: InventoryItem, defaultMode: InventoryAdjustMode = 'add') {
     setAdjustTarget(item);
     setAdjustMode(defaultMode);
@@ -280,9 +245,9 @@ export function BranchManagerView({
   async function handleAdjustSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!adjustTarget || !branchId) return;
-    const parsed = Number.parseInt(adjustAmount, 10);
-    if (!Number.isFinite(parsed)) {
-      pushToast(t('أدخل كمية صحيحة', 'Enter a valid integer quantity'), 'warn');
+    const parsed = Number(adjustAmount);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      pushToast(t('أدخل كمية صحيحة', 'Enter a valid quantity'), 'warn');
       return;
     }
 
@@ -511,59 +476,6 @@ export function BranchManagerView({
     },
   ];
 
-  const historyColumns: TableColumn<InventoryHistoryEntry>[] = [
-    {
-      key: 'time',
-      header: t('الوقت', 'Time'),
-      numeric: true,
-      render: (row) => formatShortTime(row.created_at),
-    },
-    {
-      key: 'item',
-      header: t('الصنف', 'Item'),
-      render: (row) => `${row.product_name} (${row.size})`,
-    },
-    {
-      key: 'type',
-      header: t('النوع', 'Type'),
-      render: (row) => (
-        <Badge tone={row.type === 'add' ? 'good' : row.type === 'order' ? 'info' : 'warn'}>
-          {row.type === 'add'
-            ? t('إضافة', 'Add')
-            : row.type === 'order'
-              ? t('طلب كاشير', 'Order')
-              : t('خصم', 'Remove')}
-        </Badge>
-      ),
-    },
-    {
-      key: 'delta',
-      header: t('التغير', 'Delta'),
-      numeric: true,
-      render: (row) => (
-        <span className="ids-num">
-          {row.change_amount > 0 ? `+${row.change_amount}` : row.change_amount}
-        </span>
-      ),
-    },
-    {
-      key: 'range',
-      header: t('قبل -> بعد', 'Before -> After'),
-      numeric: true,
-      render: (row) => <span className="ids-num">{`${row.old_quantity} -> ${row.new_quantity}`}</span>,
-    },
-    {
-      key: 'by',
-      header: t('المسؤول', 'By'),
-      render: (row) => row.user_name,
-    },
-    {
-      key: 'notes',
-      header: t('ملاحظات', 'Notes'),
-      render: (row) => row.notes ?? '—',
-    },
-  ];
-
   const recentOrdersColumns: TableColumn<ManagerRecentOrder>[] = [
     {
       key: 'num',
@@ -700,86 +612,6 @@ export function BranchManagerView({
     { value: 'employee', label: roleLabel('employee') },
   ];
 
-  function openCreateProductModal() {
-    setEditingProduct(null);
-    setProdName('');
-    setProdDesc('');
-    setProdCategoryId(managerCatalog?.categories[0] ? String(managerCatalog.categories[0].id) : '');
-    setProdPrice('0');
-    setProdCostPrice('');
-    setProdUseVariants(false);
-    setProdAvail(true);
-    setProdRequiresBarista(true);
-    setProdVariants([{ size: 'وسط', price: '0', cost_price: '' }]);
-    setProdDialogOpen(true);
-  }
-
-  function openEditProductModal(productId: number) {
-    const found = managerCatalog?.products.find((p) => p.id === productId);
-    if (!found) {
-      pushToast(t('تعذر العثور على بيانات التسعير', 'Product details unavailable'), 'warn');
-      return;
-    }
-    setEditingProduct(found);
-    setProdName(found.name);
-    setProdDesc(found.description ?? '');
-    setProdCategoryId(found.category_id ? String(found.category_id) : '');
-    setProdPrice(found.price);
-    setProdCostPrice(found.cost_price ?? '');
-    setProdUseVariants(found.use_variants);
-    setProdAvail(found.availability);
-    setProdRequiresBarista(found.requires_barista ?? true);
-    setProdVariants(
-      found.variants.length > 0
-        ? found.variants.map((v) => ({
-            size: v.size,
-            price: v.price,
-            cost_price: v.cost_price ?? '',
-          }))
-        : [{ size: 'وسط', price: found.price, cost_price: found.cost_price ?? '' }],
-    );
-    setProdDialogOpen(true);
-  }
-
-  async function handleSaveBranchProduct(e: React.FormEvent) {
-    e.preventDefault();
-    if (!branchId) return;
-    setProdSubmitting(true);
-    try {
-      const payload = {
-        branch_id: branchId,
-        name: prodName.trim(),
-        description: prodDesc.trim() || undefined,
-        category_id: prodCategoryId ? Number(prodCategoryId) : null,
-        price: prodPrice.trim() || '0',
-        cost_price: prodCostPrice.trim() || null,
-        use_variants: prodUseVariants,
-        availability: prodAvail,
-        requires_barista: prodRequiresBarista,
-        variants: prodUseVariants
-          ? prodVariants.map((v) => ({
-              size: v.size.trim(),
-              price: v.price.trim() || '0',
-              cost_price: v.cost_price.trim() || null,
-            }))
-          : [],
-      };
-      if (editingProduct) {
-        await apiClient.updateManagerProduct(editingProduct.id, payload);
-        pushToast(t('تم تحديث الصنف والأسعار بنجاح', 'Product & pricing updated'), 'good');
-      } else {
-        await apiClient.createManagerProduct(payload);
-        pushToast(t('تم إنشاء الصنف في الفرع بنجاح', 'Branch product created'), 'good');
-      }
-      setProdDialogOpen(false);
-      await loadData();
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ الصنف', 'Save product failed'), 'bad');
-    } finally {
-      setProdSubmitting(false);
-    }
-  }
-
   function openTableModal(tb: FloorTableSummary | null) {
     setEditingTable(tb);
     setTblNumber(tb ? String(tb.number) : '');
@@ -829,6 +661,35 @@ export function BranchManagerView({
       pushToast(err instanceof ApiError ? err.message : t('تعذر حذف الطاولة', 'Delete table failed'), 'bad');
     } finally {
       setTableSubmitting(false);
+    }
+  }
+
+  async function handleSaveBranchSettings(e: React.FormEvent) {
+    e.preventDefault();
+    if (!branchId || !branchSettings) return;
+    setSettingsSaving(true);
+    try {
+      const saved = await apiClient.updateBranchSettings(branchSettings, branchId);
+      setBranchSettings(saved);
+      pushToast(t('تم حفظ إعدادات الفرع بنجاح', 'Branch settings saved'), 'good');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ الإعدادات', 'Save settings failed'), 'bad');
+    } finally {
+      setSettingsSaving(false);
+    }
+  }
+
+  async function handleResetBranchSettings() {
+    if (!branchId) return;
+    setSettingsSaving(true);
+    try {
+      const reset = await apiClient.resetBranchSettings(branchId);
+      setBranchSettings(reset);
+      pushToast(t('تمت استعادة الإعدادات الافتراضية للنظام', 'Branch reset to system defaults'), 'good');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر الاستعادة', 'Reset failed'), 'bad');
+    } finally {
+      setSettingsSaving(false);
     }
   }
 
@@ -918,16 +779,18 @@ export function BranchManagerView({
           <div className="ids-eyebrow">INDUSTRIAL PRO · {t('عمليات الفرع', 'BRANCH OPERATIONS')}</div>
           <h1 style={{ margin: '4px 0', fontSize: 26 }}>
             {tab === 'inventory'
-              ? t('المخزون وسجل الحركات', 'Inventory & Stock History')
+              ? t('المخزون والمواد الخام وسجل الحركات', 'Inventory, Materials & Stock Log')
               : tab === 'availability'
-                ? t('القائمة والتسعير والتوفر', 'Branch Catalog, Pricing & Availability')
+                ? t('القائمة والفئات والتسعير والتوفر', 'Branch Catalog, Categories & Availability')
                 : tab === 'staff'
                   ? t('إدارة طاقم الفرع', 'Branch Staff Management')
                   : tab === 'tables'
                     ? t('إدارة طاولات الفرع', 'Branch Tables CRUD')
                     : tab === 'reports'
                       ? t('التقارير المالية للفرع', 'Branch Financial Reports')
-                      : t('لوحة مدير الفرع', 'Branch Operations Overview')}
+                      : tab === 'settings'
+                        ? t('إعدادات الفرع المخصصة', 'Branch Settings Overrides')
+                        : t('لوحة مدير الفرع', 'Branch Operations Overview')}
           </h1>
           <p className="ids-muted" style={{ margin: 0 }}>
             {overview?.branch_name
@@ -947,11 +810,6 @@ export function BranchManagerView({
           {tab === 'staff' && (
             <Button variant="primary" icon="plus" onClick={() => setAddStaffOpen(true)}>
               {t('إضافة موظف', 'Add Staff')}
-            </Button>
-          )}
-          {tab === 'availability' && (
-            <Button variant="primary" icon="plus" onClick={openCreateProductModal}>
-              {t('إضافة صنف وتحديد سعره', 'New Branch Product')}
             </Button>
           )}
           {tab === 'tables' && (
@@ -1134,177 +992,142 @@ export function BranchManagerView({
       )}
 
       {tab === 'inventory' && (
-        <>
-          <Surface
-            title={t('جرد وتعديل المخزون', 'Branch Stock Controls')}
-            subtitle={t('كل تعديل يُحفظ مباشرة في سجل الحركات inventory_history', 'Every adjustment writes to inventory_history')}
-            noPadding
-          >
-            <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--ids-border)' }}>
-              <div className="mgr-filter-row" style={{ marginBottom: 0 }}>
-                <div style={{ minWidth: 260, flex: '1 1 260px', maxWidth: 420 }}>
-                  <Input
-                    label={t('بحث في المخزون', 'Search Inventory')}
-                    placeholder={t('اسم الصنف أو الحجم أو الفئة...', 'Product, size, category...')}
-                    leadingIcon="search"
-                    value={invSearch}
-                    onChange={(e) => setInvSearch(e.target.value)}
-                  />
-                </div>
-                <div className="mgr-filter-chips">
-                  <Button
-                    size="compact"
-                    variant={invFilter === 'all' ? 'primary' : 'secondary'}
-                    onClick={() => setInvFilter('all')}
-                  >
-                    {t(`الكل (${inventory.length})`, `All (${inventory.length})`)}
-                  </Button>
-                  <Button
-                    size="compact"
-                    variant={invFilter === 'low' ? 'primary' : 'secondary'}
-                    onClick={() => setInvFilter('low')}
-                  >
-                    {t('مخزون منخفض ≤ 10', 'Low Stock ≤ 10')}
-                  </Button>
-                  <Button
-                    size="compact"
-                    variant={invFilter === 'out' ? 'primary' : 'secondary'}
-                    onClick={() => setInvFilter('out')}
-                  >
-                    {t('نفذ المخزون', 'Out of Stock')}
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            <DataTable
-              columns={inventoryColumns}
-              rows={filteredInventory}
-              rowKey={(row) => String(row.variant_id)}
-              loading={loading}
-              emptyTitle={t('لا توجد نتائج مطابقة', 'No matching inventory rows')}
-              emptyActionLabel={t('عرض الكل', 'Reset filters')}
-              onEmptyReset={() => {
-                setInvSearch('');
-                setInvFilter('all');
-              }}
-            />
-          </Surface>
-
-          <Surface
-            title={t('سجل حركات المخزون', 'Inventory Audit History')}
-            subtitle={t('آخر 50 حركة إضافة وخصم وطلبات كاشير', 'Latest 50 add, remove & POS order entries')}
-            noPadding
-          >
-            <DataTable
-              columns={historyColumns}
-              rows={history}
-              rowKey={(row) => String(row.id)}
-              loading={loading}
-              emptyTitle={t('لا توجد حركات مسجلة بعد', 'No inventory history yet')}
-            />
-          </Surface>
-        </>
+        <InventoryWorkspacePanel
+          mode="manager"
+          branchId={branchId}
+          inventoryEnabled={branchSettings?.inventory_enabled ?? true}
+          allowNegativeStock={branchSettings?.allow_negative_stock ?? false}
+          currencySymbol={overview?.currency_symbol ?? 'ج.م'}
+        />
       )}
 
       {tab === 'availability' && (
-        <>
-          <Surface
-            title={t('توفر الفئات في الفرع', 'Branch Categories Availability')}
-            subtitle={t('إيقاف الفئة يخفي جميع منتجاتها من نقطة بيع الكاشير بالفرع فوراً', 'Disabling a category hides all its products from this branch POS')}
-          >
-            <div className="mgr-cat-grid">
-              {(availability?.categories ?? []).map((cat) => (
-                <div key={cat.id} className="mgr-cat-card">
-                  <div>
-                    <strong>{isAr ? cat.name_ar || cat.name : cat.name_en || cat.name}</strong>
-                    <div className="ids-muted" style={{ fontSize: 12 }}>
-                      {cat.product_count} {t('أصناف', 'products')}
-                    </div>
-                  </div>
-                  <Switch
-                    checked={cat.is_available}
-                    disabled={busySwitchKey === `cat-${cat.id}`}
-                    label={cat.is_available ? t('متاح', 'On') : t('متوقف', 'Off')}
-                    onChange={(next) => void handleToggleCategory(cat.id, next)}
-                  />
-                </div>
-              ))}
-            </div>
-          </Surface>
+        <CatalogManagerPanel
+          mode="manager"
+          branchId={branchId}
+          catalog={managerCatalog ?? { categories: [], products: [] }}
+          availability={availability}
+          materials={managerMaterials}
+          onReload={loadData}
+          onToggleCategoryAvailability={handleToggleCategory}
+          onToggleProductAvailability={handleToggleProduct}
+          onToggleVariantAvailability={handleToggleVariant}
+          busySwitchKey={busySwitchKey}
+        />
+      )}
 
-          <Surface
-            title={t('توفر المنتجات والأحجام', 'Products & Variants Branch Switches')}
-            subtitle={t('تحكم مستقل بكل صنف وبكل حجم دون التأثير على الفروع الأخرى', 'Per-product and per-variant branch visibility')}
-          >
-            <div className="mgr-filter-row">
-              <div style={{ minWidth: 260, flex: '1 1 280px', maxWidth: 440 }}>
-                <Input
-                  label={t('بحث عن صنف أو حجم', 'Filter Products / Sizes')}
-                  placeholder={t('اكتب اسم الصنف...', 'Type product or size...')}
-                  leadingIcon="search"
-                  value={availSearch}
-                  onChange={(e) => setAvailSearch(e.target.value)}
-                />
-              </div>
-              <Badge tone="info" mono>
-                {filteredProducts.length} / {availability?.products.length ?? 0}
+      {tab === 'settings' && branchSettings && (
+        <Surface
+          title={t('إعدادات هذا الفرع فقط', 'Branch-Scoped Settings')}
+          subtitle={t(
+            'تتحكم هذه الخيارات في هذا الفرع فقط (القيم الافتراضية تأتي من إعدادات المالك العامة)',
+            'These overrides control this branch only (defaults inherit from Owner settings)',
+          )}
+          action={
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Badge tone={branchSettings.has_overrides ? 'accent' : 'neutral'}>
+                {branchSettings.has_overrides
+                  ? t('مخصصة للفرع', 'Branch Override Active')
+                  : t('افتراضية من المالك', 'Inheriting System Defaults')}
               </Badge>
-            </div>
-
-            <div className="mgr-prod-grid">
-              {filteredProducts.map((prod) => (
-                <div
-                  key={prod.id}
-                  className={`mgr-prod-card ${!prod.is_available ? 'is-disabled' : ''}`}
+              {branchSettings.has_overrides && (
+                <Button
+                  size="compact"
+                  variant="secondary"
+                  loading={settingsSaving}
+                  onClick={() => void handleResetBranchSettings()}
                 >
-                  <div className="mgr-prod-head">
-                    <div>
-                      <strong>{prod.name}</strong>
-                      <div className="ids-muted" style={{ fontSize: 12 }}>
-                        {prod.category_name ?? '—'}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Button
-                        size="compact"
-                        variant="secondary"
-                        onClick={() => openEditProductModal(prod.id)}
-                      >
-                        {t('تعديل السعر', 'Edit Pricing')}
-                      </Button>
-                      <Switch
-                        checked={prod.is_available}
-                        disabled={busySwitchKey === `prod-${prod.id}`}
-                        label={prod.is_available ? t('متاح', 'On') : t('متوقف', 'Off')}
-                        onChange={(next) => void handleToggleProduct(prod.id, next)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mgr-variants-list">
-                    {prod.variants.map((v) => (
-                      <div key={v.id} className="mgr-variant-row">
-                        <div>
-                          <div style={{ fontWeight: 600 }}>{v.size}</div>
-                          <div className="ids-muted ids-num" style={{ fontSize: 12 }}>
-                            {v.price} · {t('الرصيد:', 'Stock:')} {v.stock_qty ?? 0}
-                          </div>
-                        </div>
-                        <Switch
-                          checked={v.is_available}
-                          disabled={busySwitchKey === `var-${v.id}`}
-                          label={v.is_available ? t('متاح', 'On') : t('موقوف', 'Off')}
-                          onChange={(next) => void handleToggleVariant(v.id, next)}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                  {t('استعادة إعدادات النظام', 'Reset to Defaults')}
+                </Button>
+              )}
+              <Button type="submit" form="mgr-settings-form" variant="primary" loading={settingsSaving}>
+                {t('حفظ إعدادات الفرع', 'Save Branch Settings')}
+              </Button>
             </div>
-          </Surface>
-        </>
+          }
+        >
+          <form id="mgr-settings-form" className="mgr-form-grid" onSubmit={(e) => void handleSaveBranchSettings(e)}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <Input
+                label={t('اسم الكافيه / المتجر على الفواتير', 'Cafe / Store Display Name')}
+                required
+                value={branchSettings.cafe_name}
+                onChange={(e) => setBranchSettings({ ...branchSettings, cafe_name: e.target.value })}
+              />
+              <Select
+                label={t('تنسيق الوقت', 'Time Format')}
+                value={branchSettings.time_format}
+                onChange={(e) => setBranchSettings({ ...branchSettings, time_format: e.target.value })}
+                options={[
+                  { value: '12', label: t('نظام 12 ساعة', '12-hour') },
+                  { value: '24', label: t('نظام 24 ساعة', '24-hour') },
+                ]}
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <Input
+                label={t('نسبة الضريبة (%)', 'Tax Rate (%)')}
+                mono
+                required
+                value={branchSettings.tax_rate}
+                onChange={(e) => setBranchSettings({ ...branchSettings, tax_rate: e.target.value })}
+              />
+              <Input
+                label={t('نسبة رسوم الخدمة (%)', 'Service Fee (%)')}
+                mono
+                required
+                value={branchSettings.service_fee_rate}
+                onChange={(e) => setBranchSettings({ ...branchSettings, service_fee_rate: e.target.value })}
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gap: 10,
+                padding: 12,
+                borderRadius: 10,
+                border: '1px solid var(--ids-border)',
+                background: 'var(--ids-raised)',
+              }}
+            >
+              <strong style={{ fontSize: 13 }}>
+                {t('قواعد المخزون والبيع والورديات بالفرع', 'Branch Inventory & Shift Policies')}
+              </strong>
+              <Switch
+                checked={branchSettings.inventory_enabled}
+                label={t('تفعيل نظام المخزون والخصم التلقائي في الفرع', 'Enable Inventory & Stock Deduction')}
+                onChange={(v) => setBranchSettings({ ...branchSettings, inventory_enabled: v })}
+              />
+              <Switch
+                checked={branchSettings.allow_negative_stock}
+                label={t('السماح بالبيع بالسالب عند نفاد الرصيد', 'Allow Negative Stock Sales')}
+                onChange={(v) => setBranchSettings({ ...branchSettings, allow_negative_stock: v })}
+              />
+              <Switch
+                checked={branchSettings.require_open_shift_for_sales}
+                label={t('منع الكاشير من البيع والتحصيل بدون وردية مفتوحة', 'Require Open Shift for Cashier Sales')}
+                onChange={(v) => setBranchSettings({ ...branchSettings, require_open_shift_for_sales: v })}
+              />
+              <Switch
+                checked={branchSettings.reset_order_counter_on_shift}
+                label={t('بدء عداد أرقام الطلبات (#1) من البداية مع كل وردية جديدة', 'Reset Order Counter (#1) on Each Shift')}
+                onChange={(v) => setBranchSettings({ ...branchSettings, reset_order_counter_on_shift: v })}
+              />
+              <Switch
+                checked={branchSettings.show_kitchen_buttons}
+                label={t('إظهار أزرار المطبخ السريعة', 'Show Kitchen Quick Buttons')}
+                onChange={(v) => setBranchSettings({ ...branchSettings, show_kitchen_buttons: v })}
+              />
+              <Switch
+                checked={branchSettings.show_financial_details}
+                label={t('إظهار التفاصيل المالية في تقارير الفرع', 'Show Detailed Financials')}
+                onChange={(v) => setBranchSettings({ ...branchSettings, show_financial_details: v })}
+              />
+            </div>
+          </form>
+        </Surface>
       )}
 
       {tab === 'staff' && (
@@ -1670,163 +1493,6 @@ export function BranchManagerView({
             )}
           </Alert>
         )}
-      </Dialog>
-
-      {/* Branch Product & Pricing Dialog */}
-      <Dialog
-        open={prodDialogOpen}
-        onClose={() => !prodSubmitting && setProdDialogOpen(false)}
-        title={
-          editingProduct
-            ? t(`تعديل وتسعير الصنف: ${editingProduct.name}`, `Edit Pricing: ${editingProduct.name}`)
-            : t('إنشاء صنف جديد بالفرع', 'Create Branch Product')
-        }
-        footer={
-          <>
-            <Button variant="secondary" disabled={prodSubmitting} onClick={() => setProdDialogOpen(false)}>
-              {t('إلغاء', 'Cancel')}
-            </Button>
-            <Button type="submit" form="mgr-product-form" variant="primary" loading={prodSubmitting}>
-              {t('حفظ الصنف والأسعار', 'Save Product & Pricing')}
-            </Button>
-          </>
-        }
-      >
-        <form id="mgr-product-form" className="mgr-form-grid" onSubmit={(e) => void handleSaveBranchProduct(e)}>
-          <Input
-            label={t('اسم الصنف', 'Product Name')}
-            required
-            value={prodName}
-            onChange={(e) => setProdName(e.target.value)}
-          />
-          <Input
-            label={t('الوصف', 'Description')}
-            value={prodDesc}
-            onChange={(e) => setProdDesc(e.target.value)}
-          />
-          <Select
-            label={t('الفئة', 'Category')}
-            value={prodCategoryId}
-            onChange={(e) => setProdCategoryId(e.target.value)}
-            options={[
-              { value: '', label: t('بدون فئة', 'No category') },
-              ...(managerCatalog?.categories.map((c) => ({
-                value: String(c.id),
-                label: isAr ? c.name_ar || c.name : c.name_en || c.name,
-              })) ?? []),
-            ]}
-          />
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <Switch
-              checked={prodUseVariants}
-              label={t('أحجام متعددة', 'Multiple Sizes')}
-              onChange={(v) => setProdUseVariants(v)}
-            />
-            <Switch
-              checked={prodAvail}
-              label={t('متاح للطلب', 'Available')}
-              onChange={(v) => setProdAvail(v)}
-            />
-            <Switch
-              checked={prodRequiresBarista}
-              label={t('يحتاج تحضير الباريستا', 'Requires Barista')}
-              onChange={(v) => setProdRequiresBarista(v)}
-            />
-          </div>
-          {!prodUseVariants ? (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <Input
-                label={t('سعر البيع', 'Selling Price')}
-                type="number"
-                step="0.5"
-                min="0"
-                required
-                dir="ltr"
-                mono
-                value={prodPrice}
-                onChange={(e) => setProdPrice(e.target.value)}
-              />
-              <Input
-                label={t('سعر التكلفة (اختياري)', 'Cost Price (optional)')}
-                type="number"
-                step="0.5"
-                min="0"
-                dir="ltr"
-                mono
-                value={prodCostPrice}
-                onChange={(e) => setProdCostPrice(e.target.value)}
-              />
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 12 }}>{t('الأحجام والأسعار', 'Variant Sizes & Pricing')}</strong>
-                <Button
-                  type="button"
-                  size="compact"
-                  variant="secondary"
-                  onClick={() =>
-                    setProdVariants((prev) => [...prev, { size: '', price: '0', cost_price: '' }])
-                  }
-                >
-                  {t('+ حجم جديد', '+ Add Size')}
-                </Button>
-              </div>
-              {prodVariants.map((v, idx) => (
-                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr auto', gap: 6, alignItems: 'end' }}>
-                  <Input
-                    label={t('الحجم', 'Size')}
-                    value={v.size}
-                    required
-                    onChange={(e) =>
-                      setProdVariants((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, size: e.target.value } : row)),
-                      )
-                    }
-                  />
-                  <Input
-                    label={t('السعر', 'Price')}
-                    type="number"
-                    step="0.5"
-                    dir="ltr"
-                    mono
-                    required
-                    value={v.price}
-                    onChange={(e) =>
-                      setProdVariants((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, price: e.target.value } : row)),
-                      )
-                    }
-                  />
-                  <Input
-                    label={t('التكلفة', 'Cost')}
-                    type="number"
-                    step="0.5"
-                    dir="ltr"
-                    mono
-                    value={v.cost_price}
-                    onChange={(e) =>
-                      setProdVariants((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, cost_price: e.target.value } : row)),
-                      )
-                    }
-                  />
-                  {prodVariants.length > 1 && (
-                    <Button
-                      type="button"
-                      size="compact"
-                      variant="danger"
-                      icon="trash"
-                      onClick={() => setProdVariants((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      {''}
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </form>
       </Dialog>
 
       {/* Branch Table Create / Edit Dialog */}

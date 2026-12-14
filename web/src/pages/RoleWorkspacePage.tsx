@@ -14,7 +14,7 @@ import {
 import { apiClient, ApiError, type UserRole } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
-import { useRealtimeState } from '../lib/realtime';
+import { useRealtimeState, appRealtime } from '../lib/realtime';
 import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
 import { KitchenDisplayView } from './KitchenDisplayView';
@@ -53,7 +53,8 @@ const MIGRATION_STAGES: StageRow[] = [
   { id: '17', version: 'v0.2.0-beta.15', nameAr: 'معاينة PDF مطابقة 100% لمحرك الطباعة وضبط تلقائي حي من تعريف الطابعة', nameEn: 'Driver-Exact WYSIWYG PDF Preview & Live GDI Driver Auto-Calibration', state: 'done' },
   { id: '18', version: 'v0.2.0-beta.16', nameAr: 'نظام الوردية وتقاريرها (حراري/A4)، إدخال الطيّار، وإنهاء التوصيل بالكيبورد للباريستا', nameEn: 'Cashier Shifts & Thermal/A4 Reports, Delivery Drivers Input & Barista KDS Delivery Bump', state: 'done' },
   { id: '19', version: 'v0.2.0-beta.17', nameAr: 'جسر الاتصال الداخلي (IPC) وتجاوز تعارض المنافذ وبروكسي WebView2 لمنع خطأ NETWORK_UNREACHABLE نهائياً', nameEn: 'In-Process IPC Bridge, Smart Port Probe & WebView2 Proxy Bypass (Permanent Offline Fix)', state: 'done' },
-  { id: '20', version: 'v0.2.0-beta.18', nameAr: 'إشعارات علوية متحركة، ملاحظات الأصناف، حفظ السلة، قسم الطيارين، تعديل الطلب بالباريستا، ومحرر تصميم الفاتورة وتكبير QR للكاشير', nameEn: 'Top-Center Brand Toasts, Item Notes, Persistent Cart, Cashier Drivers Hub, Order Edit, Barista Dine-in Bump & Receipt Designer', state: 'current' },
+  { id: '20', version: 'v0.2.0-beta.18', nameAr: 'إشعارات علوية متحركة، ملاحظات الأصناف، حفظ السلة، قسم الطيارين، تعديل الطلب بالباريستا، ومحرر تصميم الفاتورة وتكبير QR للكاشير', nameEn: 'Top-Center Brand Toasts, Item Notes, Persistent Cart, Cashier Drivers Hub, Order Edit, Barista Dine-in Bump & Receipt Designer', state: 'done' },
+  { id: '21', version: 'v0.2.0-beta.19', nameAr: 'المخزون الشامل للمالك والمواد الخام ووحدات القياس، بطاقات القائمة الموحدة وإعدادات الفرع، حظر البيع بدون وردية وتصفير العداد، إعادة اتصال WebSocket التلقائي، وخيارات المدفوع والباقي بالفاتورة', nameEn: 'Owner Inventory & Transfers, Raw Materials, Units & Recipes, Card Catalog UI, Branch Settings, Open-Shift Guard, Order Counter Reset, Auto WS Reconnect & Invoice Paid/Change Toggles', state: 'current' },
 ];
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -63,7 +64,8 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'overview', label: t('الإدارة', 'Overview'), icon: 'store' },
         { id: 'branches', label: t('الفروع', 'Branches'), icon: 'globe' },
         { id: 'users', label: t('المستخدمون', 'Users'), icon: 'users' },
-        { id: 'catalog', label: t('القائمة', 'Catalog'), icon: 'coffee' },
+        { id: 'catalog', label: t('القائمة والوحدات', 'Catalog & Units'), icon: 'coffee' },
+        { id: 'inventory', label: t('المخزون والمواد', 'Inventory'), icon: 'layers' },
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
         { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
@@ -81,6 +83,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'requests', label: t('الحجوزات وطلبات الطاولات', 'Bookings & Requests'), icon: 'dine' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
         { id: 'reports', label: t('التقارير المالية', 'Financial Reports'), icon: 'orders' },
+        { id: 'settings', label: t('إعدادات الفرع', 'Branch Settings'), icon: 'settings' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'cashier':
@@ -141,6 +144,7 @@ export function RoleWorkspacePage() {
     (activeNav === 'overview' ||
       activeNav === 'branches' ||
       activeNav === 'catalog' ||
+      activeNav === 'inventory' ||
       activeNav === 'reports' ||
       activeNav === 'users' ||
       activeNav === 'settings');
@@ -151,7 +155,8 @@ export function RoleWorkspacePage() {
       activeNav === 'availability' ||
       activeNav === 'staff' ||
       activeNav === 'tables' ||
-      activeNav === 'reports');
+      activeNav === 'reports' ||
+      activeNav === 'settings');
   const isCashierPosView =
     (user.role === 'cashier' && activeNav !== 'profile' && activeNav !== 'printers') ||
     ((user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'orders');
@@ -265,6 +270,8 @@ export function RoleWorkspacePage() {
               ? t('إعادة اتصال WS', 'Syncing WS')
               : t('غير متصل', 'Offline')
       }
+      onReconnect={() => appRealtime.forceReconnect()}
+      reconnectTitle={t('انقر لإعادة الاتصال الفوري بالخادم', 'Click to reconnect WebSocket')}
       lang={lang}
       onToggleLang={toggleLang}
       onLogout={() => void handleLogout()}
@@ -294,7 +301,7 @@ export function RoleWorkspacePage() {
               {redirectPath ?? '/'}
             </Badge>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.18'}
+              {health?.version ?? 'v0.2.0-beta.19'}
             </Badge>
           </div>
         </div>
@@ -305,6 +312,7 @@ export function RoleWorkspacePage() {
           tab={
             activeNav === 'branches' ||
             activeNav === 'catalog' ||
+            activeNav === 'inventory' ||
             activeNav === 'reports' ||
             activeNav === 'users' ||
             activeNav === 'settings'
@@ -322,7 +330,8 @@ export function RoleWorkspacePage() {
             activeNav === 'availability' ||
             activeNav === 'staff' ||
             activeNav === 'tables' ||
-            activeNav === 'reports'
+            activeNav === 'reports' ||
+            activeNav === 'settings'
               ? activeNav
               : 'overview'
           }

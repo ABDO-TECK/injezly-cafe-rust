@@ -19,7 +19,8 @@ use axum::{
 };
 use cafe_domain::{
     InventoryChangeType, InvoiceStatus, OrderStatus, OrderType, PaymentMethod, ReservationStatus,
-    ServiceChargeType, TableRequestStatus, TableStatus, UserRole,
+    ServiceChargeType, TableRequestStatus, TableStatus, UnitDefinition, UserRole,
+    MEASUREMENT_UNITS,
 };
 use serde::Serialize;
 use sqlx::PgPool;
@@ -260,10 +261,15 @@ async fn meta_enums() -> Json<EnumsResponse> {
     })
 }
 
+async fn meta_units() -> Json<&'static [UnitDefinition]> {
+    Json(MEASUREMENT_UNITS)
+}
+
 pub fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
         .route("/meta/enums", get(meta_enums))
+        .route("/meta/units", get(meta_units))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
@@ -381,6 +387,30 @@ pub fn api_routes() -> Router<AppState> {
             "/manager/inventory/adjust",
             post(manager::post_adjust_inventory),
         )
+        .route(
+            "/manager/inventory/meta",
+            post(manager::post_update_inventory_meta),
+        )
+        .route(
+            "/manager/materials",
+            get(manager::get_materials).post(manager::post_create_material),
+        )
+        .route(
+            "/manager/materials/{id}/update",
+            post(manager::post_update_material),
+        )
+        .route(
+            "/manager/materials/{id}/delete",
+            post(manager::post_delete_material),
+        )
+        .route(
+            "/manager/materials/adjust",
+            post(manager::post_adjust_material),
+        )
+        .route(
+            "/manager/materials/history",
+            get(manager::get_material_history),
+        )
         .route("/manager/availability", get(manager::get_availability))
         .route(
             "/manager/availability/categories/{id}",
@@ -411,10 +441,31 @@ pub fn api_routes() -> Router<AppState> {
             post(manager::post_delete_staff),
         )
         .route("/manager/catalog", get(manager::get_catalog))
+        .route("/manager/categories", post(manager::post_create_category))
+        .route(
+            "/manager/categories/{id}/update",
+            post(manager::post_update_category),
+        )
+        .route(
+            "/manager/categories/{id}/delete",
+            post(manager::post_delete_category),
+        )
         .route("/manager/products", post(manager::post_create_product))
         .route(
             "/manager/products/{id}/update",
             post(manager::post_update_product),
+        )
+        .route(
+            "/manager/products/{id}/delete",
+            post(manager::post_delete_product),
+        )
+        .route(
+            "/manager/settings",
+            get(manager::get_branch_settings_handler).post(manager::post_branch_settings_handler),
+        )
+        .route(
+            "/manager/settings/reset",
+            post(manager::post_reset_branch_settings_handler),
         )
         .route("/manager/tables", post(manager::post_create_table))
         .route(
@@ -431,6 +482,47 @@ pub fn api_routes() -> Router<AppState> {
         )
         .route("/manager/reports/export.csv", get(manager::get_report_csv))
         .route("/owner/overview", get(owner::get_overview))
+        .route("/owner/inventory", get(owner::get_inventory))
+        .route(
+            "/owner/inventory/history",
+            get(owner::get_inventory_history),
+        )
+        .route(
+            "/owner/inventory/adjust",
+            post(owner::post_adjust_inventory),
+        )
+        .route(
+            "/owner/inventory/meta",
+            post(owner::post_update_inventory_meta),
+        )
+        .route(
+            "/owner/inventory/transfer",
+            post(owner::post_transfer_inventory),
+        )
+        .route(
+            "/owner/materials",
+            get(owner::get_materials).post(owner::post_create_material),
+        )
+        .route(
+            "/owner/materials/{id}/update",
+            post(owner::post_update_material),
+        )
+        .route(
+            "/owner/materials/{id}/delete",
+            post(owner::post_delete_material),
+        )
+        .route(
+            "/owner/materials/adjust",
+            post(owner::post_adjust_material),
+        )
+        .route(
+            "/owner/materials/history",
+            get(owner::get_material_history),
+        )
+        .route(
+            "/owner/materials/transfer",
+            post(owner::post_transfer_material),
+        )
         .route(
             "/owner/branches",
             get(owner::get_branches).post(owner::post_create_branch),
@@ -637,7 +729,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.18",
+                "0.2.0-beta.19",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -672,7 +764,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.18",
+            "0.2.0-beta.19",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -759,7 +851,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.18",
+                "0.2.0-beta.19",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -789,7 +881,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.18",
+                "0.2.0-beta.19",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -827,7 +919,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.18",
+                "0.2.0-beta.19",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -856,7 +948,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.18",
+                "0.2.0-beta.19",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

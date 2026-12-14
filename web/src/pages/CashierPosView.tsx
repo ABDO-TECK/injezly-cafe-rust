@@ -36,6 +36,7 @@ import {
 import { useI18n } from '../lib/i18n';
 import { reconcileCartWithCatalog } from '../lib/cartSync';
 import { useRealtimeReload } from '../lib/realtime';
+import { formatQty, isFractionalUnit, unitShortLabel } from '../lib/units';
 
 interface CartEntry {
   key: string;
@@ -45,6 +46,9 @@ interface CartEntry {
   variantSize: string;
   unitPrice: number;
   stockQty: number | null;
+  trackInventory?: boolean;
+  sellByWeight?: boolean;
+  stockUnit?: string;
   requiresBarista: boolean;
   quantity: number;
   notes: string;
@@ -154,6 +158,7 @@ export function CashierPosView({
   const [openingCashInput, setOpeningCashInput] = useState('0');
   const [openingNotesInput, setOpeningNotesInput] = useState('');
   const [shiftActionBusy, setShiftActionBusy] = useState(false);
+  const [openShiftDialogOpen, setOpenShiftDialogOpen] = useState(false);
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
   const [closingCashInput, setClosingCashInput] = useState('0');
   const [closingNotesInput, setClosingNotesInput] = useState('');
@@ -558,7 +563,24 @@ export function CashierPosView({
     });
   }, [catalog, selectedCategoryId, search]);
 
+  const enforceStockLimits =
+    (catalog?.config.inventory_enabled ?? true) &&
+    !(catalog?.config.allow_negative_stock ?? false);
+  const shiftRequiredAndMissing =
+    !readOnly &&
+    userRole === 'cashier' &&
+    Boolean(catalog?.config.require_open_shift_for_sales) &&
+    !activeShiftData?.active_shift;
+
   function addVariantToCart(product: PosProduct, variant: PosVariant | null) {
+    if (shiftRequiredAndMissing) {
+      pushToast(
+        t('يرجى فتح وردية جديدة أولاً قبل إضافة أصناف وبدء البيع', 'Please open a cashier shift before selling'),
+        'warn',
+      );
+      setOpenShiftDialogOpen(true);
+      return;
+    }
     if (variant && !variant.is_available) {
       pushToast(t('هذا الحجم غير متاح حالياً', 'Variant unavailable'), 'warn');
       return;
@@ -566,25 +588,28 @@ export function CashierPosView({
 
     const key = `${product.id}:${variant ? variant.id : 'base'}`;
     const unitPrice = Number(variant ? variant.price : product.base_price);
-    const stockQty = variant ? variant.stock_qty : null;
+    const stockQty = variant ? (variant.available_servings ?? variant.stock_qty) : null;
+    const checkStock = enforceStockLimits && product.track_inventory;
     const sizeLabel = variant ? variant.size : t('قياسي', 'Standard');
+    const stepDefault = product.sell_by_weight ? 0.5 : 1;
 
     setCart((prev) => {
       const existing = prev.find((item) => item.key === key);
       if (existing) {
-        if (stockQty !== null && existing.quantity + 1 > stockQty) {
+        const nextQty = Math.round((existing.quantity + stepDefault) * 1000) / 1000;
+        if (checkStock && stockQty !== null && nextQty > stockQty) {
           pushToast(
-            t(`الحد الأقصى بالمخزون هو ${stockQty}`, `Max stock reached (${stockQty})`),
+            t(`الحد الأقصى بالمخزون هو ${formatQty(stockQty)}`, `Max stock reached (${formatQty(stockQty)})`),
             'warn',
           );
           return prev;
         }
         return prev.map((item) =>
-          item.key === key ? { ...item, quantity: item.quantity + 1 } : item,
+          item.key === key ? { ...item, quantity: nextQty } : item,
         );
       }
 
-      if (stockQty !== null && stockQty <= 0) {
+      if (checkStock && stockQty !== null && stockQty <= 0) {
         pushToast(t('نفذت الكمية من المخزون', 'Out of stock'), 'warn');
         return prev;
       }
@@ -599,8 +624,11 @@ export function CashierPosView({
           variantSize: sizeLabel,
           unitPrice,
           stockQty,
+          trackInventory: product.track_inventory,
+          sellByWeight: product.sell_by_weight,
+          stockUnit: variant?.stock_unit || product.stock_unit,
           requiresBarista: product.requires_barista ?? true,
-          quantity: 1,
+          quantity: stepDefault,
           notes: '',
         },
       ];
@@ -613,9 +641,10 @@ export function CashierPosView({
       return;
     }
     const preferred =
-      product.variants.find(
-        (v) => v.is_available && (v.stock_qty === null || v.stock_qty > 0),
-      ) ?? product.variants[0] ?? null;
+      product.variants.find((v) => {
+        const eff = v.available_servings ?? v.stock_qty;
+        return v.is_available && (!enforceStockLimits || !product.track_inventory || eff === null || eff > 0);
+      }) ?? product.variants[0] ?? null;
     if (preferred) {
       addVariantToCart(product, preferred);
     }
@@ -639,9 +668,12 @@ export function CashierPosView({
         productName: it.product_name,
         variantSize: it.variant_size ?? t('قياسي', 'Standard'),
         unitPrice: Number(it.price) || 0,
-        stockQty: catVariant ? catVariant.stock_qty : null,
+        stockQty: catVariant ? (catVariant.available_servings ?? catVariant.stock_qty) : null,
+        trackInventory: catProduct?.track_inventory ?? true,
+        sellByWeight: catProduct?.sell_by_weight ?? false,
+        stockUnit: catVariant?.stock_unit || catProduct?.stock_unit || 'piece',
         requiresBarista: catProduct?.requires_barista ?? true,
-        quantity: it.quantity,
+        quantity: Number(it.quantity) || 1,
         notes: it.notes ?? '',
       };
     });
@@ -678,11 +710,12 @@ export function CashierPosView({
       prev
         .map((item) => {
           if (item.key !== key) return item;
-          const next = item.quantity + delta;
+          const next = Math.round((item.quantity + delta) * 1000) / 1000;
           if (next <= 0) return null;
-          if (item.stockQty !== null && next > item.stockQty) {
+          const checkStock = enforceStockLimits && (item.trackInventory ?? true);
+          if (checkStock && item.stockQty !== null && next > item.stockQty) {
             pushToast(
-              t(`المتاح في المخزون: ${item.stockQty}`, `Available stock: ${item.stockQty}`),
+              t(`المتاح في المخزون: ${formatQty(item.stockQty)}`, `Available stock: ${formatQty(item.stockQty)}`),
               'warn',
             );
             return item;
@@ -690,6 +723,29 @@ export function CashierPosView({
           return { ...item, quantity: next };
         })
         .filter((x): x is CartEntry => x !== null),
+    );
+  }
+
+  function setCartExactQty(key: string, rawQty: number) {
+    if (!Number.isFinite(rawQty)) return;
+    const next = Math.round(rawQty * 1000) / 1000;
+    if (next <= 0) {
+      setCart((prev) => prev.filter((item) => item.key !== key));
+      return;
+    }
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.key !== key) return item;
+        const checkStock = enforceStockLimits && (item.trackInventory ?? true);
+        if (checkStock && item.stockQty !== null && next > item.stockQty) {
+          pushToast(
+            t(`المتاح في المخزون: ${formatQty(item.stockQty)}`, `Available stock: ${formatQty(item.stockQty)}`),
+            'warn',
+          );
+          return item;
+        }
+        return { ...item, quantity: next };
+      }),
     );
   }
 
@@ -786,6 +842,14 @@ export function CashierPosView({
 
   function openPayOrderDialog(order: OrderDetail) {
     if (readOnly) return;
+    if (shiftRequiredAndMissing) {
+      pushToast(
+        t('يرجى فتح وردية جديدة أولاً قبل تحصيل الفواتير', 'Open a cashier shift before collecting payment'),
+        'warn',
+      );
+      setOpenShiftDialogOpen(true);
+      return;
+    }
     setPayingOrderTarget(order);
     setPaymentMethod('cash');
     setDiscountInput('0');
@@ -847,6 +911,11 @@ export function CashierPosView({
 
   async function handleConfirmPayment() {
     if (!branchId || readOnly) return;
+    if (shiftRequiredAndMissing) {
+      pushToast(t('يجب فتح وردية جديدة أولاً قبل التحصيل', 'Open a shift before payment'), 'warn');
+      setOpenShiftDialogOpen(true);
+      return;
+    }
     const discVal = payingOrderTarget
       ? round2(Math.max(0, Number(discountInput) || 0))
       : totals.discount;
@@ -859,6 +928,11 @@ export function CashierPosView({
       setMgrAuthOpen(true);
       return;
     }
+    const parsedPaid = Number(cashTendered);
+    const resolvedPaidStr =
+      paymentMethod === 'cash' && Number.isFinite(parsedPaid) && parsedPaid > 0
+        ? round2(parsedPaid).toFixed(2)
+        : undefined;
     setSubmitting(true);
     try {
       let issued: InvoiceReceipt;
@@ -868,6 +942,7 @@ export function CashierPosView({
           payment_method: paymentMethod,
           discount: round2(Math.max(0, Number(discountInput) || 0)).toFixed(2),
           discount_reason: discountReason.trim() || undefined,
+          amount_paid: resolvedPaidStr,
         });
         pushToast(
           t(`تم سداد الطلب وإصدار الفاتورة #${issued.id}`, `Paid order — Invoice #${issued.id}`),
@@ -887,6 +962,7 @@ export function CashierPosView({
           payment_method: paymentMethod,
           discount: totals.discount.toFixed(2),
           discount_reason: discountReason.trim() || undefined,
+          amount_paid: resolvedPaidStr,
           notes: orderNotes.trim() || undefined,
           items: cart.map((entry) => ({
             product_id: entry.productId,
@@ -911,6 +987,11 @@ export function CashierPosView({
 
   async function handleOneScreenDirectCheckout() {
     if (!branchId || readOnly || cart.length === 0) return;
+    if (shiftRequiredAndMissing) {
+      pushToast(t('يجب فتح وردية جديدة أولاً قبل البيع', 'Open a shift before selling'), 'warn');
+      setOpenShiftDialogOpen(true);
+      return;
+    }
     const discVal = totals.discount;
     if (
       discVal > 0 &&
@@ -923,6 +1004,12 @@ export function CashierPosView({
       );
       return;
     }
+
+    const parsedPaid = Number(cashTendered);
+    const resolvedPaidStr =
+      paymentMethod === 'cash' && Number.isFinite(parsedPaid) && parsedPaid > 0
+        ? round2(parsedPaid).toFixed(2)
+        : undefined;
 
     setSubmitting(true);
     try {
@@ -937,6 +1024,7 @@ export function CashierPosView({
         payment_method: paymentMethod,
         discount: totals.discount.toFixed(2),
         discount_reason: discountReason.trim() || undefined,
+        amount_paid: resolvedPaidStr,
         notes: orderNotes.trim() || undefined,
         items: cart.map((entry) => ({
           product_id: entry.productId,
@@ -1117,6 +1205,7 @@ export function CashierPosView({
         opening_notes: openingNotesInput.trim() || undefined,
       });
       setOpeningNotesInput('');
+      setOpenShiftDialogOpen(false);
       pushToast(t(`تم فتح الوردية رقم #${created.id} بنجاح`, `Shift #${created.id} opened`), 'good');
       await loadShiftSummary();
     } catch (err) {
@@ -1233,6 +1322,11 @@ export function CashierPosView({
 
   async function handleSendToKitchen() {
     if (!branchId || cart.length === 0) return;
+    if (shiftRequiredAndMissing) {
+      pushToast(t('يجب فتح وردية جديدة أولاً قبل البيع', 'Open a shift before selling'), 'warn');
+      setOpenShiftDialogOpen(true);
+      return;
+    }
     setSubmitting(true);
     try {
       const created = await apiClient.createPosOrder({
@@ -1751,14 +1845,23 @@ export function CashierPosView({
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 {!readOnly && (
-                  <Badge tone={activeShiftData?.active_shift ? 'good' : 'warn'}>
-                    {activeShiftData?.active_shift
-                      ? t(
-                          `وردية مفتوحة #${activeShiftData.active_shift.id}`,
-                          `Open Shift #${activeShiftData.active_shift.id}`,
-                        )
-                      : t('لا توجد وردية مفتوحة', 'No Open Shift')}
-                  </Badge>
+                  activeShiftData?.active_shift ? (
+                    <Badge tone="good">
+                      {t(
+                        `وردية مفتوحة #${activeShiftData.active_shift.id}`,
+                        `Open Shift #${activeShiftData.active_shift.id}`,
+                      )}
+                    </Badge>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="compact"
+                      icon="shift"
+                      onClick={() => setOpenShiftDialogOpen(true)}
+                    >
+                      {t('فتح وردية الآن', 'Open Shift')}
+                    </Button>
+                  )
                 )}
                 {lastIssuedReceipt && (
                   <Button
@@ -1805,6 +1908,23 @@ export function CashierPosView({
                 </Button>
               </div>
             </div>
+
+            {shiftRequiredAndMissing && (
+              <Alert
+                tone="warn"
+                title={t('البيع مقفول: لا توجد وردية مفتوحة حالياً', 'Sales Locked: No Open Shift')}
+                action={
+                  <Button variant="primary" size="compact" icon="shift" onClick={() => setOpenShiftDialogOpen(true)}>
+                    {t('فتح وردية جديدة الآن', 'Open Shift Now')}
+                  </Button>
+                }
+              >
+                {t(
+                  'ممنوع إصدار الفواتير أو الطلبات قبل فتح وردية للكاشير (وفق إعدادات الفرع والنظام).',
+                  'Branch/system settings require an open shift before selling or collecting payment.',
+                )}
+              </Alert>
+            )}
 
             {catalogError && (
               <Alert
@@ -2111,10 +2231,14 @@ export function CashierPosView({
                     !product.use_variants && product.variants.length <= 1
                       ? product.variants[0] ?? null
                       : null;
+                  const singleEffStock = singleVariant
+                    ? (singleVariant.available_servings ?? singleVariant.stock_qty)
+                    : null;
                   const outOfStock =
-                    singleVariant !== null &&
-                    singleVariant.stock_qty !== null &&
-                    singleVariant.stock_qty <= 0;
+                    enforceStockLimits &&
+                    product.track_inventory &&
+                    singleEffStock !== null &&
+                    singleEffStock <= 0;
 
                   const toneStyle = {
                     '--tone': tone.color,
@@ -2145,7 +2269,7 @@ export function CashierPosView({
                         </span>
                         {qtyInCart > 0 ? (
                           <span className="pos-product-stock ids-num">
-                            {qtyInCart} {t('في الطلب', 'in cart')}
+                            {formatQty(qtyInCart)} {t('في الطلب', 'in cart')}
                           </span>
                         ) : (
                           <span className="ids-mono ids-muted" style={{ fontSize: 10.5 }}>
@@ -2154,13 +2278,21 @@ export function CashierPosView({
                         )}
                       </div>
 
-                      <div className="pos-product-name">{product.name}</div>
+                      <div className="pos-product-name">
+                        {product.name}
+                        {product.sell_by_weight ? ` (${unitShortLabel(product.stock_unit, isAr)})` : ''}
+                      </div>
                       <div className="pos-product-desc">{product.description ?? '—'}</div>
 
                       {product.use_variants || product.variants.length > 1 ? (
                         <div className="pos-variants-row">
                           {product.variants.map((variant) => {
-                            const empty = variant.stock_qty !== null && variant.stock_qty <= 0;
+                            const eff = variant.available_servings ?? variant.stock_qty;
+                            const empty =
+                              enforceStockLimits &&
+                              product.track_inventory &&
+                              eff !== null &&
+                              eff <= 0;
                             return (
                               <button
                                 key={variant.id}
@@ -2449,26 +2581,62 @@ export function CashierPosView({
                           {entry.variantSize} · <span className="ids-num">{moneyFmt(entry.unitPrice)}</span>{' '}
                           {currencySymbol}
                         </div>
-                        <div className="pos-qty-bar">
-                          <button
-                            type="button"
-                            className="pos-qty-btn"
-                            aria-label={t('إنقاص الكمية', 'Decrease quantity')}
-                            onClick={() => updateCartQty(entry.key, -1)}
-                          >
-                            <Icon name="minus" size={14} />
-                          </button>
-                          <span className="ids-num" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>
-                            {entry.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            className="pos-qty-btn"
-                            aria-label={t('زيادة الكمية', 'Increase quantity')}
-                            onClick={() => updateCartQty(entry.key, 1)}
-                          >
-                            <Icon name="plus" size={14} />
-                          </button>
+                        <div className="pos-qty-bar" style={{ flexWrap: 'wrap' }}>
+                          {entry.sellByWeight || isFractionalUnit(entry.stockUnit, false) ? (
+                            <>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0.001"
+                                className="ids-input ids-num"
+                                style={{ width: 68, minHeight: 28, padding: '2px 6px', fontSize: 12 }}
+                                dir="ltr"
+                                value={entry.quantity}
+                                onChange={(e) => {
+                                  const parsed = Number(e.target.value);
+                                  if (Number.isFinite(parsed) && parsed > 0) {
+                                    setCartExactQty(entry.key, parsed);
+                                  }
+                                }}
+                              />
+                              <span className="ids-muted" style={{ fontSize: 11 }}>
+                                {unitShortLabel(entry.stockUnit, isAr)}
+                              </span>
+                              {[0.25, 0.5, 1].map((frac) => (
+                                <button
+                                  key={frac}
+                                  type="button"
+                                  className="pos-qty-btn"
+                                  style={{ width: 'auto', padding: '0 6px', fontSize: 11 }}
+                                  onClick={() => setCartExactQty(entry.key, frac)}
+                                >
+                                  {frac}
+                                </button>
+                              ))}
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="pos-qty-btn"
+                                aria-label={t('إنقاص الكمية', 'Decrease quantity')}
+                                onClick={() => updateCartQty(entry.key, -1)}
+                              >
+                                <Icon name="minus" size={14} />
+                              </button>
+                              <span className="ids-num" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>
+                                {formatQty(entry.quantity)}
+                              </span>
+                              <button
+                                type="button"
+                                className="pos-qty-btn"
+                                aria-label={t('زيادة الكمية', 'Increase quantity')}
+                                onClick={() => updateCartQty(entry.key, 1)}
+                              >
+                                <Icon name="plus" size={14} />
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             className={`pos-item-note-btn${entry.notes.trim() ? ' has-note' : ''}`}
@@ -4309,6 +4477,46 @@ export function CashierPosView({
             </div>
           </div>
         )}
+      </Dialog>
+
+      {/* Inline Open Shift Dialog */}
+      <Dialog
+        open={openShiftDialogOpen}
+        onClose={() => !shiftActionBusy && setOpenShiftDialogOpen(false)}
+        title={t('فتح وردية كاشير جديدة', 'Open New Cashier Shift')}
+        footer={
+          <>
+            <Button variant="secondary" disabled={shiftActionBusy} onClick={() => setOpenShiftDialogOpen(false)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              icon="shift"
+              loading={shiftActionBusy}
+              onClick={() => void handleOpenShift()}
+            >
+              {t('بدء الوردية', 'Start Shift')}
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Input
+            label={t('الرصيد الافتتاحي بالدرج', 'Opening Drawer Cash')}
+            type="number"
+            step="0.01"
+            min="0"
+            value={openingCashInput}
+            onChange={(e) => setOpeningCashInput(e.target.value)}
+            dir="ltr"
+            mono
+          />
+          <Input
+            label={t('ملاحظات فتح الوردية (اختياري)', 'Opening Notes (Optional)')}
+            value={openingNotesInput}
+            onChange={(e) => setOpeningNotesInput(e.target.value)}
+          />
+        </div>
       </Dialog>
     </>
   );

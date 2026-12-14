@@ -109,7 +109,7 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -118,6 +118,18 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
     let waiter_token = login_as(&state, "stage4_waiter", "waiterPass#4", "10.0.4.2").await;
     let kitchen_token = login_as(&state, "stage4_kitchen", "kitchenPass#4", "10.0.4.3").await;
     let cashier_token = login_as(&state, "stage4_cashier", "cashierPass#4", "10.0.4.4").await;
+    let _ = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/pos/shifts/open")
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::from(json!({ "opening_cash": "0" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
 
     let mut rx = state.realtime.subscribe(seed.main_branch_id).await;
 

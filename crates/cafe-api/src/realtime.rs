@@ -523,8 +523,17 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
         }
     }
 
+    let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(30));
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ping_interval.tick().await;
+
     loop {
         tokio::select! {
+            _ = ping_interval.tick() => {
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
             outbound = out_rx.recv() => {
                 match outbound {
                     Some(text) => {

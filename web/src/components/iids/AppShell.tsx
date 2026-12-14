@@ -28,6 +28,8 @@ export interface AppShellProps {
   allBranchesLabel?: string;
   connectionStatus: 'online' | 'degraded' | 'offline';
   connectionLabel: string;
+  onReconnect?: () => void;
+  reconnectTitle?: string;
   lang: 'ar' | 'en';
   onToggleLang: () => void;
   onLogout: () => void;
@@ -51,6 +53,8 @@ export function AppShell({
   allBranchesLabel = 'All branches',
   connectionStatus,
   connectionLabel,
+  onReconnect,
+  reconnectTitle,
   lang,
   onToggleLang,
   onLogout,
@@ -172,10 +176,24 @@ export function AppShell({
               )}
             </div>
 
-            <div className={`ids-status-indicator ${statusClass}`}>
-              <span className="ids-dot" aria-hidden="true" />
-              <span>{connectionLabel}</span>
-            </div>
+            {onReconnect ? (
+              <button
+                type="button"
+                className={`ids-status-indicator ${statusClass}`}
+                onClick={onReconnect}
+                title={reconnectTitle}
+                aria-label={reconnectTitle ?? connectionLabel}
+                style={{ cursor: 'pointer', border: 'none' }}
+              >
+                <span className="ids-dot" aria-hidden="true" />
+                <span>{connectionLabel}</span>
+              </button>
+            ) : (
+              <div className={`ids-status-indicator ${statusClass}`}>
+                <span className="ids-dot" aria-hidden="true" />
+                <span>{connectionLabel}</span>
+              </div>
+            )}
 
             <div className="ids-clock">
               <strong className="ids-num">{timeText}</strong>

@@ -59,7 +59,7 @@ export function reconcileCartWithCatalog<T extends SyncableCartLine>(
       const nextPrice = Number(variant.price) || 0;
       const nextSize = variant.size;
       const nextName = prod.name;
-      const nextStock = variant.stock_qty;
+      const nextStock = variant.available_servings ?? variant.stock_qty;
       const nextReqBarista = prod.requires_barista ?? true;
 
       const priceChanged = Math.abs(nextPrice - line.unitPrice) > 0.001;

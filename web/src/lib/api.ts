@@ -115,6 +115,10 @@ export interface PosConfig {
   barista_enable_keyboard_bump: boolean;
   barista_enable_double_tap_bump: boolean;
   barista_auto_clear_minutes: number;
+  inventory_enabled: boolean;
+  allow_negative_stock: boolean;
+  require_open_shift_for_sales: boolean;
+  reset_order_counter_on_shift: boolean;
 }
 
 export interface PosCategory {
@@ -130,6 +134,10 @@ export interface PosVariant {
   size: string;
   price: string;
   stock_qty: number | null;
+  available_servings: number | null;
+  stock_deduction_qty: number;
+  stock_deduction_unit: string;
+  stock_unit: string;
   is_available: boolean;
 }
 
@@ -142,6 +150,10 @@ export interface PosProduct {
   base_price: string;
   use_variants: boolean;
   requires_barista: boolean;
+  stock_unit: string;
+  track_inventory: boolean;
+  sell_by_weight: boolean;
+  shared_product_stock: boolean;
   variants: PosVariant[];
 }
 
@@ -217,6 +229,8 @@ export interface InvoiceSummary {
   tax_rate: string;
   tax_amount: string;
   final_amount: string;
+  amount_paid: string;
+  change_amount: string;
   payment_method: PaymentMethod;
   service_charge: string;
   service_charge_type: ServiceChargeType;
@@ -480,7 +494,7 @@ export interface BranchCashierSummary {
   username: string;
 }
 
-export type InventoryAdjustMode = 'add' | 'remove' | 'set';
+export type InventoryAdjustMode = 'add' | 'remove' | 'set' | 'waste' | 'audit';
 
 export interface ManagerRecentOrder {
   id: number;
@@ -517,6 +531,8 @@ export interface BranchOverview {
 
 export interface InventoryItem {
   inventory_id: number | null;
+  branch_id: number;
+  branch_name: string;
   variant_id: number;
   product_id: number;
   product_name: string;
@@ -524,6 +540,12 @@ export interface InventoryItem {
   size: string;
   price: string;
   quantity: number;
+  unit: string;
+  min_stock_level: number;
+  cost_per_unit: string | null;
+  track_inventory: boolean;
+  sell_by_weight: boolean;
+  shared_product_stock: boolean;
   is_available: boolean;
   last_updated: string | null;
 }
@@ -532,16 +554,69 @@ export interface InventoryHistoryEntry {
   id: number;
   inventory_id: number;
   product_variant_id: number;
+  branch_id: number;
+  branch_name: string;
   product_name: string;
   size: string;
-  type: 'add' | 'remove' | 'order';
+  type: 'add' | 'remove' | 'order' | 'waste' | 'audit' | 'transfer_in' | 'transfer_out';
   change_amount: number;
   old_quantity: number;
   new_quantity: number;
+  unit: string;
   notes: string | null;
   user_id: number;
   user_name: string;
   created_at: string;
+}
+
+export interface MaterialStockItem {
+  material_id: number;
+  stock_id: number | null;
+  branch_id: number;
+  branch_name: string;
+  scope_branch_id: number | null;
+  name: string;
+  sku: string | null;
+  category: string | null;
+  unit: string;
+  cost_per_unit: string;
+  quantity: number;
+  min_stock_level: number;
+  is_active: boolean;
+  linked_variants_count: number;
+  last_updated: string | null;
+}
+
+export interface MaterialHistoryEntry {
+  id: number;
+  material_id: number;
+  material_name: string;
+  branch_id: number;
+  branch_name: string;
+  type: 'add' | 'remove' | 'order' | 'waste' | 'audit' | 'transfer_in' | 'transfer_out';
+  change_amount: number;
+  old_quantity: number;
+  new_quantity: number;
+  unit: string;
+  notes: string | null;
+  user_id: number;
+  user_name: string;
+  created_at: string;
+}
+
+export interface BranchSettingsPayload {
+  branch_id: number;
+  cafe_name: string;
+  tax_rate: string;
+  service_fee_rate: string;
+  time_format: string;
+  show_kitchen_buttons: boolean;
+  show_financial_details: boolean;
+  inventory_enabled: boolean;
+  allow_negative_stock: boolean;
+  require_open_shift_for_sales: boolean;
+  reset_order_counter_on_shift: boolean;
+  has_overrides: boolean;
 }
 
 export interface BranchCategoryAvailability {
@@ -663,12 +738,31 @@ export interface OwnerCategory {
   product_count: number;
 }
 
+export interface VariantRecipeItem {
+  id: number;
+  product_variant_id: number;
+  material_id: number;
+  material_name: string;
+  material_unit: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface VariantRecipeInput {
+  material_id: number;
+  quantity: string | number;
+  unit: string;
+}
+
 export interface OwnerVariant {
   id: number;
   product_id: number;
   size: string;
   price: string;
   cost_price: string | null;
+  stock_deduction_qty: number;
+  stock_deduction_unit: string;
+  recipes: VariantRecipeItem[];
 }
 
 export interface OwnerProduct {
@@ -682,6 +776,10 @@ export interface OwnerProduct {
   use_variants: boolean;
   availability: boolean;
   requires_barista: boolean;
+  stock_unit: string;
+  track_inventory: boolean;
+  sell_by_weight: boolean;
+  shared_product_stock: boolean;
   branch_ids: number[];
   variants: OwnerVariant[];
 }
@@ -795,6 +893,12 @@ export interface ReceiptColumnsConfig {
   show_unit_price: boolean;
   show_line_total: boolean;
   show_item_notes: boolean;
+  show_payment_method: boolean;
+  show_amount_paid: boolean;
+  show_change_amount: boolean;
+  show_discount_row: boolean;
+  show_tax_row: boolean;
+  show_service_charge_row: boolean;
 }
 
 export interface KitchenColumnsConfig {
@@ -847,6 +951,10 @@ export interface SystemSettingsPayload {
   barista_enable_keyboard_bump: boolean;
   barista_enable_double_tap_bump: boolean;
   barista_auto_clear_minutes: number;
+  inventory_enabled: boolean;
+  allow_negative_stock: boolean;
+  require_open_shift_for_sales: boolean;
+  reset_order_counter_on_shift: boolean;
 }
 
 export interface BranchDetailStaffRow {
@@ -1455,6 +1563,7 @@ export const apiClient = {
       payment_method: PaymentMethod;
       discount?: string;
       discount_reason?: string;
+      amount_paid?: string | number | null;
       notes?: string;
     },
   ) =>
@@ -1554,6 +1663,7 @@ export const apiClient = {
     payment_method: PaymentMethod;
     discount?: string;
     discount_reason?: string;
+    amount_paid?: string | number | null;
     notes?: string;
     items: OrderItemRequest[];
   }) =>
@@ -1764,6 +1874,38 @@ export const apiClient = {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<OwnerCatalog>(`/api/v1/manager/catalog${qs}`);
   },
+  createManagerCategory: (payload: {
+    branch_id?: number | null;
+    name: string;
+    name_ar?: string;
+    name_en?: string;
+    description?: string;
+    availability: boolean;
+  }) =>
+    apiFetch<OwnerCategory>('/api/v1/manager/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateManagerCategory: (
+    categoryId: number,
+    payload: {
+      branch_id?: number | null;
+      name: string;
+      name_ar?: string;
+      name_en?: string;
+      description?: string;
+      availability: boolean;
+    },
+  ) =>
+    apiFetch<OwnerCategory>(`/api/v1/manager/categories/${categoryId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteManagerCategory: (categoryId: number, branchId?: number | null) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/categories/${categoryId}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
   createManagerProduct: (payload: {
     branch_id?: number | null;
     name: string;
@@ -1774,7 +1916,19 @@ export const apiClient = {
     use_variants: boolean;
     availability: boolean;
     requires_barista?: boolean;
-    variants: Array<{ size: string; price: string | number; cost_price?: string | number | null }>;
+    stock_unit?: string;
+    track_inventory?: boolean;
+    sell_by_weight?: boolean;
+    shared_product_stock?: boolean;
+    variants: Array<{
+      id?: number | null;
+      size: string;
+      price: string | number;
+      cost_price?: string | number | null;
+      stock_deduction_qty?: string | number;
+      stock_deduction_unit?: string;
+      recipes?: VariantRecipeInput[];
+    }>;
   }) =>
     apiFetch<OwnerProduct>('/api/v1/manager/products', {
       method: 'POST',
@@ -1792,12 +1946,45 @@ export const apiClient = {
       use_variants: boolean;
       availability: boolean;
       requires_barista?: boolean;
-      variants: Array<{ size: string; price: string | number; cost_price?: string | number | null }>;
+      stock_unit?: string;
+      track_inventory?: boolean;
+      sell_by_weight?: boolean;
+      shared_product_stock?: boolean;
+      variants: Array<{
+        id?: number | null;
+        size: string;
+        price: string | number;
+        cost_price?: string | number | null;
+        stock_deduction_qty?: string | number;
+        stock_deduction_unit?: string;
+        recipes?: VariantRecipeInput[];
+      }>;
     },
   ) =>
     apiFetch<OwnerProduct>(`/api/v1/manager/products/${productId}/update`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  deleteManagerProduct: (productId: number, branchId?: number | null) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/products/${productId}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
+  getBranchSettings: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<BranchSettingsPayload>(`/api/v1/manager/settings${qs}`);
+  },
+  updateBranchSettings: (payload: BranchSettingsPayload, branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<BranchSettingsPayload>(`/api/v1/manager/settings${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  resetBranchSettings: (branchId?: number | null) =>
+    apiFetch<BranchSettingsPayload>('/api/v1/manager/settings/reset', {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
   createManagerTable: (payload: {
     branch_id?: number | null;
@@ -1870,13 +2057,85 @@ export const apiClient = {
     branch_id?: number | null;
     variant_id: number;
     mode: InventoryAdjustMode;
-    amount: number;
+    amount: string | number;
+    unit_cost?: string | number | null;
+    min_stock_level?: string | number | null;
     notes?: string;
   }) =>
     apiFetch<InventoryItem>('/api/v1/manager/inventory/adjust', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateManagerInventoryMeta: (payload: {
+    branch_id?: number | null;
+    variant_id: number;
+    unit?: string;
+    min_stock_level?: string | number | null;
+    cost_per_unit?: string | number | null;
+  }) =>
+    apiFetch<InventoryItem>('/api/v1/manager/inventory/meta', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getManagerMaterials: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<MaterialStockItem[]>(`/api/v1/manager/materials${qs}`);
+  },
+  createManagerMaterial: (payload: {
+    branch_id?: number | null;
+    name: string;
+    sku?: string;
+    category?: string;
+    unit: string;
+    cost_per_unit?: string | number;
+    min_stock_level?: string | number;
+    initial_quantity?: string | number;
+    is_active?: boolean;
+  }) =>
+    apiFetch<MaterialStockItem>('/api/v1/manager/materials', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateManagerMaterial: (
+    materialId: number,
+    payload: {
+      branch_id?: number | null;
+      name: string;
+      sku?: string;
+      category?: string;
+      unit: string;
+      cost_per_unit?: string | number;
+      min_stock_level?: string | number;
+      is_active?: boolean;
+    },
+  ) =>
+    apiFetch<MaterialStockItem>(`/api/v1/manager/materials/${materialId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteManagerMaterial: (materialId: number, branchId?: number | null) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/manager/materials/${materialId}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId ?? null }),
+    }),
+  adjustManagerMaterial: (payload: {
+    branch_id?: number | null;
+    material_id: number;
+    mode: InventoryAdjustMode;
+    amount: string | number;
+    unit_cost?: string | number | null;
+    notes?: string;
+  }) =>
+    apiFetch<MaterialStockItem>('/api/v1/manager/materials/adjust', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getManagerMaterialHistory: (branchId?: number | null, limit = 50) => {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch_id', String(branchId));
+    params.set('limit', String(limit));
+    return apiFetch<MaterialHistoryEntry[]>(`/api/v1/manager/materials/history?${params.toString()}`);
+  },
   getManagerAvailability: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<BranchAvailabilityCatalog>(`/api/v1/manager/availability${qs}`);
@@ -2033,8 +2292,20 @@ export const apiClient = {
     use_variants: boolean;
     availability: boolean;
     requires_barista?: boolean;
+    stock_unit?: string;
+    track_inventory?: boolean;
+    sell_by_weight?: boolean;
+    shared_product_stock?: boolean;
     branch_ids: number[];
-    variants: Array<{ id?: number | null; size: string; price: string; cost_price?: string | null }>;
+    variants: Array<{
+      id?: number | null;
+      size: string;
+      price: string;
+      cost_price?: string | null;
+      stock_deduction_qty?: string | number;
+      stock_deduction_unit?: string;
+      recipes?: VariantRecipeInput[];
+    }>;
   }) =>
     apiFetch<OwnerProduct>('/api/v1/owner/products', {
       method: 'POST',
@@ -2051,11 +2322,137 @@ export const apiClient = {
       use_variants: boolean;
       availability: boolean;
       requires_barista?: boolean;
+      stock_unit?: string;
+      track_inventory?: boolean;
+      sell_by_weight?: boolean;
+      shared_product_stock?: boolean;
       branch_ids: number[];
-      variants: Array<{ id?: number | null; size: string; price: string; cost_price?: string | null }>;
+      variants: Array<{
+        id?: number | null;
+        size: string;
+        price: string;
+        cost_price?: string | null;
+        stock_deduction_qty?: string | number;
+        stock_deduction_unit?: string;
+        recipes?: VariantRecipeInput[];
+      }>;
     },
   ) =>
     apiFetch<OwnerProduct>(`/api/v1/owner/products/${productId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getOwnerInventory: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<InventoryItem[]>(`/api/v1/owner/inventory${qs}`);
+  },
+  getOwnerInventoryHistory: (branchId?: number | null, limit = 60) => {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch_id', String(branchId));
+    params.set('limit', String(limit));
+    return apiFetch<InventoryHistoryEntry[]>(`/api/v1/owner/inventory/history?${params.toString()}`);
+  },
+  adjustOwnerInventory: (payload: {
+    branch_id: number;
+    variant_id: number;
+    mode: InventoryAdjustMode;
+    amount: string | number;
+    unit_cost?: string | number | null;
+    min_stock_level?: string | number | null;
+    notes?: string;
+  }) =>
+    apiFetch<InventoryItem>('/api/v1/owner/inventory/adjust', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOwnerInventoryMeta: (payload: {
+    branch_id: number;
+    variant_id: number;
+    unit?: string;
+    min_stock_level?: string | number | null;
+    cost_per_unit?: string | number | null;
+  }) =>
+    apiFetch<InventoryItem>('/api/v1/owner/inventory/meta', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  transferOwnerInventory: (payload: {
+    from_branch_id: number;
+    to_branch_id: number;
+    variant_id: number;
+    amount: string | number;
+    notes?: string;
+  }) =>
+    apiFetch<{ from: InventoryItem; to: InventoryItem }>('/api/v1/owner/inventory/transfer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getOwnerMaterials: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<MaterialStockItem[]>(`/api/v1/owner/materials${qs}`);
+  },
+  createOwnerMaterial: (payload: {
+    branch_id?: number | null;
+    name: string;
+    sku?: string;
+    category?: string;
+    unit: string;
+    cost_per_unit?: string | number;
+    min_stock_level?: string | number;
+    initial_quantity?: string | number;
+    is_active?: boolean;
+  }) =>
+    apiFetch<MaterialStockItem>('/api/v1/owner/materials', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOwnerMaterial: (
+    materialId: number,
+    payload: {
+      branch_id?: number | null;
+      name: string;
+      sku?: string;
+      category?: string;
+      unit: string;
+      cost_per_unit?: string | number;
+      min_stock_level?: string | number;
+      is_active?: boolean;
+    },
+  ) =>
+    apiFetch<MaterialStockItem>(`/api/v1/owner/materials/${materialId}/update`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteOwnerMaterial: (materialId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/materials/${materialId}/delete`, {
+      method: 'POST',
+    }),
+  adjustOwnerMaterial: (payload: {
+    branch_id: number;
+    material_id: number;
+    mode: InventoryAdjustMode;
+    amount: string | number;
+    unit_cost?: string | number | null;
+    notes?: string;
+  }) =>
+    apiFetch<MaterialStockItem>('/api/v1/owner/materials/adjust', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getOwnerMaterialHistory: (branchId?: number | null, limit = 60) => {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch_id', String(branchId));
+    params.set('limit', String(limit));
+    return apiFetch<MaterialHistoryEntry[]>(`/api/v1/owner/materials/history?${params.toString()}`);
+  },
+  transferOwnerMaterial: (payload: {
+    from_branch_id: number;
+    to_branch_id: number;
+    material_id: number;
+    amount: string | number;
+    notes?: string;
+  }) =>
+    apiFetch<{ from: MaterialStockItem; to: MaterialStockItem }>('/api/v1/owner/materials/transfer', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

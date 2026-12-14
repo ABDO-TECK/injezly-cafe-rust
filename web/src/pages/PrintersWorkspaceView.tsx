@@ -117,6 +117,12 @@ const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
     show_unit_price: true,
     show_line_total: true,
     show_item_notes: true,
+    show_payment_method: true,
+    show_amount_paid: true,
+    show_change_amount: true,
+    show_discount_row: true,
+    show_tax_row: true,
+    show_service_charge_row: true,
   },
   kitchen_columns: {
     show_index: true,
@@ -1335,6 +1341,12 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                           ['show_unit_price', t('عمود سعر الوحدة', 'Unit Price')],
                           ['show_line_total', t('عمود الإجمالي', 'Line Total')],
                           ['show_item_notes', t('إظهار ملاحظات كل منتج', 'Show Item Notes')],
+                          ['show_amount_paid', t('إظهار صف المدفوع من العميل', 'Show Customer Amount Paid')],
+                          ['show_change_amount', t('إظهار صف الباقي للعميل', 'Show Customer Change Due')],
+                          ['show_payment_method', t('إظهار صف طريقة الدفع', 'Show Payment Method Row')],
+                          ['show_discount_row', t('إظهار صف الخصم', 'Show Discount Row')],
+                          ['show_tax_row', t('إظهار صف الضريبة', 'Show Tax Row')],
+                          ['show_service_charge_row', t('إظهار صف رسوم الخدمة', 'Show Service Charge Row')],
                         ] as const
                       ).map(([colKey, colLabel]) => (
                         <Switch

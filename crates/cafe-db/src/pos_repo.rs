@@ -1,3 +1,7 @@
+use cafe_domain::units::{
+    convert_unit_quantity, format_qty_clean, normalize_unit, serialize_opt_qty_number,
+    serialize_qty_number, unit_label_ar,
+};
 use cafe_domain::{
     calculate_invoice_totals, MoneyError, OrderStatus, OrderType, PaymentMethod, ServiceChargeType,
 };
@@ -5,7 +9,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -19,11 +23,12 @@ pub enum PosRepoError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
-    #[error("المخزون غير كافٍ للصنف '{product_name}' (المتاح: {available}، المطلوب: {requested})")]
+    #[error("المخزون غير كافٍ للصنف '{product_name}' (المتاح: {} {unit}، المطلوب: {} {unit})", format_qty_clean(*.available), format_qty_clean(*.requested))]
     InsufficientStock {
         product_name: String,
-        available: i32,
-        requested: i32,
+        available: Decimal,
+        requested: Decimal,
+        unit: String,
     },
     #[error("{0}")]
     InvalidTransition(String),
@@ -68,6 +73,10 @@ pub struct PosConfig {
     pub barista_enable_keyboard_bump: bool,
     pub barista_enable_double_tap_bump: bool,
     pub barista_auto_clear_minutes: i32,
+    pub inventory_enabled: bool,
+    pub allow_negative_stock: bool,
+    pub require_open_shift_for_sales: bool,
+    pub reset_order_counter_on_shift: bool,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -84,7 +93,15 @@ pub struct PosVariant {
     pub product_id: i64,
     pub size: String,
     pub price: Decimal,
-    pub stock_qty: Option<i32>,
+    #[serde(serialize_with = "serialize_opt_qty_number")]
+    pub stock_qty: Option<Decimal>,
+    pub stock_unit: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub stock_deduction_qty: Decimal,
+    pub stock_deduction_unit: String,
+    pub has_recipe: bool,
+    #[serde(serialize_with = "serialize_opt_qty_number")]
+    pub available_servings: Option<Decimal>,
     pub is_available: bool,
 }
 
@@ -98,6 +115,10 @@ pub struct PosProduct {
     pub base_price: Decimal,
     pub use_variants: bool,
     pub requires_barista: bool,
+    pub stock_unit: String,
+    pub sell_by_weight: bool,
+    pub track_inventory: bool,
+    pub shared_product_stock: bool,
     pub variants: Vec<PosVariant>,
 }
 
@@ -123,7 +144,7 @@ pub struct PosCatalog {
 pub struct OrderItemInput {
     pub product_id: i64,
     pub variant_id: Option<i64>,
-    pub quantity: i32,
+    pub quantity: Decimal,
     pub notes: Option<String>,
 }
 
@@ -131,6 +152,7 @@ pub struct OrderItemInput {
 pub struct CreateOrderInput {
     pub branch_id: i64,
     pub user_id: i64,
+    pub require_cashier_open_shift: bool,
     pub order_type: OrderType,
     pub table_id: Option<i64>,
     pub customer_name: Option<String>,
@@ -160,11 +182,13 @@ pub struct PayOrderInput {
     pub branch_id: i64,
     pub order_id: i64,
     pub cashier_id: i64,
+    pub require_cashier_open_shift: bool,
     pub payment_method: PaymentMethod,
     pub discount: Decimal,
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
     pub service_charge_value: Option<Decimal>,
+    pub amount_paid: Option<Decimal>,
     pub notes: Option<String>,
 }
 
@@ -172,6 +196,7 @@ pub struct PayOrderInput {
 pub struct DirectCheckoutInput {
     pub branch_id: i64,
     pub cashier_id: i64,
+    pub require_cashier_open_shift: bool,
     pub order_type: OrderType,
     pub table_id: Option<i64>,
     pub customer_name: Option<String>,
@@ -183,6 +208,7 @@ pub struct DirectCheckoutInput {
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
     pub service_charge_value: Option<Decimal>,
+    pub amount_paid: Option<Decimal>,
     pub notes: Option<String>,
     pub items: Vec<OrderItemInput>,
 }
@@ -195,7 +221,8 @@ pub struct OrderItemDetail {
     pub product_name: String,
     pub product_variant_id: Option<i64>,
     pub variant_size: Option<String>,
-    pub quantity: i32,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub quantity: Decimal,
     pub price: Decimal,
     pub notes: Option<String>,
     pub status: String,
@@ -252,6 +279,8 @@ pub struct InvoiceSummary {
     pub status: String,
     pub discount_reason: Option<String>,
     pub notes: Option<String>,
+    pub amount_paid: Option<Decimal>,
+    pub change_amount: Option<Decimal>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -260,7 +289,8 @@ pub struct InvoiceItemRow {
     pub id: i64,
     pub invoice_id: i64,
     pub product_name: String,
-    pub quantity: i32,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub quantity: Decimal,
     pub price: Decimal,
     pub total: Decimal,
 }
@@ -305,7 +335,7 @@ pub struct UpdateOrderItemInput {
     pub order_id: i64,
     pub item_id: i64,
     pub user_id: i64,
-    pub quantity: i32,
+    pub quantity: Decimal,
     pub notes: Option<String>,
 }
 
@@ -358,7 +388,8 @@ pub struct ShiftReportOrderTypeBreakdown {
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ShiftReportProductLine {
     pub product_name: String,
-    pub quantity_sold: i64,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub quantity_sold: Decimal,
     pub revenue: Decimal,
 }
 
@@ -460,6 +491,10 @@ struct ProductRow {
     price: Option<Decimal>,
     use_variants: bool,
     requires_barista: bool,
+    stock_unit: String,
+    sell_by_weight: bool,
+    track_inventory: bool,
+    shared_product_stock: bool,
 }
 
 #[derive(Debug, FromRow)]
@@ -468,8 +503,20 @@ struct VariantRow {
     product_id: i64,
     size: String,
     price: Decimal,
-    stock_qty: Option<i32>,
+    stock_qty: Option<Decimal>,
+    stock_unit: String,
+    stock_deduction_qty: Decimal,
+    stock_deduction_unit: String,
     is_available: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct CatalogRecipeRow {
+    product_variant_id: i64,
+    quantity_required: Decimal,
+    recipe_unit: String,
+    material_unit: String,
+    branch_qty: Decimal,
 }
 
 #[derive(Debug, FromRow)]
@@ -478,7 +525,7 @@ struct ResolvedLine {
     variant_id: Option<i64>,
     display_name: String,
     unit_price: Decimal,
-    quantity: i32,
+    quantity: Decimal,
     notes: Option<String>,
     requires_barista: bool,
 }
@@ -510,18 +557,35 @@ fn parse_bool_setting(raw: Option<String>, default: bool) -> bool {
     }
 }
 
-async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosRepoError> {
+async fn load_pos_config_for_branch_conn(
+    conn: &mut PgConnection,
+    branch_id: Option<i64>,
+) -> Result<PosConfig, PosRepoError> {
     let settings_rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT setting_key, setting_value
          FROM system_settings
          WHERE setting_key IN (
              'tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer', 'cafe_logo', 'logo_size', 'qr_code_url',
              'time_format', 'barista_workflow_mode', 'auto_print_customer_receipt', 'auto_print_kitchen_ticket',
-             'barista_enable_keyboard_bump', 'barista_enable_double_tap_bump', 'barista_auto_clear_minutes'
+             'barista_enable_keyboard_bump', 'barista_enable_double_tap_bump', 'barista_auto_clear_minutes',
+             'inventory_enabled', 'allow_negative_stock', 'require_open_shift_for_sales', 'reset_order_counter_on_shift'
          )",
     )
     .fetch_all(&mut *conn)
     .await?;
+
+    let branch_rows: Vec<(String, Option<String>)> = if let Some(bid) = branch_id {
+        sqlx::query_as(
+            "SELECT setting_key, setting_value
+             FROM branch_settings
+             WHERE branch_id = $1",
+        )
+        .bind(bid)
+        .fetch_all(&mut *conn)
+        .await?
+    } else {
+        Vec::new()
+    };
 
     let mut tax_rate = Decimal::ZERO;
     let mut service_fee_rate = Decimal::ZERO;
@@ -537,8 +601,12 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
     let mut barista_enable_keyboard_bump = true;
     let mut barista_enable_double_tap_bump = true;
     let mut barista_auto_clear_minutes: i32 = 30;
+    let mut inventory_enabled = true;
+    let mut allow_negative_stock = false;
+    let mut require_open_shift_for_sales = true;
+    let mut reset_order_counter_on_shift = true;
 
-    for (key, val) in settings_rows {
+    for (key, val) in settings_rows.into_iter().chain(branch_rows.into_iter()) {
         match key.as_str() {
             "tax_rate" => tax_rate = parse_decimal_setting(val, Decimal::ZERO),
             "service_fee_rate" => service_fee_rate = parse_decimal_setting(val, Decimal::ZERO),
@@ -596,6 +664,18 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
                     barista_auto_clear_minutes = m.clamp(0, 720);
                 }
             }
+            "inventory_enabled" => {
+                inventory_enabled = parse_bool_setting(val, true);
+            }
+            "allow_negative_stock" => {
+                allow_negative_stock = parse_bool_setting(val, false);
+            }
+            "require_open_shift_for_sales" => {
+                require_open_shift_for_sales = parse_bool_setting(val, true);
+            }
+            "reset_order_counter_on_shift" => {
+                reset_order_counter_on_shift = parse_bool_setting(val, true);
+            }
             _ => {}
         }
     }
@@ -629,7 +709,15 @@ async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosR
         barista_enable_keyboard_bump,
         barista_enable_double_tap_bump,
         barista_auto_clear_minutes,
+        inventory_enabled,
+        allow_negative_stock,
+        require_open_shift_for_sales,
+        reset_order_counter_on_shift,
     })
+}
+
+async fn load_pos_config_conn(conn: &mut PgConnection) -> Result<PosConfig, PosRepoError> {
+    load_pos_config_for_branch_conn(conn, None).await
 }
 
 fn render_qr_svg(raw: &str) -> Option<String> {
@@ -653,7 +741,7 @@ pub async fn get_pos_config(pool: &PgPool) -> Result<PosConfig, PosRepoError> {
 
 pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalog, PosRepoError> {
     let mut conn = pool.acquire().await?;
-    let config = load_pos_config_conn(&mut conn).await?;
+    let config = load_pos_config_for_branch_conn(&mut conn, Some(branch_id)).await?;
 
     let categories = sqlx::query_as::<_, PosCategory>(
         "SELECT c.id, c.name, c.name_ar, c.name_en
@@ -674,7 +762,11 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
 
     let product_rows = sqlx::query_as::<_, ProductRow>(
         "SELECT p.id, p.name, p.description, p.category, p.category_id, p.price, p.use_variants,
-                COALESCE(p.requires_barista, TRUE) AS requires_barista
+                COALESCE(p.requires_barista, TRUE) AS requires_barista,
+                COALESCE(p.stock_unit, 'piece') AS stock_unit,
+                COALESCE(p.sell_by_weight, FALSE) AS sell_by_weight,
+                COALESCE(p.track_inventory, TRUE) AS track_inventory,
+                COALESCE(p.shared_product_stock, FALSE) AS shared_product_stock
          FROM products p
          LEFT JOIN product_branch_availability pba
            ON pba.product_id = p.id AND pba.branch_id = $1
@@ -696,8 +788,12 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
     let variant_rows = sqlx::query_as::<_, VariantRow>(
         "SELECT pv.id, pv.product_id, pv.size, pv.price,
                 inv.quantity AS stock_qty,
+                COALESCE(NULLIF(inv.unit, ''), p.stock_unit, 'piece') AS stock_unit,
+                COALESCE(pv.stock_deduction_qty, 1::NUMERIC) AS stock_deduction_qty,
+                COALESCE(NULLIF(pv.stock_deduction_unit, ''), p.stock_unit, 'piece') AS stock_deduction_unit,
                 COALESCE(pvba.is_available, TRUE) AS is_available
          FROM product_variants pv
+         JOIN products p ON p.id = pv.product_id
          LEFT JOIN inventory inv
            ON inv.product_variant_id = pv.id AND inv.branch_id = $1
          LEFT JOIN product_variant_branch_availability pvba
@@ -708,18 +804,118 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
     .fetch_all(&mut *conn)
     .await?;
 
+    let recipe_rows = sqlx::query_as::<_, CatalogRecipeRow>(
+        "SELECT r.product_variant_id,
+                r.quantity_required,
+                r.unit AS recipe_unit,
+                m.unit AS material_unit,
+                COALESCE(bms.quantity, 0::NUMERIC) AS branch_qty
+         FROM variant_stock_recipes r
+         JOIN inventory_materials m ON m.id = r.material_id
+         LEFT JOIN branch_material_stock bms
+           ON bms.material_id = m.id AND bms.branch_id = $1",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut recipes_by_variant: HashMap<i64, Vec<&CatalogRecipeRow>> = HashMap::new();
+    for r in &recipe_rows {
+        recipes_by_variant
+            .entry(r.product_variant_id)
+            .or_default()
+            .push(r);
+    }
+
     let mut products = Vec::with_capacity(product_rows.len());
     for p in product_rows {
-        let variants: Vec<PosVariant> = variant_rows
-            .iter()
-            .filter(|v| v.product_id == p.id)
-            .map(|v| PosVariant {
-                id: v.id,
-                product_id: v.product_id,
-                size: v.size.clone(),
-                price: v.price,
-                stock_qty: v.stock_qty,
-                is_available: v.is_available,
+        let p_var_rows: Vec<&VariantRow> =
+            variant_rows.iter().filter(|v| v.product_id == p.id).collect();
+        let primary_stock: Option<(Decimal, String)> = p_var_rows
+            .first()
+            .and_then(|v| v.stock_qty.map(|q| (q, v.stock_unit.clone())));
+
+        let variants: Vec<PosVariant> = p_var_rows
+            .into_iter()
+            .map(|v| {
+                let var_recipes = recipes_by_variant.get(&v.id);
+                let has_recipe = var_recipes.is_some_and(|list| !list.is_empty());
+
+                let (effective_stock, effective_unit) = if p.shared_product_stock {
+                    primary_stock
+                        .clone()
+                        .map(|(q, u)| (Some(q), u))
+                        .unwrap_or((v.stock_qty, v.stock_unit.clone()))
+                } else {
+                    (v.stock_qty, v.stock_unit.clone())
+                };
+
+                let available_servings = if !config.inventory_enabled || !p.track_inventory {
+                    None
+                } else if let Some(recs) = var_recipes {
+                    let mut min_srv: Option<Decimal> = None;
+                    for r in recs {
+                        let req_in_mat = convert_unit_quantity(
+                            r.quantity_required,
+                            &r.recipe_unit,
+                            &r.material_unit,
+                        )
+                        .unwrap_or(r.quantity_required);
+                        let srv = if req_in_mat > Decimal::ZERO {
+                            let raw = r.branch_qty / req_in_mat;
+                            if p.sell_by_weight {
+                                raw.round_dp(3)
+                            } else {
+                                raw.floor()
+                            }
+                        } else {
+                            Decimal::ZERO
+                        };
+                        min_srv = Some(match min_srv {
+                            Some(prev) => prev.min(srv),
+                            None => srv,
+                        });
+                    }
+                    min_srv
+                } else if let Some(stock_val) = effective_stock {
+                    let ded_in_stock = convert_unit_quantity(
+                        v.stock_deduction_qty,
+                        &v.stock_deduction_unit,
+                        &effective_unit,
+                    )
+                    .unwrap_or(v.stock_deduction_qty);
+                    let srv = if ded_in_stock > Decimal::ZERO {
+                        let raw = stock_val / ded_in_stock;
+                        if p.sell_by_weight {
+                            raw.round_dp(3)
+                        } else {
+                            raw.floor()
+                        }
+                    } else {
+                        stock_val
+                    };
+                    Some(srv)
+                } else {
+                    None
+                };
+
+                PosVariant {
+                    id: v.id,
+                    product_id: v.product_id,
+                    size: v.size.clone(),
+                    price: v.price,
+                    stock_qty: if config.inventory_enabled && p.track_inventory {
+                        available_servings.or(effective_stock)
+                    } else {
+                        None
+                    },
+                    stock_unit: effective_unit,
+                    stock_deduction_qty: v.stock_deduction_qty,
+                    stock_deduction_unit: v.stock_deduction_unit.clone(),
+                    has_recipe,
+                    available_servings,
+                    is_available: v.is_available,
+                }
             })
             .collect();
 
@@ -738,6 +934,10 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
             base_price,
             use_variants: p.use_variants,
             requires_barista: p.requires_barista,
+            stock_unit: p.stock_unit,
+            sell_by_weight: p.sell_by_weight,
+            track_inventory: p.track_inventory,
+            shared_product_stock: p.shared_product_stock,
             variants,
         });
     }
@@ -793,7 +993,7 @@ async fn resolve_order_items_conn(
     let mut subtotal = Decimal::ZERO;
 
     for item in items {
-        if item.quantity <= 0 {
+        if item.quantity <= Decimal::ZERO {
             return Err(PosRepoError::Validation(
                 "كمية كل صنف يجب أن تكون أكبر من صفر".to_string(),
             ));
@@ -885,7 +1085,7 @@ async fn resolve_order_items_conn(
             }
         };
 
-        let line_total = unit_price * Decimal::from(item.quantity);
+        let line_total = (unit_price * item.quantity).round_dp(2);
         subtotal += line_total;
 
         resolved.push(ResolvedLine {
@@ -893,7 +1093,7 @@ async fn resolve_order_items_conn(
             variant_id,
             display_name,
             unit_price,
-            quantity: item.quantity,
+            quantity: item.quantity.round_dp(3),
             notes: item
                 .notes
                 .as_deref()
@@ -907,57 +1107,214 @@ async fn resolve_order_items_conn(
     Ok((resolved, subtotal))
 }
 
+#[derive(Debug, FromRow)]
+struct VariantStockRuleRow {
+    product_id: i64,
+    track_inventory: bool,
+    shared_product_stock: bool,
+    product_unit: String,
+    stock_deduction_qty: Decimal,
+    stock_deduction_unit: String,
+}
+
+#[derive(Debug, FromRow)]
+struct RecipeDeductRow {
+    material_id: i64,
+    material_name: String,
+    material_unit: String,
+    quantity_required: Decimal,
+    recipe_unit: String,
+}
+
 async fn apply_variant_stock_delta_conn(
     tx: &mut PgConnection,
     branch_id: i64,
     user_id: i64,
     variant_id: i64,
-    delta_used: i32,
+    sold_qty_delta: Decimal,
     display_name: &str,
     history_note: &str,
+    config: &PosConfig,
 ) -> Result<(), PosRepoError> {
-    if delta_used == 0 {
+    if !config.inventory_enabled || sold_qty_delta.is_zero() {
         return Ok(());
     }
-    let inv_row: Option<(i64, i32)> = sqlx::query_as(
-        "SELECT id, quantity
+
+    let rule = sqlx::query_as::<_, VariantStockRuleRow>(
+        "SELECT pv.product_id,
+                COALESCE(p.track_inventory, TRUE) AS track_inventory,
+                COALESCE(p.shared_product_stock, FALSE) AS shared_product_stock,
+                COALESCE(p.stock_unit, 'piece') AS product_unit,
+                COALESCE(pv.stock_deduction_qty, 1::NUMERIC) AS stock_deduction_qty,
+                COALESCE(NULLIF(pv.stock_deduction_unit, ''), p.stock_unit, 'piece') AS stock_deduction_unit
+         FROM product_variants pv
+         JOIN products p ON p.id = pv.product_id
+         WHERE pv.id = $1
+         LIMIT 1",
+    )
+    .bind(variant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(rule) = rule else {
+        return Ok(());
+    };
+    if !rule.track_inventory {
+        return Ok(());
+    }
+
+    let recipes = sqlx::query_as::<_, RecipeDeductRow>(
+        "SELECT r.material_id,
+                m.name AS material_name,
+                m.unit AS material_unit,
+                r.quantity_required,
+                r.unit AS recipe_unit
+         FROM variant_stock_recipes r
+         JOIN inventory_materials m ON m.id = r.material_id
+         WHERE r.product_variant_id = $1
+         ORDER BY r.material_id ASC",
+    )
+    .bind(variant_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    if !recipes.is_empty() {
+        for rec in recipes {
+            let total_recipe_qty = (rec.quantity_required * sold_qty_delta).round_dp(3);
+            let needed = convert_unit_quantity(
+                total_recipe_qty,
+                &rec.recipe_unit,
+                &rec.material_unit,
+            )
+            .map_err(PosRepoError::Validation)?;
+
+            if needed.is_zero() {
+                continue;
+            }
+
+            sqlx::query(
+                "INSERT INTO branch_material_stock (material_id, branch_id, quantity)
+                 VALUES ($1, $2, 0)
+                 ON CONFLICT (branch_id, material_id) DO NOTHING",
+            )
+            .bind(rec.material_id)
+            .bind(branch_id)
+            .execute(&mut *tx)
+            .await?;
+
+            let (stock_id, old_qty): (i64, Decimal) = sqlx::query_as(
+                "SELECT id, quantity
+                 FROM branch_material_stock
+                 WHERE branch_id = $1 AND material_id = $2
+                 FOR UPDATE",
+            )
+            .bind(branch_id)
+            .bind(rec.material_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            if needed > Decimal::ZERO && old_qty < needed && !config.allow_negative_stock {
+                return Err(PosRepoError::InsufficientStock {
+                    product_name: format!("{display_name} ({})", rec.material_name),
+                    available: old_qty,
+                    requested: needed,
+                    unit: unit_label_ar(&rec.material_unit).to_string(),
+                });
+            }
+
+            let new_qty = (old_qty - needed).round_dp(3);
+            sqlx::query(
+                "UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2",
+            )
+            .bind(new_qty)
+            .bind(stock_id)
+            .execute(&mut *tx)
+            .await?;
+
+            let change_type = if needed > Decimal::ZERO { "order" } else { "add" };
+            sqlx::query(
+                "INSERT INTO material_stock_history
+                 (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            )
+            .bind(rec.material_id)
+            .bind(branch_id)
+            .bind(user_id)
+            .bind(-needed)
+            .bind(old_qty)
+            .bind(new_qty)
+            .bind(&rec.material_unit)
+            .bind(change_type)
+            .bind(format!("{history_note} — {display_name}"))
+            .execute(&mut *tx)
+            .await?;
+        }
+        return Ok(());
+    }
+
+    let target_variant_id = if rule.shared_product_stock {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM product_variants WHERE product_id = $1 ORDER BY id ASC LIMIT 1",
+        )
+        .bind(rule.product_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(variant_id)
+    } else {
+        variant_id
+    };
+
+    let inv_row: Option<(i64, Decimal, String)> = sqlx::query_as(
+        "SELECT id, quantity, COALESCE(NULLIF(unit, ''), $3)
          FROM inventory
          WHERE branch_id = $1 AND product_variant_id = $2
          FOR UPDATE",
     )
     .bind(branch_id)
-    .bind(variant_id)
+    .bind(target_variant_id)
+    .bind(&rule.product_unit)
     .fetch_optional(&mut *tx)
     .await?;
 
-    if let Some((inv_id, old_qty)) = inv_row {
-        if delta_used > 0 && old_qty < delta_used {
+    if let Some((inv_id, old_qty, inv_unit)) = inv_row {
+        let norm_inv_unit = normalize_unit(&inv_unit);
+        let raw_needed = (rule.stock_deduction_qty * sold_qty_delta).round_dp(3);
+        let delta_used = convert_unit_quantity(raw_needed, &rule.stock_deduction_unit, norm_inv_unit)
+            .map_err(PosRepoError::Validation)?;
+
+        if delta_used > Decimal::ZERO && old_qty < delta_used && !config.allow_negative_stock {
             return Err(PosRepoError::InsufficientStock {
                 product_name: display_name.to_string(),
                 available: old_qty,
                 requested: delta_used,
+                unit: unit_label_ar(norm_inv_unit).to_string(),
             });
         }
-        let new_qty = old_qty - delta_used;
+        let new_qty = (old_qty - delta_used).round_dp(3);
         sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
             .bind(new_qty)
             .bind(inv_id)
             .execute(&mut *tx)
             .await?;
 
-        let change_type = if delta_used > 0 { "order" } else { "add" };
+        let change_type = if delta_used > Decimal::ZERO {
+            "order"
+        } else {
+            "add"
+        };
         sqlx::query(
             "INSERT INTO inventory_history
-             (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(inv_id)
-        .bind(variant_id)
+        .bind(target_variant_id)
         .bind(branch_id)
         .bind(user_id)
         .bind(-delta_used)
         .bind(old_qty)
         .bind(new_qty)
+        .bind(norm_inv_unit)
         .bind(change_type)
         .bind(history_note)
         .execute(&mut *tx)
@@ -971,6 +1328,7 @@ async fn resolve_and_deduct_items(
     branch_id: i64,
     user_id: i64,
     items: &[OrderItemInput],
+    config: &PosConfig,
 ) -> Result<(Vec<ResolvedLine>, Decimal), PosRepoError> {
     let (resolved, subtotal) = resolve_order_items_conn(tx, branch_id, items).await?;
     for line in &resolved {
@@ -983,6 +1341,7 @@ async fn resolve_and_deduct_items(
                 line.quantity,
                 &line.display_name,
                 "خصم تلقائي عند الطلب",
+                config,
             )
             .await?;
         }
@@ -1030,11 +1389,58 @@ async fn validate_branch_table(
 async fn next_daily_order_number(
     tx: &mut PgConnection,
     branch_id: i64,
+    active_shift_id: Option<i64>,
+    reset_on_shift: bool,
 ) -> Result<i32, PosRepoError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(branch_id)
         .execute(&mut *tx)
         .await?;
+
+    if reset_on_shift {
+        let open_since: Option<DateTime<Utc>> = if let Some(sid) = active_shift_id {
+            sqlx::query_scalar("SELECT opened_at FROM cashier_shifts WHERE id = $1 LIMIT 1")
+                .bind(sid)
+                .fetch_optional(&mut *tx)
+                .await?
+        } else {
+            sqlx::query_scalar(
+                "SELECT opened_at FROM cashier_shifts
+                 WHERE branch_id = $1 AND status = 'open'
+                 ORDER BY opened_at DESC LIMIT 1",
+            )
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        };
+
+        let reset_since = match open_since {
+            Some(ts) => Some(ts),
+            None => {
+                sqlx::query_scalar::<_, DateTime<Utc>>(
+                    "SELECT closed_at FROM cashier_shifts
+                     WHERE branch_id = $1 AND status = 'closed' AND closed_at IS NOT NULL
+                     ORDER BY closed_at DESC LIMIT 1",
+                )
+                .bind(branch_id)
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+        };
+
+        if let Some(since_ts) = reset_since {
+            let next_num: i32 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(daily_order_number), 0) + 1
+                 FROM orders
+                 WHERE branch_id = $1 AND created_at >= $2",
+            )
+            .bind(branch_id)
+            .bind(since_ts)
+            .fetch_one(&mut *tx)
+            .await?;
+            return Ok(next_num);
+        }
+    }
 
     let next_num: i32 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(daily_order_number), 0) + 1
@@ -1128,8 +1534,9 @@ async fn load_invoice_receipt_conn(
         "SELECT i.id, i.branch_id, i.order_id, o.daily_order_number,
                 i.cashier_id, u.name AS cashier_name,
                 i.amount, i.discount, i.tax_rate, i.tax_amount, i.final_amount,
+                i.amount_paid, i.change_amount,
                 i.payment_method, i.service_charge, i.service_charge_type, i.service_charge_rate,
-                i.status, i.discount_reason, i.notes, i.created_at
+                i.status, i.discount_reason, i.notes, i.amount_paid, i.change_amount, i.created_at
          FROM invoices i
          INNER JOIN users u ON u.id = i.cashier_id
          LEFT JOIN orders o ON o.id = i.order_id
@@ -1152,7 +1559,7 @@ async fn load_invoice_receipt_conn(
     .fetch_all(&mut *conn)
     .await?;
 
-    let config = load_pos_config_conn(&mut *conn).await?;
+    let config = load_pos_config_for_branch_conn(&mut *conn, Some(branch_id)).await?;
     let (branch_name, branch_address, branch_phone): (String, String, Option<String>) =
         sqlx::query_as("SELECT name, address, phone FROM branches WHERE id = $1")
             .bind(branch_id)
@@ -1244,11 +1651,35 @@ pub async fn create_pos_order(
 ) -> Result<OrderDetail, PosRepoError> {
     let mut tx = pool.begin().await?;
 
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
+    let active_shift_id = find_open_shift_id_conn(&mut tx, input.branch_id, input.user_id).await?;
+    if input.require_cashier_open_shift
+        && config.require_open_shift_for_sales
+        && active_shift_id.is_none()
+    {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن إتمام البيع قبل فتح وردية جديدة. يرجى فتح وردية أولاً من شاشة الوردية."
+                .to_string(),
+        ));
+    }
+
     let table_id =
         validate_branch_table(&mut tx, input.branch_id, input.order_type, input.table_id).await?;
-    let (lines, subtotal) =
-        resolve_and_deduct_items(&mut tx, input.branch_id, input.user_id, &input.items).await?;
-    let daily_num = next_daily_order_number(&mut tx, input.branch_id).await?;
+    let (lines, subtotal) = resolve_and_deduct_items(
+        &mut tx,
+        input.branch_id,
+        input.user_id,
+        &input.items,
+        &config,
+    )
+    .await?;
+    let daily_num = next_daily_order_number(
+        &mut tx,
+        input.branch_id,
+        active_shift_id,
+        config.reset_order_counter_on_shift,
+    )
+    .await?;
     let order_requires_barista = lines.iter().any(|l| l.requires_barista);
     let dismissed_now = if order_requires_barista {
         None
@@ -1261,7 +1692,6 @@ pub async fn create_pos_order(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let active_shift_id = find_open_shift_id_conn(&mut tx, input.branch_id, input.user_id).await?;
 
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
@@ -1372,8 +1802,9 @@ pub async fn add_items_to_order(
         ));
     }
 
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
     let (lines, _added_subtotal) =
-        resolve_and_deduct_items(&mut tx, branch_id, user_id, items).await?;
+        resolve_and_deduct_items(&mut tx, branch_id, user_id, items, &config).await?;
 
     for line in &lines {
         sqlx::query(
@@ -1466,28 +1897,29 @@ pub async fn edit_existing_order(
         ));
     }
 
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
     let (resolved, subtotal) =
         resolve_order_items_conn(&mut tx, input.branch_id, &input.items).await?;
 
-    let old_rows: Vec<(Option<i64>, i32)> =
+    let old_rows: Vec<(Option<i64>, Decimal)> =
         sqlx::query_as("SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1")
             .bind(locked.id)
             .fetch_all(&mut *tx)
             .await?;
 
-    let mut old_by_var: BTreeMap<i64, i32> = BTreeMap::new();
+    let mut old_by_var: BTreeMap<i64, Decimal> = BTreeMap::new();
     for (vid_opt, qty) in old_rows {
         if let Some(vid) = vid_opt {
-            *old_by_var.entry(vid).or_insert(0) += qty;
+            *old_by_var.entry(vid).or_insert(Decimal::ZERO) += qty;
         }
     }
 
-    let mut new_by_var: BTreeMap<i64, (i32, String)> = BTreeMap::new();
+    let mut new_by_var: BTreeMap<i64, (Decimal, String)> = BTreeMap::new();
     for line in &resolved {
         if let Some(vid) = line.variant_id {
             let entry = new_by_var
                 .entry(vid)
-                .or_insert_with(|| (0, line.display_name.clone()));
+                .or_insert_with(|| (Decimal::ZERO, line.display_name.clone()));
             entry.0 += line.quantity;
         }
     }
@@ -1500,19 +1932,20 @@ pub async fn edit_existing_order(
     }
     let note_hist = format!("تعديل أصناف الطلب #{}", locked.id);
     for vid in all_vars {
-        let old_q = old_by_var.get(&vid).copied().unwrap_or(0);
+        let old_q = old_by_var.get(&vid).copied().unwrap_or(Decimal::ZERO);
         let (new_q, dname) = new_by_var
             .get(&vid)
             .map(|(q, n)| (*q, n.as_str()))
-            .unwrap_or((0, "صنف"));
+            .unwrap_or((Decimal::ZERO, "صنف"));
         apply_variant_stock_delta_conn(
             &mut tx,
             input.branch_id,
             input.user_id,
             vid,
-            new_q - old_q,
+            (new_q - old_q).round_dp(3),
             dname,
             &note_hist,
+            &config,
         )
         .await?;
     }
@@ -1687,7 +2120,7 @@ pub async fn remove_item_from_order(
         ));
     }
 
-    let item_row: Option<(Option<i64>, i32)> = sqlx::query_as(
+    let item_row: Option<(Option<i64>, Decimal)> = sqlx::query_as(
         "SELECT product_variant_id, quantity
          FROM order_items
          WHERE id = $1 AND order_id = $2",
@@ -1704,41 +2137,18 @@ pub async fn remove_item_from_order(
     };
 
     if let Some(vid) = variant_opt {
-        let inv: Option<(i64, i32)> = sqlx::query_as(
-            "SELECT id, quantity
-             FROM inventory
-             WHERE branch_id = $1 AND product_variant_id = $2
-             FOR UPDATE",
+        let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
+        apply_variant_stock_delta_conn(
+            &mut tx,
+            branch_id,
+            user_id,
+            vid,
+            -qty,
+            "صنف",
+            &format!("استرجاع مخزون لحذف صنف من الطلب #{order_id}"),
+            &config,
         )
-        .bind(branch_id)
-        .bind(vid)
-        .fetch_optional(&mut *tx)
         .await?;
-
-        if let Some((inv_id, old_qty)) = inv {
-            let new_qty = old_qty + qty;
-            sqlx::query("UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2")
-                .bind(new_qty)
-                .bind(inv_id)
-                .execute(&mut *tx)
-                .await?;
-
-            sqlx::query(
-                "INSERT INTO inventory_history
-                 (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'add', $8)",
-            )
-            .bind(inv_id)
-            .bind(vid)
-            .bind(branch_id)
-            .bind(user_id)
-            .bind(qty)
-            .bind(old_qty)
-            .bind(new_qty)
-            .bind(format!("استرجاع مخزون لحذف صنف من الطلب #{order_id}"))
-            .execute(&mut *tx)
-            .await?;
-        }
     }
 
     sqlx::query("DELETE FROM order_items WHERE id = $1 AND order_id = $2")
@@ -1766,11 +2176,12 @@ pub async fn update_order_item(
     pool: &PgPool,
     input: UpdateOrderItemInput,
 ) -> Result<OrderDetail, PosRepoError> {
-    if input.quantity <= 0 {
+    if input.quantity <= Decimal::ZERO {
         return Err(PosRepoError::Validation(
             "كمية الصنف يجب أن تكون أكبر من صفر".to_string(),
         ));
     }
+    let target_qty = input.quantity.round_dp(3);
 
     let mut tx = pool.begin().await?;
 
@@ -1794,7 +2205,7 @@ pub async fn update_order_item(
         ));
     }
 
-    let existing_row: Option<(i64, Option<i64>, i32)> = sqlx::query_as(
+    let existing_row: Option<(i64, Option<i64>, Decimal)> = sqlx::query_as(
         "SELECT oi.product_id, oi.product_variant_id, oi.quantity
          FROM order_items oi
          WHERE oi.id = $1 AND oi.order_id = $2",
@@ -1810,61 +2221,27 @@ pub async fn update_order_item(
         ));
     };
 
-    let diff = input.quantity - old_qty;
-    if diff != 0 {
+    let diff = (target_qty - old_qty).round_dp(3);
+    if diff != Decimal::ZERO {
         if let Some(vid) = variant_opt {
-            let inv: Option<(i64, i32)> = sqlx::query_as(
-                "SELECT id, quantity
-                 FROM inventory
-                 WHERE branch_id = $1 AND product_variant_id = $2
-                 FOR UPDATE",
+            let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
+            let prod_name: String =
+                sqlx::query_scalar("SELECT name FROM products WHERE id = $1")
+                    .bind(product_id)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .unwrap_or_else(|| "الصنف".to_string());
+            apply_variant_stock_delta_conn(
+                &mut tx,
+                input.branch_id,
+                input.user_id,
+                vid,
+                diff,
+                &prod_name,
+                &format!("تعديل كمية صنف في الطلب #{}", locked.id),
+                &config,
             )
-            .bind(input.branch_id)
-            .bind(vid)
-            .fetch_optional(&mut *tx)
             .await?;
-
-            if let Some((inv_id, inv_old)) = inv {
-                if diff > 0 && inv_old < diff {
-                    let prod_name: String =
-                        sqlx::query_scalar("SELECT name FROM products WHERE id = $1")
-                            .bind(product_id)
-                            .fetch_optional(&mut *tx)
-                            .await?
-                            .unwrap_or_else(|| "الصنف".to_string());
-                    return Err(PosRepoError::InsufficientStock {
-                        product_name: prod_name,
-                        available: inv_old,
-                        requested: diff,
-                    });
-                }
-                let inv_new = inv_old - diff;
-                sqlx::query(
-                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
-                )
-                .bind(inv_new)
-                .bind(inv_id)
-                .execute(&mut *tx)
-                .await?;
-
-                let change_type = if diff > 0 { "order" } else { "add" };
-                sqlx::query(
-                    "INSERT INTO inventory_history
-                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-                )
-                .bind(inv_id)
-                .bind(vid)
-                .bind(input.branch_id)
-                .bind(input.user_id)
-                .bind(-diff)
-                .bind(inv_old)
-                .bind(inv_new)
-                .bind(change_type)
-                .bind(format!("تعديل كمية صنف في الطلب #{}", locked.id))
-                .execute(&mut *tx)
-                .await?;
-            }
         }
     }
 
@@ -1879,7 +2256,7 @@ pub async fn update_order_item(
          SET quantity = $1, notes = $2
          WHERE id = $3 AND order_id = $4",
     )
-    .bind(input.quantity)
+    .bind(target_qty)
     .bind(clean_note)
     .bind(input.item_id)
     .bind(locked.id)
@@ -1977,7 +2354,7 @@ pub async fn restore_cancelled_order(
         }
     }
 
-    let items: Vec<(i64, Option<i64>, i32, String)> = sqlx::query_as(
+    let items: Vec<(i64, Option<i64>, Decimal, String)> = sqlx::query_as(
         "SELECT oi.product_id, oi.product_variant_id, oi.quantity, p.name
          FROM order_items oi
          INNER JOIN products p ON p.id = oi.product_id
@@ -1987,52 +2364,20 @@ pub async fn restore_cancelled_order(
     .fetch_all(&mut *tx)
     .await?;
 
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
     for (_pid, var_opt, qty, pname) in items {
         if let Some(vid) = var_opt {
-            let inv: Option<(i64, i32)> = sqlx::query_as(
-                "SELECT id, quantity
-                 FROM inventory
-                 WHERE branch_id = $1 AND product_variant_id = $2
-                 FOR UPDATE",
+            apply_variant_stock_delta_conn(
+                &mut tx,
+                branch_id,
+                user_id,
+                vid,
+                qty,
+                &pname,
+                &format!("إعادة خصم مخزون لاسترجاع الطلب #{oid}"),
+                &config,
             )
-            .bind(branch_id)
-            .bind(vid)
-            .fetch_optional(&mut *tx)
             .await?;
-
-            if let Some((inv_id, old_qty)) = inv {
-                if old_qty < qty {
-                    return Err(PosRepoError::InsufficientStock {
-                        product_name: pname,
-                        available: old_qty,
-                        requested: qty,
-                    });
-                }
-                let new_qty = old_qty - qty;
-                sqlx::query(
-                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
-                )
-                .bind(new_qty)
-                .bind(inv_id)
-                .execute(&mut *tx)
-                .await?;
-
-                sqlx::query(
-                    "INSERT INTO inventory_history
-                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, 'order', $8)",
-                )
-                .bind(inv_id)
-                .bind(vid)
-                .bind(branch_id)
-                .bind(user_id)
-                .bind(-qty)
-                .bind(old_qty)
-                .bind(new_qty)
-                .bind(format!("إعادة خصم مخزون لاسترجاع الطلب #{oid}"))
-                .execute(&mut *tx)
-                .await?;
-            }
         }
     }
 
@@ -2171,12 +2516,29 @@ pub async fn direct_checkout(
     input: DirectCheckoutInput,
 ) -> Result<InvoiceReceipt, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let config = load_pos_config_conn(&mut tx).await?;
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
+    let active_shift_id =
+        find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
+    if input.require_cashier_open_shift
+        && config.require_open_shift_for_sales
+        && active_shift_id.is_none()
+    {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن إتمام البيع قبل فتح وردية جديدة. يرجى فتح وردية أولاً من شاشة الوردية."
+                .to_string(),
+        ));
+    }
 
     let table_id =
         validate_branch_table(&mut tx, input.branch_id, input.order_type, input.table_id).await?;
-    let (lines, subtotal) =
-        resolve_and_deduct_items(&mut tx, input.branch_id, input.cashier_id, &input.items).await?;
+    let (lines, subtotal) = resolve_and_deduct_items(
+        &mut tx,
+        input.branch_id,
+        input.cashier_id,
+        &input.items,
+        &config,
+    )
+    .await?;
 
     let svc_type = input
         .service_charge_type
@@ -2193,7 +2555,13 @@ pub async fn direct_checkout(
         svc_rate_or_val,
     )?;
 
-    let daily_num = next_daily_order_number(&mut tx, input.branch_id).await?;
+    let daily_num = next_daily_order_number(
+        &mut tx,
+        input.branch_id,
+        active_shift_id,
+        config.reset_order_counter_on_shift,
+    )
+    .await?;
     let order_requires_barista = lines.iter().any(|l| l.requires_barista);
     let keeps_barista_queue = order_requires_barista
         && matches!(input.order_type, OrderType::Takeaway | OrderType::Delivery);
@@ -2213,8 +2581,6 @@ pub async fn direct_checkout(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let active_shift_id =
-        find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
 
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
@@ -2261,10 +2627,19 @@ pub async fn direct_checkout(
         .await?;
     }
 
+    let resolved_paid = input
+        .amount_paid
+        .filter(|v| *v >= Decimal::ZERO)
+        .unwrap_or(calc.final_amount)
+        .round_dp(2);
+    let resolved_change = (resolved_paid - calc.final_amount)
+        .max(Decimal::ZERO)
+        .round_dp(2);
+
     let invoice_id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices
-         (branch_id, order_id, cashier_id, shift_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'completed', $14, $15)
+         (branch_id, order_id, cashier_id, shift_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes, amount_paid, change_amount)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'completed', $14, $15, $16, $17)
          RETURNING id",
     )
     .bind(input.branch_id)
@@ -2282,11 +2657,13 @@ pub async fn direct_checkout(
     .bind(svc_rate_or_val)
     .bind(input.discount_reason.as_deref())
     .bind(input.notes.as_deref())
+    .bind(resolved_paid)
+    .bind(resolved_change)
     .fetch_one(&mut *tx)
     .await?;
 
     for line in &lines {
-        let line_total = line.unit_price * Decimal::from(line.quantity);
+        let line_total = (line.unit_price * line.quantity).round_dp(2);
         sqlx::query(
             "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total)
              VALUES ($1, $2, $3, $4, $5)",
@@ -2392,12 +2769,27 @@ pub async fn pay_existing_order(
     let subtotal = if items.is_empty() {
         order.amount
     } else {
-        items.iter().fold(Decimal::ZERO, |acc, it| {
-            acc + it.price * Decimal::from(it.quantity)
-        })
+        items
+            .iter()
+            .fold(Decimal::ZERO, |acc, it| {
+                (acc + it.price * it.quantity).round_dp(2)
+            })
+            .round_dp(2)
     };
 
-    let config = load_pos_config_conn(&mut tx).await?;
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
+    let active_shift_id =
+        find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
+    if input.require_cashier_open_shift
+        && config.require_open_shift_for_sales
+        && active_shift_id.is_none()
+    {
+        return Err(PosRepoError::Conflict(
+            "لا يمكن إتمام السداد قبل فتح وردية جديدة. يرجى فتح وردية أولاً من شاشة الوردية."
+                .to_string(),
+        ));
+    }
+
     let svc_type = input
         .service_charge_type
         .unwrap_or(ServiceChargeType::Percentage);
@@ -2413,13 +2805,19 @@ pub async fn pay_existing_order(
         svc_rate_or_val,
     )?;
 
-    let active_shift_id =
-        find_open_shift_id_conn(&mut tx, input.branch_id, input.cashier_id).await?;
+    let resolved_paid = input
+        .amount_paid
+        .filter(|v| *v >= Decimal::ZERO)
+        .unwrap_or(calc.final_amount)
+        .round_dp(2);
+    let resolved_change = (resolved_paid - calc.final_amount)
+        .max(Decimal::ZERO)
+        .round_dp(2);
 
     let invoice_id: i64 = sqlx::query_scalar(
         "INSERT INTO invoices
-         (branch_id, order_id, cashier_id, shift_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'completed', $14, $15)
+         (branch_id, order_id, cashier_id, shift_id, amount, discount, tax_rate, tax_amount, final_amount, payment_method, service_charge, service_charge_type, service_charge_rate, status, discount_reason, notes, amount_paid, change_amount)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'completed', $14, $15, $16, $17)
          RETURNING id",
     )
     .bind(input.branch_id)
@@ -2437,6 +2835,8 @@ pub async fn pay_existing_order(
     .bind(svc_rate_or_val)
     .bind(input.discount_reason.as_deref())
     .bind(input.notes.as_deref())
+    .bind(resolved_paid)
+    .bind(resolved_change)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -2445,7 +2845,7 @@ pub async fn pay_existing_order(
             Some(sz) if sz != "قياسي" => format!("{} ({})", it.product_name, sz),
             _ => it.product_name.clone(),
         };
-        let line_total = it.price * Decimal::from(it.quantity);
+        let line_total = (it.price * it.quantity).round_dp(2);
         sqlx::query(
             "INSERT INTO invoice_items (invoice_id, product_name, quantity, price, total)
              VALUES ($1, $2, $3, $4, $5)",
@@ -2692,51 +3092,26 @@ pub async fn cancel_order(
         )));
     }
 
-    let order_items: Vec<(Option<i64>, i32)> =
+    let order_items: Vec<(Option<i64>, Decimal)> =
         sqlx::query_as("SELECT product_variant_id, quantity FROM order_items WHERE order_id = $1")
             .bind(order.id)
             .fetch_all(&mut *tx)
             .await?;
 
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
     for (variant_opt, qty) in order_items {
         if let Some(vid) = variant_opt {
-            let inv: Option<(i64, i32)> = sqlx::query_as(
-                "SELECT id, quantity
-                 FROM inventory
-                 WHERE branch_id = $1 AND product_variant_id = $2
-                 FOR UPDATE",
+            apply_variant_stock_delta_conn(
+                &mut tx,
+                branch_id,
+                user_id,
+                vid,
+                -qty,
+                "صنف",
+                &format!("استرجاع مخزون لإلغاء الطلب #{order_id}"),
+                &config,
             )
-            .bind(branch_id)
-            .bind(vid)
-            .fetch_optional(&mut *tx)
             .await?;
-
-            if let Some((inv_id, old_qty)) = inv {
-                let new_qty = old_qty + qty;
-                sqlx::query(
-                    "UPDATE inventory SET quantity = $1, last_updated = NOW() WHERE id = $2",
-                )
-                .bind(new_qty)
-                .bind(inv_id)
-                .execute(&mut *tx)
-                .await?;
-
-                sqlx::query(
-                    "INSERT INTO inventory_history
-                     (inventory_id, product_variant_id, branch_id, user_id, change_amount, old_quantity, new_quantity, type, notes)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, 'add', $8)",
-                )
-                .bind(inv_id)
-                .bind(vid)
-                .bind(branch_id)
-                .bind(user_id)
-                .bind(qty)
-                .bind(old_qty)
-                .bind(new_qty)
-                .bind(format!("استرجاع مخزون لإلغاء الطلب #{order_id}"))
-                .execute(&mut *tx)
-                .await?;
-            }
         }
     }
 
@@ -2881,6 +3256,7 @@ pub async fn list_branch_invoices(
         "SELECT i.id, i.branch_id, i.order_id, o.daily_order_number,
                 i.cashier_id, u.name AS cashier_name,
                 i.amount, i.discount, i.tax_rate, i.tax_amount, i.final_amount,
+                i.amount_paid, i.change_amount,
                 i.payment_method, i.service_charge, i.service_charge_type, i.service_charge_rate,
                 i.status, i.discount_reason, i.notes, i.created_at
          FROM invoices i
@@ -3344,7 +3720,7 @@ pub async fn get_shift_full_report(
 ) -> Result<ShiftFullReport, PosRepoError> {
     let mut conn = pool.acquire().await?;
     let mut shift = load_shift_record_conn(&mut conn, branch_id, shift_id).await?;
-    let config = load_pos_config_conn(&mut conn).await?;
+    let config = load_pos_config_for_branch_conn(&mut conn, Some(branch_id)).await?;
     let (branch_name, branch_address, branch_phone): (String, String, Option<String>) =
         sqlx::query_as("SELECT name, address, phone FROM branches WHERE id = $1 LIMIT 1")
             .bind(branch_id)
@@ -3407,7 +3783,7 @@ pub async fn get_shift_full_report(
     let top_products = sqlx::query_as::<_, ShiftReportProductLine>(
         "SELECT
             ii.product_name,
-            COALESCE(SUM(ii.quantity), 0)::BIGINT AS quantity_sold,
+            COALESCE(SUM(ii.quantity), 0::NUMERIC) AS quantity_sold,
             COALESCE(SUM(ii.total), 0.00) AS revenue
          FROM invoice_items ii
          INNER JOIN invoices i ON i.id = ii.invoice_id

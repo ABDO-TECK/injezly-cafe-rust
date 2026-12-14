@@ -2,7 +2,7 @@ use crate::owner_repo::get_workflow_settings;
 use crate::pos_repo::{
     load_order_detail_conn, parse_order_status, OrderDetail, PosRepoError, PosTable,
 };
-use cafe_domain::{OrderStatus, ReservationStatus, TableStatus};
+use cafe_domain::{serialize_qty_number, OrderStatus, ReservationStatus, TableStatus};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -16,7 +16,8 @@ pub struct KdsTicketItem {
     pub product_name: String,
     pub category_name: String,
     pub variant_size: Option<String>,
-    pub quantity: i32,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub quantity: Decimal,
     pub notes: Option<String>,
     pub status: String,
 }
@@ -1256,7 +1257,7 @@ pub async fn bump_barista_takeaway_by_number(
            )
            AND barista_dismissed_at IS NULL
            AND status IN ('pending', 'preparing')
-         ORDER BY (order_date = CURRENT_DATE) DESC, created_at DESC
+         ORDER BY created_at DESC
          LIMIT 1",
     )
     .bind(branch_id)

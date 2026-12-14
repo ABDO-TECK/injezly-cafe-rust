@@ -1,4 +1,7 @@
 use crate::pos_repo::PosRepoError;
+use cafe_domain::units::{
+    normalize_unit, serialize_qty_number, units_compatible, is_valid_unit,
+};
 use cafe_domain::UserRole;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -91,6 +94,35 @@ pub struct OwnerCategoryRow {
     pub product_count: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VariantRecipeItem {
+    pub material_id: i64,
+    pub material_name: Option<String>,
+    pub material_unit: Option<String>,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub quantity_required: Decimal,
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct VariantRecipeInput {
+    pub material_id: i64,
+    pub quantity_required: Decimal,
+    pub unit: String,
+}
+
+pub fn default_stock_unit() -> String {
+    "piece".to_string()
+}
+
+pub fn default_deduction_qty() -> Decimal {
+    Decimal::ONE
+}
+
+pub fn default_false_flag() -> bool {
+    false
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct OwnerVariantRow {
     pub id: i64,
@@ -98,6 +130,11 @@ pub struct OwnerVariantRow {
     pub size: String,
     pub price: Decimal,
     pub cost_price: Option<Decimal>,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub stock_deduction_qty: Decimal,
+    pub stock_deduction_unit: String,
+    #[sqlx(skip)]
+    pub recipes: Vec<VariantRecipeItem>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,6 +149,10 @@ pub struct OwnerProductRow {
     pub use_variants: bool,
     pub availability: bool,
     pub requires_barista: bool,
+    pub stock_unit: String,
+    pub track_inventory: bool,
+    pub sell_by_weight: bool,
+    pub shared_product_stock: bool,
     pub branch_ids: Vec<i64>,
     pub variants: Vec<OwnerVariantRow>,
 }
@@ -137,6 +178,12 @@ pub struct ProductVariantInput {
     pub size: String,
     pub price: Decimal,
     pub cost_price: Option<Decimal>,
+    #[serde(default = "default_deduction_qty")]
+    pub stock_deduction_qty: Decimal,
+    #[serde(default = "default_stock_unit")]
+    pub stock_deduction_unit: String,
+    #[serde(default)]
+    pub recipes: Vec<VariantRecipeInput>,
 }
 
 pub struct ProductUpsertInput {
@@ -148,6 +195,10 @@ pub struct ProductUpsertInput {
     pub use_variants: bool,
     pub availability: bool,
     pub requires_barista: bool,
+    pub stock_unit: String,
+    pub track_inventory: bool,
+    pub sell_by_weight: bool,
+    pub shared_product_stock: bool,
     pub branch_ids: Vec<i64>,
     pub variants: Vec<ProductVariantInput>,
 }
@@ -204,7 +255,8 @@ pub struct FinancialDailyRow {
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct TopProductReportRow {
     pub product_name: String,
-    pub units_sold: i64,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub units_sold: Decimal,
     pub revenue: Decimal,
 }
 
@@ -337,6 +389,36 @@ pub struct SystemSettingsPayload {
     pub barista_enable_double_tap_bump: bool,
     #[serde(default = "default_auto_clear_minutes")]
     pub barista_auto_clear_minutes: i32,
+    #[serde(default = "default_true_flag")]
+    pub inventory_enabled: bool,
+    #[serde(default = "default_false_flag")]
+    pub allow_negative_stock: bool,
+    #[serde(default = "default_true_flag")]
+    pub require_open_shift_for_sales: bool,
+    #[serde(default = "default_true_flag")]
+    pub reset_order_counter_on_shift: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BranchSettingsPayload {
+    #[serde(default)]
+    pub branch_id: i64,
+    pub cafe_name: String,
+    pub tax_rate: String,
+    pub service_fee_rate: String,
+    pub time_format: String,
+    pub show_kitchen_buttons: bool,
+    pub show_financial_details: bool,
+    #[serde(default = "default_true_flag")]
+    pub inventory_enabled: bool,
+    #[serde(default = "default_false_flag")]
+    pub allow_negative_stock: bool,
+    #[serde(default = "default_true_flag")]
+    pub require_open_shift_for_sales: bool,
+    #[serde(default = "default_true_flag")]
+    pub reset_order_counter_on_shift: bool,
+    #[serde(default)]
+    pub has_overrides: bool,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -434,6 +516,31 @@ struct OwnerProdDbRow {
     use_variants: bool,
     availability: bool,
     requires_barista: bool,
+    stock_unit: String,
+    track_inventory: bool,
+    sell_by_weight: bool,
+    shared_product_stock: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct VariantRecipeDbRow {
+    product_variant_id: i64,
+    material_id: i64,
+    material_name: String,
+    material_unit: String,
+    quantity_required: Decimal,
+    unit: String,
+}
+
+#[derive(Debug, FromRow)]
+struct OwnerVariantDbRow {
+    id: i64,
+    product_id: i64,
+    size: String,
+    price: Decimal,
+    cost_price: Option<Decimal>,
+    stock_deduction_qty: Decimal,
+    stock_deduction_unit: String,
 }
 
 #[derive(Debug, FromRow)]
@@ -927,7 +1034,11 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
                 p.cost_price,
                 p.use_variants,
                 p.availability,
-                p.requires_barista
+                p.requires_barista,
+                COALESCE(p.stock_unit, 'piece') AS stock_unit,
+                COALESCE(p.track_inventory, TRUE) AS track_inventory,
+                COALESCE(p.sell_by_weight, FALSE) AS sell_by_weight,
+                COALESCE(p.shared_product_stock, FALSE) AS shared_product_stock
          FROM products p
          LEFT JOIN product_categories pc ON pc.id = p.category_id
          ORDER BY p.id ASC",
@@ -940,13 +1051,56 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
             .fetch_all(&mut *conn)
             .await?;
 
-    let variants = sqlx::query_as::<_, OwnerVariantRow>(
-        "SELECT id, product_id, size, price, cost_price
+    let variants_raw = sqlx::query_as::<_, OwnerVariantDbRow>(
+        "SELECT id, product_id, size, price, cost_price,
+                COALESCE(stock_deduction_qty, 1) AS stock_deduction_qty,
+                COALESCE(stock_deduction_unit, 'piece') AS stock_deduction_unit
          FROM product_variants
          ORDER BY price ASC, id ASC",
     )
     .fetch_all(&mut *conn)
     .await?;
+
+    let recipe_rows = sqlx::query_as::<_, VariantRecipeDbRow>(
+        "SELECT r.product_variant_id,
+                r.material_id,
+                m.name AS material_name,
+                m.unit AS material_unit,
+                r.quantity_required,
+                r.unit
+         FROM variant_stock_recipes r
+         JOIN inventory_materials m ON m.id = r.material_id
+         ORDER BY r.id ASC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let variants: Vec<OwnerVariantRow> = variants_raw
+        .into_iter()
+        .map(|v| {
+            let recipes = recipe_rows
+                .iter()
+                .filter(|r| r.product_variant_id == v.id)
+                .map(|r| VariantRecipeItem {
+                    material_id: r.material_id,
+                    material_name: Some(r.material_name.clone()),
+                    material_unit: Some(r.material_unit.clone()),
+                    quantity_required: r.quantity_required,
+                    unit: r.unit.clone(),
+                })
+                .collect();
+            OwnerVariantRow {
+                id: v.id,
+                product_id: v.product_id,
+                size: v.size,
+                price: v.price,
+                cost_price: v.cost_price,
+                stock_deduction_qty: v.stock_deduction_qty,
+                stock_deduction_unit: v.stock_deduction_unit,
+                recipes,
+            }
+        })
+        .collect();
 
     let products = prods_raw
         .into_iter()
@@ -971,6 +1125,10 @@ pub async fn list_owner_catalog(pool: &PgPool) -> Result<OwnerCatalog, PosRepoEr
                 use_variants: p.use_variants,
                 availability: p.availability,
                 requires_barista: p.requires_barista,
+                stock_unit: p.stock_unit,
+                track_inventory: p.track_inventory,
+                sell_by_weight: p.sell_by_weight,
+                shared_product_stock: p.shared_product_stock,
                 branch_ids: prod_branches
                     .iter()
                     .filter(|(pid, _)| *pid == p.id)
@@ -1177,13 +1335,24 @@ pub async fn delete_category(pool: &PgPool, category_id: i64) -> Result<String, 
 
 fn normalize_product_variants(
     input: &ProductUpsertInput,
-) -> Result<(Vec<ProductVariantInput>, bool, Decimal, Option<Decimal>), PosRepoError> {
+) -> Result<(Vec<ProductVariantInput>, bool, Decimal, Option<Decimal>, String), PosRepoError> {
+    let raw_unit = input.stock_unit.trim();
+    if !raw_unit.is_empty() && !is_valid_unit(raw_unit) {
+        return Err(PosRepoError::Validation(format!(
+            "وحدة القياس '{raw_unit}' غير صالحة"
+        )));
+    }
+    let stock_unit = normalize_unit(raw_unit).to_string();
+
     let mut variants = if input.variants.is_empty() {
         vec![ProductVariantInput {
             id: None,
             size: "قياسي".to_string(),
             price: input.price,
             cost_price: input.cost_price,
+            stock_deduction_qty: Decimal::ONE,
+            stock_deduction_unit: stock_unit.clone(),
+            recipes: Vec::new(),
         }]
     } else {
         input.variants.clone()
@@ -1207,6 +1376,26 @@ fn normalize_product_variants(
                 "سعر التكلفة لا يمكن أن يكون سالباً".to_string(),
             ));
         }
+        if v.stock_deduction_qty <= Decimal::ZERO {
+            v.stock_deduction_qty = Decimal::ONE;
+        }
+        let ded_unit_raw = v.stock_deduction_unit.trim();
+        let ded_unit = if ded_unit_raw.is_empty() {
+            stock_unit.clone()
+        } else if !is_valid_unit(ded_unit_raw) {
+            return Err(PosRepoError::Validation(format!(
+                "وحدة الخصم '{ded_unit_raw}' غير صالحة"
+            )));
+        } else {
+            normalize_unit(ded_unit_raw).to_string()
+        };
+        if v.recipes.is_empty() && !units_compatible(&ded_unit, &stock_unit) {
+            return Err(PosRepoError::Validation(format!(
+                "وحدة الخصم ({ded_unit}) للحجم '{trimmed}' غير متوافقة مع وحدة مخزون الصنف ({stock_unit})"
+            )));
+        }
+        v.stock_deduction_unit = ded_unit;
+
         if !seen_sizes.insert(trimmed.to_lowercase()) {
             return Err(PosRepoError::Validation(
                 "لا يمكن تكرار اسم الحجم داخل نفس الصنف".to_string(),
@@ -1227,7 +1416,66 @@ fn normalize_product_variants(
         .and_then(|v| v.cost_price)
         .or(input.cost_price);
     let use_variants = input.use_variants || variants.len() > 1;
-    Ok((variants, use_variants, base_price, base_cost))
+    Ok((variants, use_variants, base_price, base_cost, stock_unit))
+}
+
+pub(crate) async fn sync_variant_recipes_conn(
+    conn: &mut PgConnection,
+    variant_id: i64,
+    recipes: &[VariantRecipeInput],
+) -> Result<(), PosRepoError> {
+    sqlx::query("DELETE FROM variant_stock_recipes WHERE product_variant_id = $1")
+        .bind(variant_id)
+        .execute(&mut *conn)
+        .await?;
+
+    let mut seen_materials = HashSet::new();
+    for item in recipes {
+        if item.quantity_required <= Decimal::ZERO {
+            return Err(PosRepoError::Validation(
+                "كمية المكون في الوصفة يجب أن تكون أكبر من صفر".to_string(),
+            ));
+        }
+        if !seen_materials.insert(item.material_id) {
+            return Err(PosRepoError::Validation(
+                "لا يمكن تكرار نفس المادة الخام مرتين داخل وصفة الحجم الواحد".to_string(),
+            ));
+        }
+        let mat_unit_opt: Option<String> = sqlx::query_scalar(
+            "SELECT unit FROM inventory_materials WHERE id = $1 LIMIT 1",
+        )
+        .bind(item.material_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+
+        let mat_unit = mat_unit_opt.ok_or_else(|| {
+            PosRepoError::NotFound("إحدى المواد الخام المحددة في الوصفة غير موجودة".to_string())
+        })?;
+
+        let recipe_unit = if item.unit.trim().is_empty() {
+            mat_unit.clone()
+        } else {
+            normalize_unit(&item.unit).to_string()
+        };
+
+        if !units_compatible(&recipe_unit, &mat_unit) {
+            return Err(PosRepoError::Validation(format!(
+                "وحدة الوصفة ({recipe_unit}) غير متوافقة مع وحدة المادة الخام ({mat_unit})"
+            )));
+        }
+
+        sqlx::query(
+            "INSERT INTO variant_stock_recipes (product_variant_id, material_id, quantity_required, unit)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(variant_id)
+        .bind(item.material_id)
+        .bind(item.quantity_required.round_dp(3))
+        .bind(&recipe_unit)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
 }
 
 async fn sync_product_branches_and_inventory_conn(
@@ -1235,6 +1483,7 @@ async fn sync_product_branches_and_inventory_conn(
     product_id: i64,
     branch_ids: &[i64],
     variant_ids: &[i64],
+    stock_unit: &str,
 ) -> Result<(), PosRepoError> {
     let valid_ids = validate_branch_ids_conn(conn, branch_ids).await?;
     sqlx::query("DELETE FROM product_branches WHERE product_id = $1")
@@ -1265,12 +1514,14 @@ async fn sync_product_branches_and_inventory_conn(
     for bid in target_branches {
         for vid in variant_ids {
             sqlx::query(
-                "INSERT INTO inventory (product_variant_id, branch_id, quantity)
-                 VALUES ($1, $2, 0)
-                 ON CONFLICT (branch_id, product_variant_id) DO NOTHING",
+                "INSERT INTO inventory (product_variant_id, branch_id, quantity, unit)
+                 VALUES ($1, $2, 0, $3)
+                 ON CONFLICT (branch_id, product_variant_id)
+                 DO UPDATE SET unit = EXCLUDED.unit",
             )
             .bind(vid)
             .bind(bid)
+            .bind(stock_unit)
             .execute(&mut *conn)
             .await?;
         }
@@ -1306,7 +1557,8 @@ pub async fn create_product(
         return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
     }
 
-    let (variants, use_variants, base_price, base_cost) = normalize_product_variants(&input)?;
+    let (variants, use_variants, base_price, base_cost, stock_unit) =
+        normalize_product_variants(&input)?;
     let desc = input
         .description
         .as_deref()
@@ -1318,8 +1570,9 @@ pub async fn create_product(
 
     let prod_id: i64 = sqlx::query_scalar(
         "INSERT INTO products
-         (name, description, category, category_id, price, cost_price, use_variants, availability, requires_barista)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         (name, description, category, category_id, price, cost_price, use_variants, availability, requires_barista,
+          stock_unit, track_inventory, sell_by_weight, shared_product_stock)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING id",
     )
     .bind(&name)
@@ -1331,27 +1584,40 @@ pub async fn create_product(
     .bind(use_variants)
     .bind(input.availability)
     .bind(input.requires_barista)
+    .bind(&stock_unit)
+    .bind(input.track_inventory)
+    .bind(input.sell_by_weight)
+    .bind(input.shared_product_stock)
     .fetch_one(&mut *tx)
     .await?;
 
     let mut variant_ids = Vec::with_capacity(variants.len());
     for v in variants {
         let vid: i64 = sqlx::query_scalar(
-            "INSERT INTO product_variants (product_id, size, price, cost_price)
-             VALUES ($1, $2, $3, $4)
+            "INSERT INTO product_variants (product_id, size, price, cost_price, stock_deduction_qty, stock_deduction_unit)
+             VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING id",
         )
         .bind(prod_id)
         .bind(&v.size)
         .bind(v.price)
         .bind(v.cost_price)
+        .bind(v.stock_deduction_qty.round_dp(3))
+        .bind(&v.stock_deduction_unit)
         .fetch_one(&mut *tx)
         .await?;
+        sync_variant_recipes_conn(&mut tx, vid, &v.recipes).await?;
         variant_ids.push(vid);
     }
 
-    sync_product_branches_and_inventory_conn(&mut tx, prod_id, &input.branch_ids, &variant_ids)
-        .await?;
+    sync_product_branches_and_inventory_conn(
+        &mut tx,
+        prod_id,
+        &input.branch_ids,
+        &variant_ids,
+        &stock_unit,
+    )
+    .await?;
     tx.commit().await?;
 
     let catalog = list_owner_catalog(pool).await?;
@@ -1372,7 +1638,8 @@ pub async fn update_product(
         return Err(PosRepoError::Validation("اسم الصنف مطلوب".to_string()));
     }
 
-    let (variants, use_variants, base_price, base_cost) = normalize_product_variants(&input)?;
+    let (variants, use_variants, base_price, base_cost, stock_unit) =
+        normalize_product_variants(&input)?;
     let desc = input
         .description
         .as_deref()
@@ -1401,9 +1668,13 @@ pub async fn update_product(
              use_variants = $7,
              availability = $8,
              requires_barista = $9,
+             stock_unit = $10,
+             track_inventory = $11,
+             sell_by_weight = $12,
+             shared_product_stock = $13,
              version = version + 1,
              updated_at = NOW()
-         WHERE id = $10",
+         WHERE id = $14",
     )
     .bind(&name)
     .bind(desc)
@@ -1414,6 +1685,10 @@ pub async fn update_product(
     .bind(use_variants)
     .bind(input.availability)
     .bind(input.requires_barista)
+    .bind(&stock_unit)
+    .bind(input.track_inventory)
+    .bind(input.sell_by_weight)
+    .bind(input.shared_product_stock)
     .bind(product_id)
     .execute(&mut *tx)
     .await?;
@@ -1423,13 +1698,15 @@ pub async fn update_product(
         let vid: i64 = if let Some(existing_vid) = v.id {
             let updated: Option<i64> = sqlx::query_scalar(
                 "UPDATE product_variants
-                 SET size = $1, price = $2, cost_price = $3, updated_at = NOW()
-                 WHERE id = $4 AND product_id = $5
+                 SET size = $1, price = $2, cost_price = $3, stock_deduction_qty = $4, stock_deduction_unit = $5, updated_at = NOW()
+                 WHERE id = $6 AND product_id = $7
                  RETURNING id",
             )
             .bind(&v.size)
             .bind(v.price)
             .bind(v.cost_price)
+            .bind(v.stock_deduction_qty.round_dp(3))
+            .bind(&v.stock_deduction_unit)
             .bind(existing_vid)
             .bind(product_id)
             .fetch_optional(&mut *tx)
@@ -1440,11 +1717,13 @@ pub async fn update_product(
             })?
         } else {
             sqlx::query_scalar(
-                "INSERT INTO product_variants (product_id, size, price, cost_price)
-                 VALUES ($1, $2, $3, $4)
+                "INSERT INTO product_variants (product_id, size, price, cost_price, stock_deduction_qty, stock_deduction_unit)
+                 VALUES ($1, $2, $3, $4, $5, $6)
                  ON CONFLICT (product_id, size)
                  DO UPDATE SET price = EXCLUDED.price,
                                cost_price = EXCLUDED.cost_price,
+                               stock_deduction_qty = EXCLUDED.stock_deduction_qty,
+                               stock_deduction_unit = EXCLUDED.stock_deduction_unit,
                                updated_at = NOW()
                  RETURNING id",
             )
@@ -1452,9 +1731,12 @@ pub async fn update_product(
             .bind(&v.size)
             .bind(v.price)
             .bind(v.cost_price)
+            .bind(v.stock_deduction_qty.round_dp(3))
+            .bind(&v.stock_deduction_unit)
             .fetch_one(&mut *tx)
             .await?
         };
+        sync_variant_recipes_conn(&mut tx, vid, &v.recipes).await?;
         kept_variant_ids.push(vid);
     }
 
@@ -1472,6 +1754,7 @@ pub async fn update_product(
         product_id,
         &input.branch_ids,
         &kept_variant_ids,
+        &stock_unit,
     )
     .await?;
     tx.commit().await?;
@@ -1937,7 +2220,7 @@ pub async fn get_financial_report(
 
     let top_products = sqlx::query_as::<_, TopProductReportRow>(
         "SELECT ii.product_name,
-                COALESCE(SUM(ii.quantity), 0)::BIGINT AS units_sold,
+                COALESCE(SUM(ii.quantity), 0::NUMERIC) AS units_sold,
                 COALESCE(SUM(ii.total), 0::NUMERIC) AS revenue
          FROM invoice_items ii
          JOIN invoices i ON i.id = ii.invoice_id
@@ -2028,6 +2311,10 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         barista_enable_keyboard_bump: true,
         barista_enable_double_tap_bump: true,
         barista_auto_clear_minutes: 30,
+        inventory_enabled: true,
+        allow_negative_stock: false,
+        require_open_shift_for_sales: true,
+        reset_order_counter_on_shift: true,
     };
 
     for (k, v) in rows {
@@ -2072,6 +2359,18 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
                 if let Ok(mins) = val.trim().parse::<i32>() {
                     payload.barista_auto_clear_minutes = mins.clamp(0, 720);
                 }
+            }
+            "inventory_enabled" => {
+                payload.inventory_enabled = val == "1" || val == "true";
+            }
+            "allow_negative_stock" => {
+                payload.allow_negative_stock = val == "1" || val == "true";
+            }
+            "require_open_shift_for_sales" => {
+                payload.require_open_shift_for_sales = val == "1" || val == "true";
+            }
+            "reset_order_counter_on_shift" => {
+                payload.reset_order_counter_on_shift = val == "1" || val == "true";
             }
             _ => {}
         }
@@ -2203,6 +2502,42 @@ pub async fn update_owner_settings(
             .to_string(),
         ),
         ("barista_auto_clear_minutes", auto_clear_mins.to_string()),
+        (
+            "inventory_enabled",
+            if payload.inventory_enabled {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "allow_negative_stock",
+            if payload.allow_negative_stock {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "require_open_shift_for_sales",
+            if payload.require_open_shift_for_sales {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "reset_order_counter_on_shift",
+            if payload.reset_order_counter_on_shift {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
     ];
 
     let mut tx = pool.begin().await?;
@@ -2221,6 +2556,168 @@ pub async fn update_owner_settings(
     tx.commit().await?;
 
     get_owner_settings(pool).await
+}
+
+pub async fn get_branch_settings(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<BranchSettingsPayload, PosRepoError> {
+    let branch_exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM branches WHERE id = $1 LIMIT 1")
+            .bind(branch_id)
+            .fetch_optional(pool)
+            .await?;
+    if branch_exists.is_none() {
+        return Err(PosRepoError::NotFound("الفرع غير موجود".to_string()));
+    }
+
+    let global = get_owner_settings(pool).await?;
+    let overrides: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT setting_key, setting_value FROM branch_settings WHERE branch_id = $1",
+    )
+    .bind(branch_id)
+    .fetch_all(pool)
+    .await?;
+
+    let has_overrides = !overrides.is_empty();
+    let mut payload = BranchSettingsPayload {
+        branch_id,
+        cafe_name: global.cafe_name,
+        tax_rate: global.tax_rate,
+        service_fee_rate: global.service_fee_rate,
+        time_format: global.time_format,
+        show_kitchen_buttons: global.show_kitchen_buttons,
+        show_financial_details: global.show_financial_details,
+        inventory_enabled: global.inventory_enabled,
+        allow_negative_stock: global.allow_negative_stock,
+        require_open_shift_for_sales: global.require_open_shift_for_sales,
+        reset_order_counter_on_shift: global.reset_order_counter_on_shift,
+        has_overrides,
+    };
+
+    for (k, v) in overrides {
+        let val = v.unwrap_or_default();
+        match k.as_str() {
+            "cafe_name" if !val.is_empty() => payload.cafe_name = val,
+            "tax_rate" if !val.is_empty() => payload.tax_rate = val,
+            "service_fee_rate" if !val.is_empty() => payload.service_fee_rate = val,
+            "time_format" if !val.is_empty() => payload.time_format = val,
+            "show_kitchen_buttons" => payload.show_kitchen_buttons = val == "1" || val == "true",
+            "show_financial_details" => {
+                payload.show_financial_details = val == "1" || val == "true";
+            }
+            "inventory_enabled" => payload.inventory_enabled = val == "1" || val == "true",
+            "allow_negative_stock" => payload.allow_negative_stock = val == "1" || val == "true",
+            "require_open_shift_for_sales" => {
+                payload.require_open_shift_for_sales = val == "1" || val == "true";
+            }
+            "reset_order_counter_on_shift" => {
+                payload.reset_order_counter_on_shift = val == "1" || val == "true";
+            }
+            _ => {}
+        }
+    }
+
+    Ok(payload)
+}
+
+pub async fn update_branch_settings(
+    pool: &PgPool,
+    branch_id: i64,
+    user_id: i64,
+    payload: BranchSettingsPayload,
+) -> Result<BranchSettingsPayload, PosRepoError> {
+    let cafe_name = payload.cafe_name.trim();
+    if cafe_name.is_empty() {
+        return Err(PosRepoError::Validation("اسم الفرع/المتجر مطلوب".to_string()));
+    }
+    let tax = Decimal::from_str(payload.tax_rate.trim())
+        .map_err(|_| PosRepoError::Validation("نسبة الضريبة غير صالحة".to_string()))?;
+    let service = Decimal::from_str(payload.service_fee_rate.trim())
+        .map_err(|_| PosRepoError::Validation("نسبة الخدمة غير صالحة".to_string()))?;
+    let hundred = Decimal::from(100);
+    if tax < Decimal::ZERO || tax > hundred || service < Decimal::ZERO || service > hundred {
+        return Err(PosRepoError::Validation(
+            "نسبة الضريبة والخدمة يجب أن تكون بين 0 و 100".to_string(),
+        ));
+    }
+    if payload.time_format != "12" && payload.time_format != "24" {
+        return Err(PosRepoError::Validation(
+            "تنسيق الوقت يجب أن يكون 12 أو 24".to_string(),
+        ));
+    }
+
+    let entries = [
+        ("cafe_name", cafe_name.to_string()),
+        ("tax_rate", tax.normalize().to_string()),
+        ("service_fee_rate", service.normalize().to_string()),
+        ("time_format", payload.time_format.clone()),
+        (
+            "show_kitchen_buttons",
+            if payload.show_kitchen_buttons { "1" } else { "0" }.to_string(),
+        ),
+        (
+            "show_financial_details",
+            if payload.show_financial_details { "1" } else { "0" }.to_string(),
+        ),
+        (
+            "inventory_enabled",
+            if payload.inventory_enabled { "true" } else { "false" }.to_string(),
+        ),
+        (
+            "allow_negative_stock",
+            if payload.allow_negative_stock { "true" } else { "false" }.to_string(),
+        ),
+        (
+            "require_open_shift_for_sales",
+            if payload.require_open_shift_for_sales { "true" } else { "false" }.to_string(),
+        ),
+        (
+            "reset_order_counter_on_shift",
+            if payload.reset_order_counter_on_shift { "true" } else { "false" }.to_string(),
+        ),
+    ];
+
+    let mut tx = pool.begin().await?;
+    let branch_exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM branches WHERE id = $1 LIMIT 1")
+            .bind(branch_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if branch_exists.is_none() {
+        return Err(PosRepoError::NotFound("الفرع غير موجود".to_string()));
+    }
+
+    for (key, value) in entries {
+        sqlx::query(
+            "INSERT INTO branch_settings (branch_id, setting_key, setting_value, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, NOW())
+             ON CONFLICT (branch_id, setting_key)
+             DO UPDATE SET setting_value = EXCLUDED.setting_value,
+                           updated_by = EXCLUDED.updated_by,
+                           updated_at = NOW()",
+        )
+        .bind(branch_id)
+        .bind(key)
+        .bind(value)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    get_branch_settings(pool, branch_id).await
+}
+
+pub async fn reset_branch_settings(
+    pool: &PgPool,
+    branch_id: i64,
+) -> Result<BranchSettingsPayload, PosRepoError> {
+    sqlx::query("DELETE FROM branch_settings WHERE branch_id = $1")
+        .bind(branch_id)
+        .execute(pool)
+        .await?;
+    get_branch_settings(pool, branch_id).await
 }
 
 pub async fn get_print_settings(
@@ -2588,6 +3085,7 @@ pub async fn build_logical_snapshot_json(pool: &PgPool) -> Result<serde_json::Va
     let tables = [
         "branches",
         "system_settings",
+        "branch_settings",
         "currencies",
         "product_categories",
         "products",
@@ -2595,6 +3093,9 @@ pub async fn build_logical_snapshot_json(pool: &PgPool) -> Result<serde_json::Va
         "category_branches",
         "product_branches",
         "inventory",
+        "inventory_materials",
+        "branch_material_stock",
+        "variant_stock_recipes",
         "tables",
         "orders",
         "order_items",

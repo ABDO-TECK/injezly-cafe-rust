@@ -156,7 +156,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )
@@ -164,6 +164,18 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
 
     let owner_token = login_as(&state, "admin", "admin123", "10.0.7.1").await;
     let cashier_token = login_as(&state, "stage7_cashier", "cashierPass#7", "10.0.7.2").await;
+    let _ = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/pos/shifts/open")
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::from(json!({ "opening_cash": "0" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     let b2_mgr_token = login_as(&state, "stage7_b2_mgr", "managerPass#7", "10.0.7.3").await;
 
     // 1. Master node diagnostics endpoint
@@ -179,7 +191,7 @@ async fn stage7_native_escpos_printers_receipts_kitchen_and_drawer_integration()
         .unwrap();
     assert_eq!(node_resp.status(), StatusCode::OK);
     let node_json = body_json(node_resp).await;
-    assert_eq!(node_json["version"], "0.2.0-beta.18");
+    assert_eq!(node_json["version"], "0.2.0-beta.19");
     assert_eq!(node_json["node_mode"], "desktop-master");
 
     // 2. Owner and Branch Manager get 403 trying to register or list printers (Cashier-only module)

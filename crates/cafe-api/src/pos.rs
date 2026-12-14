@@ -186,6 +186,7 @@ pub struct PayOrderRequest {
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
     pub service_charge_value: Option<Decimal>,
+    pub amount_paid: Option<Decimal>,
     pub notes: Option<String>,
 }
 
@@ -203,6 +204,7 @@ pub struct DirectCheckoutRequest {
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
     pub service_charge_value: Option<Decimal>,
+    pub amount_paid: Option<Decimal>,
     pub notes: Option<String>,
     pub items: Vec<OrderItemInput>,
 }
@@ -244,7 +246,7 @@ pub struct EditOrderRequest {
 #[derive(Deserialize)]
 pub struct UpdateOrderItemRequest {
     pub branch_id: Option<i64>,
-    pub quantity: i32,
+    pub quantity: Decimal,
     pub notes: Option<String>,
 }
 
@@ -398,6 +400,7 @@ pub async fn create_order(
             driver_name: payload.driver_name,
             notes: payload.notes,
             items: payload.items,
+            require_cashier_open_shift: auth.0.role == UserRole::Cashier,
         },
     )
     .await?;
@@ -451,7 +454,9 @@ pub async fn pay_order(
             discount_reason: payload.discount_reason,
             service_charge_type: payload.service_charge_type,
             service_charge_value: payload.service_charge_value,
+            amount_paid: payload.amount_paid,
             notes: payload.notes,
+            require_cashier_open_shift: auth.0.role == UserRole::Cashier,
         },
     )
     .await?;
@@ -607,8 +612,10 @@ pub async fn direct_checkout(
             discount_reason: payload.discount_reason,
             service_charge_type: payload.service_charge_type,
             service_charge_value: payload.service_charge_value,
+            amount_paid: payload.amount_paid,
             notes: payload.notes,
             items: payload.items,
+            require_cashier_open_shift: auth.0.role == UserRole::Cashier,
         },
     )
     .await?;

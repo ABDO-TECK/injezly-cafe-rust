@@ -13,6 +13,8 @@ import {
   useToast,
   type TableColumn,
 } from '../components/iids';
+import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
+import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
 import {
   apiClient,
   ApiError,
@@ -22,12 +24,11 @@ import {
   type CurrencyRecord,
   type FinancialDailyRow,
   type FinancialReport,
+  type MaterialStockItem,
   type OwnerBranch,
   type OwnerBranchDetails,
   type OwnerCatalog,
-  type OwnerCategory,
   type OwnerOverview,
-  type OwnerProduct,
   type OwnerRecentOrder,
   type OwnerUser,
   type StaffReportRow,
@@ -38,20 +39,20 @@ import {
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
 
-export type OwnerTab = 'overview' | 'branches' | 'catalog' | 'reports' | 'users' | 'settings';
+export type OwnerTab =
+  | 'overview'
+  | 'branches'
+  | 'catalog'
+  | 'inventory'
+  | 'reports'
+  | 'users'
+  | 'settings';
 
 export interface OwnerWorkspaceViewProps {
   tab: OwnerTab;
   selectedBranchId: number | null;
   currentUserId: number;
   onBranchesUpdated?: () => void;
-}
-
-interface VariantDraft {
-  id: number | null;
-  size: string;
-  price: string;
-  cost_price: string;
 }
 
 function moneyFmt(val: string, symbol: string): string {
@@ -97,7 +98,7 @@ export function OwnerWorkspaceView({
   currentUserId,
   onBranchesUpdated,
 }: OwnerWorkspaceViewProps) {
-  const { isAr, t, roleLabel } = useI18n();
+  const { t, roleLabel } = useI18n();
   const { pushToast } = useToast();
 
   const [loading, setLoading] = useState(false);
@@ -106,6 +107,7 @@ export function OwnerWorkspaceView({
   const [overview, setOverview] = useState<OwnerOverview | null>(null);
   const [branches, setBranches] = useState<OwnerBranch[]>([]);
   const [catalog, setCatalog] = useState<OwnerCatalog | null>(null);
+  const [materials, setMaterials] = useState<MaterialStockItem[]>([]);
   const [users, setUsers] = useState<OwnerUser[]>([]);
   const [report, setReport] = useState<FinancialReport | null>(null);
   const [settings, setSettings] = useState<SystemSettingsPayload | null>(null);
@@ -116,7 +118,6 @@ export function OwnerWorkspaceView({
   // Filters
   const [startDate, setStartDate] = useState(() => isoDateOffset(-29));
   const [endDate, setEndDate] = useState(() => isoDateOffset(0));
-  const [catalogSearch, setCatalogSearch] = useState('');
   const [usersSearch, setUsersSearch] = useState('');
 
   // Branch modal
@@ -130,33 +131,6 @@ export function OwnerWorkspaceView({
   const [branchDetails, setBranchDetails] = useState<OwnerBranchDetails | null>(null);
   const [branchDetailsOpen, setBranchDetailsOpen] = useState(false);
   const [branchDetailsLoading, setBranchDetailsLoading] = useState(false);
-
-  // Category modal
-  const [catDialogOpen, setCatDialogOpen] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<OwnerCategory | null>(null);
-  const [catName, setCatName] = useState('');
-  const [catNameAr, setCatNameAr] = useState('');
-  const [catNameEn, setCatNameEn] = useState('');
-  const [catDesc, setCatDesc] = useState('');
-  const [catAvail, setCatAvail] = useState(true);
-  const [catBranchIds, setCatBranchIds] = useState<number[]>([]);
-  const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<OwnerCategory | null>(null);
-
-  // Product modal
-  const [prodDialogOpen, setProdDialogOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<OwnerProduct | null>(null);
-  const [prodName, setProdName] = useState('');
-  const [prodDesc, setProdDesc] = useState('');
-  const [prodCatId, setProdCatId] = useState('');
-  const [prodPrice, setProdPrice] = useState('0');
-  const [prodCost, setProdCost] = useState('');
-  const [prodAvail, setProdAvail] = useState(true);
-  const [prodRequiresBarista, setProdRequiresBarista] = useState(true);
-  const [prodBranchIds, setProdBranchIds] = useState<number[]>([]);
-  const [prodVariants, setProdVariants] = useState<VariantDraft[]>([
-    { id: null, size: 'قياسي', price: '50', cost_price: '' },
-  ]);
-  const [deleteProductTarget, setDeleteProductTarget] = useState<OwnerProduct | null>(null);
 
   // User modals
   const [userDialogOpen, setUserDialogOpen] = useState(false);
@@ -202,12 +176,23 @@ export function OwnerWorkspaceView({
         setBranches(br);
         setUsers(us);
       } else if (tab === 'catalog') {
-        const [cat, br] = await Promise.all([
+        const [cat, br, mats] = await Promise.all([
           apiClient.getOwnerCatalog(),
           apiClient.getOwnerBranches(),
+          apiClient.getOwnerMaterials(selectedBranchId),
         ]);
         setCatalog(cat);
         setBranches(br);
+        setMaterials(mats);
+      } else if (tab === 'inventory') {
+        const [br, cfg, ov] = await Promise.all([
+          apiClient.getOwnerBranches(),
+          apiClient.getOwnerSettings(),
+          apiClient.getOwnerOverview(selectedBranchId),
+        ]);
+        setBranches(br);
+        setSettings(cfg);
+        setOverview(ov);
       } else if (tab === 'reports') {
         const [rep, br] = await Promise.all([
           apiClient.getOwnerFinancialReport({
@@ -314,9 +299,13 @@ export function OwnerWorkspaceView({
         return (
           ev.event === 'catalog_updated' ||
           ev.event === 'availability_updated' ||
+          ev.event === 'inventory_updated' ||
           ev.event === 'branch_updated' ||
           ev.event === 'currency_updated'
         );
+      }
+      if (tab === 'inventory') {
+        return ev.event === 'settings_updated' || ev.event === 'branch_updated';
       }
       if (tab === 'reports') {
         return (
@@ -376,18 +365,6 @@ export function OwnerWorkspaceView({
     }
     return max;
   }, [overview]);
-
-  const filteredProducts = useMemo(() => {
-    const prods = catalog?.products ?? [];
-    const q = catalogSearch.trim().toLowerCase();
-    if (!q) return prods;
-    return prods.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.category_name ?? '').toLowerCase().includes(q) ||
-        p.variants.some((v) => v.size.toLowerCase().includes(q)),
-    );
-  }, [catalog, catalogSearch]);
 
   const filteredUsers = useMemo(() => {
     const q = usersSearch.trim().toLowerCase();
@@ -455,163 +432,6 @@ export function OwnerWorkspaceView({
       pushToast(t('تم حذف الفرع', 'Branch removed'), 'good');
       setDeleteBranchTarget(null);
       onBranchesUpdated?.();
-      await loadData();
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر الحذف', 'Delete failed'), 'bad');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  // ---------- Category handlers ----------
-  function openCreateCategory() {
-    setEditingCategory(null);
-    setCatName('');
-    setCatNameAr('');
-    setCatNameEn('');
-    setCatDesc('');
-    setCatAvail(true);
-    setCatBranchIds([]);
-    setCatDialogOpen(true);
-  }
-
-  function openEditCategory(c: OwnerCategory) {
-    setEditingCategory(c);
-    setCatName(c.name);
-    setCatNameAr(c.name_ar ?? '');
-    setCatNameEn(c.name_en ?? '');
-    setCatDesc(c.description ?? '');
-    setCatAvail(c.availability);
-    setCatBranchIds(c.branch_ids);
-    setCatDialogOpen(true);
-  }
-
-  async function handleSaveCategory(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    try {
-      const payload = {
-        name: catName.trim(),
-        name_ar: catNameAr.trim() || undefined,
-        name_en: catNameEn.trim() || undefined,
-        description: catDesc.trim() || undefined,
-        availability: catAvail,
-        branch_ids: catBranchIds,
-      };
-      if (editingCategory) {
-        await apiClient.updateOwnerCategory(editingCategory.id, payload);
-        pushToast(t('تم تحديث الفئة', 'Category updated'), 'good');
-      } else {
-        await apiClient.createOwnerCategory(payload);
-        pushToast(t('تمت إضافة الفئة', 'Category created'), 'good');
-      }
-      setCatDialogOpen(false);
-      await loadData();
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر الحفظ', 'Save failed'), 'bad');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleDeleteCategory() {
-    if (!deleteCategoryTarget) return;
-    setSubmitting(true);
-    try {
-      await apiClient.deleteOwnerCategory(deleteCategoryTarget.id);
-      pushToast(t('تم حذف الفئة', 'Category deleted'), 'good');
-      setDeleteCategoryTarget(null);
-      await loadData();
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر الحذف', 'Delete failed'), 'bad');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  // ---------- Product handlers ----------
-  function openCreateProduct() {
-    setEditingProduct(null);
-    setProdName('');
-    setProdDesc('');
-    setProdCatId(catalog?.categories[0] ? String(catalog.categories[0].id) : '');
-    setProdPrice('50');
-    setProdCost('');
-    setProdAvail(true);
-    setProdRequiresBarista(true);
-    setProdBranchIds([]);
-    setProdVariants([{ id: null, size: 'قياسي', price: '50', cost_price: '' }]);
-    setProdDialogOpen(true);
-  }
-
-  function openEditProduct(p: OwnerProduct) {
-    setEditingProduct(p);
-    setProdName(p.name);
-    setProdDesc(p.description ?? '');
-    setProdCatId(p.category_id ? String(p.category_id) : '');
-    setProdPrice(p.price);
-    setProdCost(p.cost_price ?? '');
-    setProdAvail(p.availability);
-    setProdRequiresBarista(p.requires_barista ?? true);
-    setProdBranchIds(p.branch_ids);
-    setProdVariants(
-      p.variants.length > 0
-        ? p.variants.map((v) => ({
-            id: v.id,
-            size: v.size,
-            price: v.price,
-            cost_price: v.cost_price ?? '',
-          }))
-        : [{ id: null, size: 'قياسي', price: p.price, cost_price: p.cost_price ?? '' }],
-    );
-    setProdDialogOpen(true);
-  }
-
-  async function handleSaveProduct(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    try {
-      const variantsPayload = prodVariants.map((v) => ({
-        id: v.id,
-        size: v.size.trim(),
-        price: v.price.trim() || '0',
-        cost_price: v.cost_price.trim() ? v.cost_price.trim() : null,
-      }));
-      const payload = {
-        name: prodName.trim(),
-        description: prodDesc.trim() || undefined,
-        category_id: prodCatId ? Number(prodCatId) : null,
-        price: variantsPayload[0]?.price ?? (prodPrice.trim() || '0'),
-        cost_price: variantsPayload[0]?.cost_price ?? (prodCost.trim() || null),
-        use_variants: variantsPayload.length > 1,
-        availability: prodAvail,
-        requires_barista: prodRequiresBarista,
-        branch_ids: prodBranchIds,
-        variants: variantsPayload,
-      };
-      if (editingProduct) {
-        await apiClient.updateOwnerProduct(editingProduct.id, payload);
-        pushToast(t('تم تحديث الصنف المركزي', 'Product updated'), 'good');
-      } else {
-        await apiClient.createOwnerProduct(payload);
-        pushToast(t('تمت إضافة الصنف المركزي', 'Product created'), 'good');
-      }
-      setProdDialogOpen(false);
-      await loadData();
-    } catch (err) {
-      pushToast(err instanceof ApiError ? err.message : t('تعذر الحفظ', 'Save failed'), 'bad');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleDeleteProduct() {
-    if (!deleteProductTarget) return;
-    setSubmitting(true);
-    try {
-      await apiClient.deleteOwnerProduct(deleteProductTarget.id);
-      pushToast(t('تم حذف الصنف', 'Product deleted'), 'good');
-      setDeleteProductTarget(null);
       await loadData();
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر الحذف', 'Delete failed'), 'bad');
@@ -934,127 +754,6 @@ export function OwnerWorkspaceView({
     },
   ];
 
-  const categoryCols: TableColumn<OwnerCategory>[] = [
-    {
-      key: 'name',
-      header: t('الفئة', 'Category'),
-      render: (c) => (
-        <div>
-          <strong>{isAr ? c.name_ar || c.name : c.name_en || c.name}</strong>
-          <div className="ids-mono ids-muted" style={{ fontSize: 11 }}>
-            {c.name}
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: 'cnt',
-      header: t('الأصناف', 'Products'),
-      numeric: true,
-      render: (c) => (
-        <Badge tone={c.product_count > 0 ? 'neutral' : 'warn'} mono>
-          {c.product_count}
-        </Badge>
-      ),
-    },
-    {
-      key: 'br',
-      header: t('نطاق الفروع', 'Branch Scope'),
-      render: (c) =>
-        c.branch_ids.length === 0 ? (
-          <Badge tone="info">{t('كل الفروع', 'All Branches')}</Badge>
-        ) : (
-          <Badge tone="neutral">{`${c.branch_ids.length} ${t('فروع', 'branches')}`}</Badge>
-        ),
-    },
-    {
-      key: 'av',
-      header: t('الحالة', 'Status'),
-      render: (c) => (
-        <Badge tone={c.availability ? 'good' : 'bad'}>
-          {c.availability ? t('نشط', 'Active') : t('معطل', 'Disabled')}
-        </Badge>
-      ),
-    },
-    {
-      key: 'act',
-      header: t('إجراء', 'Actions'),
-      render: (c) => (
-        <div className="own-row-actions">
-          <Button size="compact" variant="secondary" onClick={() => openEditCategory(c)}>
-            {t('تعديل', 'Edit')}
-          </Button>
-          <Button
-            size="compact"
-            variant="danger"
-            icon="trash"
-            onClick={() => setDeleteCategoryTarget(c)}
-          >
-            {t('حذف', 'Delete')}
-          </Button>
-        </div>
-      ),
-    },
-  ];
-
-  const productCols: TableColumn<OwnerProduct>[] = [
-    {
-      key: 'name',
-      header: t('الصنف', 'Product'),
-      render: (p) => (
-        <div>
-          <strong>{p.name}</strong>
-          <div className="ids-muted" style={{ fontSize: 12 }}>
-            {p.category_name ?? '—'}
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: 'price',
-      header: t('السعر / الأحجام', 'Price & Variants'),
-      render: (p) => (
-        <div className="ids-num" style={{ fontSize: 12 }}>
-          {p.variants.map((v) => `${v.size}: ${v.price}`).join(' · ') || p.price}
-        </div>
-      ),
-    },
-    {
-      key: 'br',
-      header: t('الفروع', 'Scope'),
-      render: (p) =>
-        p.branch_ids.length === 0 ? t('الكل', 'All') : `${p.branch_ids.length} ${t('فرع', 'br')}`,
-    },
-    {
-      key: 'av',
-      header: t('التوفر', 'Status'),
-      render: (p) => (
-        <Badge tone={p.availability ? 'good' : 'bad'}>
-          {p.availability ? t('مفعل', 'Active') : t('موقوف', 'Disabled')}
-        </Badge>
-      ),
-    },
-    {
-      key: 'act',
-      header: t('إجراء', 'Actions'),
-      render: (p) => (
-        <div className="own-row-actions">
-          <Button size="compact" variant="secondary" onClick={() => openEditProduct(p)}>
-            {t('تعديل', 'Edit')}
-          </Button>
-          <Button
-            size="compact"
-            variant="danger"
-            icon="trash"
-            onClick={() => setDeleteProductTarget(p)}
-          >
-            {t('حذف', 'Delete')}
-          </Button>
-        </div>
-      ),
-    },
-  ];
-
   const userCols: TableColumn<OwnerUser>[] = [
     {
       key: 'name',
@@ -1257,14 +956,6 @@ export function OwnerWorkspaceView({
     ...users.map((u) => ({ value: String(u.id), label: `${u.name} (@${u.username})` })),
   ];
 
-  function toggleBranchSelection(list: number[], id: number, setter: (v: number[]) => void) {
-    if (list.includes(id)) {
-      setter(list.filter((x) => x !== id));
-    } else {
-      setter([...list, id]);
-    }
-  }
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="own-head-bar">
@@ -1274,14 +965,16 @@ export function OwnerWorkspaceView({
             {tab === 'branches'
               ? t('إدارة الفروع', 'Multi-Branch Network')
               : tab === 'catalog'
-                ? t('القائمة والفئات المركزية', 'Central Menu Catalog')
-                : tab === 'reports'
-                  ? t('التقارير والتحليلات المالية', 'Financial Reports & Export')
-                  : tab === 'users'
-                    ? t('المستخدمون عبر جميع الفروع', 'All-Branches Users')
-                    : tab === 'settings'
-                      ? t('الإعدادات، العملات، والنسخ المشفر', 'Settings, Currencies & Encrypted Backups')
-                      : t('النظرة العامة للمشروع', 'Business Overview')}
+                ? t('القائمة والفئات والوحدات', 'Menu Catalog & Units')
+                : tab === 'inventory'
+                  ? t('إدارة المخزون والمواد الخام', 'Inventory & Raw Materials')
+                  : tab === 'reports'
+                    ? t('التقارير والتحليلات المالية', 'Financial Reports & Export')
+                    : tab === 'users'
+                      ? t('المستخدمون عبر جميع الفروع', 'All-Branches Users')
+                      : tab === 'settings'
+                        ? t('الإعدادات، العملات، والنسخ المشفر', 'Settings, Currencies & Encrypted Backups')
+                        : t('النظرة العامة للمشروع', 'Business Overview')}
           </h1>
           <p className="ids-muted" style={{ margin: 0 }}>
             {selectedBranchId
@@ -1300,16 +993,6 @@ export function OwnerWorkspaceView({
             <Button variant="primary" icon="plus" onClick={openCreateBranch}>
               {t('فرع جديد', 'New Branch')}
             </Button>
-          )}
-          {tab === 'catalog' && (
-            <>
-              <Button variant="secondary" icon="plus" onClick={openCreateCategory}>
-                {t('فئة جديدة', 'New Category')}
-              </Button>
-              <Button variant="primary" icon="plus" onClick={openCreateProduct}>
-                {t('صنف جديد', 'New Product')}
-              </Button>
-            </>
           )}
           {tab === 'reports' && (
             <Button variant="primary" icon="orders" onClick={() => void handleExportCsv()}>
@@ -1460,46 +1143,25 @@ export function OwnerWorkspaceView({
       )}
 
       {tab === 'catalog' && catalog && (
-        <>
-          <Surface
-            title={t('الفئات المركزية', 'Central Categories')}
-            subtitle={t('تحديد الفروع التي تظهر بها كل فئة', 'Global categories and branch scoping')}
-            noPadding
-          >
-            <DataTable
-              columns={categoryCols}
-              rows={catalog.categories}
-              rowKey={(c) => String(c.id)}
-              loading={loading}
-              emptyTitle={t('لا توجد فئات', 'No categories')}
-            />
-          </Surface>
+        <CatalogManagerPanel
+          mode="owner"
+          branchId={selectedBranchId}
+          catalog={catalog}
+          branches={branches}
+          materials={materials}
+          onReload={loadData}
+        />
+      )}
 
-          <Surface
-            title={t('الأصناف والأحجام المركزية', 'Central Products & Variants')}
-            subtitle={t('إدارة الأسعار والتكلفة والأحجام عبر الفروع', 'Manage pricing, cost prices & sizes across branches')}
-            noPadding
-          >
-            <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--ids-border)' }}>
-              <div style={{ maxWidth: 420 }}>
-                <Input
-                  label={t('بحث في القائمة المركزية', 'Search Central Catalog')}
-                  placeholder={t('اسم الصنف أو الفئة أو الحجم...', 'Product, category, size...')}
-                  leadingIcon="search"
-                  value={catalogSearch}
-                  onChange={(e) => setCatalogSearch(e.target.value)}
-                />
-              </div>
-            </div>
-            <DataTable
-              columns={productCols}
-              rows={filteredProducts}
-              rowKey={(p) => String(p.id)}
-              loading={loading}
-              emptyTitle={t('لا توجد أصناف مطابقة', 'No matching products')}
-            />
-          </Surface>
-        </>
+      {tab === 'inventory' && (
+        <InventoryWorkspacePanel
+          mode="owner"
+          branchId={selectedBranchId}
+          branches={branches}
+          inventoryEnabled={settings?.inventory_enabled ?? true}
+          allowNegativeStock={settings?.allow_negative_stock ?? false}
+          currencySymbol={overview?.currency_symbol ?? 'ج.م'}
+        />
       )}
 
       {tab === 'reports' && (
@@ -1713,6 +1375,52 @@ export function OwnerWorkspaceView({
                     />
                   </div>
                 </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gap: 10,
+                    padding: 12,
+                    borderRadius: 10,
+                    border: '1px solid var(--ids-border)',
+                    background: 'var(--ids-raised)',
+                  }}
+                >
+                  <strong style={{ fontSize: 13 }}>
+                    {t('قواعد المخزون والورديات', 'Inventory & Shift Policy')}
+                  </strong>
+                  <Switch
+                    checked={settings.inventory_enabled}
+                    label={t(
+                      'تفعيل نظام المخزون والخصم التلقائي عند البيع',
+                      'Enable Inventory Tracking & Stock Deduction',
+                    )}
+                    onChange={(v) => setSettings({ ...settings, inventory_enabled: v })}
+                  />
+                  <Switch
+                    checked={settings.allow_negative_stock}
+                    label={t(
+                      'السماح بالبيع بالسالب حتى عند نفاد المخزون',
+                      'Allow Negative Stock Sales',
+                    )}
+                    onChange={(v) => setSettings({ ...settings, allow_negative_stock: v })}
+                  />
+                  <Switch
+                    checked={settings.require_open_shift_for_sales}
+                    label={t(
+                      'منع الكاشير من البيع والتحصيل بدون وردية مفتوحة',
+                      'Require Open Shift for Cashier Sales',
+                    )}
+                    onChange={(v) => setSettings({ ...settings, require_open_shift_for_sales: v })}
+                  />
+                  <Switch
+                    checked={settings.reset_order_counter_on_shift}
+                    label={t(
+                      'بدء ترقيم الطلبات من #1 عند فتح كل وردية جديدة بعد الإغلاق',
+                      'Reset Order Counter (#1) on Each New Shift',
+                    )}
+                    onChange={(v) => setSettings({ ...settings, reset_order_counter_on_shift: v })}
+                  />
+                </div>
                 <Alert
                   tone="info"
                   title={t('تم نقل جميع إعدادات الطباعة والفواتير للكاشير', 'Print & Receipt Settings Moved to Cashier')}
@@ -1822,215 +1530,6 @@ export function OwnerWorkspaceView({
           <Alert tone="bad">
             {t(`سيتم حذف الفرع "${deleteBranchTarget.name}" نهائياً إذا لم يكن مرتبطاً بطلبات أو طاولات.`, `Delete "${deleteBranchTarget.name}" permanently if unused?`)}
           </Alert>
-        )}
-      </Dialog>
-
-      {/* Category Dialog */}
-      <Dialog
-        open={catDialogOpen}
-        onClose={() => setCatDialogOpen(false)}
-        title={editingCategory ? t('تعديل الفئة', 'Edit Category') : t('إضافة فئة جديدة', 'Add Category')}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setCatDialogOpen(false)}>
-              {t('إلغاء', 'Cancel')}
-            </Button>
-            <Button type="submit" form="owner-cat-form" variant="primary" loading={submitting}>
-              {t('حفظ', 'Save')}
-            </Button>
-          </>
-        }
-      >
-        <form id="owner-cat-form" className="own-form-grid" onSubmit={(e) => void handleSaveCategory(e)}>
-          <Input label={t('الاسم المعرف (Key)', 'Unique Key Name')} required value={catName} onChange={(e) => setCatName(e.target.value)} />
-          <div className="own-form-2">
-            <Input label={t('الاسم بالعربية', 'Arabic Name')} value={catNameAr} onChange={(e) => setCatNameAr(e.target.value)} />
-            <Input label={t('الاسم بالإنجليزية', 'English Name')} value={catNameEn} onChange={(e) => setCatNameEn(e.target.value)} />
-          </div>
-          <Input label={t('الوصف', 'Description')} value={catDesc} onChange={(e) => setCatDesc(e.target.value)} />
-          <Switch checked={catAvail} label={t('مفعلة في النظام', 'Globally Active')} onChange={setCatAvail} />
-          <div>
-            <div className="ids-label" style={{ marginBottom: 6 }}>
-              {t('نطاق الفروع (اتركه فارغاً للتفعيل في كل الفروع)', 'Branch Scope (empty = all branches)')}
-            </div>
-            <div className="own-branch-checks">
-              {branches.map((b) => (
-                <label key={b.id} className="own-branch-chip">
-                  <input
-                    type="checkbox"
-                    checked={catBranchIds.includes(b.id)}
-                    onChange={() => toggleBranchSelection(catBranchIds, b.id, setCatBranchIds)}
-                  />
-                  <span>{b.name}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        </form>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(deleteCategoryTarget)}
-        onClose={() => setDeleteCategoryTarget(null)}
-        title={t('حذف الفئة', 'Delete Category')}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDeleteCategoryTarget(null)}>
-              {t('إلغاء', 'Cancel')}
-            </Button>
-            <Button variant="danger" loading={submitting} onClick={() => void handleDeleteCategory()}>
-              {t('حذف', 'Delete')}
-            </Button>
-          </>
-        }
-      >
-        {deleteCategoryTarget && (
-          <Alert tone="bad">{t(`حذف الفئة "${deleteCategoryTarget.name}"؟`, `Delete category "${deleteCategoryTarget.name}"?`)}</Alert>
-        )}
-      </Dialog>
-
-      {/* Product Dialog */}
-      <Dialog
-        open={prodDialogOpen}
-        onClose={() => setProdDialogOpen(false)}
-        title={editingProduct ? t('تعديل الصنف المركزي', 'Edit Central Product') : t('إضافة صنف مركزي', 'Add Central Product')}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setProdDialogOpen(false)}>
-              {t('إلغاء', 'Cancel')}
-            </Button>
-            <Button type="submit" form="owner-prod-form" variant="primary" loading={submitting}>
-              {t('حفظ الصنف', 'Save Product')}
-            </Button>
-          </>
-        }
-      >
-        <form id="owner-prod-form" className="own-form-grid" onSubmit={(e) => void handleSaveProduct(e)}>
-          <Input label={t('اسم الصنف', 'Product Name')} required value={prodName} onChange={(e) => setProdName(e.target.value)} />
-          <Select
-            label={t('الفئة', 'Category')}
-            options={[
-              { value: '', label: t('غير مصنف', 'Uncategorized') },
-              ...(catalog?.categories ?? []).map((c) => ({
-                value: String(c.id),
-                label: isAr ? c.name_ar || c.name : c.name_en || c.name,
-              })),
-            ]}
-            value={prodCatId}
-            onChange={(e) => setProdCatId(e.target.value)}
-          />
-          <Input label={t('الوصف', 'Description')} value={prodDesc} onChange={(e) => setProdDesc(e.target.value)} />
-          <div className="own-form-2">
-            <Switch checked={prodAvail} label={t('مفعل في النظام', 'Globally Active')} onChange={setProdAvail} />
-            <Switch
-              checked={prodRequiresBarista}
-              label={t('يحتاج تحضير في شاشة/بون الباريستا', 'Requires Barista Prep')}
-              onChange={setProdRequiresBarista}
-            />
-          </div>
-
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span className="ids-label">{t('الأحجام والأسعار', 'Sizes & Pricing')}</span>
-              <Button
-                type="button"
-                size="compact"
-                variant="secondary"
-                icon="plus"
-                onClick={() =>
-                  setProdVariants([...prodVariants, { id: null, size: '', price: '0', cost_price: '' }])
-                }
-              >
-                {t('حجم إضافي', 'Add Size')}
-              </Button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {prodVariants.map((v, idx) => (
-                <div key={idx} className="own-variant-editor">
-                  <Input
-                    label={t('الحجم', 'Size')}
-                    required
-                    value={v.size}
-                    onChange={(e) => {
-                      const next = [...prodVariants];
-                      next[idx] = { ...v, size: e.target.value };
-                      setProdVariants(next);
-                    }}
-                  />
-                  <Input
-                    label={t('السعر', 'Price')}
-                    mono
-                    required
-                    value={v.price}
-                    onChange={(e) => {
-                      const next = [...prodVariants];
-                      next[idx] = { ...v, price: e.target.value };
-                      setProdVariants(next);
-                    }}
-                  />
-                  <Input
-                    label={t('التكلفة', 'Cost')}
-                    mono
-                    value={v.cost_price}
-                    onChange={(e) => {
-                      const next = [...prodVariants];
-                      next[idx] = { ...v, cost_price: e.target.value };
-                      setProdVariants(next);
-                    }}
-                  />
-                  {prodVariants.length > 1 && (
-                    <Button
-                      type="button"
-                      size="compact"
-                      variant="danger"
-                      icon="trash"
-                      onClick={() => setProdVariants(prodVariants.filter((_, i) => i !== idx))}
-                    >
-                      ✕
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="ids-label" style={{ marginBottom: 6 }}>
-              {t('الفروع (اتركه فارغاً للتفعيل في كل الفروع)', 'Branch Scope (empty = all)')}
-            </div>
-            <div className="own-branch-checks">
-              {branches.map((b) => (
-                <label key={b.id} className="own-branch-chip">
-                  <input
-                    type="checkbox"
-                    checked={prodBranchIds.includes(b.id)}
-                    onChange={() => toggleBranchSelection(prodBranchIds, b.id, setProdBranchIds)}
-                  />
-                  <span>{b.name}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        </form>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(deleteProductTarget)}
-        onClose={() => setDeleteProductTarget(null)}
-        title={t('حذف الصنف', 'Delete Product')}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDeleteProductTarget(null)}>
-              {t('إلغاء', 'Cancel')}
-            </Button>
-            <Button variant="danger" loading={submitting} onClick={() => void handleDeleteProduct()}>
-              {t('حذف', 'Delete')}
-            </Button>
-          </>
-        }
-      >
-        {deleteProductTarget && (
-          <Alert tone="bad">{t(`حذف الصنف "${deleteProductTarget.name}"؟`, `Delete "${deleteProductTarget.name}"?`)}</Alert>
         )}
       </Dialog>
 

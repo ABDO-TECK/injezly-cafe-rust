@@ -78,6 +78,11 @@ function buildAppWsUrl(token: string, branchId: number | null): string | null {
   return `${wsOrigin}/ws/app?${params.toString()}`;
 }
 
+const CONNECT_TIMEOUT_MS = 10_000;
+const HEARTBEAT_INTERVAL_MS = 15_000;
+const PONG_TIMEOUT_MS = 8_000;
+const MAX_RETRY_DELAY_MS = 12_000;
+
 class AppRealtimeClient {
   private socket: WebSocket | null = null;
   private token: string | null = null;
@@ -85,15 +90,20 @@ class AppRealtimeClient {
   private state: RealtimeConnectionState = 'offline';
   private disposed = true;
   private retryTimer: number | null = null;
+  private connectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
+  private pongTimer: number | null = null;
   private retryDelayMs = 1200;
   private nextRpcSeq = 1;
+  private hasConnectedBefore = false;
+  private hadDisconnectSinceOpen = false;
 
   private pendingRpc = new Map<string, PendingRpc>();
   private eventListeners = new Set<(ev: RealtimeBranchEvent) => void>();
   private stateListeners = new Set<(st: RealtimeConnectionState) => void>();
   private readyResolvers = new Set<() => void>();
   private ipcEventBound = false;
+  private lifecycleBound = false;
 
   private ensureIpcEventListener() {
     if (this.ipcEventBound || typeof window === 'undefined') return;
@@ -115,6 +125,49 @@ class AppRealtimeClient {
       }
       this.eventListeners.forEach((listener) => listener(ev));
     });
+  }
+
+  private ensureLifecycleListeners() {
+    if (this.lifecycleBound || typeof window === 'undefined') return;
+    this.lifecycleBound = true;
+
+    const handleWakeOrOnline = () => {
+      if (this.disposed || !this.token) return;
+      if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+        // Probe potentially half-open socket immediately on focus/online/wake
+        this.sendHeartbeatPing(this.socket);
+        return;
+      }
+      if (!this.socket || this.socket.readyState >= WebSocket.CLOSING) {
+        this.retryDelayMs = 1200;
+        if (this.retryTimer !== null) {
+          window.clearTimeout(this.retryTimer);
+          this.retryTimer = null;
+        }
+        this.openSocket();
+      }
+    };
+
+    window.addEventListener('online', handleWakeOrOnline);
+    window.addEventListener('focus', handleWakeOrOnline);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          handleWakeOrOnline();
+        }
+      });
+    }
+  }
+
+  forceReconnect() {
+    if (!this.token) return;
+    this.disposed = false;
+    this.retryDelayMs = 1200;
+    this.teardownSocket(false);
+    this.ensureIpcEventListener();
+    this.ensureLifecycleListeners();
+    this.setState('reconnecting');
+    this.openSocket();
   }
 
   getState(): RealtimeConnectionState {
@@ -184,8 +237,11 @@ class AppRealtimeClient {
     this.disposed = false;
     this.retryDelayMs = 1200;
     this.ensureIpcEventListener();
+    this.ensureLifecycleListeners();
     if (isIpcTransportActive() && !hasCustomApiBaseUrl()) {
       this.setState('live');
+    } else {
+      this.setState('reconnecting');
     }
     this.openSocket();
   }
@@ -201,6 +257,8 @@ class AppRealtimeClient {
   disconnect() {
     this.token = null;
     this.branchId = null;
+    this.hasConnectedBefore = false;
+    this.hadDisconnectSinceOpen = false;
     this.teardownSocket(true);
     this.setState('offline');
   }
@@ -210,9 +268,53 @@ class AppRealtimeClient {
       window.clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
+    if (this.connectTimer !== null) {
+      window.clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.pongTimer !== null) {
+      window.clearTimeout(this.pongTimer);
+      this.pongTimer = null;
+    }
+  }
+
+  private clearPongTimer() {
+    if (this.pongTimer !== null) {
+      window.clearTimeout(this.pongTimer);
+      this.pongTimer = null;
+    }
+  }
+
+  private sendHeartbeatPing(ws: WebSocket) {
+    if (this.disposed || this.socket !== ws || ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    try {
+      ws.send(JSON.stringify({ type: 'ping' }));
+      if (this.pongTimer === null) {
+        this.pongTimer = window.setTimeout(() => {
+          this.pongTimer = null;
+          if (this.socket === ws && !this.disposed) {
+            this.hadDisconnectSinceOpen = true;
+            try {
+              ws.close();
+            } catch {
+              // ignore close error
+            }
+          }
+        }, PONG_TIMEOUT_MS);
+      }
+    } catch {
+      this.hadDisconnectSinceOpen = true;
+      try {
+        ws.close();
+      } catch {
+        // ignore close error
+      }
     }
   }
 
@@ -244,14 +346,24 @@ class AppRealtimeClient {
   private scheduleReconnect() {
     if (this.disposed || !this.token) return;
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    const delay = isIpcTransportActive() && !hasCustomApiBaseUrl()
+      ? Math.max(4000, this.retryDelayMs)
+      : this.retryDelayMs;
     this.retryTimer = window.setTimeout(() => {
-      this.retryDelayMs = Math.min(8000, Math.round(this.retryDelayMs * 1.5));
+      this.retryTimer = null;
+      this.retryDelayMs = Math.min(MAX_RETRY_DELAY_MS, Math.round(this.retryDelayMs * 1.5));
       this.openSocket();
-    }, this.retryDelayMs);
+    }, delay);
   }
 
   private openSocket() {
     if (this.disposed || !this.token) return;
+    if (
+      this.socket &&
+      (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
     const url = buildAppWsUrl(this.token, this.branchId);
     if (!url) {
       this.setState('offline');
@@ -262,31 +374,68 @@ class AppRealtimeClient {
     try {
       ws = new WebSocket(url);
     } catch {
-      this.setState('reconnecting');
+      if (isIpcTransportActive() && !hasCustomApiBaseUrl()) {
+        this.setState('live');
+      } else {
+        this.setState('reconnecting');
+      }
       this.scheduleReconnect();
       return;
     }
 
     this.socket = ws;
 
+    if (this.connectTimer !== null) window.clearTimeout(this.connectTimer);
+    this.connectTimer = window.setTimeout(() => {
+      this.connectTimer = null;
+      if (this.socket === ws && ws.readyState === WebSocket.CONNECTING && !this.disposed) {
+        this.hadDisconnectSinceOpen = true;
+        try {
+          ws.close();
+        } catch {
+          // ignore close error
+        }
+      }
+    }, CONNECT_TIMEOUT_MS);
+
     ws.onopen = () => {
       if (this.disposed || this.socket !== ws) return;
+      if (this.connectTimer !== null) {
+        window.clearTimeout(this.connectTimer);
+        this.connectTimer = null;
+      }
+      const isReconnect = this.hasConnectedBefore && this.hadDisconnectSinceOpen;
+      this.hasConnectedBefore = true;
+      this.hadDisconnectSinceOpen = false;
       this.retryDelayMs = 1200;
       this.setState('live');
       this.flushReady();
 
+      if (isReconnect) {
+        const synthetic: RealtimeBranchEvent = {
+          event: 'ws_reconnected',
+          branch_id: this.branchId ?? 0,
+          entity_id: 0,
+          status: 'live',
+          timestamp: new Date().toISOString(),
+        };
+        this.eventListeners.forEach((listener) => listener(synthetic));
+      }
+
       if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = window.setInterval(() => {
-        if (this.socket === ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ping' }));
-        }
-      }, 25_000);
+        this.sendHeartbeatPing(ws);
+      }, HEARTBEAT_INTERVAL_MS);
     };
 
     ws.onmessage = (msg) => {
       if (this.disposed || this.socket !== ws) return;
+      this.clearPongTimer();
       try {
         const frame = JSON.parse(String(msg.data)) as WsIncomingFrame;
+        if (frame.type === 'pong') {
+          return;
+        }
         if (frame.type === 'rpc_res') {
           const pending = this.pendingRpc.get(frame.id);
           if (pending) {
@@ -320,6 +469,9 @@ class AppRealtimeClient {
       if (this.socket !== ws) return;
       this.socket = null;
       this.clearTimers();
+      if (this.hasConnectedBefore) {
+        this.hadDisconnectSinceOpen = true;
+      }
       this.rejectAllPending(
         new WsTransportError('disconnected_inflight', 'انقطع اتصال WebSocket أثناء معالجة الطلب'),
       );
@@ -327,6 +479,7 @@ class AppRealtimeClient {
         this.setState('offline');
       } else if (isIpcTransportActive() && !hasCustomApiBaseUrl()) {
         this.setState('live');
+        this.scheduleReconnect();
       } else {
         this.setState('reconnecting');
         this.scheduleReconnect();
@@ -335,7 +488,14 @@ class AppRealtimeClient {
 
     ws.onerror = () => {
       if (this.socket === ws) {
-        ws.close();
+        if (this.hasConnectedBefore) {
+          this.hadDisconnectSinceOpen = true;
+        }
+        try {
+          ws.close();
+        } catch {
+          // ignore close error
+        }
       }
     };
   }
@@ -460,7 +620,7 @@ export function useRealtimeReload(
     let timer: number | null = null;
 
     const unsub = appRealtime.subscribeEvents((ev) => {
-      if (!shouldRef.current(ev)) return;
+      if (ev.event !== 'ws_reconnected' && !shouldRef.current(ev)) return;
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = null;

@@ -164,7 +164,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -172,6 +172,14 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     let owner_token = login_as(&state, "admin", "admin123", "10.0.10.1").await;
     let mgr_token = login_as(&state, "stage10_mgr", "mgrPass#10", "10.0.10.2").await;
     let cashier_token = login_as(&state, "stage10_cashier", "cashPass#10", "10.0.10.3").await;
+    let _ = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/shifts/open",
+        &cashier_token,
+        Some(json!({ "opening_cash": "0" })),
+    )
+    .await;
     let waiter_token = login_as(&state, "stage10_waiter", "waitPass#10", "10.0.10.4").await;
     let kitchen_token = login_as(&state, "stage10_kitchen", "kitchPass#10", "10.0.10.5").await;
 

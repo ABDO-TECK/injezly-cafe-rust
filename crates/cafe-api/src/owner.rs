@@ -8,6 +8,17 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::log_activity;
+use cafe_db::manager_repo::{
+    adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
+    create_material as db_create_material, delete_material as db_delete_material,
+    list_material_history, list_materials_with_stock, list_owner_inventory,
+    list_owner_inventory_history, transfer_material_stock as db_transfer_material_stock,
+    transfer_variant_stock as db_transfer_variant_stock,
+    update_inventory_item_meta as db_update_inventory_item_meta,
+    update_material as db_update_material, AdjustInventoryInput, AdjustMaterialStockInput,
+    InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow, MaterialHistoryRow,
+    MaterialStockRow, MaterialUpsertInput,
+};
 use cafe_db::owner_repo::{
     build_logical_snapshot_json, create_branch as db_create_branch,
     create_category as db_create_category, create_owner_user as db_create_owner_user,
@@ -212,6 +223,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_false() -> bool {
+    false
+}
+
+fn default_piece_unit() -> String {
+    "piece".to_string()
+}
+
 pub async fn post_create_category(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
@@ -306,6 +325,14 @@ pub struct ProductPayload {
     pub availability: bool,
     #[serde(default = "default_true")]
     pub requires_barista: bool,
+    #[serde(default = "default_piece_unit")]
+    pub stock_unit: String,
+    #[serde(default = "default_true")]
+    pub track_inventory: bool,
+    #[serde(default = "default_false")]
+    pub sell_by_weight: bool,
+    #[serde(default = "default_false")]
+    pub shared_product_stock: bool,
     #[serde(default)]
     pub branch_ids: Vec<i64>,
     #[serde(default)]
@@ -330,6 +357,10 @@ pub async fn post_create_product(
             use_variants: payload.use_variants,
             availability: payload.availability,
             requires_barista: payload.requires_barista,
+            stock_unit: payload.stock_unit,
+            track_inventory: payload.track_inventory,
+            sell_by_weight: payload.sell_by_weight,
+            shared_product_stock: payload.shared_product_stock,
             branch_ids: payload.branch_ids,
             variants: payload.variants,
         },
@@ -365,6 +396,10 @@ pub async fn post_update_product(
             use_variants: payload.use_variants,
             availability: payload.availability,
             requires_barista: payload.requires_barista,
+            stock_unit: payload.stock_unit,
+            track_inventory: payload.track_inventory,
+            sell_by_weight: payload.sell_by_weight,
+            shared_product_stock: payload.shared_product_stock,
             branch_ids: payload.branch_ids,
             variants: payload.variants,
         },
@@ -999,4 +1034,420 @@ pub async fn post_delete_backup(
         success: true,
         id: backup_id,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct OwnerHistoryQuery {
+    pub branch_id: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerAdjustInventoryRequest {
+    pub branch_id: i64,
+    pub variant_id: i64,
+    pub mode: InventoryAdjustMode,
+    pub amount: Decimal,
+    #[serde(default)]
+    pub unit_cost: Option<Decimal>,
+    #[serde(default)]
+    pub min_stock_level: Option<Decimal>,
+    pub notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerInventoryMetaRequest {
+    pub branch_id: i64,
+    pub variant_id: i64,
+    pub unit: Option<String>,
+    pub min_stock_level: Option<Decimal>,
+    pub cost_per_unit: Option<Decimal>,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerTransferInventoryRequest {
+    pub from_branch_id: i64,
+    pub to_branch_id: i64,
+    pub variant_id: i64,
+    pub amount: Decimal,
+    pub notes: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct OwnerInventoryTransferResponse {
+    pub from: InventoryItemRow,
+    pub to: InventoryItemRow,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerMaterialRequest {
+    pub branch_id: Option<i64>,
+    pub name: String,
+    pub sku: Option<String>,
+    pub category: Option<String>,
+    #[serde(default = "default_piece_unit")]
+    pub unit: String,
+    #[serde(default)]
+    pub cost_per_unit: Decimal,
+    #[serde(default)]
+    pub min_stock_level: Decimal,
+    #[serde(default)]
+    pub initial_quantity: Decimal,
+    #[serde(default = "default_true")]
+    pub is_active: bool,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerAdjustMaterialRequest {
+    pub branch_id: i64,
+    pub material_id: i64,
+    pub mode: InventoryAdjustMode,
+    pub amount: Decimal,
+    pub unit_cost: Option<Decimal>,
+    pub notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerTransferMaterialRequest {
+    pub from_branch_id: i64,
+    pub to_branch_id: i64,
+    pub material_id: i64,
+    pub amount: Decimal,
+    pub notes: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct OwnerMaterialTransferResponse {
+    pub from: MaterialStockRow,
+    pub to: MaterialStockRow,
+}
+
+pub async fn get_inventory(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<Vec<InventoryItemRow>>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    Ok(Json(list_owner_inventory(pool, query.branch_id).await?))
+}
+
+pub async fn get_inventory_history(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<OwnerHistoryQuery>,
+) -> Result<Json<Vec<InventoryHistoryRow>>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    Ok(Json(
+        list_owner_inventory_history(pool, query.branch_id, query.limit.unwrap_or(60)).await?,
+    ))
+}
+
+pub async fn post_adjust_inventory(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OwnerAdjustInventoryRequest>,
+) -> Result<Json<InventoryItemRow>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let updated = db_adjust_inventory(
+        pool,
+        AdjustInventoryInput {
+            branch_id: payload.branch_id,
+            user_id: auth.0.id,
+            variant_id: payload.variant_id,
+            mode: payload.mode,
+            amount: payload.amount,
+            unit_cost: payload.unit_cost,
+            min_stock_level: payload.min_stock_level,
+            notes: payload.notes,
+        },
+    )
+    .await?;
+    let details = format!(
+        "تعديل مخزون (المالك) فرع #{}: {} ({}) -> {}",
+        payload.branch_id, updated.product_name, updated.size, updated.quantity
+    );
+    let _ = log_activity(pool, auth.0.id, "تعديل مخزون من المالك", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            payload.branch_id,
+            "inventory_updated",
+            updated.variant_id,
+            Some("adjusted"),
+        )
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_update_inventory_meta(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OwnerInventoryMetaRequest>,
+) -> Result<Json<InventoryItemRow>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let updated = db_update_inventory_item_meta(
+        pool,
+        payload.branch_id,
+        payload.variant_id,
+        payload.unit.as_deref(),
+        payload.min_stock_level,
+        payload.cost_per_unit,
+    )
+    .await?;
+    let details = format!(
+        "تحديث إعدادات مخزون (المالك) فرع #{}: {} ({})",
+        payload.branch_id, updated.product_name, updated.size
+    );
+    let _ = log_activity(pool, auth.0.id, "تحديث بيانات مخزون", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            payload.branch_id,
+            "inventory_updated",
+            updated.variant_id,
+            Some("meta"),
+        )
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_transfer_inventory(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OwnerTransferInventoryRequest>,
+) -> Result<Json<OwnerInventoryTransferResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let (from, to) = db_transfer_variant_stock(
+        pool,
+        auth.0.id,
+        payload.from_branch_id,
+        payload.to_branch_id,
+        payload.variant_id,
+        payload.amount,
+        payload.notes.as_deref(),
+    )
+    .await?;
+    let details = format!(
+        "تحويل {} ({}) من فرع #{} إلى فرع #{} بكمية {}",
+        from.product_name, from.size, payload.from_branch_id, payload.to_branch_id, payload.amount
+    );
+    let _ = log_activity(pool, auth.0.id, "تحويل مخزون بين الفروع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            payload.from_branch_id,
+            "inventory_updated",
+            payload.variant_id,
+            Some("transfer_out"),
+        )
+        .await;
+    state
+        .realtime
+        .publish(
+            payload.to_branch_id,
+            "inventory_updated",
+            payload.variant_id,
+            Some("transfer_in"),
+        )
+        .await;
+    Ok(Json(OwnerInventoryTransferResponse { from, to }))
+}
+
+pub async fn get_materials(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<Vec<MaterialStockRow>>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    Ok(Json(list_materials_with_stock(pool, query.branch_id).await?))
+}
+
+pub async fn post_create_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OwnerMaterialRequest>,
+) -> Result<(StatusCode, Json<MaterialStockRow>), ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let created = db_create_material(
+        pool,
+        payload.branch_id,
+        auth.0.id,
+        MaterialUpsertInput {
+            name: payload.name,
+            sku: payload.sku,
+            category: payload.category,
+            unit: payload.unit,
+            cost_per_unit: payload.cost_per_unit,
+            min_stock_level: payload.min_stock_level,
+            initial_quantity: payload.initial_quantity,
+            is_active: payload.is_active,
+        },
+    )
+    .await?;
+    let details = format!("إضافة مادة خام: {}", created.name);
+    let _ = log_activity(pool, auth.0.id, "إضافة مادة خام", Some(&details), None).await;
+    if let Some(bid) = payload.branch_id {
+        state
+            .realtime
+            .publish(bid, "inventory_updated", created.material_id, Some("material_created"))
+            .await;
+    } else {
+        state
+            .realtime
+            .publish_global("inventory_updated", created.material_id, Some("material_created"))
+            .await;
+    }
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn post_update_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(material_id): Path<i64>,
+    Json(payload): Json<OwnerMaterialRequest>,
+) -> Result<Json<MaterialStockRow>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let updated = db_update_material(
+        pool,
+        None,
+        material_id,
+        MaterialUpsertInput {
+            name: payload.name,
+            sku: payload.sku,
+            category: payload.category,
+            unit: payload.unit,
+            cost_per_unit: payload.cost_per_unit,
+            min_stock_level: payload.min_stock_level,
+            initial_quantity: payload.initial_quantity,
+            is_active: payload.is_active,
+        },
+    )
+    .await?;
+    let details = format!("تحديث مادة خام #{material_id}: {}", updated.name);
+    let _ = log_activity(pool, auth.0.id, "تحديث مادة خام", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("inventory_updated", material_id, Some("material_updated"))
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn post_delete_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(material_id): Path<i64>,
+) -> Result<Json<OwnerActionResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let name = db_delete_material(pool, None, material_id).await?;
+    let details = format!("حذف مادة خام: {name}");
+    let _ = log_activity(pool, auth.0.id, "حذف مادة خام", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("inventory_updated", material_id, Some("material_deleted"))
+        .await;
+    Ok(Json(OwnerActionResponse {
+        success: true,
+        id: material_id,
+    }))
+}
+
+pub async fn post_adjust_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OwnerAdjustMaterialRequest>,
+) -> Result<Json<MaterialStockRow>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let updated = db_adjust_material_stock(
+        pool,
+        AdjustMaterialStockInput {
+            branch_id: payload.branch_id,
+            user_id: auth.0.id,
+            material_id: payload.material_id,
+            mode: payload.mode,
+            amount: payload.amount,
+            unit_cost: payload.unit_cost,
+            notes: payload.notes,
+        },
+    )
+    .await?;
+    let details = format!(
+        "تعديل رصيد مادة خام {} فرع #{}: {} ({})",
+        updated.name, payload.branch_id, updated.quantity, updated.unit
+    );
+    let _ = log_activity(pool, auth.0.id, "تعديل مخزون مادة خام", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            payload.branch_id,
+            "inventory_updated",
+            updated.material_id,
+            Some("material_adjusted"),
+        )
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn get_material_history(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<OwnerHistoryQuery>,
+) -> Result<Json<Vec<MaterialHistoryRow>>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    Ok(Json(
+        list_material_history(pool, query.branch_id, query.limit.unwrap_or(60)).await?,
+    ))
+}
+
+pub async fn post_transfer_material(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<OwnerTransferMaterialRequest>,
+) -> Result<Json<OwnerMaterialTransferResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let (from, to) = db_transfer_material_stock(
+        pool,
+        auth.0.id,
+        payload.from_branch_id,
+        payload.to_branch_id,
+        payload.material_id,
+        payload.amount,
+        payload.notes.as_deref(),
+    )
+    .await?;
+    let details = format!(
+        "تحويل مادة خام {} من فرع #{} إلى فرع #{} بكمية {} {}",
+        from.name, payload.from_branch_id, payload.to_branch_id, payload.amount, from.unit
+    );
+    let _ = log_activity(pool, auth.0.id, "تحويل مواد خام بين الفروع", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            payload.from_branch_id,
+            "inventory_updated",
+            payload.material_id,
+            Some("transfer_out"),
+        )
+        .await;
+    state
+        .realtime
+        .publish(
+            payload.to_branch_id,
+            "inventory_updated",
+            payload.material_id,
+            Some("transfer_in"),
+        )
+        .await;
+    Ok(Json(OwnerMaterialTransferResponse { from, to }))
 }

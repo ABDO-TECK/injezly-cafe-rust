@@ -962,6 +962,8 @@ async fn build_receipt_document_from_db(
         service_charge: receipt.invoice.service_charge,
         service_charge_rate: receipt.invoice.service_charge_rate,
         final_amount: receipt.invoice.final_amount,
+        amount_paid: Some(receipt.invoice.amount_paid),
+        change_amount: Some(receipt.invoice.change_amount),
         currency_symbol: receipt.currency_symbol,
         receipt_footer: receipt.receipt_footer,
         qr_code_url: qr_url,

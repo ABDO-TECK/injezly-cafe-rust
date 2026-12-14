@@ -136,7 +136,7 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -144,6 +144,14 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
     let owner_token = login_as(&state, "admin", "admin123", "10.0.12.1").await;
     let mgr_token = login_as(&state, "stage12_mgr", "mgrPass#12", "10.0.12.2").await;
     let cashier_token = login_as(&state, "stage12_cashier", "cashPass#12", "10.0.12.3").await;
+    let _ = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/shifts/open",
+        &cashier_token,
+        Some(json!({ "opening_cash": "0" })),
+    )
+    .await;
     let waiter_token = login_as(&state, "stage12_waiter", "waitPass#12", "10.0.12.4").await;
     let barista_token = login_as(&state, "stage12_barista", "barPass#12", "10.0.12.5").await;
 

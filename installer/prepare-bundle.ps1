@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.2.0-beta.18",
+    [string]$Version = "0.2.0-beta.19",
     [string]$PgZipCachePath = "",
     [string]$VcRedistCachePath = ""
 )

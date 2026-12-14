@@ -246,16 +246,32 @@ pub enum InventoryChangeType {
     Add,
     Remove,
     Order,
+    Waste,
+    Audit,
+    TransferIn,
+    TransferOut,
 }
 
 impl InventoryChangeType {
-    pub const ALL: [Self; 3] = [Self::Add, Self::Remove, Self::Order];
+    pub const ALL: [Self; 7] = [
+        Self::Add,
+        Self::Remove,
+        Self::Order,
+        Self::Waste,
+        Self::Audit,
+        Self::TransferIn,
+        Self::TransferOut,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Add => "add",
             Self::Remove => "remove",
             Self::Order => "order",
+            Self::Waste => "waste",
+            Self::Audit => "audit",
+            Self::TransferIn => "transfer_in",
+            Self::TransferOut => "transfer_out",
         }
     }
 }
@@ -279,7 +295,7 @@ mod tests {
         assert_eq!(TableStatus::ALL.len(), 3);
         assert_eq!(TableRequestStatus::ALL.len(), 3);
         assert_eq!(ReservationStatus::ALL.len(), 4);
-        assert_eq!(InventoryChangeType::ALL.len(), 3);
+        assert_eq!(InventoryChangeType::ALL.len(), 7);
     }
 
     #[test]

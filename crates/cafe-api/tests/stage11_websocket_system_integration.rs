@@ -130,7 +130,7 @@ async fn stage11_full_system_websocket_rpc_and_realtime_sync() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.18",
+        "0.2.0-beta.19",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -138,6 +138,18 @@ async fn stage11_full_system_websocket_rpc_and_realtime_sync() {
 
     let owner_token = login_as(&state, "admin", "admin123", "10.0.11.1").await;
     let cashier_token = login_as(&state, "stage11_cashier", "cashPass#11", "10.0.11.2").await;
+    let _ = build_router(state.clone(), None)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/pos/shifts/open")
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {cashier_token}"))
+                .body(Body::from(json!({ "opening_cash": "0" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     let waiter_token = login_as(&state, "stage11_waiter", "waitPass#11", "10.0.11.3").await;
     let barista_token = login_as(&state, "stage11_barista", "barPass#11", "10.0.11.4").await;
 
