@@ -6,6 +6,10 @@ pub enum ClockStatus {
     RolledBack { last_valid: i64, current: i64 },
 }
 
+/// Allowed backwards drift (seconds) before treating the clock as rolled back.
+/// Absorbs concurrent-request races, NTP corrections after sleep/resume, and RTC drift.
+pub const CLOCK_ROLLBACK_TOLERANCE_SECS: i64 = 300;
+
 pub async fn validate_and_update_monotonic_clock(
     pool: &PgPool,
     now_unix: i64,
@@ -18,7 +22,7 @@ pub async fn validate_and_update_monotonic_clock(
 
     if let Some(raw) = existing {
         if let Ok(last_valid) = raw.trim().parse::<i64>() {
-            if now_unix < last_valid {
+            if now_unix.saturating_add(CLOCK_ROLLBACK_TOLERANCE_SECS) < last_valid {
                 return Ok(ClockStatus::RolledBack {
                     last_valid,
                     current: now_unix,
@@ -31,7 +35,10 @@ pub async fn validate_and_update_monotonic_clock(
         "INSERT INTO system_settings (setting_key, setting_value, setting_description)
          VALUES ('last_valid_time', $1, 'آخر وقت صالح للنظام')
          ON CONFLICT (setting_key)
-         DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+         DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()
+         WHERE (CASE WHEN system_settings.setting_value ~ '^[0-9]{1,18}$'
+                     THEN system_settings.setting_value::BIGINT ELSE 0 END)
+               < EXCLUDED.setting_value::BIGINT",
     )
     .bind(now_unix.to_string())
     .execute(pool)

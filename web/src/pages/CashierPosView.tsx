@@ -268,27 +268,36 @@ export function CashierPosView({
 
   const [customerSuggestions, setCustomerSuggestions] = useState<DeliveryCustomerSuggestion[]>([]);
   const custSearchTimeoutRef = useRef<number | null>(null);
+  const catalogReqSeqRef = useRef(0);
+  const ordersReqSeqRef = useRef(0);
+  const shiftReqSeqRef = useRef(0);
 
   const loadCatalog = useCallback(async () => {
     if (!branchId) return;
+    const seq = ++catalogReqSeqRef.current;
     setCatalogLoading(true);
     setCatalogError(null);
     try {
       const data = await apiClient.getPosCatalog(branchId);
+      if (seq !== catalogReqSeqRef.current) return;
       setCatalog(data);
       setSelectedTableId((prev) => {
         if (prev && data.tables.some((tb) => tb.id === prev)) return prev;
         return data.tables.find((tb) => tb.status === 'available')?.id ?? data.tables[0]?.id ?? null;
       });
     } catch (err) {
+      if (seq !== catalogReqSeqRef.current) return;
       setCatalogError(err instanceof ApiError ? err.message : t('تعذر تحميل القائمة', 'Failed to load catalog'));
     } finally {
-      setCatalogLoading(false);
+      if (seq === catalogReqSeqRef.current) {
+        setCatalogLoading(false);
+      }
     }
   }, [branchId, t]);
 
   const loadOrdersAndInvoices = useCallback(async () => {
     if (!branchId) return;
+    const seq = ++ordersReqSeqRef.current;
     setOrdersLoading(true);
     try {
       const [ordList, invList, drvList] = await Promise.all([
@@ -296,15 +305,19 @@ export function CashierPosView({
         apiClient.listPosInvoices(branchId),
         apiClient.listDeliveryDrivers(branchId).catch(() => [] as DeliveryDriverRecord[]),
       ]);
+      if (seq !== ordersReqSeqRef.current) return;
       setOrders(ordList);
       setInvoices(invList);
       setDriversList(drvList);
     } catch (err) {
+      if (seq !== ordersReqSeqRef.current) return;
       if (err instanceof ApiError) {
         pushToast(err.message, 'bad');
       }
     } finally {
-      setOrdersLoading(false);
+      if (seq === ordersReqSeqRef.current) {
+        setOrdersLoading(false);
+      }
     }
   }, [branchId, pushToast]);
 
@@ -324,6 +337,7 @@ export function CashierPosView({
 
   const loadShiftSummary = useCallback(async () => {
     if (!branchId) return;
+    const seq = ++shiftReqSeqRef.current;
     setShiftLoading(true);
     try {
       const [activePayload, history, printers] = await Promise.all([
@@ -331,15 +345,19 @@ export function CashierPosView({
         apiClient.listShifts(branchId, 40),
         userRole === 'cashier' ? apiClient.getPrinters(branchId).catch(() => [] as PrinterRecord[]) : Promise.resolve([] as PrinterRecord[]),
       ]);
+      if (seq !== shiftReqSeqRef.current) return;
       setActiveShiftData(activePayload);
       setShiftsHistory(history);
       setBranchPrinters(printers);
     } catch (err) {
+      if (seq !== shiftReqSeqRef.current) return;
       if (err instanceof ApiError) {
         pushToast(err.message, 'bad');
       }
     } finally {
-      setShiftLoading(false);
+      if (seq === shiftReqSeqRef.current) {
+        setShiftLoading(false);
+      }
     }
   }, [branchId, pushToast, userRole]);
 
@@ -924,7 +942,7 @@ export function CashierPosView({
     return round2(tendered - paymentDueTotal);
   }, [cashTendered, paymentDueTotal]);
 
-  function resetCartState() {
+  const resetCartState = useCallback(() => {
     setCart([]);
     setEditingOrder(null);
     setExpandedItemNotes({});
@@ -946,7 +964,35 @@ export function CashierPosView({
         // ignore storage errors
       }
     }
-  }
+  }, [branchId]);
+
+  useEffect(() => {
+    if (payingOrderTarget) {
+      const latest = orders.find((o) => o.id === payingOrderTarget.id);
+      if (
+        latest &&
+        (latest.payment_status === 'paid' ||
+          latest.status === 'completed' ||
+          latest.status === 'cancelled')
+      ) {
+        setPaymentDialogOpen(false);
+        setPayingOrderTarget(null);
+        pushToast(t('تم سداد هذا الطلب أو إغلاقه بالفعل', 'This order was already settled'), 'info');
+      }
+    }
+    if (editingOrder) {
+      const latestEditing = orders.find((o) => o.id === editingOrder.id);
+      if (
+        latestEditing &&
+        (latestEditing.payment_status === 'paid' ||
+          latestEditing.status === 'completed' ||
+          latestEditing.status === 'cancelled')
+      ) {
+        resetCartState();
+        pushToast(t('تم سداد هذا الطلب أو إغلاقه بالفعل', 'This order was already settled'), 'info');
+      }
+    }
+  }, [orders, payingOrderTarget, editingOrder, resetCartState, pushToast, t]);
 
   function triggerCustomerSearch(queryText: string) {
     if (!branchId) return;
@@ -1109,6 +1155,9 @@ export function CashierPosView({
       setLastIssuedReceipt(issued);
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('فشل تحصيل الفاتورة', 'Payment failed'), 'bad');
+      if (err instanceof ApiError && err.status === 409 && payingOrderTarget) {
+        void loadOrdersAndInvoices();
+      }
     } finally {
       setSubmitting(false);
     }

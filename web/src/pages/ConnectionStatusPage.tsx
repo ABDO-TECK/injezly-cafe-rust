@@ -433,7 +433,7 @@ export function ConnectionStatusPage() {
 
           <footer className="ids-auth-footer">
             <span>Injezly Cafe POS</span>
-            <span className="ids-num">v0.2.0-beta.21</span>
+            <span className="ids-num">v0.2.0-beta.22</span>
           </footer>
         </section>
       </main>

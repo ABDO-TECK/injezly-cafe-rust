@@ -10,6 +10,7 @@ use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
+    bulk_link_material_to_variants as db_bulk_link_material_to_variants,
     create_branch_category as db_create_branch_category,
     create_branch_product as db_create_branch_product,
     create_branch_staff as db_create_branch_staff, create_branch_table as db_create_branch_table,
@@ -26,9 +27,10 @@ use cafe_db::manager_repo::{
     update_branch_staff as db_update_branch_staff, update_branch_table as db_update_branch_table,
     update_inventory_item_meta as db_update_inventory_item_meta,
     update_material as db_update_material, AdjustInventoryInput, AdjustMaterialStockInput,
-    BranchAvailabilityCatalog, BranchOverview, BranchTableUpsertInput, CreateBranchStaffInput,
-    InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow, MaterialHistoryRow,
-    MaterialStockRow, MaterialUpsertInput, StaffMemberRow, UpdateBranchStaffInput,
+    BranchAvailabilityCatalog, BranchOverview, BranchTableUpsertInput, BulkLinkMaterialInput,
+    BulkLinkMaterialResult, CreateBranchStaffInput, InventoryAdjustMode, InventoryHistoryRow,
+    InventoryItemRow, MaterialHistoryRow, MaterialStockRow, MaterialUpsertInput, StaffMemberRow,
+    UpdateBranchStaffInput,
 };
 use cafe_db::modifier_repo::{
     create_modifier_group as db_create_modifier_group,
@@ -350,6 +352,52 @@ pub async fn post_delete_material(
         success: true,
         id: material_id,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct ManagerLinkMaterialRequest {
+    #[serde(default)]
+    pub branch_id: Option<i64>,
+    #[serde(flatten)]
+    pub link: BulkLinkMaterialInput,
+}
+
+pub async fn post_link_material_variants(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(material_id): Path<i64>,
+    Json(payload): Json<ManagerLinkMaterialRequest>,
+) -> Result<Json<BulkLinkMaterialResult>, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let result =
+        db_bulk_link_material_to_variants(pool, Some(branch_id), material_id, payload.link)
+            .await?;
+    let details = format!(
+        "ربط مادة خام بأصناف: {} (الوضع: {}، عدد الأصناف: {})",
+        result.material_name, result.mode, result.affected_variants
+    );
+    let _ = log_activity(pool, auth.0.id, "ربط مادة خام بأصناف", Some(&details), None).await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "inventory_updated",
+            material_id,
+            Some("material_linked"),
+        )
+        .await;
+    state
+        .realtime
+        .publish(
+            branch_id,
+            "catalog_updated",
+            material_id,
+            Some("material_linked"),
+        )
+        .await;
+    Ok(Json(result))
 }
 
 pub async fn post_adjust_material(

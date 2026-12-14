@@ -1465,6 +1465,12 @@ export function CatalogManagerPanel({
                           'For ready items (pack/bottle), weight sales (kg), or shared bulk stock deducted per size.',
                         )}
                       </p>
+                      <Alert tone="info">
+                        {t(
+                          'إذا كان هناك مستلزم يشترك فيه أكثر من صنف (مثل الكوب الورقي)، لا تكتب رصيده هنا لكل صنف؛ أضفه مرة واحدة كمادة خام من «المخزون ← المواد الخام» ثم اربطه بالأصناف، أو اختر «مكونات خام (وصفة)» وأضفه كمكوّن بكمية 1 قطعة.',
+                          'If multiple items share one consumable (such as a paper cup), do not enter its stock here for every product; create it once under Inventory -> Raw Materials and link it to items, or switch to Ingredients (Recipe) and add 1 piece.',
+                        )}
+                      </Alert>
                       <Select
                         label={t('وحدة تخزين الصنف في المخزون', 'Inventory Storage Unit')}
                         value={prodStockUnit}
@@ -1572,6 +1578,12 @@ export function CatalogManagerPanel({
                         {t(
                           'مثال (فلات وايت): أضف 18 جم بُن + 180 مل حليب. يخصم النظام المواد الخام تلقائياً ويحسب لك كم كوب متاح للبيع.',
                           'Example (Flat White): add 18g beans + 180ml milk. Stock and available cups calculate automatically.',
+                        )}
+                      </p>
+                      <p className="ids-muted" style={{ margin: 0, fontSize: 12 }}>
+                        {t(
+                          'يمكنك إضافة المستلزمات المشتركة مثل الكوب الورقي كمكوّن بكمية 1 قطعة لكل بيعة، وسيُخصم من رصيد واحد مشترك بين جميع الأصناف.',
+                          'You can also add shared consumables like a paper cup as a 1-piece ingredient per sale so it deducts from one shared pool across all products.',
                         )}
                       </p>
 

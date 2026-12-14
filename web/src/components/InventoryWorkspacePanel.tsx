@@ -25,7 +25,7 @@ import {
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
-import { formatQty, MEASUREMENT_UNITS, unitShortLabel } from '../lib/units';
+import { compatibleUnits, formatQty, MEASUREMENT_UNITS, unitShortLabel } from '../lib/units';
 
 export interface InventoryWorkspacePanelProps {
   mode: 'owner' | 'manager';
@@ -126,6 +126,15 @@ export function InventoryWorkspacePanel({
   const [transferMatAmount, setTransferMatAmount] = useState('1');
   const [transferMatNotes, setTransferMatNotes] = useState('');
   const [savingMatTransfer, setSavingMatTransfer] = useState(false);
+
+  // Bulk Link Material to Variants Dialog
+  const [linkMatTarget, setLinkMatTarget] = useState<MaterialStockItem | null>(null);
+  const [linkMode, setLinkMode] = useState<'link' | 'unlink'>('link');
+  const [linkQty, setLinkQty] = useState('1');
+  const [linkUnit, setLinkUnit] = useState('piece');
+  const [linkSearch, setLinkSearch] = useState('');
+  const [linkSelected, setLinkSelected] = useState<Set<number>>(new Set());
+  const [linkBusy, setLinkBusy] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -540,6 +549,166 @@ export function InventoryWorkspacePanel({
     }
   }
 
+  const linkCandidates = useMemo(() => {
+    const byVariant = new Map<number, InventoryItem>();
+    for (const row of inventory) {
+      if (!byVariant.has(row.variant_id)) {
+        byVariant.set(row.variant_id, row);
+      }
+    }
+    return Array.from(byVariant.values()).sort((a, b) => {
+      const catCmp = (a.category_name ?? '').localeCompare(b.category_name ?? '', 'ar');
+      if (catCmp !== 0) return catCmp;
+      const prodCmp = a.product_name.localeCompare(b.product_name, 'ar');
+      if (prodCmp !== 0) return prodCmp;
+      return a.size.localeCompare(b.size, 'ar');
+    });
+  }, [inventory]);
+
+  const filteredLinkGroups = useMemo(() => {
+    const q = linkSearch.trim().toLowerCase();
+    const groups = new Map<string, InventoryItem[]>();
+    for (const row of linkCandidates) {
+      if (q) {
+        const hay = `${row.product_name} ${row.size} ${row.category_name ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      const catLabel = row.category_name?.trim() || t('بدون فئة', 'Uncategorized');
+      const list = groups.get(catLabel);
+      if (list) {
+        list.push(row);
+      } else {
+        groups.set(catLabel, [row]);
+      }
+    }
+    return Array.from(groups.entries());
+  }, [linkCandidates, linkSearch, t]);
+
+  const linkCompatibleUnitOptions = useMemo(
+    () =>
+      compatibleUnits(linkMatTarget?.unit).map((u) => ({
+        value: u.code,
+        label: isAr ? u.label_ar : u.label_en,
+      })),
+    [linkMatTarget?.unit, isAr],
+  );
+
+  const linkConversionStats = useMemo(() => {
+    let directToRecipe = 0;
+    let revertToDirect = 0;
+    if (!linkMatTarget) {
+      return { directToRecipe, revertToDirect };
+    }
+    for (const row of linkCandidates) {
+      if (!linkSelected.has(row.variant_id)) continue;
+      if (row.track_inventory && !row.has_recipe) {
+        directToRecipe += 1;
+      }
+      if (
+        row.track_inventory &&
+        row.recipe_components.length === 1 &&
+        row.recipe_components[0].material_id === linkMatTarget.material_id
+      ) {
+        revertToDirect += 1;
+      }
+    }
+    return { directToRecipe, revertToDirect };
+  }, [linkCandidates, linkMatTarget, linkSelected]);
+
+  function openLinkMaterialDialog(m: MaterialStockItem) {
+    setLinkMatTarget(m);
+    setLinkMode('link');
+    setLinkQty('1');
+    setLinkUnit(m.unit);
+    setLinkSearch('');
+    const preselected = new Set<number>();
+    for (const row of linkCandidates) {
+      if (row.recipe_components.some((c) => c.material_id === m.material_id)) {
+        preselected.add(row.variant_id);
+      }
+    }
+    setLinkSelected(preselected);
+  }
+
+  function toggleLinkVariant(variantId: number) {
+    setLinkSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(variantId)) {
+        next.delete(variantId);
+      } else {
+        next.add(variantId);
+      }
+      return next;
+    });
+  }
+
+  function toggleLinkCategory(items: InventoryItem[]) {
+    setLinkSelected((prev) => {
+      const next = new Set(prev);
+      const allSelected = items.every((item) => next.has(item.variant_id));
+      for (const item of items) {
+        if (allSelected) {
+          next.delete(item.variant_id);
+        } else {
+          next.add(item.variant_id);
+        }
+      }
+      return next;
+    });
+  }
+
+  async function handleApplyLinkMaterial() {
+    if (!linkMatTarget || linkSelected.size === 0) return;
+    setLinkBusy(true);
+    try {
+      const variantIds = Array.from(linkSelected);
+      const res =
+        mode === 'owner'
+          ? await apiClient.linkOwnerMaterialVariants(linkMatTarget.material_id, {
+              variant_ids: variantIds,
+              quantity_required: linkMode === 'link' ? linkQty : undefined,
+              unit: linkMode === 'link' ? linkUnit : undefined,
+              mode: linkMode,
+            })
+          : await apiClient.linkManagerMaterialVariants(linkMatTarget.material_id, {
+              branch_id: branchId,
+              variant_ids: variantIds,
+              quantity_required: linkMode === 'link' ? linkQty : undefined,
+              unit: linkMode === 'link' ? linkUnit : undefined,
+              mode: linkMode,
+            });
+
+      const summary =
+        res.mode === 'link'
+          ? t(
+              `تم ربط «${res.material_name}» بـ ${res.affected_variants} صنف${
+                res.converted_from_direct > 0
+                  ? ` (تم تحويل ${res.converted_from_direct} من رصيد مباشر إلى وصفة)`
+                  : ''
+              }`,
+              `Linked ${res.material_name} to ${res.affected_variants} items`,
+            )
+          : t(
+              `تم فك ربط «${res.material_name}» من ${res.affected_variants} صنف${
+                res.reverted_to_direct > 0
+                  ? ` (عاد ${res.reverted_to_direct} إلى رصيد مباشر)`
+                  : ''
+              }`,
+              `Unlinked ${res.material_name} from ${res.affected_variants} items`,
+            );
+      pushToast(summary, 'good');
+      setLinkMatTarget(null);
+      await loadData();
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر تطبيق ربط المادة الخام', 'Bulk link failed'),
+        'bad',
+      );
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
   const unitOptions = useMemo(
     () =>
       MEASUREMENT_UNITS.map((u) => ({
@@ -751,6 +920,9 @@ export function InventoryWorkspacePanel({
           </Button>
           <Button size="compact" variant="secondary" onClick={() => openEditMaterial(r)}>
             {t('تعديل', 'Edit')}
+          </Button>
+          <Button size="compact" variant="secondary" onClick={() => openLinkMaterialDialog(r)}>
+            {t('ربط بعدة أصناف', 'Link Items')}
           </Button>
           {mode === 'owner' && branches.length > 1 && (
             <Button
@@ -1032,13 +1204,23 @@ export function InventoryWorkspacePanel({
               emptyTitle={t('لا توجد أصناف مخزون مطابقة', 'No matching inventory rows')}
             />
           ) : (
-            <DataTable
-              columns={materialColumns}
-              rows={filteredMaterials}
-              rowKey={(r) => `${r.branch_id}-${r.material_id}`}
-              loading={loading}
-              emptyTitle={t('لا توجد مواد خام مسجلة بعد', 'No raw materials yet')}
-            />
+            <>
+              <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--ids-border)' }}>
+                <Alert tone="info">
+                  {t(
+                    'المستلزمات المشتركة بين أكثر من صنف (مثل الأكواب الورقية والأغطية والعلب) تُسجَّل هنا مرة واحدة كمادة خام برصيد واحد، ثم تُربط بكل الأصناف التي تستهلكها عبر زر «ربط بعدة أصناف». لا تُدخل رصيدها داخل كل صنف على حدة. لا تتبّع الأكواب والأطباق القابلة لإعادة الاستخدام.',
+                    'Shared consumables (paper cups, lids, boxes) should be created once here as a single raw material and linked to all matching products via "Link Items". Do not enter their stock inside each product separately, and do not track reusable ceramic/glassware.',
+                  )}
+                </Alert>
+              </div>
+              <DataTable
+                columns={materialColumns}
+                rows={filteredMaterials}
+                rowKey={(r) => `${r.branch_id}-${r.material_id}`}
+                loading={loading}
+                emptyTitle={t('لا توجد مواد خام مسجلة بعد', 'No raw materials yet')}
+              />
+            </>
           )}
         </Surface>
       )}
@@ -1438,6 +1620,209 @@ export function InventoryWorkspacePanel({
             onChange={(e) => setTransferMatNotes(e.target.value)}
           />
         </div>
+      </Dialog>
+
+      {/* Bulk Link Material to Variants Dialog */}
+      <Dialog
+        open={Boolean(linkMatTarget)}
+        onClose={() => setLinkMatTarget(null)}
+        size="lg"
+        title={
+          linkMatTarget
+            ? t(`ربط «${linkMatTarget.name}» بعدة أصناف`, `Link "${linkMatTarget.name}" to Products`)
+            : ''
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setLinkMatTarget(null)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              variant={linkMode === 'unlink' ? 'danger' : 'primary'}
+              loading={linkBusy}
+              disabled={linkSelected.size === 0}
+              onClick={() => void handleApplyLinkMaterial()}
+            >
+              {t('تطبيق', 'Apply')} ({linkSelected.size})
+            </Button>
+          </>
+        }
+      >
+        {linkMatTarget && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div className="ids-tabs">
+              <Button
+                size="compact"
+                variant={linkMode === 'link' ? 'primary' : 'secondary'}
+                onClick={() => setLinkMode('link')}
+              >
+                {t('ربط/تحديث الكمية', 'Link / Update Qty')}
+              </Button>
+              <Button
+                size="compact"
+                variant={linkMode === 'unlink' ? 'primary' : 'secondary'}
+                onClick={() => setLinkMode('unlink')}
+              >
+                {t('إلغاء الربط', 'Unlink')}
+              </Button>
+            </div>
+
+            {linkMode === 'link' && (
+              <div className="ids-form-2">
+                <Input
+                  label={t('الكمية المخصومة لكل بيعة', 'Deducted Quantity per Sale')}
+                  type="number"
+                  step="0.001"
+                  min="0.001"
+                  value={linkQty}
+                  onChange={(e) => setLinkQty(e.target.value)}
+                  dir="ltr"
+                />
+                <Select
+                  label={t('وحدة الخصم', 'Deduction Unit')}
+                  value={linkUnit}
+                  onChange={(e) => setLinkUnit(e.target.value)}
+                  options={linkCompatibleUnitOptions}
+                />
+              </div>
+            )}
+
+            <Input
+              label={t('بحث عن صنف أو فئة', 'Filter Products or Category')}
+              placeholder={t('اسم الصنف، الحجم، أو الفئة...', 'Product, size, or category...')}
+              leadingIcon="search"
+              value={linkSearch}
+              onChange={(e) => setLinkSearch(e.target.value)}
+            />
+
+            {linkMode === 'link' && linkConversionStats.directToRecipe > 0 && (
+              <Alert tone="warn">
+                {t(
+                  `سيتحوّل ${linkConversionStats.directToRecipe} صنف من «رصيد مباشر» إلى الخصم من المواد الخام، ولن يُستخدم رصيدها المباشر الحالي بعد الآن.`,
+                  `${linkConversionStats.directToRecipe} item(s) will switch from Direct Stock to raw-material recipes, and their previous direct stock counter will no longer be deducted.`,
+                )}
+              </Alert>
+            )}
+
+            {linkMode === 'unlink' && linkConversionStats.revertToDirect > 0 && (
+              <Alert tone="warn">
+                {t(
+                  `${linkConversionStats.revertToDirect} صنف سيعود إلى «رصيد مباشر»`,
+                  `${linkConversionStats.revertToDirect} item(s) will revert to Direct Stock`,
+                )}
+              </Alert>
+            )}
+
+            <div
+              style={{
+                maxHeight: 360,
+                overflowY: 'auto',
+                border: '1px solid var(--ids-border)',
+                borderRadius: 10,
+                padding: 10,
+                display: 'grid',
+                gap: 12,
+              }}
+            >
+              {filteredLinkGroups.length === 0 ? (
+                <div className="ids-muted" style={{ padding: 12, textAlign: 'center' }}>
+                  {t('لا توجد أصناف مطابقة للبحث', 'No matching products found')}
+                </div>
+              ) : (
+                filteredLinkGroups.map(([catLabel, items]) => {
+                  const allCatSelected =
+                    items.length > 0 && items.every((item) => linkSelected.has(item.variant_id));
+                  return (
+                    <div
+                      key={catLabel}
+                      style={{
+                        display: 'grid',
+                        gap: 6,
+                        paddingBottom: 10,
+                        borderBottom: '1px solid var(--ids-border)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <strong style={{ fontSize: 13 }}>{catLabel}</strong>
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            fontSize: 12.5,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={allCatSelected}
+                            onChange={() => toggleLinkCategory(items)}
+                          />
+                          <span>{t('تحديد الكل', 'Select All')}</span>
+                        </label>
+                      </div>
+
+                      <div style={{ display: 'grid', gap: 6 }}>
+                        {items.map((r) => {
+                          const linkedComp = r.recipe_components.find(
+                            (c) => c.material_id === linkMatTarget.material_id,
+                          );
+                          return (
+                            <label
+                              key={r.variant_id}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 10,
+                                padding: '6px 8px',
+                                borderRadius: 8,
+                                background: linkSelected.has(r.variant_id)
+                                  ? 'var(--ids-raised)'
+                                  : 'transparent',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={linkSelected.has(r.variant_id)}
+                                  onChange={() => toggleLinkVariant(r.variant_id)}
+                                />
+                                <span>
+                                  {r.product_name} — {r.size}
+                                </span>
+                              </span>
+                              {linkedComp ? (
+                                <Badge tone="info">
+                                  {t('مرتبط', 'Linked')} ({formatQty(linkedComp.required_qty)}{' '}
+                                  {unitShortLabel(linkedComp.required_unit, isAr)})
+                                </Badge>
+                              ) : r.has_recipe ? (
+                                <Badge tone="neutral">{t('وصفة', 'Recipe')}</Badge>
+                              ) : !r.track_inventory ? (
+                                <Badge tone="neutral">{t('بدون تتبع', 'No Tracking')}</Badge>
+                              ) : (
+                                <Badge tone="warn">{t('رصيد مباشر', 'Direct Stock')}</Badge>
+                              )}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
       </Dialog>
 
       {/* Delete Material Confirm */}

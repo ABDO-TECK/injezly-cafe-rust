@@ -684,6 +684,16 @@ export interface MaterialHistoryEntry {
   created_at: string;
 }
 
+export interface MaterialLinkResult {
+  material_id: number;
+  material_name: string;
+  mode: 'link' | 'unlink';
+  affected_variants: number;
+  converted_from_direct: number;
+  reverted_to_direct: number;
+  tracking_enabled_products: number;
+}
+
 export interface BranchSettingsPayload {
   branch_id: number;
   cafe_name: string;
@@ -2220,6 +2230,20 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ branch_id: branchId ?? null }),
     }),
+  linkManagerMaterialVariants: (
+    materialId: number,
+    payload: {
+      branch_id?: number | null;
+      variant_ids: number[];
+      quantity_required?: string;
+      unit?: string;
+      mode: 'link' | 'unlink';
+    },
+  ) =>
+    apiFetch<MaterialLinkResult>(`/api/v1/manager/materials/${materialId}/link-variants`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   adjustManagerMaterial: (payload: {
     branch_id?: number | null;
     material_id: number;
@@ -2550,6 +2574,19 @@ export const apiClient = {
   deleteOwnerMaterial: (materialId: number) =>
     apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/materials/${materialId}/delete`, {
       method: 'POST',
+    }),
+  linkOwnerMaterialVariants: (
+    materialId: number,
+    payload: {
+      variant_ids: number[];
+      quantity_required?: string;
+      unit?: string;
+      mode: 'link' | 'unlink';
+    },
+  ) =>
+    apiFetch<MaterialLinkResult>(`/api/v1/owner/materials/${materialId}/link-variants`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   adjustOwnerMaterial: (payload: {
     branch_id: number;

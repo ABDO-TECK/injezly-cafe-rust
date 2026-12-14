@@ -136,7 +136,7 @@ async fn stage12_pos_delivery_barista_keypad_and_strict_rbac_workflows() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.21",
+        "0.2.0-beta.22",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

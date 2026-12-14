@@ -86,6 +86,11 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const PONG_TIMEOUT_MS = 12_000;
 const MAX_RETRY_DELAY_MS = 12_000;
+const RESUME_RESYNC_MIN_HIDDEN_MS = 4_000;
+const BLUR_RESYNC_MIN_MS = 30_000;
+const SLEEP_WATCHDOG_INTERVAL_MS = 5_000;
+const SLEEP_GAP_THRESHOLD_MS = 20_000;
+const RESYNC_THROTTLE_MS = 2_000;
 
 class AppRealtimeClient {
   private socket: WebSocket | null = null;
@@ -98,10 +103,15 @@ class AppRealtimeClient {
   private connectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
   private pongTimer: number | null = null;
+  private watchdogTimer: number | null = null;
   private retryDelayMs = 1200;
   private nextRpcSeq = 1;
   private hasConnectedBefore = false;
   private hadDisconnectSinceOpen = false;
+  private hiddenSince: number | null = null;
+  private blurSince: number | null = null;
+  private lastResyncAt = 0;
+  private lastWatchdogTick = Date.now();
 
   private pendingRpc = new Map<string, PendingRpc>();
   private eventListeners = new Set<(ev: RealtimeBranchEvent) => void>();
@@ -132,6 +142,21 @@ class AppRealtimeClient {
     });
   }
 
+  private emitResync(reason: string) {
+    if (this.disposed || !this.authenticated) return;
+    const now = Date.now();
+    if (now - this.lastResyncAt < RESYNC_THROTTLE_MS) return;
+    this.lastResyncAt = now;
+    const synthetic: RealtimeBranchEvent = {
+      event: 'ws_reconnected',
+      branch_id: this.branchId ?? 0,
+      entity_id: 0,
+      status: reason,
+      timestamp: new Date().toISOString(),
+    };
+    this.eventListeners.forEach((listener) => listener(synthetic));
+  }
+
   private ensureLifecycleListeners() {
     if (this.lifecycleBound || typeof window === 'undefined') return;
     this.lifecycleBound = true;
@@ -156,14 +181,53 @@ class AppRealtimeClient {
       }
     };
 
-    window.addEventListener('online', handleWakeOrOnline);
-    window.addEventListener('focus', handleWakeOrOnline);
+    window.addEventListener('online', () => {
+      handleWakeOrOnline();
+      this.emitResync('online');
+    });
+    window.addEventListener('blur', () => {
+      if (this.blurSince === null) {
+        this.blurSince = Date.now();
+      }
+    });
+    window.addEventListener('focus', () => {
+      const blurredMs = this.blurSince !== null ? Date.now() - this.blurSince : 0;
+      this.blurSince = null;
+      handleWakeOrOnline();
+      if (blurredMs >= BLUR_RESYNC_MIN_MS) {
+        this.emitResync('focus');
+      }
+    });
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
+        if (document.visibilityState === 'hidden') {
+          if (this.hiddenSince === null) {
+            this.hiddenSince = Date.now();
+          }
+        } else if (document.visibilityState === 'visible') {
+          const hiddenMs = this.hiddenSince !== null ? Date.now() - this.hiddenSince : 0;
+          this.hiddenSince = null;
+          this.lastWatchdogTick = Date.now();
           handleWakeOrOnline();
+          if (hiddenMs >= RESUME_RESYNC_MIN_HIDDEN_MS) {
+            this.emitResync('resume');
+          }
         }
       });
+    }
+    if (this.watchdogTimer === null) {
+      this.lastWatchdogTick = Date.now();
+      this.watchdogTimer = window.setInterval(() => {
+        const now = Date.now();
+        const gap = now - this.lastWatchdogTick;
+        this.lastWatchdogTick = now;
+        const isVisible =
+          typeof document === 'undefined' || document.visibilityState === 'visible';
+        if (gap > SLEEP_GAP_THRESHOLD_MS && isVisible) {
+          handleWakeOrOnline();
+          this.emitResync('sleep');
+        }
+      }, SLEEP_WATCHDOG_INTERVAL_MS);
     }
   }
 
@@ -427,6 +491,7 @@ class AppRealtimeClient {
       this.flushReady();
 
       if (isReconnect) {
+        this.lastResyncAt = Date.now();
         const synthetic: RealtimeBranchEvent = {
           event: 'ws_reconnected',
           branch_id: this.branchId ?? 0,

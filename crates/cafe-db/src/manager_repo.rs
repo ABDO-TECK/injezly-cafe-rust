@@ -1652,6 +1652,284 @@ pub async fn delete_material(
     Ok(mat_name)
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct BulkLinkMaterialInput {
+    pub variant_ids: Vec<i64>,
+    #[serde(default)]
+    pub quantity_required: Option<Decimal>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BulkLinkMaterialResult {
+    pub material_id: i64,
+    pub material_name: String,
+    pub mode: String,
+    pub affected_variants: i64,
+    pub converted_from_direct: i64,
+    pub reverted_to_direct: i64,
+    pub tracking_enabled_products: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct BulkVariantTargetRow {
+    variant_id: i64,
+    product_id: i64,
+    product_name: String,
+    track_inventory: bool,
+    had_recipe: bool,
+}
+
+pub async fn bulk_link_material_to_variants(
+    pool: &PgPool,
+    scope_branch_id: Option<i64>,
+    material_id: i64,
+    input: BulkLinkMaterialInput,
+) -> Result<BulkLinkMaterialResult, PosRepoError> {
+    let mode_norm = input
+        .mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("link")
+        .to_lowercase();
+    if mode_norm != "link" && mode_norm != "unlink" {
+        return Err(PosRepoError::Validation("وضع الربط غير صالح".to_string()));
+    }
+
+    let mut seen_variants = HashSet::new();
+    let mut unique_variant_ids = Vec::with_capacity(input.variant_ids.len());
+    for vid in input.variant_ids {
+        if seen_variants.insert(vid) {
+            unique_variant_ids.push(vid);
+        }
+    }
+    if unique_variant_ids.is_empty() {
+        return Err(PosRepoError::Validation(
+            "اختر صنفاً واحداً على الأقل".to_string(),
+        ));
+    }
+    if unique_variant_ids.len() > 500 {
+        return Err(PosRepoError::Validation(
+            "الحد الأقصى للربط الجماعي في المرة الواحدة هو 500 صنف".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let mat_row: Option<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT name, unit, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1",
+    )
+    .bind(material_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((mat_name, mat_unit, mat_branch_id)) = mat_row else {
+        return Err(PosRepoError::NotFound(
+            "المادة الخام غير موجودة".to_string(),
+        ));
+    };
+
+    if let (Some(s_bid), Some(mat_bid)) = (scope_branch_id, mat_branch_id) {
+        if mat_bid != s_bid {
+            return Err(PosRepoError::Forbidden(
+                "لا يمكن استخدام مادة خام تابعة لفرع آخر".to_string(),
+            ));
+        }
+    }
+
+    let link_spec = if mode_norm == "link" {
+        let raw_qty = input
+            .quantity_required
+            .filter(|q| *q > Decimal::ZERO)
+            .ok_or_else(|| {
+                PosRepoError::Validation(
+                    "الكمية المخصومة لكل بيعة يجب أن تكون أكبر من صفر".to_string(),
+                )
+            })?;
+        let qty = raw_qty.round_dp(3);
+        if qty <= Decimal::ZERO {
+            return Err(PosRepoError::Validation(
+                "الكمية المخصومة لكل بيعة يجب أن تكون أكبر من صفر".to_string(),
+            ));
+        }
+        let recipe_unit = match input
+            .unit
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => normalize_unit(&mat_unit).to_string(),
+            Some(raw) => {
+                if !is_valid_unit(raw) {
+                    return Err(PosRepoError::Validation(format!(
+                        "وحدة الخصم '{raw}' غير صالحة"
+                    )));
+                }
+                normalize_unit(raw).to_string()
+            }
+        };
+        if !units_compatible(&recipe_unit, &mat_unit) {
+            return Err(PosRepoError::Validation(format!(
+                "وحدة الوصفة ({recipe_unit}) غير متوافقة مع وحدة المادة الخام ({mat_unit})"
+            )));
+        }
+        Some((qty, recipe_unit))
+    } else {
+        None
+    };
+
+    let mut targets = Vec::with_capacity(unique_variant_ids.len());
+    for vid in unique_variant_ids {
+        let target = sqlx::query_as::<_, BulkVariantTargetRow>(
+            "SELECT pv.id AS variant_id,
+                    pv.product_id,
+                    p.name AS product_name,
+                    COALESCE(p.track_inventory, TRUE) AS track_inventory,
+                    EXISTS(SELECT 1 FROM variant_stock_recipes r WHERE r.product_variant_id = pv.id) AS had_recipe
+             FROM product_variants pv
+             JOIN products p ON p.id = pv.product_id
+             WHERE pv.id = $1
+             LIMIT 1",
+        )
+        .bind(vid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| PosRepoError::NotFound("أحد الأصناف المحددة غير موجود".to_string()))?;
+
+        if let Some(s_bid) = scope_branch_id {
+            let visible_in_branch: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1
+                    FROM products p
+                    WHERE p.id = $1
+                      AND (
+                        NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+                        OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $2)
+                      )
+                )",
+            )
+            .bind(target.product_id)
+            .bind(s_bid)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            if !visible_in_branch {
+                return Err(PosRepoError::NotFound(
+                    "الصنف غير موجود في هذا الفرع".to_string(),
+                ));
+            }
+        }
+
+        targets.push(target);
+    }
+
+    let mut affected_variants: i64 = 0;
+    let mut converted_from_direct: i64 = 0;
+    let mut reverted_to_direct: i64 = 0;
+    let mut tracking_enabled_products: i64 = 0;
+
+    if let Some((qty, recipe_unit)) = link_spec {
+        let mut untracked_products: Vec<(i64, String)> = Vec::new();
+        let mut seen_untracked = HashSet::new();
+
+        for t in targets {
+            if t.track_inventory && !t.had_recipe {
+                converted_from_direct += 1;
+            }
+            if !t.track_inventory && seen_untracked.insert(t.product_id) {
+                untracked_products.push((t.product_id, t.product_name));
+            }
+
+            sqlx::query(
+                "INSERT INTO variant_stock_recipes (product_variant_id, material_id, quantity_required, unit)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (product_variant_id, material_id)
+                 DO UPDATE SET quantity_required = EXCLUDED.quantity_required, unit = EXCLUDED.unit",
+            )
+            .bind(t.variant_id)
+            .bind(material_id)
+            .bind(qty)
+            .bind(&recipe_unit)
+            .execute(&mut *tx)
+            .await?;
+
+            affected_variants += 1;
+        }
+
+        for (product_id, product_name) in untracked_products {
+            let missing_variants: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)
+                 FROM product_variants pv
+                 WHERE pv.product_id = $1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM variant_stock_recipes r WHERE r.product_variant_id = pv.id
+                   )",
+            )
+            .bind(product_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            if missing_variants == 0 {
+                sqlx::query(
+                    "UPDATE products
+                     SET track_inventory = TRUE, version = version + 1, updated_at = NOW()
+                     WHERE id = $1",
+                )
+                .bind(product_id)
+                .execute(&mut *tx)
+                .await?;
+                tracking_enabled_products += 1;
+            } else {
+                return Err(PosRepoError::Validation(format!(
+                    "الصنف '{product_name}' مضبوط على «بدون تتبع»؛ اختر جميع أحجامه أو غيّر وضع مخزونه أولاً"
+                )));
+            }
+        }
+    } else {
+        for t in targets {
+            let res = sqlx::query(
+                "DELETE FROM variant_stock_recipes
+                 WHERE product_variant_id = $1 AND material_id = $2",
+            )
+            .bind(t.variant_id)
+            .bind(material_id)
+            .execute(&mut *tx)
+            .await?;
+
+            let deleted = res.rows_affected() as i64;
+            affected_variants += deleted;
+
+            if deleted > 0 && t.track_inventory {
+                let has_remaining: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM variant_stock_recipes WHERE product_variant_id = $1
+                    )",
+                )
+                .bind(t.variant_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if !has_remaining {
+                    reverted_to_direct += 1;
+                }
+            }
+        }
+    }
+
+    tx.commit().await?;
+    Ok(BulkLinkMaterialResult {
+        material_id,
+        material_name: mat_name,
+        mode: mode_norm,
+        affected_variants,
+        converted_from_direct,
+        reverted_to_direct,
+        tracking_enabled_products,
+    })
+}
+
 pub async fn adjust_material_stock(
     pool: &PgPool,
     input: AdjustMaterialStockInput,

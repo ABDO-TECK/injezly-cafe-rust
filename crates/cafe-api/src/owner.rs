@@ -10,14 +10,15 @@ use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
+    bulk_link_material_to_variants as db_bulk_link_material_to_variants,
     create_material as db_create_material, delete_material as db_delete_material,
     list_material_history, list_materials_with_stock, list_owner_inventory,
     list_owner_inventory_history, transfer_material_stock as db_transfer_material_stock,
     transfer_variant_stock as db_transfer_variant_stock,
     update_inventory_item_meta as db_update_inventory_item_meta,
     update_material as db_update_material, AdjustInventoryInput, AdjustMaterialStockInput,
-    InventoryAdjustMode, InventoryHistoryRow, InventoryItemRow, MaterialHistoryRow,
-    MaterialStockRow, MaterialUpsertInput,
+    BulkLinkMaterialInput, BulkLinkMaterialResult, InventoryAdjustMode, InventoryHistoryRow,
+    InventoryItemRow, MaterialHistoryRow, MaterialStockRow, MaterialUpsertInput,
 };
 use cafe_db::modifier_repo::{
     create_modifier_group as db_create_modifier_group,
@@ -1396,6 +1397,31 @@ pub async fn post_delete_material(
         success: true,
         id: material_id,
     }))
+}
+
+pub async fn post_link_material_variants(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(material_id): Path<i64>,
+    Json(payload): Json<BulkLinkMaterialInput>,
+) -> Result<Json<BulkLinkMaterialResult>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let result = db_bulk_link_material_to_variants(pool, None, material_id, payload).await?;
+    let details = format!(
+        "ربط مادة خام بأصناف: {} (الوضع: {}، عدد الأصناف: {})",
+        result.material_name, result.mode, result.affected_variants
+    );
+    let _ = log_activity(pool, auth.0.id, "ربط مادة خام بأصناف", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("inventory_updated", material_id, Some("material_linked"))
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", material_id, Some("material_linked"))
+        .await;
+    Ok(Json(result))
 }
 
 pub async fn post_adjust_material(
