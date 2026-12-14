@@ -389,7 +389,8 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     assert_eq!(sale1_resp.status(), StatusCode::CREATED);
     let sale1 = body_json(sale1_resp).await;
     let inv1_id = sale1["id"].as_i64().unwrap();
-    assert_eq!(sale1["amount_paid"], "200.00");
+    let actual_paid: Decimal = sale1["amount_paid"].as_str().unwrap().parse().unwrap();
+    assert_eq!(actual_paid, Decimal::from(200));
     let final_amt: Decimal = sale1["final_amount"].as_str().unwrap().parse().unwrap();
     let expected_change = (Decimal::from(200) - final_amt).max(Decimal::ZERO).round_dp(2);
     let actual_change: Decimal = sale1["change_amount"].as_str().unwrap().parse().unwrap();
@@ -583,7 +584,8 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     .await;
     assert_eq!(del_prod.status(), StatusCode::OK);
 
-    let del_mat = api_call(
+    // Linked material cannot be deleted while variant recipes still reference it
+    let del_linked_mat = api_call(
         &state,
         "POST",
         &format!("/api/v1/manager/materials/{milk_mat_id}/delete"),
@@ -591,18 +593,40 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
         None,
     )
     .await;
-    assert_eq!(del_mat.status(), StatusCode::OK);
+    assert_eq!(del_linked_mat.status(), StatusCode::CONFLICT);
 
-    let _ = api_call(
+    // Fresh unlinked branch material can be deleted cleanly
+    let unlinked_mat_resp = api_call(
         &state,
         "POST",
-        &format!("/api/v1/owner/products/{coffee_prod_id}/delete"),
-        &owner_token,
+        "/api/v1/manager/materials",
+        &mgr_token,
+        Some(json!({
+            "name": "مادة خام مؤقتة Stage15",
+            "unit": "g",
+            "cost_per_unit": "10",
+            "min_stock_level": "1",
+            "initial_quantity": "5",
+            "is_active": true
+        })),
+    )
+    .await;
+    assert_eq!(unlinked_mat_resp.status(), StatusCode::CREATED);
+    let unlinked_mat_id = body_json(unlinked_mat_resp).await["material_id"]
+        .as_i64()
+        .unwrap();
+    let del_unlinked_mat = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/manager/materials/{unlinked_mat_id}/delete"),
+        &mgr_token,
         None,
     )
     .await;
+    assert_eq!(del_unlinked_mat.status(), StatusCode::OK);
 
-    let del_cat = api_call(
+    // Category containing active sold product (coffee_prod) cannot be deleted
+    let del_busy_cat = api_call(
         &state,
         "POST",
         &format!("/api/v1/manager/categories/{mgr_cat_id}/delete"),
@@ -610,5 +634,57 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
         None,
     )
     .await;
-    assert_eq!(del_cat.status(), StatusCode::OK);
+    assert_eq!(del_busy_cat.status(), StatusCode::CONFLICT);
+
+    // Fresh branch-local category + product with no orders can be deleted cleanly in sequence
+    let temp_cat_resp = api_call(
+        &state,
+        "POST",
+        "/api/v1/manager/categories",
+        &mgr_token,
+        Some(json!({ "name": "فئة مؤقتة للحذف Stage15", "availability": true })),
+    )
+    .await;
+    assert_eq!(temp_cat_resp.status(), StatusCode::CREATED);
+    let temp_cat_id = body_json(temp_cat_resp).await["id"].as_i64().unwrap();
+
+    let temp_item_resp = api_call(
+        &state,
+        "POST",
+        "/api/v1/manager/products",
+        &mgr_token,
+        Some(json!({
+            "name": "صنف مؤقت للحذف Stage15",
+            "category_id": temp_cat_id,
+            "price": "15.00",
+            "use_variants": false,
+            "availability": true,
+            "requires_barista": false,
+            "stock_unit": "piece",
+            "track_inventory": false
+        })),
+    )
+    .await;
+    assert_eq!(temp_item_resp.status(), StatusCode::CREATED);
+    let temp_item_id = body_json(temp_item_resp).await["id"].as_i64().unwrap();
+
+    let del_temp_item = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/manager/products/{temp_item_id}/delete"),
+        &mgr_token,
+        None,
+    )
+    .await;
+    assert_eq!(del_temp_item.status(), StatusCode::OK);
+
+    let del_temp_cat = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/manager/categories/{temp_cat_id}/delete"),
+        &mgr_token,
+        None,
+    )
+    .await;
+    assert_eq!(del_temp_cat.status(), StatusCode::OK);
 }

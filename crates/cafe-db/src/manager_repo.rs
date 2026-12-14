@@ -939,8 +939,8 @@ pub async fn transfer_variant_stock(
     let to_name = ensure_branch_exists(&mut tx, to_branch_id).await?;
     let allow_neg = branch_allows_negative_stock_conn(&mut tx, from_branch_id).await?;
 
-    let prod_unit: Option<String> = sqlx::query_scalar(
-        "SELECT COALESCE(p.stock_unit, 'piece')
+    let prod_info: Option<(i64, Option<i64>, String)> = sqlx::query_as(
+        "SELECT pv.product_id, p.category_id, COALESCE(p.stock_unit, 'piece')
          FROM product_variants pv
          JOIN products p ON p.id = pv.product_id
          WHERE pv.id = $1 LIMIT 1",
@@ -948,9 +948,50 @@ pub async fn transfer_variant_stock(
     .bind(variant_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(unit) = prod_unit else {
+    let Some((product_id, category_id, unit)) = prod_info else {
         return Err(PosRepoError::NotFound("حجم الصنف غير موجود".to_string()));
     };
+
+    let product_branch_scoped: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM product_branches WHERE product_id = $1)",
+    )
+    .bind(product_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if product_branch_scoped {
+        for bid in [from_branch_id, to_branch_id] {
+            sqlx::query(
+                "INSERT INTO product_branches (product_id, branch_id)
+                 VALUES ($1, $2)
+                 ON CONFLICT (product_id, branch_id) DO NOTHING",
+            )
+            .bind(product_id)
+            .bind(bid)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    if let Some(cid) = category_id {
+        let cat_branch_scoped: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM category_branches WHERE category_id = $1)",
+        )
+        .bind(cid)
+        .fetch_one(&mut *tx)
+        .await?;
+        if cat_branch_scoped {
+            for bid in [from_branch_id, to_branch_id] {
+                sqlx::query(
+                    "INSERT INTO category_branches (category_id, branch_id)
+                     VALUES ($1, $2)
+                     ON CONFLICT (category_id, branch_id) DO NOTHING",
+                )
+                .bind(cid)
+                .bind(bid)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
 
     for bid in [from_branch_id, to_branch_id] {
         sqlx::query(
@@ -2531,6 +2572,17 @@ pub async fn delete_branch_category(
     };
 
     if other_branches.is_empty() {
+        let has_any_products: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM products WHERE category_id = $1)",
+        )
+        .bind(category_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if has_any_products {
+            return Err(PosRepoError::Conflict(
+                "لا يمكن حذف فئة تحتوي على أصناف مرتبطة".to_string(),
+            ));
+        }
         sqlx::query("DELETE FROM product_categories WHERE id = $1")
             .bind(category_id)
             .execute(&mut *tx)
