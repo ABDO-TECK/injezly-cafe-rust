@@ -484,6 +484,17 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
     let saved_ps = body_json(post_ps).await;
     assert_eq!(saved_ps["template"]["qr_size_mm"], 36);
 
+    // Open a fresh shift before creating a new delivery order (open-shift guard is active by default)
+    let reopen_shift = api_call(
+        &state,
+        "POST",
+        "/api/v1/pos/shifts/open",
+        &cashier_token,
+        Some(json!({ "opening_cash": "0" })),
+    )
+    .await;
+    assert_eq!(reopen_shift.status(), StatusCode::CREATED);
+
     // Edit a fresh active delivery order with item note & driver update -> re-queued for Barista
     let edit_target_resp = api_call(
         &state,
