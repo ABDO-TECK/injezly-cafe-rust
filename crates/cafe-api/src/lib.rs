@@ -511,14 +511,8 @@ pub fn api_routes() -> Router<AppState> {
             "/owner/materials/{id}/delete",
             post(owner::post_delete_material),
         )
-        .route(
-            "/owner/materials/adjust",
-            post(owner::post_adjust_material),
-        )
-        .route(
-            "/owner/materials/history",
-            get(owner::get_material_history),
-        )
+        .route("/owner/materials/adjust", post(owner::post_adjust_material))
+        .route("/owner/materials/history", get(owner::get_material_history))
         .route(
             "/owner/materials/transfer",
             post(owner::post_transfer_material),

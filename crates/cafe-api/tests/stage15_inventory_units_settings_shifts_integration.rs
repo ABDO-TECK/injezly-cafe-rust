@@ -87,14 +87,13 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
         .expect("activate system");
 
     // Ensure second branch exists for Owner cross-branch transfer test
-    let second_branch_id: i64 = sqlx::query_scalar(
-        "SELECT id FROM branches WHERE id <> $1 ORDER BY id ASC LIMIT 1",
-    )
-    .bind(seed.main_branch_id)
-    .fetch_optional(&pool)
-    .await
-    .unwrap()
-    .unwrap_or(0);
+    let second_branch_id: i64 =
+        sqlx::query_scalar("SELECT id FROM branches WHERE id <> $1 ORDER BY id ASC LIMIT 1")
+            .bind(seed.main_branch_id)
+            .fetch_optional(&pool)
+            .await
+            .unwrap()
+            .unwrap_or(0);
     let b2_id = if second_branch_id > 0 {
         second_branch_id
     } else {
@@ -107,8 +106,20 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     };
 
     let staff_defs = [
-        ("stage15_mgr", "mgrPass#15", "branch_manager", "Stage15 Manager", "s15_mgr@example.com"),
-        ("stage15_cashier", "cashPass#15", "cashier", "Stage15 Cashier", "s15_cash@example.com"),
+        (
+            "stage15_mgr",
+            "mgrPass#15",
+            "branch_manager",
+            "Stage15 Manager",
+            "s15_mgr@example.com",
+        ),
+        (
+            "stage15_cashier",
+            "cashPass#15",
+            "cashier",
+            "Stage15 Cashier",
+            "s15_cash@example.com",
+        ),
     ];
     let staff_hash = hash_password("cashPass#15").unwrap();
     let mgr_hash = hash_password("mgrPass#15").unwrap();
@@ -267,7 +278,9 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     )
     .await;
     assert_eq!(milk_mat_resp.status(), StatusCode::CREATED);
-    let milk_mat_id = body_json(milk_mat_resp).await["material_id"].as_i64().unwrap();
+    let milk_mat_id = body_json(milk_mat_resp).await["material_id"]
+        .as_i64()
+        .unwrap();
 
     let coffee_prod_resp = api_call(
         &state,
@@ -364,7 +377,14 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     assert_eq!(set_beans.status(), StatusCode::OK);
 
     // 4. Cashier open-shift sales guard: close any open shift on stage15_cashier first
-    let active_res = api_call(&state, "GET", "/api/v1/pos/shifts/active", &cashier_token, None).await;
+    let active_res = api_call(
+        &state,
+        "GET",
+        "/api/v1/pos/shifts/active",
+        &cashier_token,
+        None,
+    )
+    .await;
     if let Some(sid) = body_json(active_res).await["active_shift"]["id"].as_i64() {
         let _ = api_call(
             &state,
@@ -431,7 +451,9 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     let actual_paid: Decimal = sale1["amount_paid"].as_str().unwrap().parse().unwrap();
     assert_eq!(actual_paid, Decimal::from(300));
     let final_amt: Decimal = sale1["final_amount"].as_str().unwrap().parse().unwrap();
-    let expected_change = (Decimal::from(300) - final_amt).max(Decimal::ZERO).round_dp(2);
+    let expected_change = (Decimal::from(300) - final_amt)
+        .max(Decimal::ZERO)
+        .round_dp(2);
     let actual_change: Decimal = sale1["change_amount"].as_str().unwrap().parse().unwrap();
     assert_eq!(actual_change, expected_change);
 
@@ -476,13 +498,23 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     )
     .await;
     assert_eq!(html_both_on.status(), StatusCode::OK);
-    let html_str1 = body_json(html_both_on).await["html"].as_str().unwrap().to_string();
+    let html_str1 = body_json(html_both_on).await["html"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(html_str1.contains("المدفوع من العميل"));
     assert!(html_str1.contains("الباقي للعميل"));
 
     // Turn off show_change_amount while keeping show_amount_paid true
     let mut cur_prn_cfg = body_json(
-        api_call(&state, "GET", "/api/v1/printers/settings", &cashier_token, None).await,
+        api_call(
+            &state,
+            "GET",
+            "/api/v1/printers/settings",
+            &cashier_token,
+            None,
+        )
+        .await,
     )
     .await;
     cur_prn_cfg["template"]["receipt_columns"]["show_amount_paid"] = json!(true);
@@ -505,7 +537,10 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
         None,
     )
     .await;
-    let html_str2 = body_json(html_paid_only).await["html"].as_str().unwrap().to_string();
+    let html_str2 = body_json(html_paid_only).await["html"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(html_str2.contains("المدفوع من العميل"));
     assert!(!html_str2.contains("الباقي للعميل"));
 
@@ -557,10 +592,9 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     assert_eq!(body_json(ord_after_reset).await["daily_order_number"], 1);
 
     // 7. Branch Manager configures branch settings: allow negative stock + disable require_open_shift_for_sales
-    let cur_br_cfg = body_json(
-        api_call(&state, "GET", "/api/v1/manager/settings", &mgr_token, None).await,
-    )
-    .await;
+    let cur_br_cfg =
+        body_json(api_call(&state, "GET", "/api/v1/manager/settings", &mgr_token, None).await)
+            .await;
     let mut new_br_cfg = cur_br_cfg.clone();
     new_br_cfg["allow_negative_stock"] = json!(true);
     new_br_cfg["require_open_shift_for_sales"] = json!(false);
@@ -609,7 +643,14 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     assert!(cheese_neg < Decimal::ZERO);
 
     // 8. Reset branch settings & verify cleanup / deletion of branch products & materials & category
-    let reset_br = api_call(&state, "POST", "/api/v1/manager/settings/reset", &mgr_token, Some(json!({}))).await;
+    let reset_br = api_call(
+        &state,
+        "POST",
+        "/api/v1/manager/settings/reset",
+        &mgr_token,
+        Some(json!({})),
+    )
+    .await;
     assert_eq!(reset_br.status(), StatusCode::OK);
     assert_eq!(body_json(reset_br).await["has_overrides"], false);
 

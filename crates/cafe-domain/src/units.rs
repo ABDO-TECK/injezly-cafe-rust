@@ -247,10 +247,7 @@ where
     serializer.serialize_f64(norm.to_f64().unwrap_or(0.0))
 }
 
-pub fn serialize_opt_qty_number<S>(
-    val: &Option<Decimal>,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
+pub fn serialize_opt_qty_number<S>(val: &Option<Decimal>, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
@@ -267,12 +264,30 @@ mod tests {
 
     #[test]
     fn converts_compatible_weight_volume_length_and_dozen() {
-        assert_eq!(convert_unit_quantity(dec!(500), "g", "kg").unwrap(), dec!(0.5));
-        assert_eq!(convert_unit_quantity(dec!(1.25), "kg", "g").unwrap(), dec!(1250));
-        assert_eq!(convert_unit_quantity(dec!(250), "ml", "l").unwrap(), dec!(0.25));
-        assert_eq!(convert_unit_quantity(dec!(2), "l", "ml").unwrap(), dec!(2000));
-        assert_eq!(convert_unit_quantity(dec!(2), "dozen", "piece").unwrap(), dec!(24));
-        assert_eq!(convert_unit_quantity(dec!(150), "cm", "m").unwrap(), dec!(1.5));
+        assert_eq!(
+            convert_unit_quantity(dec!(500), "g", "kg").unwrap(),
+            dec!(0.5)
+        );
+        assert_eq!(
+            convert_unit_quantity(dec!(1.25), "kg", "g").unwrap(),
+            dec!(1250)
+        );
+        assert_eq!(
+            convert_unit_quantity(dec!(250), "ml", "l").unwrap(),
+            dec!(0.25)
+        );
+        assert_eq!(
+            convert_unit_quantity(dec!(2), "l", "ml").unwrap(),
+            dec!(2000)
+        );
+        assert_eq!(
+            convert_unit_quantity(dec!(2), "dozen", "piece").unwrap(),
+            dec!(24)
+        );
+        assert_eq!(
+            convert_unit_quantity(dec!(150), "cm", "m").unwrap(),
+            dec!(1.5)
+        );
     }
 
     #[test]

@@ -184,7 +184,12 @@ pub async fn post_update_inventory_meta(
     let _ = log_activity(pool, auth.0.id, "تحديث بيانات مخزون", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "inventory_updated", updated.variant_id, Some("meta"))
+        .publish(
+            branch_id,
+            "inventory_updated",
+            updated.variant_id,
+            Some("meta"),
+        )
         .await;
     Ok(Json(updated))
 }
@@ -233,7 +238,9 @@ pub async fn get_materials(
     ensure_manager_or_owner(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
-    Ok(Json(list_materials_with_stock(pool, Some(branch_id)).await?))
+    Ok(Json(
+        list_materials_with_stock(pool, Some(branch_id)).await?,
+    ))
 }
 
 pub async fn post_create_material(
@@ -365,7 +372,14 @@ pub async fn post_adjust_material(
         "تعديل رصيد مادة خام {}: {} ({})",
         updated.name, updated.quantity, updated.unit
     );
-    let _ = log_activity(pool, auth.0.id, "تعديل مخزون مادة خام", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تعديل مخزون مادة خام",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
         .publish(
@@ -801,10 +815,22 @@ pub async fn post_create_category(
     )
     .await?;
     let details = format!("إضافة فئة فرع #{branch_id}: {}", created.name);
-    let _ = log_activity(pool, auth.0.id, "إضافة فئة قائمة للفرع", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "إضافة فئة قائمة للفرع",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
-        .publish(branch_id, "availability_updated", created.id, Some("category"))
+        .publish(
+            branch_id,
+            "availability_updated",
+            created.id,
+            Some("category"),
+        )
         .await;
     state
         .realtime
@@ -837,10 +863,22 @@ pub async fn post_update_category(
     )
     .await?;
     let details = format!("تحديث فئة فرع #{branch_id}: {}", updated.name);
-    let _ = log_activity(pool, auth.0.id, "تحديث فئة قائمة للفرع", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحديث فئة قائمة للفرع",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
-        .publish(branch_id, "availability_updated", updated.id, Some("category"))
+        .publish(
+            branch_id,
+            "availability_updated",
+            updated.id,
+            Some("category"),
+        )
         .await;
     state
         .realtime
@@ -863,7 +901,12 @@ pub async fn post_delete_category(
     let _ = log_activity(pool, auth.0.id, "حذف فئة قائمة للفرع", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "availability_updated", category_id, Some("category_deleted"))
+        .publish(
+            branch_id,
+            "availability_updated",
+            category_id,
+            Some("category_deleted"),
+        )
         .await;
     state
         .realtime
@@ -977,7 +1020,12 @@ pub async fn post_delete_product(
     let _ = log_activity(pool, auth.0.id, "حذف صنف فرع", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "availability_updated", product_id, Some("deleted"))
+        .publish(
+            branch_id,
+            "availability_updated",
+            product_id,
+            Some("deleted"),
+        )
         .await;
     state
         .realtime
@@ -1128,7 +1176,12 @@ pub async fn post_branch_settings_handler(
     let _ = log_activity(pool, auth.0.id, "تحديث إعدادات الفرع", Some(&details), None).await;
     state
         .realtime
-        .publish(branch_id, "settings_updated", branch_id, Some("branch_updated"))
+        .publish(
+            branch_id,
+            "settings_updated",
+            branch_id,
+            Some("branch_updated"),
+        )
         .await;
     Ok(Json(updated))
 }
@@ -1143,10 +1196,22 @@ pub async fn post_reset_branch_settings_handler(
     let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
     let reset = reset_branch_settings(pool, branch_id).await?;
     let details = format!("استعادة إعدادات النظام الافتراضية للفرع #{branch_id}");
-    let _ = log_activity(pool, auth.0.id, "استعادة إعدادات الفرع", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "استعادة إعدادات الفرع",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
-        .publish(branch_id, "settings_updated", branch_id, Some("branch_reset"))
+        .publish(
+            branch_id,
+            "settings_updated",
+            branch_id,
+            Some("branch_reset"),
+        )
         .await;
     Ok(Json(reset))
 }

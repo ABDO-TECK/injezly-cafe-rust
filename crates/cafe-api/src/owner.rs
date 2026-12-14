@@ -1169,7 +1169,14 @@ pub async fn post_adjust_inventory(
         "تعديل مخزون (المالك) فرع #{}: {} ({}) -> {}",
         payload.branch_id, updated.product_name, updated.size, updated.quantity
     );
-    let _ = log_activity(pool, auth.0.id, "تعديل مخزون من المالك", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تعديل مخزون من المالك",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
         .publish(
@@ -1236,7 +1243,14 @@ pub async fn post_transfer_inventory(
         "تحويل {} ({}) من فرع #{} إلى فرع #{} بكمية {}",
         from.product_name, from.size, payload.from_branch_id, payload.to_branch_id, payload.amount
     );
-    let _ = log_activity(pool, auth.0.id, "تحويل مخزون بين الفروع", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحويل مخزون بين الفروع",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
         .publish(
@@ -1265,7 +1279,9 @@ pub async fn get_materials(
 ) -> Result<Json<Vec<MaterialStockRow>>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    Ok(Json(list_materials_with_stock(pool, query.branch_id).await?))
+    Ok(Json(
+        list_materials_with_stock(pool, query.branch_id).await?,
+    ))
 }
 
 pub async fn post_create_material(
@@ -1296,12 +1312,21 @@ pub async fn post_create_material(
     if let Some(bid) = payload.branch_id {
         state
             .realtime
-            .publish(bid, "inventory_updated", created.material_id, Some("material_created"))
+            .publish(
+                bid,
+                "inventory_updated",
+                created.material_id,
+                Some("material_created"),
+            )
             .await;
     } else {
         state
             .realtime
-            .publish_global("inventory_updated", created.material_id, Some("material_created"))
+            .publish_global(
+                "inventory_updated",
+                created.material_id,
+                Some("material_created"),
+            )
             .await;
     }
     Ok((StatusCode::CREATED, Json(created)))
@@ -1384,7 +1409,14 @@ pub async fn post_adjust_material(
         "تعديل رصيد مادة خام {} فرع #{}: {} ({})",
         updated.name, payload.branch_id, updated.quantity, updated.unit
     );
-    let _ = log_activity(pool, auth.0.id, "تعديل مخزون مادة خام", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تعديل مخزون مادة خام",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
         .publish(
@@ -1430,7 +1462,14 @@ pub async fn post_transfer_material(
         "تحويل مادة خام {} من فرع #{} إلى فرع #{} بكمية {} {}",
         from.name, payload.from_branch_id, payload.to_branch_id, payload.amount, from.unit
     );
-    let _ = log_activity(pool, auth.0.id, "تحويل مواد خام بين الفروع", Some(&details), None).await;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحويل مواد خام بين الفروع",
+        Some(&details),
+        None,
+    )
+    .await;
     state
         .realtime
         .publish(

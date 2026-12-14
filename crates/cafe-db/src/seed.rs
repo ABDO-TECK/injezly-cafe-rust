@@ -28,10 +28,26 @@ pub async fn seed_defaults(
         ("time_format", "12", "تنسيق الوقت (12/24)"),
         ("show_kitchen_buttons", "1", "إظهار أزرار المطبخ"),
         ("show_financial_details", "1", "إظهار التفاصيل المالية"),
-        ("inventory_enabled", "true", "تفعيل نظام المخزون والخصم التلقائي"),
-        ("allow_negative_stock", "false", "السماح بالبيع بالسالب عند نفاد المخزون"),
-        ("require_open_shift_for_sales", "true", "منع الكاشير من البيع بدون وردية مفتوحة"),
-        ("reset_order_counter_on_shift", "true", "إعادة ترقيم الطلبات من 1 عند فتح كل وردية جديدة"),
+        (
+            "inventory_enabled",
+            "true",
+            "تفعيل نظام المخزون والخصم التلقائي",
+        ),
+        (
+            "allow_negative_stock",
+            "false",
+            "السماح بالبيع بالسالب عند نفاد المخزون",
+        ),
+        (
+            "require_open_shift_for_sales",
+            "true",
+            "منع الكاشير من البيع بدون وردية مفتوحة",
+        ),
+        (
+            "reset_order_counter_on_shift",
+            "true",
+            "إعادة ترقيم الطلبات من 1 عند فتح كل وردية جديدة",
+        ),
     ];
 
     for (key, val, desc) in settings {

@@ -829,8 +829,10 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
 
     let mut products = Vec::with_capacity(product_rows.len());
     for p in product_rows {
-        let p_var_rows: Vec<&VariantRow> =
-            variant_rows.iter().filter(|v| v.product_id == p.id).collect();
+        let p_var_rows: Vec<&VariantRow> = variant_rows
+            .iter()
+            .filter(|v| v.product_id == p.id)
+            .collect();
         let primary_stock: Option<(Decimal, String)> = p_var_rows
             .first()
             .and_then(|v| v.stock_qty.map(|q| (q, v.stock_unit.clone())));
@@ -1182,12 +1184,9 @@ async fn apply_variant_stock_delta_conn(
     if !recipes.is_empty() {
         for rec in recipes {
             let total_recipe_qty = (rec.quantity_required * sold_qty_delta).round_dp(3);
-            let needed = convert_unit_quantity(
-                total_recipe_qty,
-                &rec.recipe_unit,
-                &rec.material_unit,
-            )
-            .map_err(PosRepoError::Validation)?;
+            let needed =
+                convert_unit_quantity(total_recipe_qty, &rec.recipe_unit, &rec.material_unit)
+                    .map_err(PosRepoError::Validation)?;
 
             if needed.is_zero() {
                 continue;
@@ -1232,7 +1231,11 @@ async fn apply_variant_stock_delta_conn(
             .execute(&mut *tx)
             .await?;
 
-            let change_type = if needed > Decimal::ZERO { "order" } else { "add" };
+            let change_type = if needed > Decimal::ZERO {
+                "order"
+            } else {
+                "add"
+            };
             sqlx::query(
                 "INSERT INTO material_stock_history
                  (material_id, branch_id, user_id, change_amount, old_quantity, new_quantity, unit, type, notes)
@@ -1280,8 +1283,9 @@ async fn apply_variant_stock_delta_conn(
     if let Some((inv_id, old_qty, inv_unit)) = inv_row {
         let norm_inv_unit = normalize_unit(&inv_unit);
         let raw_needed = (rule.stock_deduction_qty * sold_qty_delta).round_dp(3);
-        let delta_used = convert_unit_quantity(raw_needed, &rule.stock_deduction_unit, norm_inv_unit)
-            .map_err(PosRepoError::Validation)?;
+        let delta_used =
+            convert_unit_quantity(raw_needed, &rule.stock_deduction_unit, norm_inv_unit)
+                .map_err(PosRepoError::Validation)?;
 
         if delta_used > Decimal::ZERO && old_qty < delta_used && !config.allow_negative_stock {
             return Err(PosRepoError::InsufficientStock {
@@ -2226,12 +2230,11 @@ pub async fn update_order_item(
     if diff != Decimal::ZERO {
         if let Some(vid) = variant_opt {
             let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
-            let prod_name: String =
-                sqlx::query_scalar("SELECT name FROM products WHERE id = $1")
-                    .bind(product_id)
-                    .fetch_optional(&mut *tx)
-                    .await?
-                    .unwrap_or_else(|| "الصنف".to_string());
+            let prod_name: String = sqlx::query_scalar("SELECT name FROM products WHERE id = $1")
+                .bind(product_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .unwrap_or_else(|| "الصنف".to_string());
             apply_variant_stock_delta_conn(
                 &mut tx,
                 input.branch_id,

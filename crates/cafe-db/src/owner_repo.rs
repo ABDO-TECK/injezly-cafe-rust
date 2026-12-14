@@ -1,7 +1,5 @@
 use crate::pos_repo::PosRepoError;
-use cafe_domain::units::{
-    normalize_unit, serialize_qty_number, units_compatible, is_valid_unit,
-};
+use cafe_domain::units::{is_valid_unit, normalize_unit, serialize_qty_number, units_compatible};
 use cafe_domain::UserRole;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -1450,12 +1448,11 @@ pub(crate) async fn sync_variant_recipes_conn(
                 "لا يمكن تكرار نفس المادة الخام مرتين داخل وصفة الحجم الواحد".to_string(),
             ));
         }
-        let mat_unit_opt: Option<String> = sqlx::query_scalar(
-            "SELECT unit FROM inventory_materials WHERE id = $1 LIMIT 1",
-        )
-        .bind(item.material_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+        let mat_unit_opt: Option<String> =
+            sqlx::query_scalar("SELECT unit FROM inventory_materials WHERE id = $1 LIMIT 1")
+                .bind(item.material_id)
+                .fetch_optional(&mut *conn)
+                .await?;
 
         let mat_unit = mat_unit_opt.ok_or_else(|| {
             PosRepoError::NotFound("إحدى المواد الخام المحددة في الوصفة غير موجودة".to_string())
@@ -2638,7 +2635,9 @@ pub async fn update_branch_settings(
 ) -> Result<BranchSettingsPayload, PosRepoError> {
     let cafe_name = payload.cafe_name.trim();
     if cafe_name.is_empty() {
-        return Err(PosRepoError::Validation("اسم الفرع/المتجر مطلوب".to_string()));
+        return Err(PosRepoError::Validation(
+            "اسم الفرع/المتجر مطلوب".to_string(),
+        ));
     }
     let tax = Decimal::from_str(payload.tax_rate.trim())
         .map_err(|_| PosRepoError::Validation("نسبة الضريبة غير صالحة".to_string()))?;
@@ -2663,27 +2662,57 @@ pub async fn update_branch_settings(
         ("time_format", payload.time_format.clone()),
         (
             "show_kitchen_buttons",
-            if payload.show_kitchen_buttons { "1" } else { "0" }.to_string(),
+            if payload.show_kitchen_buttons {
+                "1"
+            } else {
+                "0"
+            }
+            .to_string(),
         ),
         (
             "show_financial_details",
-            if payload.show_financial_details { "1" } else { "0" }.to_string(),
+            if payload.show_financial_details {
+                "1"
+            } else {
+                "0"
+            }
+            .to_string(),
         ),
         (
             "inventory_enabled",
-            if payload.inventory_enabled { "true" } else { "false" }.to_string(),
+            if payload.inventory_enabled {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
         ),
         (
             "allow_negative_stock",
-            if payload.allow_negative_stock { "true" } else { "false" }.to_string(),
+            if payload.allow_negative_stock {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
         ),
         (
             "require_open_shift_for_sales",
-            if payload.require_open_shift_for_sales { "true" } else { "false" }.to_string(),
+            if payload.require_open_shift_for_sales {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
         ),
         (
             "reset_order_counter_on_shift",
-            if payload.reset_order_counter_on_shift { "true" } else { "false" }.to_string(),
+            if payload.reset_order_counter_on_shift {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
         ),
     ];
 

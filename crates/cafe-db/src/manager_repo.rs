@@ -4,8 +4,7 @@ use crate::owner_repo::{
 };
 use crate::pos_repo::{PosRepoError, PosTable};
 use cafe_domain::units::{
-    is_valid_unit, normalize_unit, serialize_opt_qty_number, serialize_qty_number,
-    units_compatible,
+    is_valid_unit, normalize_unit, serialize_opt_qty_number, serialize_qty_number, units_compatible,
 };
 use cafe_domain::{TableStatus, UserRole};
 use chrono::{DateTime, Utc};
@@ -680,9 +679,7 @@ pub async fn adjust_inventory(
                 "الكمية يجب أن تكون أكبر من صفر".to_string(),
             ));
         }
-        InventoryAdjustMode::Set | InventoryAdjustMode::Audit
-            if input.amount < Decimal::ZERO =>
-        {
+        InventoryAdjustMode::Set | InventoryAdjustMode::Audit if input.amount < Decimal::ZERO => {
             return Err(PosRepoError::Validation(
                 "رصيد المخزون لا يمكن أن يكون سالباً في الجرد المباشر".to_string(),
             ));
@@ -952,12 +949,11 @@ pub async fn transfer_variant_stock(
         return Err(PosRepoError::NotFound("حجم الصنف غير موجود".to_string()));
     };
 
-    let product_branch_scoped: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM product_branches WHERE product_id = $1)",
-    )
-    .bind(product_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let product_branch_scoped: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM product_branches WHERE product_id = $1)")
+            .bind(product_id)
+            .fetch_one(&mut *tx)
+            .await?;
     if product_branch_scoped {
         for bid in [from_branch_id, to_branch_id] {
             sqlx::query(
@@ -1172,7 +1168,11 @@ pub async fn create_material(
         ));
     }
     let unit = normalize_unit(&input.unit).to_string();
-    let sku = input.sku.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let sku = input
+        .sku
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let category = input
         .category
         .as_deref()
@@ -1272,7 +1272,11 @@ pub async fn update_material(
         ));
     }
     let next_unit = normalize_unit(&input.unit).to_string();
-    let sku = input.sku.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let sku = input
+        .sku
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let category = input
         .category
         .as_deref()
@@ -1280,32 +1284,33 @@ pub async fn update_material(
         .filter(|s| !s.is_empty());
 
     let mut tx = pool.begin().await?;
-    let existing: Option<(Option<i64>, String)> = sqlx::query_as(
-        "SELECT branch_id, unit FROM inventory_materials WHERE id = $1 LIMIT 1",
-    )
-    .bind(material_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing: Option<(Option<i64>, String)> =
+        sqlx::query_as("SELECT branch_id, unit FROM inventory_materials WHERE id = $1 LIMIT 1")
+            .bind(material_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let Some((mat_branch_id, old_unit)) = existing else {
-        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+        return Err(PosRepoError::NotFound(
+            "المادة الخام غير موجودة".to_string(),
+        ));
     };
 
     if let Some(s_bid) = scope_branch_id {
         if mat_branch_id != Some(s_bid) {
             return Err(PosRepoError::Forbidden(
-                "لا يمكن تعديل مادة خام مركزية من لوحة الفرع (يمكنك تعديل رصيد فرعك فقط)".to_string(),
+                "لا يمكن تعديل مادة خام مركزية من لوحة الفرع (يمكنك تعديل رصيد فرعك فقط)"
+                    .to_string(),
             ));
         }
     }
 
     if old_unit != next_unit && !units_compatible(&old_unit, &next_unit) {
-        let linked: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM variant_stock_recipes WHERE material_id = $1",
-        )
-        .bind(material_id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let linked: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM variant_stock_recipes WHERE material_id = $1")
+                .bind(material_id)
+                .fetch_one(&mut *tx)
+                .await?;
         if linked > 0 {
             return Err(PosRepoError::Conflict(
                 "لا يمكن تغيير عائلة وحدة المادة الخام لأنها مرتبطة بوصفات منتجات حالية".to_string(),
@@ -1345,15 +1350,16 @@ pub async fn delete_material(
     material_id: i64,
 ) -> Result<String, PosRepoError> {
     let mut tx = pool.begin().await?;
-    let existing: Option<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT name, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1",
-    )
-    .bind(material_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT name, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1")
+            .bind(material_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let Some((mat_name, mat_branch_id)) = existing else {
-        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+        return Err(PosRepoError::NotFound(
+            "المادة الخام غير موجودة".to_string(),
+        ));
     };
 
     if let Some(s_bid) = scope_branch_id {
@@ -1403,9 +1409,7 @@ pub async fn adjust_material_stock(
                 "الكمية يجب أن تكون أكبر من صفر".to_string(),
             ));
         }
-        InventoryAdjustMode::Set | InventoryAdjustMode::Audit
-            if input.amount < Decimal::ZERO =>
-        {
+        InventoryAdjustMode::Set | InventoryAdjustMode::Audit if input.amount < Decimal::ZERO => {
             return Err(PosRepoError::Validation(
                 "رصيد المخزون لا يمكن أن يكون سالباً في الجرد المباشر".to_string(),
             ));
@@ -1417,14 +1421,15 @@ pub async fn adjust_material_stock(
     ensure_branch_exists(&mut tx, input.branch_id).await?;
     let allow_negative = branch_allows_negative_stock_conn(&mut tx, input.branch_id).await?;
 
-    let mat_info: Option<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT unit, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1",
-    )
-    .bind(input.material_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let mat_info: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT unit, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1")
+            .bind(input.material_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((mat_unit, scope_bid)) = mat_info else {
-        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+        return Err(PosRepoError::NotFound(
+            "المادة الخام غير موجودة".to_string(),
+        ));
     };
     if let Some(sb) = scope_bid {
         if sb != input.branch_id {
@@ -1465,18 +1470,22 @@ pub async fn adjust_material_stock(
         ));
     }
 
-    sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
-        .bind(new_qty)
-        .bind(stock_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2",
+    )
+    .bind(new_qty)
+    .bind(stock_id)
+    .execute(&mut *tx)
+    .await?;
 
     if let Some(cost) = input.unit_cost.filter(|c| *c >= Decimal::ZERO) {
-        sqlx::query("UPDATE inventory_materials SET cost_per_unit = $1, updated_at = NOW() WHERE id = $2")
-            .bind(cost)
-            .bind(input.material_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE inventory_materials SET cost_per_unit = $1, updated_at = NOW() WHERE id = $2",
+        )
+        .bind(cost)
+        .bind(input.material_id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     let delta = (new_qty - old_qty).round_dp(3);
@@ -1589,14 +1598,15 @@ pub async fn transfer_material_stock(
     let to_name = ensure_branch_exists(&mut tx, to_branch_id).await?;
     let allow_neg = branch_allows_negative_stock_conn(&mut tx, from_branch_id).await?;
 
-    let mat_info: Option<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT unit, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1",
-    )
-    .bind(material_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let mat_info: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT unit, branch_id FROM inventory_materials WHERE id = $1 LIMIT 1")
+            .bind(material_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((mat_unit, scope_bid)) = mat_info else {
-        return Err(PosRepoError::NotFound("المادة الخام غير موجودة".to_string()));
+        return Err(PosRepoError::NotFound(
+            "المادة الخام غير موجودة".to_string(),
+        ));
     };
     if scope_bid.is_some() {
         return Err(PosRepoError::Conflict(
@@ -1644,16 +1654,20 @@ pub async fn transfer_material_stock(
     }
     let to_new = (to_old + amt).round_dp(3);
 
-    sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
-        .bind(from_new)
-        .bind(from_stock_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2")
-        .bind(to_new)
-        .bind(to_stock_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2",
+    )
+    .bind(from_new)
+    .bind(from_stock_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE branch_material_stock SET quantity = $1, last_updated = NOW() WHERE id = $2",
+    )
+    .bind(to_new)
+    .bind(to_stock_id)
+    .execute(&mut *tx)
+    .await?;
 
     let clean_note = notes.map(str::trim).filter(|s| !s.is_empty());
     let out_note = clean_note
@@ -2528,9 +2542,8 @@ pub async fn delete_branch_category(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let name = cat_name.ok_or_else(|| {
-        PosRepoError::NotFound("الفئة غير موجودة في هذا الفرع".to_string())
-    })?;
+    let name = cat_name
+        .ok_or_else(|| PosRepoError::NotFound("الفئة غير موجودة في هذا الفرع".to_string()))?;
 
     let linked_here: i64 = sqlx::query_scalar(
         "SELECT COUNT(*)
@@ -2552,12 +2565,11 @@ pub async fn delete_branch_category(
         ));
     }
 
-    let scoped_branches: Vec<i64> = sqlx::query_scalar(
-        "SELECT branch_id FROM category_branches WHERE category_id = $1",
-    )
-    .bind(category_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let scoped_branches: Vec<i64> =
+        sqlx::query_scalar("SELECT branch_id FROM category_branches WHERE category_id = $1")
+            .bind(category_id)
+            .fetch_all(&mut *tx)
+            .await?;
 
     let other_branches: Vec<i64> = if scoped_branches.is_empty() {
         sqlx::query_scalar("SELECT id FROM branches WHERE id <> $1")
@@ -2572,12 +2584,11 @@ pub async fn delete_branch_category(
     };
 
     if other_branches.is_empty() {
-        let has_any_products: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM products WHERE category_id = $1)",
-        )
-        .bind(category_id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let has_any_products: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM products WHERE category_id = $1)")
+                .bind(category_id)
+                .fetch_one(&mut *tx)
+                .await?;
         if has_any_products {
             return Err(PosRepoError::Conflict(
                 "لا يمكن حذف فئة تحتوي على أصناف مرتبطة".to_string(),
@@ -2633,16 +2644,14 @@ pub async fn delete_branch_product(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let name = prod_name.ok_or_else(|| {
-        PosRepoError::NotFound("الصنف غير موجود في هذا الفرع".to_string())
-    })?;
+    let name = prod_name
+        .ok_or_else(|| PosRepoError::NotFound("الصنف غير موجود في هذا الفرع".to_string()))?;
 
-    let scoped_branches: Vec<i64> = sqlx::query_scalar(
-        "SELECT branch_id FROM product_branches WHERE product_id = $1",
-    )
-    .bind(product_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let scoped_branches: Vec<i64> =
+        sqlx::query_scalar("SELECT branch_id FROM product_branches WHERE product_id = $1")
+            .bind(product_id)
+            .fetch_all(&mut *tx)
+            .await?;
 
     let other_branches: Vec<i64> = if scoped_branches.is_empty() {
         sqlx::query_scalar("SELECT id FROM branches WHERE id <> $1")
