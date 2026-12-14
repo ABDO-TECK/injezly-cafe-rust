@@ -121,7 +121,8 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
         sqlx::query(
             "INSERT INTO users (username, email, password, name, role, branch_id)
              VALUES ($1, $2, $3, $4, $5, $6)
-             ON CONFLICT (username) DO UPDATE SET password = EXCLUDED.password, role = EXCLUDED.role, branch_id = EXCLUDED.branch_id",
+             ON CONFLICT (username) WHERE deleted_at IS NULL
+             DO UPDATE SET password = EXCLUDED.password, role = EXCLUDED.role, branch_id = EXCLUDED.branch_id",
         )
         .bind(uname)
         .bind(email)
@@ -440,32 +441,18 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     assert!(html_str1.contains("الباقي للعميل"));
 
     // Turn off show_change_amount while keeping show_amount_paid true
-    let cur_prn_cfg = body_json(
+    let mut cur_prn_cfg = body_json(
         api_call(&state, "GET", "/api/v1/printers/settings", &cashier_token, None).await,
     )
     .await;
-    let mut updated_tmpl = cur_prn_cfg["template"].clone();
-    updated_tmpl["receipt_columns"]["show_amount_paid"] = json!(true);
-    updated_tmpl["receipt_columns"]["show_change_amount"] = json!(false);
+    cur_prn_cfg["template"]["receipt_columns"]["show_amount_paid"] = json!(true);
+    cur_prn_cfg["template"]["receipt_columns"]["show_change_amount"] = json!(false);
     let save_prn = api_call(
         &state,
         "POST",
         "/api/v1/printers/settings",
         &cashier_token,
-        Some(json!({
-            "cafe_name": cur_prn_cfg["cafe_name"],
-            "receipt_footer": cur_prn_cfg["receipt_footer"],
-            "cafe_logo": cur_prn_cfg["cafe_logo"],
-            "logo_size": cur_prn_cfg["logo_size"],
-            "qr_code_url": cur_prn_cfg["qr_code_url"],
-            "barista_workflow_mode": cur_prn_cfg["barista_workflow_mode"],
-            "auto_print_customer_receipt": cur_prn_cfg["auto_print_customer_receipt"],
-            "auto_print_kitchen_ticket": cur_prn_cfg["auto_print_kitchen_ticket"],
-            "barista_enable_keyboard_bump": cur_prn_cfg["barista_enable_keyboard_bump"],
-            "barista_enable_double_tap_bump": cur_prn_cfg["barista_enable_double_tap_bump"],
-            "barista_auto_clear_minutes": cur_prn_cfg["barista_auto_clear_minutes"],
-            "print_template_json": serde_json::to_string(&updated_tmpl).unwrap()
-        })),
+        Some(cur_prn_cfg.clone()),
     )
     .await;
     assert_eq!(save_prn.status(), StatusCode::OK);
@@ -483,26 +470,13 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
     assert!(!html_str2.contains("الباقي للعميل"));
 
     // Restore printer template defaults
-    updated_tmpl["receipt_columns"]["show_change_amount"] = json!(true);
+    cur_prn_cfg["template"]["receipt_columns"]["show_change_amount"] = json!(true);
     let _ = api_call(
         &state,
         "POST",
         "/api/v1/printers/settings",
         &cashier_token,
-        Some(json!({
-            "cafe_name": cur_prn_cfg["cafe_name"],
-            "receipt_footer": cur_prn_cfg["receipt_footer"],
-            "cafe_logo": cur_prn_cfg["cafe_logo"],
-            "logo_size": cur_prn_cfg["logo_size"],
-            "qr_code_url": cur_prn_cfg["qr_code_url"],
-            "barista_workflow_mode": cur_prn_cfg["barista_workflow_mode"],
-            "auto_print_customer_receipt": cur_prn_cfg["auto_print_customer_receipt"],
-            "auto_print_kitchen_ticket": cur_prn_cfg["auto_print_kitchen_ticket"],
-            "barista_enable_keyboard_bump": cur_prn_cfg["barista_enable_keyboard_bump"],
-            "barista_enable_double_tap_bump": cur_prn_cfg["barista_enable_double_tap_bump"],
-            "barista_auto_clear_minutes": cur_prn_cfg["barista_auto_clear_minutes"],
-            "print_template_json": serde_json::to_string(&updated_tmpl).unwrap()
-        })),
+        Some(cur_prn_cfg),
     )
     .await;
 
