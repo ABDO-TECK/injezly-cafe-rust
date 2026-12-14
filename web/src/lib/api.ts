@@ -739,18 +739,16 @@ export interface OwnerCategory {
 }
 
 export interface VariantRecipeItem {
-  id: number;
-  product_variant_id: number;
   material_id: number;
-  material_name: string;
-  material_unit: string;
-  quantity: number;
+  material_name?: string | null;
+  material_unit?: string | null;
+  quantity_required: number;
   unit: string;
 }
 
 export interface VariantRecipeInput {
   material_id: number;
-  quantity: string | number;
+  quantity_required: string | number;
   unit: string;
 }
 

@@ -344,7 +344,7 @@ export function CatalogManagerPanel({
     setSingleRecipes(
       (firstVar?.recipes ?? []).map((r) => ({
         material_id: String(r.material_id),
-        quantity: String(r.quantity),
+        quantity: String(r.quantity_required),
         unit: r.unit,
       })),
     );
@@ -359,7 +359,7 @@ export function CatalogManagerPanel({
         stock_deduction_unit: v.stock_deduction_unit || unitCode,
         recipes: (v.recipes ?? []).map((r) => ({
           material_id: String(r.material_id),
-          quantity: String(r.quantity),
+          quantity: String(r.quantity_required),
           unit: r.unit,
         })),
       })),
@@ -372,7 +372,7 @@ export function CatalogManagerPanel({
       .filter((r) => Number(r.material_id) > 0 && Number(r.quantity) > 0)
       .map((r) => ({
         material_id: Number(r.material_id),
-        quantity: r.quantity,
+        quantity_required: r.quantity,
         unit: r.unit,
       }));
   }

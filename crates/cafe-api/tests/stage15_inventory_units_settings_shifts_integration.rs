@@ -292,14 +292,14 @@ async fn stage15_inventory_units_branch_settings_shifts_and_receipt_paid_change(
                     "price": "30.00",
                     "stock_deduction_qty": "15",
                     "stock_deduction_unit": "g",
-                    "recipes": [{ "material_id": milk_mat_id, "quantity": "150", "unit": "ml" }]
+                    "recipes": [{ "material_id": milk_mat_id, "quantity_required": "150", "unit": "ml" }]
                 },
                 {
                     "size": "كبير",
                     "price": "45.00",
                     "stock_deduction_qty": "25",
                     "stock_deduction_unit": "g",
-                    "recipes": [{ "material_id": milk_mat_id, "quantity": "250", "unit": "ml" }]
+                    "recipes": [{ "material_id": milk_mat_id, "quantity_required": "250", "unit": "ml" }]
                 }
             ]
         })),

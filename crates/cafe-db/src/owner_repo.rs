@@ -107,6 +107,7 @@ pub struct VariantRecipeItem {
 #[derive(Debug, Clone, Deserialize)]
 pub struct VariantRecipeInput {
     pub material_id: i64,
+    #[serde(alias = "quantity")]
     pub quantity_required: Decimal,
     pub unit: String,
 }
