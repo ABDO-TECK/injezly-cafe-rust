@@ -372,8 +372,7 @@ pub async fn post_link_material_variants(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let result =
-        db_bulk_link_material_to_variants(pool, Some(branch_id), material_id, payload.link)
-            .await?;
+        db_bulk_link_material_to_variants(pool, Some(branch_id), material_id, payload.link).await?;
     let details = format!(
         "ربط مادة خام بأصناف: {} (الوضع: {}، عدد الأصناف: {})",
         result.material_name, result.mode, result.affected_variants

@@ -148,10 +148,10 @@ async fn stage18_shared_materials_and_clock_tolerance() {
     sqlx::query(
         "UPDATE system_settings SET setting_value = $1 WHERE setting_key = 'last_valid_time'",
     )
-        .bind(future_3600.to_string())
-        .execute(&pool)
-        .await
-        .unwrap();
+    .bind(future_3600.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let me_tampered = api_call(&state, "GET", "/api/v1/auth/me", &owner_token, None).await;
     assert_eq!(me_tampered.status(), StatusCode::BAD_REQUEST);
