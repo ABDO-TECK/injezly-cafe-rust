@@ -986,8 +986,12 @@ pub async fn transfer_variant_stock(
     .fetch_one(&mut *tx)
     .await?;
 
-    let (from_inv_id, _, from_old, from_unit) = if r1.1 == from_branch_id { r1 } else { r2 };
-    let (to_inv_id, _, to_old, to_unit) = if r1.1 == to_branch_id { r1 } else { r2 };
+    let ((from_inv_id, _, from_old, from_unit), (to_inv_id, _, to_old, to_unit)) =
+        if r1.1 == from_branch_id {
+            (r1, r2)
+        } else {
+            (r2, r1)
+        };
 
     let from_new = (from_old - amt).round_dp(3);
     if from_new < Decimal::ZERO && !allow_neg {
