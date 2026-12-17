@@ -226,7 +226,9 @@ async fn hydrate_kds_tickets(
 }
 
 pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTicket>, PosRepoError> {
-    let workflow = get_workflow_settings(pool).await.unwrap_or_default();
+    let workflow = get_workflow_settings(pool, Some(branch_id))
+        .await
+        .unwrap_or_default();
     let auto_clear_mins = workflow.barista_auto_clear_minutes.max(0);
     let mut conn = pool.acquire().await?;
 
@@ -261,7 +263,9 @@ pub async fn list_recent_dismissed_kds(
     pool: &PgPool,
     branch_id: i64,
 ) -> Result<Vec<KdsTicket>, PosRepoError> {
-    let workflow = get_workflow_settings(pool).await.unwrap_or_default();
+    let workflow = get_workflow_settings(pool, Some(branch_id))
+        .await
+        .unwrap_or_default();
     let auto_clear_mins = workflow.barista_auto_clear_minutes.max(0);
     let mut conn = pool.acquire().await?;
 

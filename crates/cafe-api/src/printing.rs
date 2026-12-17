@@ -1154,7 +1154,9 @@ pub(crate) async fn try_auto_print_receipt(
     let Some(pool) = state.db.as_ref() else {
         return;
     };
-    let settings = get_workflow_settings(pool).await.unwrap_or_default();
+    let settings = get_workflow_settings(pool, Some(branch_id))
+        .await
+        .unwrap_or_default();
     if !settings.auto_print_customer_receipt {
         return;
     }
@@ -1177,7 +1179,9 @@ pub(crate) async fn try_auto_print_kitchen_ticket(
     let Some(pool) = state.db.as_ref() else {
         return;
     };
-    let settings = get_workflow_settings(pool).await.unwrap_or_default();
+    let settings = get_workflow_settings(pool, Some(branch_id))
+        .await
+        .unwrap_or_default();
     if !settings.auto_print_kitchen_ticket || settings.barista_workflow_mode == "screen_only" {
         return;
     }
