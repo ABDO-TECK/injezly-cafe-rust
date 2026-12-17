@@ -343,7 +343,10 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     assert_eq!(disabled_ov["recipe_out_of_stock_count"], 0);
     assert_eq!(disabled_ov["materials_out_of_stock_count"], 0);
 
-    // 4. Barista sound settings: global custom upload + branch override + invalid MIME rejection
+    // Reset branch overrides so Section 4 tests clean inheritance before branch override
+    let _ = api_call(&state, "POST", "/api/v1/manager/settings/reset", &mgr_token, None).await;
+
+    // 4. Barista sound settings: global custom upload + branch inheritance + branch override + invalid MIME
     let mut owner_cfg = body_json(
         api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await,
     )
@@ -372,6 +375,20 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
         "data:audio/mpeg;base64,SUQzBAAAAAA="
     );
     assert_eq!(wf_global["barista_custom_sound_name"], "cafe-bell.mp3");
+
+    // Manager without overrides inherits owner's custom sound
+    let wf_inherited = body_json(
+        api_call(
+            &state,
+            "GET",
+            &format!("/api/v1/ops/workflow-settings?branch_id={}", seed.main_branch_id),
+            &mgr_token,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(wf_inherited["barista_sound_preset"], "custom");
 
     let mut branch_override = body_json(
         api_call(&state, "GET", "/api/v1/manager/settings", &mgr_token, None).await,
@@ -411,7 +428,7 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     assert_eq!(owner_cfg_after["barista_sound_preset"], "custom");
 
     // Invalid audio MIME type rejected with 422
-    let mut bad_cfg = owner_cfg;
+    let mut bad_cfg = owner_cfg.clone();
     bad_cfg["barista_custom_sound"] = json!("data:text/plain;base64,aGk=");
     let bad_resp = api_call(
         &state,
@@ -423,6 +440,17 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     .await;
     assert_eq!(bad_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Reset branch overrides cleanly
+    // Reset branch and owner sound overrides cleanly
     let _ = api_call(&state, "POST", "/api/v1/manager/settings/reset", &mgr_token, None).await;
+    owner_cfg["barista_sound_preset"] = json!("chime");
+    owner_cfg["barista_custom_sound"] = json!("");
+    owner_cfg["barista_custom_sound_name"] = json!("");
+    let _ = api_call(
+        &state,
+        "POST",
+        "/api/v1/owner/settings",
+        &owner_token,
+        Some(owner_cfg),
+    )
+    .await;
 }

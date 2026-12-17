@@ -60,7 +60,10 @@ pub async fn get_workflow_settings_handler(
     Query(query): Query<BranchQuery>,
 ) -> Result<Json<WorkflowSettingsPayload>, ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let effective_branch_id = query.branch_id.or(auth.0.branch_id);
+    let effective_branch_id = match auth.0.role {
+        UserRole::Owner => query.branch_id,
+        _ => query.branch_id.or(auth.0.branch_id),
+    };
     let settings = get_workflow_settings(pool, effective_branch_id).await?;
     Ok(Json(settings))
 }
