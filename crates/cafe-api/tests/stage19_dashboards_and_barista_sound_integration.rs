@@ -384,9 +384,17 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     .await;
     assert_eq!(save_owner_sound.status(), StatusCode::OK);
 
-    let wf_global =
-        body_json(api_call(&state, "GET", "/api/v1/ops/workflow-settings", &owner_token, None).await)
-            .await;
+    let wf_global = body_json(
+        api_call(
+            &state,
+            "GET",
+            "/api/v1/ops/workflow-settings",
+            &owner_token,
+            None,
+        )
+        .await,
+    )
+    .await;
     assert_eq!(wf_global["barista_sound_preset"], "custom");
     assert_eq!(
         wf_global["barista_custom_sound"],
