@@ -13,11 +13,13 @@ import {
   useToast,
   type TableColumn,
 } from '../components/iids';
+import { BaristaSoundSettingsSection } from '../components/BaristaSoundSettingsSection';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
 import {
   apiClient,
   ApiError,
+  type ActiveShiftOverviewRow,
   type ActivityLogRecord,
   type BackupRecord,
   type BranchPerformanceRow,
@@ -25,6 +27,7 @@ import {
   type FinancialDailyRow,
   type FinancialReport,
   type MaterialStockItem,
+  type OverviewStockAlertRow,
   type OwnerBranch,
   type OwnerBranchDetails,
   type OwnerCatalog,
@@ -53,6 +56,7 @@ export interface OwnerWorkspaceViewProps {
   selectedBranchId: number | null;
   currentUserId: number;
   onBranchesUpdated?: () => void;
+  onNavigateTab?: (tab: OwnerTab | 'orders') => void;
 }
 
 function moneyFmt(val: string, symbol: string): string {
@@ -97,9 +101,57 @@ export function OwnerWorkspaceView({
   selectedBranchId,
   currentUserId,
   onBranchesUpdated,
+  onNavigateTab,
 }: OwnerWorkspaceViewProps) {
   const { t, roleLabel } = useI18n();
   const { pushToast } = useToast();
+
+  function orderStatusLabel(status: string): string {
+    switch (status) {
+      case 'pending':
+        return t('قيد الانتظار', 'Pending');
+      case 'preparing':
+        return t('قيد التحضير', 'Preparing');
+      case 'ready':
+        return t('جاهز', 'Ready');
+      case 'delivered':
+        return t('تم التقديم', 'Delivered');
+      case 'completed':
+        return t('مكتمل', 'Completed');
+      case 'cancelled':
+        return t('ملغى', 'Cancelled');
+      default:
+        return status;
+    }
+  }
+
+  function orderChannelLabel(channel: string): string {
+    switch (channel) {
+      case 'dine_in':
+        return t('صالة', 'Dine-in');
+      case 'takeaway':
+        return t('تيك أواي', 'Takeaway');
+      case 'delivery':
+        return t('توصيل', 'Delivery');
+      default:
+        return channel;
+    }
+  }
+
+  function paymentMethodLabel(method: string): string {
+    switch (method) {
+      case 'cash':
+        return t('نقدي', 'Cash');
+      case 'credit_card':
+        return t('بطاقة ائتمان', 'Credit Card');
+      case 'bank_transfer':
+        return t('تحويل بنكي', 'Bank Transfer');
+      case 'other':
+        return t('أخرى', 'Other');
+      default:
+        return method;
+    }
+  }
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -282,6 +334,8 @@ export function OwnerWorkspaceView({
           ev.event === 'availability_updated' ||
           ev.event === 'settings_updated' ||
           ev.event === 'currency_updated' ||
+          ev.event === 'shift_updated' ||
+          ev.event === 'drivers_updated' ||
           ev.event === 'table_updated'
         );
       }
@@ -689,7 +743,7 @@ export function OwnerWorkspaceView({
   const recentOrderCols: TableColumn<OwnerRecentOrder>[] = [
     { key: 'id', header: '#', numeric: true, render: (r) => `#${r.daily_order_number ?? r.id}` },
     { key: 'br', header: t('الفرع', 'Branch'), render: (r) => r.branch_name },
-    { key: 'ch', header: t('القناة', 'Channel'), render: (r) => r.order_type },
+    { key: 'ch', header: t('القناة', 'Channel'), render: (r) => orderChannelLabel(r.order_type) },
     {
       key: 'amt',
       header: t('الإجمالي', 'Total'),
@@ -701,7 +755,7 @@ export function OwnerWorkspaceView({
       header: t('الحالة', 'Status'),
       render: (r) => (
         <Badge tone={r.status === 'completed' ? 'good' : r.status === 'cancelled' ? 'bad' : 'warn'}>
-          {r.status}
+          {orderStatusLabel(r.status)}
         </Badge>
       ),
     },
@@ -711,6 +765,53 @@ export function OwnerWorkspaceView({
       numeric: true,
       render: (r) => formatDateTime(r.created_at),
     },
+  ];
+
+  const criticalWatchCols: TableColumn<OverviewStockAlertRow>[] = [
+    {
+      key: 'kind',
+      header: t('النوع', 'Type'),
+      render: (r) => (
+        <Badge tone={r.kind === 'material' ? 'accent' : r.kind === 'recipe' ? 'info' : 'neutral'}>
+          {r.kind === 'material'
+            ? t('مادة خام', 'Material')
+            : r.kind === 'recipe'
+              ? t('وصفة', 'Recipe')
+              : t('رصيد مباشر', 'Direct')}
+        </Badge>
+      ),
+    },
+    {
+      key: 'name',
+      header: t('الصنف / المادة', 'Item / Material'),
+      render: (r) => (
+        <div>
+          <strong>{r.name}</strong>
+          <div className="ids-muted" style={{ fontSize: 12 }}>
+            {r.subtitle ? `${r.subtitle} · ` : ''}
+            {r.branch_name}
+            {r.limiting_material_name ? ` · ${t('المحدِّد:', 'Limit:')} ${r.limiting_material_name}` : ''}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'qty',
+      header: t('الحالة والرصيد', 'Status & Stock'),
+      numeric: true,
+      render: (r) => (
+        <Badge tone={r.status === 'out' ? 'bad' : 'warn'}>
+          {r.status === 'out' ? t('نافذ', 'Out') : t('منخفض', 'Low')} · {r.quantity_display}
+        </Badge>
+      ),
+    },
+  ];
+
+  const activeShiftCols: TableColumn<ActiveShiftOverviewRow>[] = [
+    { key: 'cashier', header: t('الكاشير', 'Cashier'), render: (s) => <strong>{s.cashier_name}</strong> },
+    { key: 'branch', header: t('الفرع', 'Branch'), render: (s) => s.branch_name },
+    { key: 'inv', header: t('الفواتير', 'Invoices'), numeric: true, render: (s) => s.invoices_count },
+    { key: 'sales', header: t('المبيعات', 'Sales'), numeric: true, render: (s) => moneyFmt(s.sales_total, sym) },
   ];
 
   const branchCols: TableColumn<OwnerBranch>[] = [
@@ -1024,35 +1125,173 @@ export function OwnerWorkspaceView({
               label={t('صافي مبيعات اليوم', 'Net Sales Today')}
               value={moneyFmt(overview.net_sales_today, overview.currency_symbol)}
               hint={t(
-                `30 يوم: ${moneyFmt(overview.net_sales_30d, overview.currency_symbol)}`,
-                `30d: ${moneyFmt(overview.net_sales_30d, overview.currency_symbol)}`,
+                `30 يوم: ${moneyFmt(overview.net_sales_30d, overview.currency_symbol)} · خصم اليوم: ${moneyFmt(overview.discounts_today, overview.currency_symbol)}`,
+                `30d: ${moneyFmt(overview.net_sales_30d, overview.currency_symbol)} · Disc: ${moneyFmt(overview.discounts_today, overview.currency_symbol)}`,
               )}
               icon="orders"
               tone="good"
             />
             <StatCard
-              label={t('الفواتير المدفوعة', 'Paid Orders')}
+              label={t('الطلبات والفواتير', 'Orders & Operations')}
               value={<span className="ids-num">{overview.paid_orders_today}</span>}
-              hint={t(`${overview.paid_orders_30d} خلال 30 يوماً`, `${overview.paid_orders_30d} in 30 days`)}
+              hint={t(
+                `${overview.open_tickets} مفتوح · ${overview.awaiting_kitchen} باريستا · ${overview.cancelled_orders_today} ملغى اليوم`,
+                `${overview.open_tickets} open · ${overview.awaiting_kitchen} barista · ${overview.cancelled_orders_today} cancelled`,
+              )}
               icon="pos"
               tone="info"
             />
             <StatCard
-              label={t('متوسط الفاتورة', 'Average Ticket')}
-              value={moneyFmt(overview.average_ticket, overview.currency_symbol)}
-              hint={t('متوسط 30 يوماً', '30-day average')}
-              icon="all"
-              tone="accent"
+              label={t('الورديات والتوصيل الآجل', 'Shifts & Unpaid COD')}
+              value={<span className="ids-num">{overview.active_shifts_count}</span>}
+              hint={t(
+                `${overview.unpaid_cod_orders_count} توصيل آجل (${moneyFmt(overview.unpaid_cod_total, overview.currency_symbol)}) · متوسط ${moneyFmt(overview.average_ticket, overview.currency_symbol)}`,
+                `${overview.unpaid_cod_orders_count} COD (${moneyFmt(overview.unpaid_cod_total, overview.currency_symbol)}) · Avg ${moneyFmt(overview.average_ticket, overview.currency_symbol)}`,
+              )}
+              icon="cash"
+              tone={overview.unpaid_cod_orders_count > 0 ? 'warn' : 'accent'}
             />
             <StatCard
-              label={t('الشبكة التشغيلية', 'Network Scope')}
-              value={<span className="ids-num">{overview.active_branches}</span>}
-              hint={t(
-                `${overview.total_users} مستخدم · ${overview.total_products} صنف`,
-                `${overview.total_users} users · ${overview.total_products} items`,
-              )}
-              icon="store"
+              label={t('تنبيهات المخزون والمواد الخام', 'Stock & Materials Alerts')}
+              value={
+                !overview.inventory_enabled ? (
+                  <span>{t('معطّل', 'Disabled')}</span>
+                ) : (
+                  <span className="ids-num">
+                    {overview.low_stock_count + overview.out_of_stock_count}
+                  </span>
+                )
+              }
+              hint={
+                !overview.inventory_enabled
+                  ? t('نظام المخزون متوقف حالياً', 'Inventory tracking disabled')
+                  : t(
+                      `${overview.out_of_stock_count} نافذ · ${overview.materials_out_of_stock_count} خامة نافذة · ${overview.materials_count} مادة خام`,
+                      `${overview.out_of_stock_count} out · ${overview.materials_out_of_stock_count} mats out · ${overview.materials_count} materials`,
+                    )
+              }
+              icon="layers"
+              tone={
+                !overview.inventory_enabled
+                  ? 'default'
+                  : overview.out_of_stock_count > 0
+                    ? 'bad'
+                    : overview.low_stock_count > 0
+                      ? 'warn'
+                      : 'good'
+              }
             />
+          </div>
+
+          <Surface>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Badge tone="accent">
+                  {t('الفروع:', 'Branches:')} {overview.active_branches}
+                </Badge>
+                <Badge tone="neutral">
+                  {t('المستخدمون:', 'Users:')} {overview.total_users}
+                </Badge>
+                <Badge tone="neutral">
+                  {t('الأصناف / الفئات:', 'Items / Cats:')} {overview.total_products} / {overview.total_categories}
+                </Badge>
+                <Badge tone="info">
+                  {t('الإضافات:', 'Modifiers:')} {overview.modifier_groups_count}
+                </Badge>
+                <Badge tone="info">
+                  {t('الطاولات المشغولة:', 'Tables:')} {overview.tables_occupied} / {overview.tables_total}
+                </Badge>
+                <Badge tone="info">
+                  {t('الطيارون النشطون:', 'Drivers:')} {overview.active_drivers_count}
+                </Badge>
+                <Badge tone={overview.inventory_enabled ? 'good' : 'neutral'}>
+                  {overview.inventory_enabled ? t('المخزون: مفعّل', 'Inv: On') : t('المخزون: معطّل', 'Inv: Off')}
+                </Badge>
+                <Badge tone={overview.allow_negative_stock ? 'warn' : 'info'}>
+                  {overview.allow_negative_stock ? t('السالب: مسموح', 'Neg: On') : t('السالب: ممنوع', 'Neg: Off')}
+                </Badge>
+                <Badge tone={overview.require_open_shift_for_sales ? 'accent' : 'neutral'}>
+                  {overview.require_open_shift_for_sales ? t('الوردية: إجبارية', 'Shift: Req') : t('الوردية: اختيارية', 'Shift: Opt')}
+                </Badge>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {onNavigateTab && (
+                  <>
+                    <Button size="compact" variant="secondary" onClick={() => onNavigateTab('inventory')}>
+                      {t('إدارة المخزون', 'Inventory')}
+                    </Button>
+                    <Button size="compact" variant="secondary" onClick={() => onNavigateTab('settings')}>
+                      {t('الإعدادات', 'Settings')}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          </Surface>
+
+          <div className="own-split">
+            <Surface
+              title={t('مراقبة المخزون والمواد الخام الحرجة', 'Critical Stock & Materials Watch')}
+              subtitle={t(
+                'أهم المواد الخام والوصفات والأصناف التي قاربت على النفاد أو نفدت',
+                'Most urgent out-of-stock or low raw materials, recipes, and items',
+              )}
+              action={
+                onNavigateTab && (
+                  <Button size="compact" variant="secondary" onClick={() => onNavigateTab('inventory')}>
+                    {t('فتح المخزون الكامل', 'Open Full Inventory')}
+                  </Button>
+                )
+              }
+              noPadding
+            >
+              <DataTable
+                columns={criticalWatchCols}
+                rows={overview.critical_stock_watch}
+                rowKey={(r) => `${r.kind}-${r.branch_id}-${r.item_id}`}
+                loading={loading}
+                emptyTitle={
+                  overview.inventory_enabled
+                    ? t('جميع الأرصدة والمواد الخام بمستوى آمن', 'All inventory and raw materials healthy')
+                    : t('نظام المخزون معطّل حالياً', 'Inventory tracking is disabled')
+                }
+              />
+            </Surface>
+
+            <Surface
+              title={t('الورديات المفتوحة وتوزيع مدفوعات اليوم', "Live Open Shifts & Today's Payments")}
+              subtitle={t(
+                `${overview.active_shifts_count} وردية مفتوحة حالياً · ${overview.paid_orders_today} فاتورة اليوم`,
+                `${overview.active_shifts_count} open shift(s) · ${overview.paid_orders_today} paid today`,
+              )}
+            >
+              <div style={{ display: 'grid', gap: 12 }}>
+                <DataTable
+                  columns={activeShiftCols}
+                  rows={overview.active_shifts}
+                  rowKey={(s) => String(s.shift_id)}
+                  emptyTitle={t('لا توجد ورديات مفتوحة الآن', 'No open shifts right now')}
+                />
+                {overview.payment_breakdown_today.length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {overview.payment_breakdown_today.map((pm) => (
+                      <Badge key={pm.payment_method} tone="info">
+                        {paymentMethodLabel(pm.payment_method)} ({pm.invoices_count}):{' '}
+                        <span className="ids-num">{moneyFmt(pm.total_amount, overview.currency_symbol)}</span>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Surface>
           </div>
 
           <div className="own-split">
@@ -1229,7 +1468,7 @@ export function OwnerWorkspaceView({
                 <Surface title={t('توزيع وسائل الدفع', 'Payment Methods')} noPadding>
                   <DataTable
                     columns={[
-                      { key: 'm', header: t('الوسيلة', 'Method'), render: (r) => r.payment_method },
+                      { key: 'm', header: t('الوسيلة', 'Method'), render: (r) => paymentMethodLabel(r.payment_method) },
                       { key: 'c', header: t('الفواتير', 'Count'), numeric: true, render: (r) => r.invoices_count },
                       { key: 'a', header: t('الإجمالي', 'Total'), numeric: true, render: (r) => moneyFmt(r.total_amount, sym) },
                     ]}
@@ -1421,6 +1660,12 @@ export function OwnerWorkspaceView({
                     onChange={(v) => setSettings({ ...settings, reset_order_counter_on_shift: v })}
                   />
                 </div>
+                <BaristaSoundSettingsSection
+                  preset={settings.barista_sound_preset}
+                  customSound={settings.barista_custom_sound}
+                  customSoundName={settings.barista_custom_sound_name}
+                  onChange={(sound) => setSettings({ ...settings, ...sound })}
+                />
                 <Alert
                   tone="info"
                   title={t('تم نقل جميع إعدادات الطباعة والفواتير للكاشير', 'Print & Receipt Settings Moved to Cashier')}
@@ -1674,6 +1919,7 @@ export function OwnerWorkspaceView({
       <Dialog
         open={branchDetailsOpen}
         onClose={() => setBranchDetailsOpen(false)}
+        size="lg"
         title={
           branchDetails
             ? t(`تفاصيل الفرع: ${branchDetails.branch.name}`, `Branch Details: ${branchDetails.branch.name}`)
@@ -1700,6 +1946,40 @@ export function OwnerWorkspaceView({
                 {t('فواتير مدفوعة:', 'Paid Orders:')}{' '}
                 <strong className="ids-num">{branchDetails.paid_orders_30d}</strong>
               </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Badge tone="accent">
+                {t('الورديات المفتوحة:', 'Open Shifts:')} {branchDetails.open_shifts_count}
+              </Badge>
+              <Badge tone="info">
+                {t('الطلبات المفتوحة:', 'Open Tickets:')} {branchDetails.open_tickets}
+              </Badge>
+              <Badge tone={Number(branchDetails.unpaid_cod_total) > 0 ? 'warn' : 'neutral'}>
+                {t('توصيل آجل (COD):', 'Unpaid COD:')} {moneyFmt(branchDetails.unpaid_cod_total, branchDetails.currency_symbol)}
+              </Badge>
+              <Badge
+                tone={
+                  !branchDetails.inventory_enabled
+                    ? 'neutral'
+                    : branchDetails.out_of_stock_count > 0
+                      ? 'bad'
+                      : branchDetails.low_stock_count > 0
+                        ? 'warn'
+                        : 'good'
+                }
+              >
+                {branchDetails.inventory_enabled
+                  ? t(
+                      `تنبيهات المخزون: ${branchDetails.out_of_stock_count} نافذ · ${branchDetails.low_stock_count} منخفض`,
+                      `Stock: ${branchDetails.out_of_stock_count} out · ${branchDetails.low_stock_count} low`,
+                    )
+                  : t('المخزون: معطّل', 'Inventory: Off')}
+              </Badge>
+              <Badge tone={branchDetails.has_custom_settings ? 'accent' : 'neutral'}>
+                {branchDetails.has_custom_settings
+                  ? t('إعدادات مخصصة للفرع', 'Custom Branch Settings')
+                  : t('إعدادات افتراضية', 'Default Settings')}
+              </Badge>
             </div>
             <div>
               <strong style={{ fontSize: 13 }}>{t(`طاقم الفرع (${branchDetails.staff.length})`, `Staff (${branchDetails.staff.length})`)}</strong>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -13,11 +13,13 @@ import {
   useToast,
   type TableColumn,
 } from '../components/iids';
+import { BaristaSoundSettingsSection } from '../components/BaristaSoundSettingsSection';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
 import {
   apiClient,
   ApiError,
+  type ActiveShiftOverviewRow,
   type BranchAvailabilityCatalog,
   type BranchOverview,
   type BranchSettingsPayload,
@@ -36,6 +38,7 @@ import {
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
+import { formatQty, unitShortLabel } from '../lib/units';
 
 export type ManagerTab =
   | 'overview'
@@ -54,12 +57,6 @@ export interface BranchManagerViewProps {
 }
 
 type StaffEditableRole = 'cashier' | 'waiter' | 'employee';
-
-function stockTone(qty: number): 'good' | 'warn' | 'bad' {
-  if (qty <= 0) return 'bad';
-  if (qty <= 10) return 'warn';
-  return 'good';
-}
 
 function formatMoney(val: string, symbol: string): string {
   const num = Number(val);
@@ -87,8 +84,61 @@ export function BranchManagerView({
   currentUserId,
   onNavigateTab,
 }: BranchManagerViewProps) {
-  const { t, roleLabel } = useI18n();
+  const { isAr, t, roleLabel } = useI18n();
   const { pushToast } = useToast();
+  const [watchMode, setWatchMode] = useState<'items' | 'materials'>('items');
+
+  function orderStatusLabel(status: string): string {
+    switch (status) {
+      case 'pending':
+        return t('قيد الانتظار', 'Pending');
+      case 'preparing':
+        return t('قيد التحضير', 'Preparing');
+      case 'ready':
+        return t('جاهز', 'Ready');
+      case 'delivered':
+        return t('تم التقديم', 'Delivered');
+      case 'completed':
+        return t('مكتمل', 'Completed');
+      case 'cancelled':
+        return t('ملغى', 'Cancelled');
+      default:
+        return status;
+    }
+  }
+
+  function paymentMethodLabel(method: string): string {
+    switch (method) {
+      case 'cash':
+        return t('نقدي', 'Cash');
+      case 'credit_card':
+        return t('بطاقة ائتمان', 'Credit Card');
+      case 'bank_transfer':
+        return t('تحويل بنكي', 'Bank Transfer');
+      case 'other':
+        return t('أخرى', 'Other');
+      default:
+        return method;
+    }
+  }
+
+  function inventoryItemStatus(row: InventoryItem): 'out' | 'low' | 'good' {
+    if (row.has_recipe) {
+      const cap = row.available_servings ?? 0;
+      if (cap <= 0) return 'out';
+      if (cap <= 5) return 'low';
+      return 'good';
+    }
+    if (row.shared_product_stock) {
+      const cap = row.available_servings ?? row.quantity;
+      if (cap <= 0) return 'out';
+      if (cap <= 5) return 'low';
+      return 'good';
+    }
+    if (row.quantity <= 0) return 'out';
+    if (row.quantity <= row.min_stock_level) return 'low';
+    return 'good';
+  }
 
   const [overview, setOverview] = useState<BranchOverview | null>(null);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -151,16 +201,20 @@ export function BranchManagerView({
     setError(null);
     try {
       if (tab === 'overview') {
-        const [ov, inv, av, st] = await Promise.all([
+        const [ov, inv, mats, av, st, cfg] = await Promise.all([
           apiClient.getManagerOverview(branchId),
           apiClient.getManagerInventory(branchId),
+          apiClient.getManagerMaterials(branchId),
           apiClient.getManagerAvailability(branchId),
           apiClient.getManagerStaff(branchId),
+          apiClient.getBranchSettings(branchId),
         ]);
         setOverview(ov);
         setInventory(inv);
+        setManagerMaterials(mats);
         setAvailability(av);
         setStaff(st);
+        setBranchSettings(cfg);
       } else if (tab === 'inventory') {
         const [ov, cfg] = await Promise.all([
           apiClient.getManagerOverview(branchId),
@@ -227,6 +281,8 @@ export function BranchManagerView({
         ev.event === 'user_updated' ||
         ev.event === 'settings_updated' ||
         ev.event === 'currency_updated' ||
+        ev.event === 'shift_updated' ||
+        ev.event === 'drivers_updated' ||
         ev.event === 'branch_updated' ||
         ev.event === 'profile_updated'),
     () => {
@@ -426,6 +482,49 @@ export function BranchManagerView({
     }
   }
 
+  const watchedInventoryRows = useMemo(() => {
+    const rank = (row: InventoryItem) => {
+      const st = inventoryItemStatus(row);
+      const sev = st === 'out' ? 0 : st === 'low' ? 1 : 2;
+      const metric = row.has_recipe
+        ? (row.available_servings ?? 0)
+        : row.shared_product_stock
+          ? (row.available_servings ?? row.quantity)
+          : row.min_stock_level > 0
+            ? row.quantity / row.min_stock_level
+            : row.quantity;
+      return { sev, metric };
+    };
+    return inventory
+      .filter((row) => row.track_inventory)
+      .slice()
+      .sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra.sev !== rb.sev) return ra.sev - rb.sev;
+        return ra.metric - rb.metric;
+      })
+      .slice(0, 6);
+  }, [inventory]);
+
+  const watchedMaterialRows = useMemo(() => {
+    const rank = (m: MaterialStockItem) => {
+      const sev = m.quantity <= 0 ? 0 : m.quantity <= m.min_stock_level ? 1 : 2;
+      const metric = m.min_stock_level > 0 ? m.quantity / m.min_stock_level : m.quantity;
+      return { sev, metric };
+    };
+    return managerMaterials
+      .filter((m) => m.is_active)
+      .slice()
+      .sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra.sev !== rb.sev) return ra.sev - rb.sev;
+        return ra.metric - rb.metric;
+      })
+      .slice(0, 6);
+  }, [managerMaterials]);
+
   const inventoryColumns: TableColumn<InventoryItem>[] = [
     {
       key: 'product',
@@ -435,44 +534,136 @@ export function BranchManagerView({
           <strong>{row.product_name}</strong>
           <div className="ids-muted" style={{ fontSize: 12 }}>
             {row.size}
+            {row.has_recipe && row.limiting_material_name
+              ? ` · ${t('المحدِّد:', 'Limit:')} ${row.limiting_material_name}`
+              : ''}
           </div>
         </div>
       ),
     },
     {
-      key: 'category',
-      header: t('الفئة', 'Category'),
-      render: (row) => row.category_name ?? '—',
-    },
-    {
       key: 'quantity',
-      header: t('الرصيد الحالي', 'On Hand'),
+      header: t('الرصيد / القدرة', 'On Hand / Capacity'),
       numeric: true,
-      render: (row) => <span className="ids-num">{row.quantity}</span>,
+      render: (row) =>
+        row.has_recipe ? (
+          <Badge tone="info">
+            <span className="ids-num">{formatQty(row.available_servings ?? 0)}</span>{' '}
+            {t('بيعة', 'servings')}
+          </Badge>
+        ) : row.shared_product_stock ? (
+          <Badge tone="accent">
+            <span className="ids-num">{formatQty(row.available_servings ?? row.quantity)}</span>{' '}
+            {t('بيعة', 'servings')} ({formatQty(row.quantity)} {unitShortLabel(row.unit, isAr)})
+          </Badge>
+        ) : (
+          <span className="ids-num">
+            {formatQty(row.quantity)} {unitShortLabel(row.unit, isAr)}
+          </span>
+        ),
     },
     {
       key: 'status',
       header: t('الحالة', 'Status'),
-      render: (row) => (
-        <Badge tone={stockTone(row.quantity)}>
-          {row.quantity <= 0
-            ? t('نفذ المخزون', 'Out of stock')
-            : row.quantity <= 10
-              ? t('مخزون منخفض', 'Low stock')
-              : t('متوفر', 'In stock')}
-        </Badge>
-      ),
+      render: (row) => {
+        const st = inventoryItemStatus(row);
+        return (
+          <Badge tone={st === 'out' ? 'bad' : st === 'low' ? 'warn' : 'good'}>
+            {st === 'out'
+              ? t('نفذ المخزون', 'Out of stock')
+              : st === 'low'
+                ? t('مخزون منخفض', 'Low stock')
+                : t('متوفر', 'In stock')}
+          </Badge>
+        );
+      },
     },
     {
       key: 'action',
       header: t('إجراء', 'Adjust'),
       render: (row) => (
         <div className="mgr-row-actions">
-          <Button size="compact" variant="secondary" icon="plus" onClick={() => openAdjustDialog(row, 'add')}>
-            {t('تعديل', 'Adjust')}
-          </Button>
+          {row.has_recipe ? (
+            <Button
+              size="compact"
+              variant="secondary"
+              onClick={() => (onNavigateTab ? onNavigateTab('inventory') : setWatchMode('materials'))}
+            >
+              {t('المواد الخام', 'Materials')}
+            </Button>
+          ) : (
+            <Button size="compact" variant="secondary" icon="plus" onClick={() => openAdjustDialog(row, 'add')}>
+              {t('تعديل', 'Adjust')}
+            </Button>
+          )}
         </div>
       ),
+    },
+  ];
+
+  const materialWatchColumns: TableColumn<MaterialStockItem>[] = [
+    {
+      key: 'name',
+      header: t('المادة الخام', 'Raw Material'),
+      render: (m) => (
+        <div>
+          <strong>{m.name}</strong>
+          <div className="ids-muted" style={{ fontSize: 12 }}>
+            <span className="ids-num">{m.linked_variants_count}</span> {t('وصفات مرتبطة', 'recipes')}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'qty',
+      header: t('الرصيد', 'Stock'),
+      numeric: true,
+      render: (m) => (
+        <span className="ids-num">
+          {formatQty(m.quantity)} {unitShortLabel(m.unit, isAr)}
+        </span>
+      ),
+    },
+    {
+      key: 'st',
+      header: t('الحالة', 'Status'),
+      render: (m) => {
+        const tone = m.quantity <= 0 ? 'bad' : m.quantity <= m.min_stock_level ? 'warn' : 'good';
+        return (
+          <Badge tone={tone}>
+            {m.quantity <= 0
+              ? t('نافذ', 'Out')
+              : m.quantity <= m.min_stock_level
+                ? t('منخفض', 'Low')
+                : t('متوفر', 'In stock')}
+          </Badge>
+        );
+      },
+    },
+    {
+      key: 'act',
+      header: t('إجراء', 'Action'),
+      render: () => (
+        <Button
+          size="compact"
+          variant="secondary"
+          onClick={() => onNavigateTab?.('inventory')}
+        >
+          {t('المخزون', 'Inventory')}
+        </Button>
+      ),
+    },
+  ];
+
+  const activeShiftColumns: TableColumn<ActiveShiftOverviewRow>[] = [
+    { key: 'cashier', header: t('الكاشير', 'Cashier'), render: (s) => <strong>{s.cashier_name}</strong> },
+    { key: 'opened', header: t('وقت الفتح', 'Opened'), numeric: true, render: (s) => formatShortTime(s.opened_at) },
+    { key: 'inv', header: t('الفواتير', 'Invoices'), numeric: true, render: (s) => s.invoices_count },
+    {
+      key: 'sales',
+      header: t('المبيعات', 'Sales'),
+      numeric: true,
+      render: (s) => formatMoney(s.sales_total, overview?.currency_symbol ?? 'ج.م'),
     },
   ];
 
@@ -519,7 +710,7 @@ export function BranchManagerView({
                   : 'info'
           }
         >
-          {row.status}
+          {orderStatusLabel(row.status)}
         </Badge>
       ),
     },
@@ -723,7 +914,11 @@ export function BranchManagerView({
   ];
 
   const reportPaymentCols: TableColumn<PaymentBreakdownRow>[] = [
-    { key: 'method', header: t('طريقة الدفع', 'Method'), render: (r) => r.payment_method },
+    {
+      key: 'method',
+      header: t('طريقة الدفع', 'Method'),
+      render: (r) => paymentMethodLabel(r.payment_method),
+    },
     { key: 'cnt', header: t('عدد الفواتير', 'Count'), numeric: true, render: (r) => r.invoices_count },
     {
       key: 'amt',
@@ -846,73 +1041,240 @@ export function BranchManagerView({
             <StatCard
               label={t('مبيعات اليوم', 'Branch Sales Today')}
               value={formatMoney(overview?.sales_today ?? '0', overview?.currency_symbol ?? 'ج.م')}
-              hint={t(`${overview?.orders_today ?? 0} فاتورة مكتملة اليوم`, `${overview?.orders_today ?? 0} completed today`)}
+              hint={t(
+                `${overview?.orders_today ?? 0} فاتورة · خصم ${formatMoney(overview?.discounts_today ?? '0', overview?.currency_symbol ?? 'ج.م')} · ${overview?.cancelled_orders_today ?? 0} ملغى`,
+                `${overview?.orders_today ?? 0} invoices · Disc ${formatMoney(overview?.discounts_today ?? '0', overview?.currency_symbol ?? 'ج.م')} · ${overview?.cancelled_orders_today ?? 0} cancelled`,
+              )}
               icon="orders"
               tone="good"
             />
             <StatCard
-              label={t('الطلبات المفتوحة', 'Open Tickets')}
+              label={t('الطلبات المفتوحة والتوصيل', 'Open Tickets & COD')}
               value={<span className="ids-num">{overview?.open_tickets ?? 0}</span>}
-              hint={t(`${overview?.awaiting_kitchen ?? 0} قيد التحضير لدى الباريستا`, `${overview?.awaiting_kitchen ?? 0} at barista`)}
+              hint={t(
+                `${overview?.awaiting_kitchen ?? 0} باريستا · ${overview?.unpaid_cod_orders_count ?? 0} توصيل آجل (${formatMoney(overview?.unpaid_cod_total ?? '0', overview?.currency_symbol ?? 'ج.م')})`,
+                `${overview?.awaiting_kitchen ?? 0} barista · ${overview?.unpaid_cod_orders_count ?? 0} unpaid COD (${formatMoney(overview?.unpaid_cod_total ?? '0', overview?.currency_symbol ?? 'ج.م')})`,
+              )}
               icon="pos"
-              tone="info"
+              tone={(overview?.unpaid_cod_orders_count ?? 0) > 0 ? 'warn' : 'info'}
             />
             <StatCard
-              label={t('الطاولات المشغولة', 'Occupied Tables')}
+              label={t('الورديات والطاولات', 'Shifts & Tables')}
               value={
                 <span className="ids-num">
                   {overview?.tables_occupied ?? 0} / {overview?.tables_total ?? 0}
                 </span>
               }
               hint={t(
-                `${overview?.pending_table_requests ?? 0} طلب إضافة طاولة معلق`,
-                `${overview?.pending_table_requests ?? 0} pending table requests`,
+                `${overview?.active_shifts_count ?? 0} وردية مفتوحة · ${overview?.pending_table_requests ?? 0} طلب طاولة`,
+                `${overview?.active_shifts_count ?? 0} open shifts · ${overview?.pending_table_requests ?? 0} table requests`,
               )}
               icon="dine"
               tone="accent"
             />
             <StatCard
-              label={t('تنبيهات المخزون', 'Stock Alerts')}
+              label={t('تنبيهات المخزون والمواد الخام', 'Stock & Materials Alerts')}
               value={
-                <span className="ids-num">
-                  {(overview?.low_stock_count ?? 0) + (overview?.out_of_stock_count ?? 0)}
-                </span>
+                overview && !overview.inventory_enabled ? (
+                  <span>{t('معطّل', 'Disabled')}</span>
+                ) : (
+                  <span className="ids-num">
+                    {(overview?.low_stock_count ?? 0) + (overview?.out_of_stock_count ?? 0)}
+                  </span>
+                )
               }
-              hint={t(
-                `${overview?.out_of_stock_count ?? 0} نافذ · ${overview?.unavailable_items_count ?? 0} موقوف`,
-                `${overview?.out_of_stock_count ?? 0} out · ${overview?.unavailable_items_count ?? 0} disabled`,
-              )}
+              hint={
+                overview && !overview.inventory_enabled
+                  ? t('نظام المخزون متوقف لهذا الفرع', 'Inventory disabled for branch')
+                  : t(
+                      `${overview?.out_of_stock_count ?? 0} نافذ · ${overview?.materials_out_of_stock_count ?? 0} خامة نافذة · ${overview?.unavailable_items_count ?? 0} موقوف`,
+                      `${overview?.out_of_stock_count ?? 0} out · ${overview?.materials_out_of_stock_count ?? 0} mats out · ${overview?.unavailable_items_count ?? 0} disabled`,
+                    )
+              }
               icon="layers"
               tone={
-                (overview?.out_of_stock_count ?? 0) > 0
-                  ? 'bad'
-                  : (overview?.low_stock_count ?? 0) > 0
-                    ? 'warn'
-                    : 'good'
+                overview && !overview.inventory_enabled
+                  ? 'default'
+                  : (overview?.out_of_stock_count ?? 0) > 0
+                    ? 'bad'
+                    : (overview?.low_stock_count ?? 0) > 0
+                      ? 'warn'
+                      : 'good'
               }
             />
           </div>
 
+          <Surface>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Badge tone={overview?.inventory_enabled ?? true ? 'good' : 'neutral'}>
+                  {overview?.inventory_enabled ?? true
+                    ? t('المخزون: مفعّل', 'Inventory: On')
+                    : t('المخزون: معطّل', 'Inventory: Off')}
+                </Badge>
+                <Badge tone={overview?.allow_negative_stock ? 'warn' : 'info'}>
+                  {overview?.allow_negative_stock
+                    ? t('البيع بالسالب: مسموح', 'Negative Stock: Allowed')
+                    : t('البيع بالسالب: ممنوع', 'Negative Stock: Blocked')}
+                </Badge>
+                <Badge tone={overview?.require_open_shift_for_sales ?? true ? 'accent' : 'neutral'}>
+                  {overview?.require_open_shift_for_sales ?? true
+                    ? t('الوردية: إجبارية للبيع', 'Shift: Required')
+                    : t('الوردية: اختيارية', 'Shift: Optional')}
+                </Badge>
+                <Badge tone="neutral">
+                  {overview?.reset_order_counter_on_shift ?? true
+                    ? t('ترقيم الطلبات: #1 بكل وردية', 'Counter: Per-shift #1')
+                    : t('ترقيم الطلبات: مستمر', 'Counter: Continuous')}
+                </Badge>
+                <Badge tone="info">
+                  {t('مجموعات الإضافات:', 'Modifiers:')} {overview?.modifier_groups_count ?? 0}
+                </Badge>
+                <Badge tone="info">
+                  {t('الطيارون النشطون:', 'Drivers:')} {overview?.active_drivers_count ?? 0}
+                </Badge>
+              </div>
+              {onNavigateTab && (
+                <Button size="compact" variant="secondary" onClick={() => onNavigateTab('settings')}>
+                  {t('إعدادات الفرع', 'Branch Settings')}
+                </Button>
+              )}
+            </div>
+          </Surface>
+
           <div className="mgr-split">
             <Surface
-              title={t('مراقبة المخزون السريع', 'Inventory Watch')}
-              subtitle={t('أقل الأصناف رصيداً في الفرع', 'Lowest on-hand variants first')}
+              title={t('الورديات المفتوحة الآن', 'Active Cashier Shifts')}
+              subtitle={t(
+                `${overview?.active_shifts_count ?? 0} وردية نشطة حالياً في الفرع`,
+                `${overview?.active_shifts_count ?? 0} open shift(s) now`,
+              )}
+              noPadding
+            >
+              {(overview?.require_open_shift_for_sales ?? true) &&
+                (overview?.active_shifts?.length ?? 0) === 0 && (
+                  <div style={{ padding: 12 }}>
+                    <Alert tone="warn">
+                      {t(
+                        'لا توجد وردية مفتوحة حالياً (إجبارية الوردية مفعّلة — يجب فتح وردية قبل التحصيل).',
+                        'No active shift open (sales require an open shift).',
+                      )}
+                    </Alert>
+                  </div>
+                )}
+              <DataTable
+                columns={activeShiftColumns}
+                rows={overview?.active_shifts ?? []}
+                rowKey={(s) => String(s.shift_id)}
+                loading={loading}
+                emptyTitle={t('لا توجد ورديات مفتوحة حالياً', 'No open shifts right now')}
+              />
+            </Surface>
+
+            <Surface
+              title={t('مدفوعات اليوم والتحصيل الآجل', "Today's Payments & Unpaid COD")}
+              subtitle={t('توزيع مبيعات اليوم حسب وسيلة الدفع', 'Breakdown by payment method today')}
+            >
+              <div style={{ display: 'grid', gap: 10 }}>
+                {(overview?.payment_breakdown_today ?? []).length === 0 ? (
+                  <div className="ids-muted">{t('لا توجد فواتير مدفوعة اليوم بعد', 'No completed invoices today yet')}</div>
+                ) : (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {(overview?.payment_breakdown_today ?? []).map((pm) => (
+                      <div key={pm.payment_method} className="mgr-list-row">
+                        <span>
+                          <strong>{paymentMethodLabel(pm.payment_method)}</strong>{' '}
+                          <span className="ids-muted ids-num">({pm.invoices_count})</span>
+                        </span>
+                        <strong className="ids-num">
+                          {formatMoney(pm.total_amount, overview?.currency_symbol ?? 'ج.م')}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {(overview?.unpaid_cod_orders_count ?? 0) > 0 && (
+                  <Alert tone="warn">
+                    {t(
+                      `يوجد ${overview?.unpaid_cod_orders_count ?? 0} طلب توصيل آجل (COD) بانتظار التحصيل بإجمالي ${formatMoney(overview?.unpaid_cod_total ?? '0', overview?.currency_symbol ?? 'ج.م')}.`,
+                      `${overview?.unpaid_cod_orders_count ?? 0} unpaid COD delivery order(s) totaling ${formatMoney(overview?.unpaid_cod_total ?? '0', overview?.currency_symbol ?? 'ج.م')}.`,
+                    )}
+                  </Alert>
+                )}
+              </div>
+            </Surface>
+          </div>
+
+          <div className="mgr-split">
+            <Surface
+              title={t('مراقبة المخزون والمواد الخام السريع', 'Inventory & Materials Watch')}
+              subtitle={
+                watchMode === 'items'
+                  ? t('أقل الأصناف رصيداً أو قدرة بيعية في الفرع', 'Lowest stock / servings variants first')
+                  : t(
+                      `${overview?.materials_count ?? managerMaterials.length} مادة خام مسجلة · ${overview?.materials_out_of_stock_count ?? 0} نافذة`,
+                      `${overview?.materials_count ?? managerMaterials.length} raw materials · ${overview?.materials_out_of_stock_count ?? 0} out`,
+                    )
+              }
               action={
-                onNavigateTab && (
-                  <Button size="compact" variant="secondary" onClick={() => onNavigateTab('inventory')}>
-                    {t('كل المخزون والسجل', 'Full Inventory')}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <Button
+                    size="compact"
+                    variant={watchMode === 'items' ? 'primary' : 'secondary'}
+                    onClick={() => setWatchMode('items')}
+                  >
+                    {t('الأصناف والوصفات', 'Items & Recipes')}
                   </Button>
-                )
+                  <Button
+                    size="compact"
+                    variant={watchMode === 'materials' ? 'primary' : 'secondary'}
+                    onClick={() => setWatchMode('materials')}
+                  >
+                    {t('المواد الخام', 'Materials')}
+                  </Button>
+                  {onNavigateTab && (
+                    <Button size="compact" variant="secondary" onClick={() => onNavigateTab('inventory')}>
+                      {t('كل المخزون والسجل', 'Full Inventory')}
+                    </Button>
+                  )}
+                </div>
               }
               noPadding
             >
-              <DataTable
-                columns={inventoryColumns}
-                rows={inventory.slice(0, 6)}
-                rowKey={(row) => String(row.variant_id)}
-                loading={loading}
-                emptyTitle={t('لا توجد أصناف مخزون بعد', 'No inventory items yet')}
-              />
+              {overview && !overview.inventory_enabled ? (
+                <div style={{ padding: 14 }}>
+                  <Alert tone="info">
+                    {t(
+                      'نظام المخزون معطّل حالياً في إعدادات هذا الفرع.',
+                      'Inventory tracking is currently disabled in branch settings.',
+                    )}
+                  </Alert>
+                </div>
+              ) : watchMode === 'items' ? (
+                <DataTable
+                  columns={inventoryColumns}
+                  rows={watchedInventoryRows}
+                  rowKey={(row) => String(row.variant_id)}
+                  loading={loading}
+                  emptyTitle={t('لا توجد أصناف متتبعة بالمخزون', 'No tracked inventory items yet')}
+                />
+              ) : (
+                <DataTable
+                  columns={materialWatchColumns}
+                  rows={watchedMaterialRows}
+                  rowKey={(m) => String(m.material_id)}
+                  loading={loading}
+                  emptyTitle={t('لا توجد مواد خام مسجلة بعد', 'No raw materials yet')}
+                />
+              )}
             </Surface>
 
             <Surface
@@ -1126,6 +1488,13 @@ export function BranchManagerView({
                 onChange={(v) => setBranchSettings({ ...branchSettings, show_financial_details: v })}
               />
             </div>
+
+            <BaristaSoundSettingsSection
+              preset={branchSettings.barista_sound_preset}
+              customSound={branchSettings.barista_custom_sound}
+              customSoundName={branchSettings.barista_custom_sound_name}
+              onChange={(sound) => setBranchSettings({ ...branchSettings, ...sound })}
+            />
           </form>
         </Surface>
       )}
@@ -1269,7 +1638,10 @@ export function BranchManagerView({
         <form id="adjust-inv-form" className="mgr-form-grid" onSubmit={(e) => void handleAdjustSubmit(e)}>
           {adjustTarget && (
             <Alert tone="info">
-              {t(`الرصيد الحالي: ${adjustTarget.quantity}`, `Current on hand: ${adjustTarget.quantity}`)}
+              {t(
+                `الرصيد الحالي: ${formatQty(adjustTarget.quantity)} ${unitShortLabel(adjustTarget.unit, isAr)}`,
+                `Current on hand: ${formatQty(adjustTarget.quantity)} ${unitShortLabel(adjustTarget.unit, isAr)}`,
+              )}
             </Alert>
           )}
           <div>
@@ -1316,7 +1688,8 @@ export function BranchManagerView({
           <Input
             label={adjustMode === 'set' ? t('الرصيد الجديد', 'Exact Quantity') : t('الكمية', 'Amount')}
             type="number"
-            min={adjustMode === 'set' ? 0 : 1}
+            step="any"
+            min="0"
             required
             mono
             value={adjustAmount}

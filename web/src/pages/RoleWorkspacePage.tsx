@@ -250,7 +250,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.22'}
+              {health?.version ?? 'v0.2.0-beta.23'}
             </Badge>
           </div>
         </div>
@@ -271,6 +271,7 @@ export function RoleWorkspacePage() {
           selectedBranchId={selectedBranchId}
           currentUserId={user.id}
           onBranchesUpdated={() => void refreshBootstrap()}
+          onNavigateTab={(next) => setActiveNav(next)}
         />
       ) : isBranchManagerView ? (
         <BranchManagerView

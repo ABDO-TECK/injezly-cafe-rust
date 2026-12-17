@@ -15,33 +15,8 @@ import {
   type WorkflowSettingsPayload,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { playBaristaNotificationSound } from '../lib/baristaSound';
 import { useRealtimeReload } from '../lib/realtime';
-
-function playKdsChime() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(1175, ctx.currentTime + 0.14);
-    gain.gain.setValueAtTime(0.14, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.36);
-    setTimeout(() => {
-      void ctx.close();
-    }, 500);
-  } catch {
-    // ignore Web Audio blocks without user gesture
-  }
-}
 
 function formatElapsed(createdIso: string, nowMs: number): { label: string; minutes: number } {
   const createdMs = Date.parse(createdIso);
@@ -90,6 +65,9 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     barista_enable_keyboard_bump: true,
     barista_enable_double_tap_bump: true,
     barista_auto_clear_minutes: 30,
+    barista_sound_preset: 'chime',
+    barista_custom_sound: '',
+    barista_custom_sound_name: '',
   });
 
   const [loading, setLoading] = useState(false);
@@ -121,7 +99,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
       const [queueData, recentData, wfData] = await Promise.all([
         apiClient.getKdsQueue(branchId),
         apiClient.getKdsRecent(branchId),
-        apiClient.getWorkflowSettings(),
+        apiClient.getWorkflowSettings(branchId),
       ]);
       setTickets(queueData);
       setRecentTickets(recentData);
@@ -134,7 +112,10 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         const hasNew = pendingIds.some((id) => !seenTicketIdsRef.current?.has(id));
         queueData.forEach((tk) => seenTicketIdsRef.current?.add(tk.id));
         if (hasNew && soundEnabled) {
-          playKdsChime();
+          void playBaristaNotificationSound({
+            preset: wfData.barista_sound_preset,
+            customSound: wfData.barista_custom_sound,
+          });
         }
       }
     } catch (err) {
@@ -542,6 +523,18 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
             onClick={() => setSoundEnabled((v) => !v)}
           >
             {soundEnabled ? t('🔔 الصوت مفعل', '🔔 Sound On') : t('🔕 صامت', '🔕 Muted')}
+          </Button>
+          <Button
+            variant="secondary"
+            size="compact"
+            onClick={() =>
+              void playBaristaNotificationSound({
+                preset: workflow.barista_sound_preset,
+                customSound: workflow.barista_custom_sound,
+              })
+            }
+          >
+            {t('🔊 تجربة الصوت', '🔊 Test Sound')}
           </Button>
           <Button variant="secondary" size="compact" onClick={() => void toggleFullscreen()}>
             {isFullscreen ? t('إنهاء ملء الشاشة', 'Exit Fullscreen') : t('ملء الشاشة', 'Fullscreen')}

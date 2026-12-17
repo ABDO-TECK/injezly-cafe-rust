@@ -26,6 +26,8 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
@@ -697,6 +699,31 @@ fn spawn_embedded_server(ctx: EmbeddedServerContext) {
     });
 }
 
+fn show_and_focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.maximize();
+        let _ = window.set_focus();
+    }
+}
+
+fn open_in_default_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 fn perform_clean_shutdown(
     shutdown_once: &AtomicBool,
     shutdown_tx_slot: &Arc<Mutex<Option<oneshot::Sender<()>>>>,
@@ -876,14 +903,17 @@ fn main() {
     let restart_tx_slot: Arc<Mutex<Option<oneshot::Sender<()>>>> =
         Arc::new(Mutex::new(Some(restart_tx)));
     let shutdown_once = Arc::new(AtomicBool::new(false));
+    let allow_exit = Arc::new(AtomicBool::new(false));
     let app_data_dir = runtime.data_dir.clone();
 
     let shutdown_for_restart = shutdown_once.clone();
     let tx_for_restart = shutdown_tx_slot.clone();
     let pg_for_restart = pg_handle_slot.clone();
     let data_for_restart = app_data_dir.clone();
+    let allow_exit_restart = allow_exit.clone();
     std::thread::spawn(move || {
         if restart_rx.blocking_recv().is_ok() {
+            allow_exit_restart.store(true, Ordering::SeqCst);
             perform_clean_shutdown(
                 &shutdown_for_restart,
                 &tx_for_restart,
@@ -913,10 +943,13 @@ fn main() {
         app_handle_slot,
     });
 
-    let shutdown_for_window = shutdown_once.clone();
-    let tx_for_window = shutdown_tx_slot.clone();
-    let pg_for_window = pg_handle_slot.clone();
-    let data_for_window = app_data_dir.clone();
+    let shutdown_for_menu = shutdown_once.clone();
+    let tx_for_menu = shutdown_tx_slot.clone();
+    let pg_for_menu = pg_handle_slot.clone();
+    let data_for_menu = app_data_dir.clone();
+    let allow_exit_menu = allow_exit.clone();
+    let allow_exit_window = allow_exit.clone();
+    let allow_exit_run = allow_exit.clone();
     let mut print_rx_slot = Some(silent_print_rx);
 
     let app = tauri::Builder::default()
@@ -930,6 +963,117 @@ fn main() {
             if let Some(rx) = print_rx_slot.take() {
                 start_silent_print_worker(app.handle().clone(), rx);
             }
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.maximize();
+            }
+
+            let tray_open = MenuItem::with_id(
+                app,
+                "tray_open",
+                "فتح النظام — Injezly Cafe",
+                true,
+                None::<&str>,
+            )?;
+            let tray_fullscreen = MenuItem::with_id(
+                app,
+                "tray_fullscreen",
+                "تبديل ملء الشاشة (Full Screen)",
+                true,
+                None::<&str>,
+            )?;
+            let tray_browser = MenuItem::with_id(
+                app,
+                "tray_browser",
+                "فتح في المتصفح (Localhost)",
+                true,
+                None::<&str>,
+            )?;
+            let tray_hide = MenuItem::with_id(
+                app,
+                "tray_hide",
+                "إخفاء إلى شريط المهام",
+                true,
+                None::<&str>,
+            )?;
+            let tray_quit = MenuItem::with_id(
+                app,
+                "tray_quit",
+                "إغلاق النظام نهائياً",
+                true,
+                None::<&str>,
+            )?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &tray_open,
+                    &tray_fullscreen,
+                    &tray_browser,
+                    &sep1,
+                    &tray_hide,
+                    &sep2,
+                    &tray_quit,
+                ],
+            )?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("injezly-tray")
+                .tooltip("Injezly Cafe — النظام يعمل في الخلفية")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id().as_ref() {
+                    "tray_open" => {
+                        show_and_focus_main_window(app);
+                    }
+                    "tray_fullscreen" => {
+                        show_and_focus_main_window(app);
+                        if let Some(win) = app.get_webview_window("main") {
+                            let is_fs = win.is_fullscreen().unwrap_or(false);
+                            let _ = win.set_fullscreen(!is_fs);
+                        }
+                    }
+                    "tray_browser" => {
+                        let port = {
+                            let rt = app.state::<DesktopRuntimeState>();
+                            rt.actual_port.load(Ordering::Relaxed)
+                        };
+                        open_in_default_browser(&format!("http://127.0.0.1:{port}"));
+                    }
+                    "tray_hide" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.hide();
+                        }
+                    }
+                    "tray_quit" => {
+                        allow_exit_menu.store(true, Ordering::SeqCst);
+                        if let Some(worker) = app.get_webview_window(PRINT_WORKER_LABEL) {
+                            let _ = worker.destroy();
+                        }
+                        perform_clean_shutdown(
+                            &shutdown_for_menu,
+                            &tx_for_menu,
+                            &pg_for_menu,
+                            &data_for_menu,
+                        );
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_and_focus_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _tray = tray_builder.build(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -940,27 +1084,23 @@ fn main() {
             dispatch_raw_escpos_bytes
         ])
         .on_window_event(move |window, event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                if window.label() == "main" {
-                    if let Some(worker) = window.app_handle().get_webview_window(PRINT_WORKER_LABEL)
-                    {
-                        let _ = worker.destroy();
-                    }
-                    perform_clean_shutdown(
-                        &shutdown_for_window,
-                        &tx_for_window,
-                        &pg_for_window,
-                        &data_for_window,
-                    );
-                    window.app_handle().exit(0);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && !allow_exit_window.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building Injezly Cafe desktop application");
 
-    app.run(move |_app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(move |_app_handle, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            if !allow_exit_run.load(Ordering::SeqCst) {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
             perform_clean_shutdown(
                 &shutdown_once,
                 &shutdown_tx_slot,
@@ -969,5 +1109,6 @@ fn main() {
             );
             std::process::exit(0);
         }
+        _ => {}
     });
 }

@@ -1,7 +1,8 @@
 use crate::modifier_repo::{sync_category_modifier_groups_conn, sync_product_modifier_groups_conn};
 use crate::owner_repo::{
-    get_branch_settings, list_owner_catalog, sync_variant_recipes_conn, CategoryUpsertInput,
-    OwnerCatalog, OwnerCategoryRow, OwnerProductRow, ProductUpsertInput, ProductVariantInput,
+    get_branch_settings, list_owner_catalog, sync_variant_recipes_conn, ActiveShiftOverviewRow,
+    CategoryUpsertInput, OwnerCatalog, OwnerCategoryRow, OwnerProductRow, PaymentBreakdownRow,
+    ProductUpsertInput, ProductVariantInput,
 };
 use crate::pos_repo::{PosRepoError, PosTable};
 use cafe_domain::units::{
@@ -36,6 +37,7 @@ pub struct BranchOverview {
     pub sales_today: Decimal,
     pub discounts_today: Decimal,
     pub orders_today: i64,
+    pub cancelled_orders_today: i64,
     pub open_tickets: i64,
     pub awaiting_kitchen: i64,
     pub tables_total: i64,
@@ -44,9 +46,27 @@ pub struct BranchOverview {
     pub tables_reserved: i64,
     pub pending_table_requests: i64,
     pub staff_count: i64,
+    pub inventory_enabled: bool,
+    pub allow_negative_stock: bool,
+    pub require_open_shift_for_sales: bool,
+    pub reset_order_counter_on_shift: bool,
     pub low_stock_count: i64,
     pub out_of_stock_count: i64,
+    pub direct_low_stock_count: i64,
+    pub direct_out_of_stock_count: i64,
+    pub recipe_low_stock_count: i64,
+    pub recipe_out_of_stock_count: i64,
+    pub materials_count: i64,
+    pub materials_low_stock_count: i64,
+    pub materials_out_of_stock_count: i64,
     pub unavailable_items_count: i64,
+    pub active_shifts_count: i64,
+    pub active_shifts: Vec<ActiveShiftOverviewRow>,
+    pub unpaid_cod_orders_count: i64,
+    pub unpaid_cod_total: Decimal,
+    pub active_drivers_count: i64,
+    pub modifier_groups_count: i64,
+    pub payment_breakdown_today: Vec<PaymentBreakdownRow>,
     pub recent_orders: Vec<ManagerRecentOrder>,
 }
 
@@ -507,42 +527,155 @@ pub async fn get_branch_overview(
     .await?;
 
     let branch_cfg = get_branch_settings(pool, branch_id).await.ok();
-    let inv_enabled = branch_cfg.map(|c| c.inventory_enabled).unwrap_or(true);
-    let (low_stock_count, out_of_stock_count): (i64, i64) = if !inv_enabled {
-        (0, 0)
-    } else {
-        let (prod_low, prod_out): (i64, i64) = sqlx::query_as(
-            "SELECT COUNT(*) FILTER (WHERE COALESCE(inv.quantity, 0::NUMERIC) > 0 AND COALESCE(inv.quantity, 0::NUMERIC) <= COALESCE(inv.min_stock_level, 5::NUMERIC)),
-                    COUNT(*) FILTER (WHERE COALESCE(inv.quantity, 0::NUMERIC) <= 0)
-             FROM product_variants pv
-             JOIN products p ON p.id = pv.product_id
-             LEFT JOIN inventory inv
-               ON inv.product_variant_id = pv.id AND inv.branch_id = $1
-             WHERE COALESCE(p.track_inventory, TRUE) = TRUE
-               AND NOT EXISTS (SELECT 1 FROM variant_stock_recipes r WHERE r.product_variant_id = pv.id)
-               AND (
-                 NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
-                 OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $1)
-               )",
-        )
-        .bind(branch_id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let inv_enabled = branch_cfg.as_ref().map(|c| c.inventory_enabled).unwrap_or(true);
+    let allow_negative_stock = branch_cfg
+        .as_ref()
+        .map(|c| c.allow_negative_stock)
+        .unwrap_or(false);
+    let require_open_shift_for_sales = branch_cfg
+        .as_ref()
+        .map(|c| c.require_open_shift_for_sales)
+        .unwrap_or(true);
+    let reset_order_counter_on_shift = branch_cfg
+        .as_ref()
+        .map(|c| c.reset_order_counter_on_shift)
+        .unwrap_or(true);
 
-        let (mat_low, mat_out): (i64, i64) = sqlx::query_as(
-            "SELECT COUNT(*) FILTER (WHERE COALESCE(bms.quantity, 0::NUMERIC) > 0 AND COALESCE(bms.quantity, 0::NUMERIC) <= COALESCE(bms.min_stock_level, m.min_stock_level, 0::NUMERIC)),
-                    COUNT(*) FILTER (WHERE COALESCE(bms.quantity, 0::NUMERIC) <= 0)
-             FROM inventory_materials m
-             LEFT JOIN branch_material_stock bms ON bms.material_id = m.id AND bms.branch_id = $1
-             WHERE m.is_active = TRUE
-               AND (m.branch_id IS NULL OR m.branch_id = $1)",
-        )
-        .bind(branch_id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let materials = list_materials_with_stock(pool, Some(branch_id)).await?;
+    let materials_count = materials.len() as i64;
 
-        (prod_low + mat_low, prod_out + mat_out)
-    };
+    let mut direct_low: i64 = 0;
+    let mut direct_out: i64 = 0;
+    let mut recipe_low: i64 = 0;
+    let mut recipe_out: i64 = 0;
+    let mut mat_low: i64 = 0;
+    let mut mat_out: i64 = 0;
+
+    if inv_enabled {
+        let inv_items = list_branch_inventory(pool, branch_id).await?;
+        for item in inv_items {
+            if !item.track_inventory {
+                continue;
+            }
+            if item.has_recipe {
+                let cap = item.available_servings.unwrap_or(Decimal::ZERO);
+                if cap <= Decimal::ZERO {
+                    recipe_out += 1;
+                } else if cap <= Decimal::from(5) {
+                    recipe_low += 1;
+                }
+            } else if item.shared_product_stock {
+                let cap = item.available_servings.unwrap_or(item.quantity);
+                if cap <= Decimal::ZERO {
+                    direct_out += 1;
+                } else if cap <= Decimal::from(5) {
+                    direct_low += 1;
+                }
+            } else if item.quantity <= Decimal::ZERO {
+                direct_out += 1;
+            } else if item.quantity <= item.min_stock_level {
+                direct_low += 1;
+            }
+        }
+
+        for m in materials {
+            if !m.is_active {
+                continue;
+            }
+            if m.quantity <= Decimal::ZERO {
+                mat_out += 1;
+            } else if m.quantity <= m.min_stock_level {
+                mat_low += 1;
+            }
+        }
+    }
+
+    let low_stock_count = direct_low + recipe_low + mat_low;
+    let out_of_stock_count = direct_out + recipe_out + mat_out;
+
+    let active_shifts = sqlx::query_as::<_, ActiveShiftOverviewRow>(
+        "SELECT cs.id AS shift_id,
+                cs.branch_id,
+                b.name AS branch_name,
+                cs.cashier_id,
+                u.name AS cashier_name,
+                cs.opened_at,
+                cs.opening_cash,
+                COALESCE((
+                  SELECT COUNT(*)
+                  FROM invoices i
+                  WHERE i.shift_id = cs.id AND i.status = 'completed' AND i.deleted_at IS NULL
+                ), 0) AS invoices_count,
+                COALESCE((
+                  SELECT SUM(i.final_amount)
+                  FROM invoices i
+                  WHERE i.shift_id = cs.id AND i.status = 'completed' AND i.deleted_at IS NULL
+                ), 0::NUMERIC) AS sales_total
+         FROM cashier_shifts cs
+         JOIN branches b ON b.id = cs.branch_id
+         JOIN users u ON u.id = cs.cashier_id
+         WHERE cs.branch_id = $1 AND cs.status = 'open'
+         ORDER BY cs.opened_at ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let active_shifts_count = active_shifts.len() as i64;
+
+    let (unpaid_cod_orders_count, unpaid_cod_total): (i64, Decimal) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(amount), 0::NUMERIC)
+         FROM orders
+         WHERE branch_id = $1
+           AND deleted_at IS NULL
+           AND order_type = 'delivery'
+           AND COALESCE(payment_status, 'unpaid') = 'unpaid'
+           AND status <> 'cancelled'",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let active_drivers_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM delivery_drivers WHERE branch_id = $1 AND is_active = TRUE",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let modifier_groups_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM modifier_groups WHERE is_active = TRUE AND (branch_id IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let cancelled_orders_today: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM orders
+         WHERE branch_id = $1
+           AND deleted_at IS NULL
+           AND status = 'cancelled'
+           AND created_at >= DATE_TRUNC('day', NOW())",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let payment_breakdown_today = sqlx::query_as::<_, PaymentBreakdownRow>(
+        "SELECT COALESCE(NULLIF(payment_method, ''), 'cash') AS payment_method,
+                COUNT(*) AS invoices_count,
+                COALESCE(SUM(final_amount), 0::NUMERIC) AS total_amount
+         FROM invoices
+         WHERE branch_id = $1
+           AND status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= DATE_TRUNC('day', NOW())
+         GROUP BY 1
+         ORDER BY total_amount DESC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
 
     let unavailable_items_count: i64 = sqlx::query_scalar(
         "SELECT
@@ -583,6 +716,7 @@ pub async fn get_branch_overview(
         sales_today,
         discounts_today,
         orders_today,
+        cancelled_orders_today,
         open_tickets,
         awaiting_kitchen,
         tables_total,
@@ -591,9 +725,27 @@ pub async fn get_branch_overview(
         tables_reserved,
         pending_table_requests,
         staff_count,
+        inventory_enabled: inv_enabled,
+        allow_negative_stock,
+        require_open_shift_for_sales,
+        reset_order_counter_on_shift,
         low_stock_count,
         out_of_stock_count,
+        direct_low_stock_count: direct_low,
+        direct_out_of_stock_count: direct_out,
+        recipe_low_stock_count: recipe_low,
+        recipe_out_of_stock_count: recipe_out,
+        materials_count,
+        materials_low_stock_count: mat_low,
+        materials_out_of_stock_count: mat_out,
         unavailable_items_count,
+        active_shifts_count,
+        active_shifts,
+        unpaid_cod_orders_count,
+        unpaid_cod_total,
+        active_drivers_count,
+        modifier_groups_count,
+        payment_breakdown_today,
         recent_orders,
     })
 }

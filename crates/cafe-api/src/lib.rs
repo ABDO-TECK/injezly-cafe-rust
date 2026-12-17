@@ -484,7 +484,9 @@ pub fn api_routes() -> Router<AppState> {
         )
         .route(
             "/manager/settings",
-            get(manager::get_branch_settings_handler).post(manager::post_branch_settings_handler),
+            get(manager::get_branch_settings_handler)
+                .post(manager::post_branch_settings_handler)
+                .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
         .route(
             "/manager/settings/reset",
@@ -605,7 +607,9 @@ pub fn api_routes() -> Router<AppState> {
         .route("/owner/reports/export.csv", get(owner::get_report_csv))
         .route(
             "/owner/settings",
-            get(owner::get_settings).post(owner::post_settings),
+            get(owner::get_settings)
+                .post(owner::post_settings)
+                .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
         .route(
             "/owner/currencies",
@@ -762,7 +766,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.22",
+                "0.2.0-beta.23",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -797,7 +801,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.22",
+            "0.2.0-beta.23",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -884,7 +888,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.22",
+                "0.2.0-beta.23",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -914,7 +918,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.22",
+                "0.2.0-beta.23",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -952,7 +956,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.22",
+                "0.2.0-beta.23",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -981,7 +985,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.22",
+                "0.2.0-beta.23",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

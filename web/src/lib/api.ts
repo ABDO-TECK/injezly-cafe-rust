@@ -571,6 +571,30 @@ export interface ManagerRecentOrder {
   created_at: string;
 }
 
+export interface ActiveShiftOverviewRow {
+  shift_id: number;
+  branch_id: number;
+  branch_name: string;
+  cashier_id: number;
+  cashier_name: string;
+  opened_at: string;
+  opening_cash: string;
+  invoices_count: number;
+  sales_total: string;
+}
+
+export interface OverviewStockAlertRow {
+  kind: 'material' | 'recipe' | 'direct';
+  branch_id: number;
+  branch_name: string;
+  item_id: number;
+  name: string;
+  subtitle: string | null;
+  status: 'out' | 'low';
+  quantity_display: string;
+  limiting_material_name: string | null;
+}
+
 export interface BranchOverview {
   branch_id: number;
   branch_name: string;
@@ -579,6 +603,7 @@ export interface BranchOverview {
   sales_today: string;
   discounts_today: string;
   orders_today: number;
+  cancelled_orders_today: number;
   open_tickets: number;
   awaiting_kitchen: number;
   tables_total: number;
@@ -587,9 +612,27 @@ export interface BranchOverview {
   tables_reserved: number;
   pending_table_requests: number;
   staff_count: number;
+  inventory_enabled: boolean;
+  allow_negative_stock: boolean;
+  require_open_shift_for_sales: boolean;
+  reset_order_counter_on_shift: boolean;
   low_stock_count: number;
   out_of_stock_count: number;
+  direct_low_stock_count: number;
+  direct_out_of_stock_count: number;
+  recipe_low_stock_count: number;
+  recipe_out_of_stock_count: number;
+  materials_count: number;
+  materials_low_stock_count: number;
+  materials_out_of_stock_count: number;
   unavailable_items_count: number;
+  active_shifts_count: number;
+  active_shifts: ActiveShiftOverviewRow[];
+  unpaid_cod_orders_count: number;
+  unpaid_cod_total: string;
+  active_drivers_count: number;
+  modifier_groups_count: number;
+  payment_breakdown_today: PaymentBreakdownRow[];
   recent_orders: ManagerRecentOrder[];
 }
 
@@ -706,6 +749,9 @@ export interface BranchSettingsPayload {
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
   reset_order_counter_on_shift: boolean;
+  barista_sound_preset: string;
+  barista_custom_sound: string;
+  barista_custom_sound_name: string;
   has_overrides: boolean;
 }
 
@@ -790,14 +836,37 @@ export interface OwnerOverview {
   currency_code: string;
   currency_symbol: string;
   net_sales_today: string;
+  discounts_today: string;
   net_sales_30d: string;
   paid_orders_today: number;
   paid_orders_30d: number;
+  cancelled_orders_today: number;
   average_ticket: string;
   active_branches: number;
   total_users: number;
   total_products: number;
   total_categories: number;
+  open_tickets: number;
+  awaiting_kitchen: number;
+  tables_total: number;
+  tables_occupied: number;
+  active_shifts_count: number;
+  active_shifts: ActiveShiftOverviewRow[];
+  unpaid_cod_orders_count: number;
+  unpaid_cod_total: string;
+  active_drivers_count: number;
+  modifier_groups_count: number;
+  inventory_enabled: boolean;
+  allow_negative_stock: boolean;
+  require_open_shift_for_sales: boolean;
+  low_stock_count: number;
+  out_of_stock_count: number;
+  materials_count: number;
+  materials_low_stock_count: number;
+  materials_out_of_stock_count: number;
+  recipe_out_of_stock_count: number;
+  critical_stock_watch: OverviewStockAlertRow[];
+  payment_breakdown_today: PaymentBreakdownRow[];
   sales_last_7_days: DailySalesPoint[];
   branch_performance: BranchPerformanceRow[];
   recent_orders: OwnerRecentOrder[];
@@ -951,6 +1020,9 @@ export interface WorkflowSettingsPayload {
   barista_enable_keyboard_bump: boolean;
   barista_enable_double_tap_bump: boolean;
   barista_auto_clear_minutes: number;
+  barista_sound_preset: string;
+  barista_custom_sound: string;
+  barista_custom_sound_name: string;
 }
 
 export interface ReceiptFieldSlot {
@@ -1041,6 +1113,9 @@ export interface SystemSettingsPayload {
   barista_enable_keyboard_bump: boolean;
   barista_enable_double_tap_bump: boolean;
   barista_auto_clear_minutes: number;
+  barista_sound_preset: string;
+  barista_custom_sound: string;
+  barista_custom_sound_name: string;
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
@@ -1069,6 +1144,13 @@ export interface OwnerBranchDetails {
   currency_symbol: string;
   sales_30d: string;
   paid_orders_30d: number;
+  open_shifts_count: number;
+  open_tickets: number;
+  unpaid_cod_total: string;
+  low_stock_count: number;
+  out_of_stock_count: number;
+  inventory_enabled: boolean;
+  has_custom_settings: boolean;
   staff: BranchDetailStaffRow[];
   tables: BranchDetailTableRow[];
   recent_orders: OwnerRecentOrder[];
@@ -1820,7 +1902,10 @@ export const apiClient = {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<ShiftFullReport>(`/api/v1/pos/shifts/${shiftId}/report${qs}`);
   },
-  getWorkflowSettings: () => apiFetch<WorkflowSettingsPayload>('/api/v1/ops/workflow-settings'),
+  getWorkflowSettings: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<WorkflowSettingsPayload>(`/api/v1/ops/workflow-settings${qs}`);
+  },
   getKdsQueue: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<KdsTicket[]>(`/api/v1/kds/queue${qs}`);

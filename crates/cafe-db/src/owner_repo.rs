@@ -1,13 +1,16 @@
 use crate::modifier_repo::{sync_category_modifier_groups_conn, sync_product_modifier_groups_conn};
 use crate::pos_repo::PosRepoError;
-use cafe_domain::units::{is_valid_unit, normalize_unit, serialize_qty_number, units_compatible};
+use cafe_domain::units::{
+    format_qty_clean, is_valid_unit, normalize_unit, serialize_qty_number, unit_label_ar,
+    units_compatible,
+};
 use cafe_domain::UserRole;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection, PgPool};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -40,20 +43,69 @@ pub struct OwnerRecentOrderRow {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ActiveShiftOverviewRow {
+    pub shift_id: i64,
+    pub branch_id: i64,
+    pub branch_name: String,
+    pub cashier_id: i64,
+    pub cashier_name: String,
+    pub opened_at: DateTime<Utc>,
+    pub opening_cash: Decimal,
+    pub invoices_count: i64,
+    pub sales_total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OverviewStockAlertRow {
+    pub kind: String,
+    pub branch_id: i64,
+    pub branch_name: String,
+    pub item_id: i64,
+    pub name: String,
+    pub subtitle: Option<String>,
+    pub status: String,
+    pub quantity_display: String,
+    pub limiting_material_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct OwnerOverview {
     pub branch_id: Option<i64>,
     pub currency_code: String,
     pub currency_symbol: String,
     pub net_sales_today: Decimal,
+    pub discounts_today: Decimal,
     pub net_sales_30d: Decimal,
     pub paid_orders_today: i64,
     pub paid_orders_30d: i64,
+    pub cancelled_orders_today: i64,
     pub average_ticket: Decimal,
     pub active_branches: i64,
     pub total_users: i64,
     pub total_products: i64,
     pub total_categories: i64,
+    pub open_tickets: i64,
+    pub awaiting_kitchen: i64,
+    pub tables_total: i64,
+    pub tables_occupied: i64,
+    pub active_shifts_count: i64,
+    pub active_shifts: Vec<ActiveShiftOverviewRow>,
+    pub unpaid_cod_orders_count: i64,
+    pub unpaid_cod_total: Decimal,
+    pub active_drivers_count: i64,
+    pub modifier_groups_count: i64,
+    pub inventory_enabled: bool,
+    pub allow_negative_stock: bool,
+    pub require_open_shift_for_sales: bool,
+    pub low_stock_count: i64,
+    pub out_of_stock_count: i64,
+    pub materials_count: i64,
+    pub materials_low_stock_count: i64,
+    pub materials_out_of_stock_count: i64,
+    pub recipe_out_of_stock_count: i64,
+    pub critical_stock_watch: Vec<OverviewStockAlertRow>,
+    pub payment_breakdown_today: Vec<PaymentBreakdownRow>,
     pub sales_last_7_days: Vec<DailySalesPoint>,
     pub branch_performance: Vec<BranchPerformanceRow>,
     pub recent_orders: Vec<OwnerRecentOrderRow>,
@@ -314,6 +366,10 @@ pub fn default_auto_clear_minutes() -> i32 {
     30
 }
 
+pub fn default_barista_sound_preset() -> String {
+    "chime".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowSettingsPayload {
     #[serde(default = "default_barista_workflow_mode")]
@@ -328,6 +384,12 @@ pub struct WorkflowSettingsPayload {
     pub barista_enable_double_tap_bump: bool,
     #[serde(default = "default_auto_clear_minutes")]
     pub barista_auto_clear_minutes: i32,
+    #[serde(default = "default_barista_sound_preset")]
+    pub barista_sound_preset: String,
+    #[serde(default)]
+    pub barista_custom_sound: String,
+    #[serde(default)]
+    pub barista_custom_sound_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -363,6 +425,9 @@ impl Default for WorkflowSettingsPayload {
             barista_enable_keyboard_bump: true,
             barista_enable_double_tap_bump: true,
             barista_auto_clear_minutes: default_auto_clear_minutes(),
+            barista_sound_preset: default_barista_sound_preset(),
+            barista_custom_sound: String::new(),
+            barista_custom_sound_name: String::new(),
         }
     }
 }
@@ -393,6 +458,12 @@ pub struct SystemSettingsPayload {
     pub barista_enable_double_tap_bump: bool,
     #[serde(default = "default_auto_clear_minutes")]
     pub barista_auto_clear_minutes: i32,
+    #[serde(default = "default_barista_sound_preset")]
+    pub barista_sound_preset: String,
+    #[serde(default)]
+    pub barista_custom_sound: String,
+    #[serde(default)]
+    pub barista_custom_sound_name: String,
     #[serde(default = "default_true_flag")]
     pub inventory_enabled: bool,
     #[serde(default = "default_false_flag")]
@@ -421,6 +492,12 @@ pub struct BranchSettingsPayload {
     pub require_open_shift_for_sales: bool,
     #[serde(default = "default_true_flag")]
     pub reset_order_counter_on_shift: bool,
+    #[serde(default = "default_barista_sound_preset")]
+    pub barista_sound_preset: String,
+    #[serde(default)]
+    pub barista_custom_sound: String,
+    #[serde(default)]
+    pub barista_custom_sound_name: String,
     #[serde(default)]
     pub has_overrides: bool,
 }
@@ -450,6 +527,13 @@ pub struct OwnerBranchDetails {
     pub currency_symbol: String,
     pub sales_30d: Decimal,
     pub paid_orders_30d: i64,
+    pub open_shifts_count: i64,
+    pub open_tickets: i64,
+    pub unpaid_cod_total: Decimal,
+    pub low_stock_count: i64,
+    pub out_of_stock_count: i64,
+    pub inventory_enabled: bool,
+    pub has_custom_settings: bool,
     pub staff: Vec<BranchDetailStaffRow>,
     pub tables: Vec<BranchDetailTableRow>,
     pub recent_orders: Vec<OwnerRecentOrderRow>,
@@ -707,18 +791,20 @@ pub async fn get_owner_overview(
     let mut conn = pool.acquire().await?;
     let (currency_code, currency_symbol) = load_default_currency_conn(&mut conn).await?;
 
-    let (net_sales_today, paid_orders_today): (Decimal, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(final_amount), 0::NUMERIC),
-                COUNT(*)
-         FROM invoices
-         WHERE status = 'completed'
-           AND deleted_at IS NULL
-           AND created_at >= DATE_TRUNC('day', NOW())
-           AND ($1::BIGINT IS NULL OR branch_id = $1)",
-    )
-    .bind(branch_id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let (net_sales_today, discounts_today, paid_orders_today): (Decimal, Decimal, i64) =
+        sqlx::query_as(
+            "SELECT COALESCE(SUM(final_amount), 0::NUMERIC),
+                    COALESCE(SUM(discount), 0::NUMERIC),
+                    COUNT(*)
+             FROM invoices
+             WHERE status = 'completed'
+               AND deleted_at IS NULL
+               AND created_at >= DATE_TRUNC('day', NOW())
+               AND ($1::BIGINT IS NULL OR branch_id = $1)",
+        )
+        .bind(branch_id)
+        .fetch_one(&mut *conn)
+        .await?;
 
     let (net_sales_30d, paid_orders_30d): (Decimal, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(final_amount), 0::NUMERIC),
@@ -739,21 +825,359 @@ pub async fn get_owner_overview(
         Decimal::ZERO
     };
 
-    let active_branches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM branches")
-        .fetch_one(&mut *conn)
-        .await?;
+    let cancelled_orders_today: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM orders
+         WHERE deleted_at IS NULL
+           AND status = 'cancelled'
+           AND created_at >= DATE_TRUNC('day', NOW())
+           AND ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let active_branches: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM branches WHERE ($1::BIGINT IS NULL OR id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
     let total_users: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND ($1::BIGINT IS NULL OR branch_id = $1)",
     )
     .bind(branch_id)
     .fetch_one(&mut *conn)
     .await?;
-    let total_products: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM products")
-        .fetch_one(&mut *conn)
-        .await?;
-    let total_categories: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM product_categories")
-        .fetch_one(&mut *conn)
-        .await?;
+    let total_products: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM products p
+         WHERE ($1::BIGINT IS NULL
+                OR NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
+                OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $1))",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let total_categories: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM product_categories c
+         WHERE ($1::BIGINT IS NULL
+                OR NOT EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id)
+                OR EXISTS (SELECT 1 FROM category_branches cb WHERE cb.category_id = c.id AND cb.branch_id = $1))",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let (open_tickets, awaiting_kitchen): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE status IN ('pending', 'preparing', 'ready', 'delivered')),
+                COUNT(*) FILTER (WHERE status IN ('pending', 'preparing'))
+         FROM orders
+         WHERE deleted_at IS NULL AND ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let (tables_total, tables_occupied): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE status = 'occupied')
+         FROM tables
+         WHERE ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let active_shifts = sqlx::query_as::<_, ActiveShiftOverviewRow>(
+        "SELECT cs.id AS shift_id,
+                cs.branch_id,
+                b.name AS branch_name,
+                cs.cashier_id,
+                u.name AS cashier_name,
+                cs.opened_at,
+                cs.opening_cash,
+                COALESCE((
+                  SELECT COUNT(*)
+                  FROM invoices i
+                  WHERE i.shift_id = cs.id AND i.status = 'completed' AND i.deleted_at IS NULL
+                ), 0) AS invoices_count,
+                COALESCE((
+                  SELECT SUM(i.final_amount)
+                  FROM invoices i
+                  WHERE i.shift_id = cs.id AND i.status = 'completed' AND i.deleted_at IS NULL
+                ), 0::NUMERIC) AS sales_total
+         FROM cashier_shifts cs
+         JOIN branches b ON b.id = cs.branch_id
+         JOIN users u ON u.id = cs.cashier_id
+         WHERE cs.status = 'open'
+           AND ($1::BIGINT IS NULL OR cs.branch_id = $1)
+         ORDER BY cs.opened_at ASC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let active_shifts_count = active_shifts.len() as i64;
+
+    let (unpaid_cod_orders_count, unpaid_cod_total): (i64, Decimal) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(amount), 0::NUMERIC)
+         FROM orders
+         WHERE deleted_at IS NULL
+           AND order_type = 'delivery'
+           AND COALESCE(payment_status, 'unpaid') = 'unpaid'
+           AND status <> 'cancelled'
+           AND ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let active_drivers_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM delivery_drivers WHERE is_active = TRUE AND ($1::BIGINT IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let modifier_groups_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM modifier_groups WHERE is_active = TRUE AND ($1::BIGINT IS NULL OR branch_id IS NULL OR branch_id = $1)",
+    )
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let payment_breakdown_today = sqlx::query_as::<_, PaymentBreakdownRow>(
+        "SELECT COALESCE(NULLIF(payment_method, ''), 'cash') AS payment_method,
+                COUNT(*) AS invoices_count,
+                COALESCE(SUM(final_amount), 0::NUMERIC) AS total_amount
+         FROM invoices
+         WHERE status = 'completed'
+           AND deleted_at IS NULL
+           AND created_at >= DATE_TRUNC('day', NOW())
+           AND ($1::BIGINT IS NULL OR branch_id = $1)
+         GROUP BY 1
+         ORDER BY total_amount DESC",
+    )
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let global_cfg = get_owner_settings(pool).await?;
+    let branch_override_cfg = if let Some(bid) = branch_id {
+        get_branch_settings(pool, bid).await.ok()
+    } else {
+        None
+    };
+    let inventory_enabled = branch_override_cfg
+        .as_ref()
+        .map_or(global_cfg.inventory_enabled, |c| c.inventory_enabled);
+    let allow_negative_stock = branch_override_cfg
+        .as_ref()
+        .map_or(global_cfg.allow_negative_stock, |c| c.allow_negative_stock);
+    let require_open_shift_for_sales = branch_override_cfg
+        .as_ref()
+        .map_or(global_cfg.require_open_shift_for_sales, |c| {
+            c.require_open_shift_for_sales
+        });
+
+    let inv_override_rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT branch_id, setting_value FROM branch_settings WHERE setting_key = 'inventory_enabled'",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let inv_override_map: HashMap<i64, bool> = inv_override_rows
+        .into_iter()
+        .filter_map(|(bid, val)| val.map(|v| (bid, v == "1" || v == "true")))
+        .collect();
+
+    let materials = crate::manager_repo::list_materials_with_stock(pool, branch_id).await?;
+    let materials_count = materials
+        .iter()
+        .map(|m| m.material_id)
+        .collect::<HashSet<i64>>()
+        .len() as i64;
+
+    let inv_items = crate::manager_repo::list_owner_inventory(pool, branch_id).await?;
+
+    let mut low_stock_count: i64 = 0;
+    let mut out_of_stock_count: i64 = 0;
+    let mut materials_low_stock_count: i64 = 0;
+    let mut materials_out_of_stock_count: i64 = 0;
+    let mut recipe_out_of_stock_count: i64 = 0;
+    let mut critical_stock_watch: Vec<OverviewStockAlertRow> = Vec::new();
+
+    for m in materials {
+        if !m.is_active {
+            continue;
+        }
+        let br_inv_enabled = inv_override_map
+            .get(&m.branch_id)
+            .copied()
+            .unwrap_or(global_cfg.inventory_enabled);
+        if !br_inv_enabled {
+            continue;
+        }
+        if m.quantity <= Decimal::ZERO {
+            out_of_stock_count += 1;
+            materials_out_of_stock_count += 1;
+            critical_stock_watch.push(OverviewStockAlertRow {
+                kind: "material".to_string(),
+                branch_id: m.branch_id,
+                branch_name: m.branch_name,
+                item_id: m.material_id,
+                name: m.name,
+                subtitle: m.category,
+                status: "out".to_string(),
+                quantity_display: format!(
+                    "{} {}",
+                    format_qty_clean(m.quantity),
+                    unit_label_ar(&m.unit)
+                ),
+                limiting_material_name: None,
+            });
+        } else if m.quantity <= m.min_stock_level {
+            low_stock_count += 1;
+            materials_low_stock_count += 1;
+            critical_stock_watch.push(OverviewStockAlertRow {
+                kind: "material".to_string(),
+                branch_id: m.branch_id,
+                branch_name: m.branch_name,
+                item_id: m.material_id,
+                name: m.name,
+                subtitle: m.category,
+                status: "low".to_string(),
+                quantity_display: format!(
+                    "{} {}",
+                    format_qty_clean(m.quantity),
+                    unit_label_ar(&m.unit)
+                ),
+                limiting_material_name: None,
+            });
+        }
+    }
+
+    for item in inv_items {
+        if !item.track_inventory {
+            continue;
+        }
+        let br_inv_enabled = inv_override_map
+            .get(&item.branch_id)
+            .copied()
+            .unwrap_or(global_cfg.inventory_enabled);
+        if !br_inv_enabled {
+            continue;
+        }
+
+        if item.has_recipe {
+            let cap = item.available_servings.unwrap_or(Decimal::ZERO);
+            if cap <= Decimal::ZERO {
+                out_of_stock_count += 1;
+                recipe_out_of_stock_count += 1;
+                critical_stock_watch.push(OverviewStockAlertRow {
+                    kind: "recipe".to_string(),
+                    branch_id: item.branch_id,
+                    branch_name: item.branch_name,
+                    item_id: item.variant_id,
+                    name: item.product_name,
+                    subtitle: Some(item.size),
+                    status: "out".to_string(),
+                    quantity_display: "يكفي لـ 0 بيعة".to_string(),
+                    limiting_material_name: item.limiting_material_name,
+                });
+            } else if cap <= Decimal::from(5) {
+                low_stock_count += 1;
+                critical_stock_watch.push(OverviewStockAlertRow {
+                    kind: "recipe".to_string(),
+                    branch_id: item.branch_id,
+                    branch_name: item.branch_name,
+                    item_id: item.variant_id,
+                    name: item.product_name,
+                    subtitle: Some(item.size),
+                    status: "low".to_string(),
+                    quantity_display: format!("يكفي لـ {} بيعة", format_qty_clean(cap)),
+                    limiting_material_name: item.limiting_material_name,
+                });
+            }
+        } else if item.shared_product_stock {
+            let cap = item.available_servings.unwrap_or(item.quantity);
+            if cap <= Decimal::ZERO {
+                out_of_stock_count += 1;
+                critical_stock_watch.push(OverviewStockAlertRow {
+                    kind: "direct".to_string(),
+                    branch_id: item.branch_id,
+                    branch_name: item.branch_name,
+                    item_id: item.variant_id,
+                    name: item.product_name,
+                    subtitle: Some(item.size),
+                    status: "out".to_string(),
+                    quantity_display: "يكفي لـ 0 بيعة".to_string(),
+                    limiting_material_name: None,
+                });
+            } else if cap <= Decimal::from(5) {
+                low_stock_count += 1;
+                critical_stock_watch.push(OverviewStockAlertRow {
+                    kind: "direct".to_string(),
+                    branch_id: item.branch_id,
+                    branch_name: item.branch_name,
+                    item_id: item.variant_id,
+                    name: item.product_name,
+                    subtitle: Some(item.size),
+                    status: "low".to_string(),
+                    quantity_display: format!("يكفي لـ {} بيعة", format_qty_clean(cap)),
+                    limiting_material_name: None,
+                });
+            }
+        } else if item.quantity <= Decimal::ZERO {
+            out_of_stock_count += 1;
+            critical_stock_watch.push(OverviewStockAlertRow {
+                kind: "direct".to_string(),
+                branch_id: item.branch_id,
+                branch_name: item.branch_name,
+                item_id: item.variant_id,
+                name: item.product_name,
+                subtitle: Some(item.size),
+                status: "out".to_string(),
+                quantity_display: format!(
+                    "{} {}",
+                    format_qty_clean(item.quantity),
+                    unit_label_ar(&item.unit)
+                ),
+                limiting_material_name: None,
+            });
+        } else if item.quantity <= item.min_stock_level {
+            low_stock_count += 1;
+            critical_stock_watch.push(OverviewStockAlertRow {
+                kind: "direct".to_string(),
+                branch_id: item.branch_id,
+                branch_name: item.branch_name,
+                item_id: item.variant_id,
+                name: item.product_name,
+                subtitle: Some(item.size),
+                status: "low".to_string(),
+                quantity_display: format!(
+                    "{} {}",
+                    format_qty_clean(item.quantity),
+                    unit_label_ar(&item.unit)
+                ),
+                limiting_material_name: None,
+            });
+        }
+    }
+
+    critical_stock_watch.sort_by(|a, b| {
+        let sev_a = if a.status == "out" { 0 } else { 1 };
+        let sev_b = if b.status == "out" { 0 } else { 1 };
+        let kind_rank = |k: &str| match k {
+            "material" => 0,
+            "direct" => 1,
+            _ => 2,
+        };
+        sev_a
+            .cmp(&sev_b)
+            .then_with(|| kind_rank(&a.kind).cmp(&kind_rank(&b.kind)))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    critical_stock_watch.truncate(8);
 
     let sales_last_7_days = sqlx::query_as::<_, DailySalesPoint>(
         "SELECT d::DATE AS date,
@@ -848,14 +1272,37 @@ pub async fn get_owner_overview(
         currency_code,
         currency_symbol,
         net_sales_today,
+        discounts_today,
         net_sales_30d,
         paid_orders_today,
         paid_orders_30d,
+        cancelled_orders_today,
         average_ticket,
         active_branches,
         total_users,
         total_products,
         total_categories,
+        open_tickets,
+        awaiting_kitchen,
+        tables_total,
+        tables_occupied,
+        active_shifts_count,
+        active_shifts,
+        unpaid_cod_orders_count,
+        unpaid_cod_total,
+        active_drivers_count,
+        modifier_groups_count,
+        inventory_enabled,
+        allow_negative_stock,
+        require_open_shift_for_sales,
+        low_stock_count,
+        out_of_stock_count,
+        materials_count,
+        materials_low_stock_count,
+        materials_out_of_stock_count,
+        recipe_out_of_stock_count,
+        critical_stock_watch,
+        payment_breakdown_today,
         sales_last_7_days,
         branch_performance: attach_share_percent(perf_raw),
         recent_orders,
@@ -2356,6 +2803,9 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         barista_enable_keyboard_bump: true,
         barista_enable_double_tap_bump: true,
         barista_auto_clear_minutes: 30,
+        barista_sound_preset: default_barista_sound_preset(),
+        barista_custom_sound: String::new(),
+        barista_custom_sound_name: String::new(),
         inventory_enabled: true,
         allow_negative_stock: false,
         require_open_shift_for_sales: true,
@@ -2405,6 +2855,20 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
                     payload.barista_auto_clear_minutes = mins.clamp(0, 720);
                 }
             }
+            "barista_sound_preset"
+                if matches!(
+                    val.as_str(),
+                    "chime" | "bell" | "soft" | "urgent" | "custom"
+                ) =>
+            {
+                payload.barista_sound_preset = val;
+            }
+            "barista_custom_sound" => {
+                payload.barista_custom_sound = val;
+            }
+            "barista_custom_sound_name" => {
+                payload.barista_custom_sound_name = val;
+            }
             "inventory_enabled" => {
                 payload.inventory_enabled = val == "1" || val == "true";
             }
@@ -2421,19 +2885,81 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         }
     }
 
+    if payload.barista_sound_preset == "custom" && payload.barista_custom_sound.is_empty() {
+        payload.barista_sound_preset = default_barista_sound_preset();
+    }
+
     Ok(payload)
 }
 
-pub async fn get_workflow_settings(pool: &PgPool) -> Result<WorkflowSettingsPayload, PosRepoError> {
+pub fn validate_barista_sound(
+    preset: &str,
+    custom_sound: &str,
+    custom_name: &str,
+) -> Result<(String, String, String), PosRepoError> {
+    let mut normalized_preset = preset.trim().to_ascii_lowercase();
+    if normalized_preset.is_empty() {
+        normalized_preset = default_barista_sound_preset();
+    }
+    if !matches!(
+        normalized_preset.as_str(),
+        "chime" | "bell" | "soft" | "urgent" | "custom"
+    ) {
+        return Err(PosRepoError::Validation(
+            "نغمة تنبيه الباريستا غير صالحة".to_string(),
+        ));
+    }
+
+    let trimmed_sound = custom_sound.trim().to_string();
+    if !trimmed_sound.is_empty() {
+        if trimmed_sound.len() > 2_800_000 {
+            return Err(PosRepoError::Validation(
+                "حجم ملف الصوت كبير جداً (الحد الأقصى 1.5 ميجابايت)".to_string(),
+            ));
+        }
+        let lower = trimmed_sound.to_ascii_lowercase();
+        let valid_mime =
+            lower.starts_with("data:audio/") || lower.starts_with("data:video/webm;base64,");
+        if !valid_mime || !lower.contains(";base64,") {
+            return Err(PosRepoError::Validation(
+                "صيغة الملف الصوتي غير مدعومة. الصيغ المدعومة: MP3, WAV, OGG, M4A, AAC, WEBM, FLAC"
+                    .to_string(),
+            ));
+        }
+    }
+
+    if normalized_preset == "custom" && trimmed_sound.is_empty() {
+        normalized_preset = default_barista_sound_preset();
+    }
+
+    let clean_name: String = custom_name.trim().chars().take(120).collect();
+    Ok((normalized_preset, trimmed_sound, clean_name))
+}
+
+pub async fn get_workflow_settings(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+) -> Result<WorkflowSettingsPayload, PosRepoError> {
     let full = get_owner_settings(pool).await?;
-    Ok(WorkflowSettingsPayload {
+    let mut wf = WorkflowSettingsPayload {
         barista_workflow_mode: full.barista_workflow_mode,
         auto_print_customer_receipt: full.auto_print_customer_receipt,
         auto_print_kitchen_ticket: full.auto_print_kitchen_ticket,
         barista_enable_keyboard_bump: full.barista_enable_keyboard_bump,
         barista_enable_double_tap_bump: full.barista_enable_double_tap_bump,
         barista_auto_clear_minutes: full.barista_auto_clear_minutes,
-    })
+        barista_sound_preset: full.barista_sound_preset,
+        barista_custom_sound: full.barista_custom_sound,
+        barista_custom_sound_name: full.barista_custom_sound_name,
+    };
+    if let Some(bid) = branch_id {
+        if let Ok(branch_cfg) = get_branch_settings(pool, bid).await {
+            wf.barista_sound_preset = branch_cfg.barista_sound_preset;
+            wf.barista_custom_sound = branch_cfg.barista_custom_sound;
+            wf.barista_custom_sound_name = branch_cfg.barista_custom_sound_name;
+        }
+    }
+    Ok(wf)
 }
 
 pub async fn update_owner_settings(
@@ -2480,6 +3006,11 @@ pub async fn update_owner_settings(
             "حجم صورة الشعار كبير جداً (الحد الأقصى ~300 KB)".to_string(),
         ));
     }
+    let (sound_preset, custom_sound, custom_sound_name) = validate_barista_sound(
+        &payload.barista_sound_preset,
+        &payload.barista_custom_sound,
+        &payload.barista_custom_sound_name,
+    )?;
 
     let entries = [
         ("cafe_name", cafe_name.to_string()),
@@ -2583,6 +3114,9 @@ pub async fn update_owner_settings(
             }
             .to_string(),
         ),
+        ("barista_sound_preset", sound_preset),
+        ("barista_custom_sound", custom_sound),
+        ("barista_custom_sound_name", custom_sound_name),
     ];
 
     let mut tx = pool.begin().await?;
@@ -2637,6 +3171,9 @@ pub async fn get_branch_settings(
         allow_negative_stock: global.allow_negative_stock,
         require_open_shift_for_sales: global.require_open_shift_for_sales,
         reset_order_counter_on_shift: global.reset_order_counter_on_shift,
+        barista_sound_preset: global.barista_sound_preset,
+        barista_custom_sound: global.barista_custom_sound,
+        barista_custom_sound_name: global.barista_custom_sound_name,
         has_overrides,
     };
 
@@ -2659,8 +3196,22 @@ pub async fn get_branch_settings(
             "reset_order_counter_on_shift" => {
                 payload.reset_order_counter_on_shift = val == "1" || val == "true";
             }
+            "barista_sound_preset"
+                if matches!(
+                    val.as_str(),
+                    "chime" | "bell" | "soft" | "urgent" | "custom"
+                ) =>
+            {
+                payload.barista_sound_preset = val;
+            }
+            "barista_custom_sound" => payload.barista_custom_sound = val,
+            "barista_custom_sound_name" => payload.barista_custom_sound_name = val,
             _ => {}
         }
+    }
+
+    if payload.barista_sound_preset == "custom" && payload.barista_custom_sound.is_empty() {
+        payload.barista_sound_preset = default_barista_sound_preset();
     }
 
     Ok(payload)
@@ -2693,6 +3244,11 @@ pub async fn update_branch_settings(
             "تنسيق الوقت يجب أن يكون 12 أو 24".to_string(),
         ));
     }
+    let (sound_preset, custom_sound, custom_sound_name) = validate_barista_sound(
+        &payload.barista_sound_preset,
+        &payload.barista_custom_sound,
+        &payload.barista_custom_sound_name,
+    )?;
 
     let entries = [
         ("cafe_name", cafe_name.to_string()),
@@ -2753,6 +3309,9 @@ pub async fn update_branch_settings(
             }
             .to_string(),
         ),
+        ("barista_sound_preset", sound_preset),
+        ("barista_custom_sound", custom_sound),
+        ("barista_custom_sound_name", custom_sound_name),
     ];
 
     let mut tx = pool.begin().await?;
@@ -2964,11 +3523,21 @@ pub async fn get_owner_branch_details(
     .fetch_all(&mut *conn)
     .await?;
 
+    let overview = crate::manager_repo::get_branch_overview(pool, branch_id).await?;
+    let branch_cfg = get_branch_settings(pool, branch_id).await.ok();
+
     Ok(OwnerBranchDetails {
         branch,
         currency_symbol,
         sales_30d,
         paid_orders_30d,
+        open_shifts_count: overview.active_shifts_count,
+        open_tickets: overview.open_tickets,
+        unpaid_cod_total: overview.unpaid_cod_total,
+        low_stock_count: overview.low_stock_count,
+        out_of_stock_count: overview.out_of_stock_count,
+        inventory_enabled: overview.inventory_enabled,
+        has_custom_settings: branch_cfg.is_some_and(|c| c.has_overrides),
         staff,
         tables,
         recent_orders,
