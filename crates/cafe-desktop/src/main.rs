@@ -995,13 +995,8 @@ fn main() {
                 true,
                 None::<&str>,
             )?;
-            let tray_quit = MenuItem::with_id(
-                app,
-                "tray_quit",
-                "إغلاق النظام نهائياً",
-                true,
-                None::<&str>,
-            )?;
+            let tray_quit =
+                MenuItem::with_id(app, "tray_quit", "إغلاق النظام نهائياً", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(

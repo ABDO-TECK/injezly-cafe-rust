@@ -527,7 +527,10 @@ pub async fn get_branch_overview(
     .await?;
 
     let branch_cfg = get_branch_settings(pool, branch_id).await.ok();
-    let inv_enabled = branch_cfg.as_ref().map(|c| c.inventory_enabled).unwrap_or(true);
+    let inv_enabled = branch_cfg
+        .as_ref()
+        .map(|c| c.inventory_enabled)
+        .unwrap_or(true);
     let allow_negative_stock = branch_cfg
         .as_ref()
         .map(|c| c.allow_negative_stock)

@@ -837,12 +837,11 @@ pub async fn get_owner_overview(
     .fetch_one(&mut *conn)
     .await?;
 
-    let active_branches: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM branches WHERE ($1::BIGINT IS NULL OR id = $1)",
-    )
-    .bind(branch_id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let active_branches: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM branches WHERE ($1::BIGINT IS NULL OR id = $1)")
+            .bind(branch_id)
+            .fetch_one(&mut *conn)
+            .await?;
     let total_users: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND ($1::BIGINT IS NULL OR branch_id = $1)",
     )

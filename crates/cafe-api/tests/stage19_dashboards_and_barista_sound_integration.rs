@@ -118,12 +118,18 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     let mgr_token = login_as(&state, "stage19_mgr", "mgrPass#19", "10.0.19.2").await;
 
     // Ensure clean branch settings baseline
-    let _ = api_call(&state, "POST", "/api/v1/manager/settings/reset", &mgr_token, None).await;
-
-    let base_mgr_ov = body_json(
-        api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await,
+    let _ = api_call(
+        &state,
+        "POST",
+        "/api/v1/manager/settings/reset",
+        &mgr_token,
+        None,
     )
     .await;
+
+    let base_mgr_ov =
+        body_json(api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await)
+            .await;
     let base_owner_ov = body_json(
         api_call(
             &state,
@@ -138,7 +144,9 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
 
     let base_mgr_out = base_mgr_ov["out_of_stock_count"].as_i64().unwrap();
     let base_mgr_rec_out = base_mgr_ov["recipe_out_of_stock_count"].as_i64().unwrap();
-    let base_mgr_mat_out = base_mgr_ov["materials_out_of_stock_count"].as_i64().unwrap();
+    let base_mgr_mat_out = base_mgr_ov["materials_out_of_stock_count"]
+        .as_i64()
+        .unwrap();
     let base_owner_out = base_owner_ov["out_of_stock_count"].as_i64().unwrap();
     let base_owner_rec_out = base_owner_ov["recipe_out_of_stock_count"].as_i64().unwrap();
 
@@ -240,13 +248,17 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     assert_eq!(adj_shared.status(), StatusCode::OK);
 
     // Neither recipe item nor variant #2 of shared stock should trigger false out-of-stock alerts
-    let healthy_mgr_ov = body_json(
-        api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await,
-    )
-    .await;
-    assert_eq!(healthy_mgr_ov["out_of_stock_count"].as_i64().unwrap(), base_mgr_out);
+    let healthy_mgr_ov =
+        body_json(api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await)
+            .await;
     assert_eq!(
-        healthy_mgr_ov["recipe_out_of_stock_count"].as_i64().unwrap(),
+        healthy_mgr_ov["out_of_stock_count"].as_i64().unwrap(),
+        base_mgr_out
+    );
+    assert_eq!(
+        healthy_mgr_ov["recipe_out_of_stock_count"]
+            .as_i64()
+            .unwrap(),
         base_mgr_rec_out
     );
 
@@ -266,7 +278,9 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
         base_owner_out
     );
     assert_eq!(
-        healthy_owner_ov["recipe_out_of_stock_count"].as_i64().unwrap(),
+        healthy_owner_ov["recipe_out_of_stock_count"]
+            .as_i64()
+            .unwrap(),
         base_owner_rec_out
     );
 
@@ -286,12 +300,13 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     .await;
     assert_eq!(zero_cup.status(), StatusCode::OK);
 
-    let empty_mgr_ov = body_json(
-        api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await,
-    )
-    .await;
+    let empty_mgr_ov =
+        body_json(api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await)
+            .await;
     assert_eq!(
-        empty_mgr_ov["materials_out_of_stock_count"].as_i64().unwrap(),
+        empty_mgr_ov["materials_out_of_stock_count"]
+            .as_i64()
+            .unwrap(),
         base_mgr_mat_out + 1
     );
     assert_eq!(
@@ -319,10 +334,9 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     );
 
     // Disabling inventory_enabled on branch zeros out stock alert counters on branch overview
-    let mut mgr_cfg = body_json(
-        api_call(&state, "GET", "/api/v1/manager/settings", &mgr_token, None).await,
-    )
-    .await;
+    let mut mgr_cfg =
+        body_json(api_call(&state, "GET", "/api/v1/manager/settings", &mgr_token, None).await)
+            .await;
     mgr_cfg["inventory_enabled"] = json!(false);
     let save_disabled = api_call(
         &state,
@@ -334,23 +348,28 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     .await;
     assert_eq!(save_disabled.status(), StatusCode::OK);
 
-    let disabled_ov = body_json(
-        api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await,
-    )
-    .await;
+    let disabled_ov =
+        body_json(api_call(&state, "GET", "/api/v1/manager/overview", &mgr_token, None).await)
+            .await;
     assert_eq!(disabled_ov["inventory_enabled"], false);
     assert_eq!(disabled_ov["out_of_stock_count"], 0);
     assert_eq!(disabled_ov["recipe_out_of_stock_count"], 0);
     assert_eq!(disabled_ov["materials_out_of_stock_count"], 0);
 
     // Reset branch overrides so Section 4 tests clean inheritance before branch override
-    let _ = api_call(&state, "POST", "/api/v1/manager/settings/reset", &mgr_token, None).await;
-
-    // 4. Barista sound settings: global custom upload + branch inheritance + branch override + invalid MIME
-    let mut owner_cfg = body_json(
-        api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await,
+    let _ = api_call(
+        &state,
+        "POST",
+        "/api/v1/manager/settings/reset",
+        &mgr_token,
+        None,
     )
     .await;
+
+    // 4. Barista sound settings: global custom upload + branch inheritance + branch override + invalid MIME
+    let mut owner_cfg =
+        body_json(api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await)
+            .await;
     owner_cfg["barista_sound_preset"] = json!("custom");
     owner_cfg["barista_custom_sound"] = json!("data:audio/mpeg;base64,SUQzBAAAAAA=");
     owner_cfg["barista_custom_sound_name"] = json!("cafe-bell.mp3");
@@ -365,10 +384,9 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     .await;
     assert_eq!(save_owner_sound.status(), StatusCode::OK);
 
-    let wf_global = body_json(
-        api_call(&state, "GET", "/api/v1/ops/workflow-settings", &owner_token, None).await,
-    )
-    .await;
+    let wf_global =
+        body_json(api_call(&state, "GET", "/api/v1/ops/workflow-settings", &owner_token, None).await)
+            .await;
     assert_eq!(wf_global["barista_sound_preset"], "custom");
     assert_eq!(
         wf_global["barista_custom_sound"],
@@ -381,7 +399,10 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
         api_call(
             &state,
             "GET",
-            &format!("/api/v1/ops/workflow-settings?branch_id={}", seed.main_branch_id),
+            &format!(
+                "/api/v1/ops/workflow-settings?branch_id={}",
+                seed.main_branch_id
+            ),
             &mgr_token,
             None,
         )
@@ -390,10 +411,9 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     .await;
     assert_eq!(wf_inherited["barista_sound_preset"], "custom");
 
-    let mut branch_override = body_json(
-        api_call(&state, "GET", "/api/v1/manager/settings", &mgr_token, None).await,
-    )
-    .await;
+    let mut branch_override =
+        body_json(api_call(&state, "GET", "/api/v1/manager/settings", &mgr_token, None).await)
+            .await;
     branch_override["barista_sound_preset"] = json!("bell");
     branch_override["barista_custom_sound"] = json!("");
     branch_override["barista_custom_sound_name"] = json!("");
@@ -411,7 +431,10 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
         api_call(
             &state,
             "GET",
-            &format!("/api/v1/ops/workflow-settings?branch_id={}", seed.main_branch_id),
+            &format!(
+                "/api/v1/ops/workflow-settings?branch_id={}",
+                seed.main_branch_id
+            ),
             &mgr_token,
             None,
         )
@@ -421,10 +444,9 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     assert_eq!(wf_branch["barista_sound_preset"], "bell");
 
     // Global owner setting must stay intact
-    let owner_cfg_after = body_json(
-        api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await,
-    )
-    .await;
+    let owner_cfg_after =
+        body_json(api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await)
+            .await;
     assert_eq!(owner_cfg_after["barista_sound_preset"], "custom");
 
     // Invalid audio MIME type rejected with 422
@@ -441,7 +463,14 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
     assert_eq!(bad_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     // Reset branch and owner sound overrides cleanly
-    let _ = api_call(&state, "POST", "/api/v1/manager/settings/reset", &mgr_token, None).await;
+    let _ = api_call(
+        &state,
+        "POST",
+        "/api/v1/manager/settings/reset",
+        &mgr_token,
+        None,
+    )
+    .await;
     owner_cfg["barista_sound_preset"] = json!("chime");
     owner_cfg["barista_custom_sound"] = json!("");
     owner_cfg["barista_custom_sound_name"] = json!("");
