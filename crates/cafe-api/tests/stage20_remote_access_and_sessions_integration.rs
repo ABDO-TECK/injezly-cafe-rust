@@ -252,8 +252,7 @@ async fn stage20_remote_access_role_guards_read_only_and_sessions() {
     .await;
     assert_eq!(allow_mgr.status(), StatusCode::OK);
 
-    let mgr_remote_login =
-        login_attempt(&state, "stage20_mgr", "passWord#20", "100.64.10.6").await;
+    let mgr_remote_login = login_attempt(&state, "stage20_mgr", "passWord#20", "100.64.10.6").await;
     assert_eq!(mgr_remote_login.status(), StatusCode::OK);
     let mgr_remote_token = body_json(mgr_remote_login).await["token"]
         .as_str()
@@ -450,7 +449,12 @@ async fn stage20_remote_access_role_guards_read_only_and_sessions() {
     )
     .await;
     assert_eq!(revoke_resp.status(), StatusCode::OK);
-    assert!(body_json(revoke_resp).await["revoked_count"].as_u64().unwrap() >= 2);
+    assert!(
+        body_json(revoke_resp).await["revoked_count"]
+            .as_u64()
+            .unwrap()
+            >= 2
+    );
 
     let after_revoke = api_call_from_ip(
         &state,

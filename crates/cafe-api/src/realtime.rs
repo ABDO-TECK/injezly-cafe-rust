@@ -184,13 +184,7 @@ async fn authenticate_ws_parts(
     let client_ip = extract_client_ip(peer_ip, &parts.headers);
     let policy = load_remote_policy(state).await?;
     let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
-    enforce_remote_access_for_role(
-        origin,
-        &policy,
-        user.role,
-        &parts.method,
-        parts.uri.path(),
-    )?;
+    enforce_remote_access_for_role(origin, &policy, user.role, &parts.method, parts.uri.path())?;
 
     Ok((query, raw_token, user, client_ip))
 }

@@ -1090,7 +1090,10 @@ mod tests {
             .await
             .expect("response");
         assert_eq!(
-            ts_resp.headers().get("access-control-allow-origin").unwrap(),
+            ts_resp
+                .headers()
+                .get("access-control-allow-origin")
+                .unwrap(),
             "http://100.88.12.34:8080"
         );
     }

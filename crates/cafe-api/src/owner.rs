@@ -1798,7 +1798,9 @@ pub async fn post_revoke_session(
     let token_hash = current_token_hash(&headers);
     let sessions = list_active_sessions(pool, &token_hash).await?;
     let Some(target) = sessions.into_iter().find(|s| s.id == session_id) else {
-        return Err(ApiError::NotFound("الجلسة غير موجودة أو منتهية".to_string()));
+        return Err(ApiError::NotFound(
+            "الجلسة غير موجودة أو منتهية".to_string(),
+        ));
     };
     if target.is_current {
         return Err(ApiError::Unprocessable(
@@ -1809,7 +1811,9 @@ pub async fn post_revoke_session(
 
     let deleted = delete_session_by_id(pool, session_id).await?;
     if !deleted {
-        return Err(ApiError::NotFound("الجلسة غير موجودة أو منتهية".to_string()));
+        return Err(ApiError::NotFound(
+            "الجلسة غير موجودة أو منتهية".to_string(),
+        ));
     }
 
     let details = format!(

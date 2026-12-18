@@ -44,9 +44,7 @@ impl IpCidr {
     pub fn parse(raw: &str) -> Result<Self, String> {
         let trimmed = raw.trim();
         let (addr_str, prefix_str) = trimmed.split_once('/').ok_or_else(|| {
-            format!(
-                "نطاق الشبكة \"{trimmed}\" غير صالح: يجب أن يكون بصيغة CIDR مثل 10.147.20.0/24"
-            )
+            format!("نطاق الشبكة \"{trimmed}\" غير صالح: يجب أن يكون بصيغة CIDR مثل 10.147.20.0/24")
         })?;
         let ip: IpAddr = addr_str
             .trim()
