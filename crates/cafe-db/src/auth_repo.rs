@@ -233,6 +233,76 @@ pub async fn delete_all_user_sessions(pool: &PgPool, user_id: i64) -> Result<(),
     Ok(())
 }
 
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct ActiveSessionDbRow {
+    pub id: i64,
+    pub user_id: i64,
+    pub username: String,
+    pub user_name: String,
+    pub role: String,
+    pub branch_id: Option<i64>,
+    pub branch_name: Option<String>,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub last_activity: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub is_current: bool,
+}
+
+pub async fn list_active_sessions(
+    pool: &PgPool,
+    current_token_hash: &str,
+) -> Result<Vec<ActiveSessionDbRow>, sqlx::Error> {
+    sqlx::query_as::<_, ActiveSessionDbRow>(
+        "SELECT s.id,
+                s.user_id,
+                u.username,
+                u.name AS user_name,
+                u.role,
+                u.branch_id,
+                b.name AS branch_name,
+                s.ip_address,
+                s.user_agent,
+                s.last_activity,
+                s.expires_at,
+                s.created_at,
+                (s.token_hash = $1) AS is_current
+         FROM user_sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         LEFT JOIN branches b ON b.id = u.branch_id
+         WHERE s.expires_at > NOW()
+           AND u.deleted_at IS NULL
+         ORDER BY s.last_activity DESC
+         LIMIT 100",
+    )
+    .bind(current_token_hash)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn delete_session_by_id(pool: &PgPool, session_id: i64) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM user_sessions WHERE id = $1")
+        .bind(session_id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn delete_sessions_by_ids(
+    pool: &PgPool,
+    session_ids: &[i64],
+) -> Result<u64, sqlx::Error> {
+    if session_ids.is_empty() {
+        return Ok(0);
+    }
+    let result = sqlx::query("DELETE FROM user_sessions WHERE id = ANY($1)")
+        .bind(session_ids)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected())
+}
+
 pub async fn log_activity(
     pool: &PgPool,
     user_id: i64,

@@ -81,6 +81,8 @@ export function RoleWorkspacePage() {
     branches,
     selectedBranchId,
     setSelectedBranchId,
+    accessMode,
+    remoteReadOnly,
     refreshBootstrap,
     logout,
   } = useAuth();
@@ -206,6 +208,29 @@ export function RoleWorkspacePage() {
       logoutLabel={t('خروج', 'Logout')}
       logoutLoading={loggingOut}
     >
+      {accessMode === 'remote' && (
+        <div style={{ marginBottom: 12 }}>
+          <Alert
+            tone={remoteReadOnly ? 'warn' : 'info'}
+            title={
+              remoteReadOnly
+                ? t('وضع المتابعة عن بُعد — قراءة فقط (VPN)', 'Remote Monitoring Mode — Read-Only (VPN)')
+                : t('متصل عن بُعد عبر شبكة VPN الخاصة', 'Connected Remotely via Private VPN')
+            }
+          >
+            {remoteReadOnly
+              ? t(
+                  'أنت تتصفح النظام الآن من خارج الشبكة المحلية في وضع المراقبة فقط (التعديل والحذف معطلان من الإعدادات).',
+                  'You are viewing from outside the local network in read-only monitoring mode (modifications are disabled by policy).',
+                )
+              : t(
+                  'أنت متصل الآن بأمان من خارج الشبكة المحلية للمكان.',
+                  'You are securely connected from outside the local venue network.',
+                )}
+          </Alert>
+        </div>
+      )}
+
       {nodeInfo &&
         nodeInfo.preferred_port &&
         nodeInfo.bind_port !== nodeInfo.preferred_port &&
@@ -250,7 +275,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.23'}
+              {health?.version ?? 'v0.2.0-beta.24'}
             </Badge>
           </div>
         </div>

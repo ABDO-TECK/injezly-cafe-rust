@@ -7,6 +7,7 @@ pub mod pos;
 pub mod printing;
 pub mod rate_limit;
 pub mod realtime;
+pub mod remote_access;
 pub mod updater;
 
 use crate::rate_limit::LoginRateLimiter;
@@ -26,7 +27,9 @@ use serde::Serialize;
 use sqlx::PgPool;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::sync::RwLock;
 use tower_http::{
+    compression::CompressionLayer,
     cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer},
     services::{ServeDir, ServeFile},
     set_header::SetResponseHeaderLayer,
@@ -57,6 +60,8 @@ pub struct AppState {
     pub preferred_port: u16,
     pub started_at: chrono::DateTime<chrono::Utc>,
     pub instance_id: String,
+    pub remote_policy_cache:
+        Arc<RwLock<Option<(std::time::Instant, remote_access::CachedRemotePolicy)>>>,
 }
 
 impl AppState {
@@ -109,6 +114,7 @@ impl AppState {
                     seq
                 )
             },
+            remote_policy_cache: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -625,6 +631,18 @@ pub fn api_routes() -> Router<AppState> {
         )
         .route("/owner/activity-log", get(owner::get_activity_log))
         .route(
+            "/owner/remote-access",
+            get(owner::get_remote_access).post(owner::post_remote_access),
+        )
+        .route(
+            "/owner/sessions/{id}/revoke",
+            post(owner::post_revoke_session),
+        )
+        .route(
+            "/owner/sessions/revoke-remote",
+            post(owner::post_revoke_remote_sessions),
+        )
+        .route(
             "/owner/backups",
             get(owner::get_backups).post(owner::post_create_backup),
         )
@@ -711,13 +729,25 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .with_state(state);
 
     if let Some(dir) = static_dir.filter(|p| p.exists()) {
+        let assets_dir = dir.join("assets");
+        if assets_dir.is_dir() {
+            let assets_router = Router::new()
+                .fallback_service(ServeDir::new(&assets_dir))
+                .layer(SetResponseHeaderLayer::overriding(
+                    axum::http::header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=31536000, immutable"),
+                ));
+            router = router.nest("/assets", assets_router);
+        }
         let index_file = dir.join("index.html");
         let service = ServeDir::new(&dir).not_found_service(ServeFile::new(index_file));
         router = router.fallback_service(service);
     }
 
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::mirror_request())
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            remote_access::is_allowed_cors_origin(origin)
+        }))
         .allow_methods(AllowMethods::mirror_request())
         .allow_headers(AllowHeaders::mirror_request())
         .expose_headers([axum::http::header::HeaderName::from_static(
@@ -729,6 +759,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .unwrap_or_else(|_| HeaderValue::from_static("injezly-cafe"));
 
     router
+        .layer(CompressionLayer::new())
         .layer(SetResponseHeaderLayer::if_not_present(
             axum::http::header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -766,7 +797,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.23",
+                "0.2.0-beta.24",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -801,7 +832,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.23",
+            "0.2.0-beta.24",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -888,7 +919,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.23",
+                "0.2.0-beta.24",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -918,7 +949,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.23",
+                "0.2.0-beta.24",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -956,7 +987,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.23",
+                "0.2.0-beta.24",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -985,7 +1016,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.23",
+                "0.2.0-beta.24",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1017,6 +1048,50 @@ mod tests {
                 .get("access-control-allow-credentials")
                 .unwrap(),
             "true"
+        );
+    }
+
+    #[tokio::test]
+    async fn cors_rejects_public_origin_and_allows_tailscale_origin() {
+        let app = build_router(
+            AppState::new(
+                None,
+                "0.2.0-beta.24",
+                "INJEZLY_CAFE_2024".to_string(),
+                false,
+            ),
+            None,
+        );
+
+        let evil_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .header("origin", "https://evil.example.com")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert!(evil_resp
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none());
+
+        let ts_resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .header("origin", "http://100.88.12.34:8080")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(
+            ts_resp.headers().get("access-control-allow-origin").unwrap(),
+            "http://100.88.12.34:8080"
         );
     }
 }

@@ -1,13 +1,19 @@
-use crate::auth::AuthenticatedUser;
+use crate::auth::{extract_token_from_headers, AuthenticatedUser, ClientIp};
 use crate::error::ApiError;
 use crate::pos::BranchQuery;
+use crate::remote_access::{
+    classify_client_ip, invalidate_remote_policy_cache, load_remote_policy, parse_cidr_list,
+    probe_tailscale_status, AccessOrigin, TailscaleStatusPayload,
+};
 use crate::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
-use cafe_db::auth_repo::log_activity;
+use cafe_db::auth_repo::{
+    delete_session_by_id, delete_sessions_by_ids, list_active_sessions, log_activity,
+};
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
     bulk_link_material_to_variants as db_bulk_link_material_to_variants,
@@ -38,20 +44,23 @@ use cafe_db::owner_repo::{
     set_default_currency as db_set_default_currency, update_branch as db_update_branch,
     update_category as db_update_category, update_owner_settings,
     update_owner_user as db_update_owner_user, update_product as db_update_product,
-    upsert_currency as db_upsert_currency, ActivityLogRow, BackupRecordRow, BranchUpsertInput,
-    CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput, FinancialReport, OwnerBranchDetails,
-    OwnerBranchRow, OwnerCatalog, OwnerCategoryRow, OwnerOverview, OwnerProductRow,
-    OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput, ProductUpsertInput,
-    ProductVariantInput, SystemSettingsPayload,
+    update_remote_access_settings, upsert_currency as db_upsert_currency, ActivityLogRow,
+    BackupRecordRow, BranchUpsertInput, CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput,
+    FinancialReport, OwnerBranchDetails, OwnerBranchRow, OwnerCatalog, OwnerCategoryRow,
+    OwnerOverview, OwnerProductRow, OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput,
+    ProductUpsertInput, ProductVariantInput, RemoteAccessSettingsPayload, SystemSettingsPayload,
 };
 use cafe_domain::UserRole;
+use cafe_printer::detect_lan_ipv4_addresses;
 use cafe_security::backup::{
     decrypt_backup_payload, encrypt_backup_payload, sha256_hex, verify_sha256_constant_time,
 };
 use cafe_security::password::hash_password;
-use chrono::{Duration, NaiveDate, Utc};
+use cafe_security::tokens::hash_session_token;
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 use std::path::{Path as StdPath, PathBuf};
 
 fn resolve_backup_secret(state: &AppState) -> String {
@@ -1611,5 +1620,258 @@ pub async fn post_delete_modifier(
     Ok(Json(OwnerActionResponse {
         success: true,
         id: group_id,
+    }))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ActiveSessionItemResponse {
+    pub id: i64,
+    pub user_id: i64,
+    pub username: String,
+    pub user_name: String,
+    pub role: String,
+    pub branch_id: Option<i64>,
+    pub branch_name: Option<String>,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub last_activity: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub is_current: bool,
+    pub is_remote: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RemoteAccessOverviewResponse {
+    pub policy: RemoteAccessSettingsPayload,
+    pub tailscale: TailscaleStatusPayload,
+    pub active_port: u16,
+    pub lan_urls: Vec<String>,
+    pub current_access_mode: &'static str,
+    pub sessions: Vec<ActiveSessionItemResponse>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RevokeRemoteSessionsResponse {
+    pub success: bool,
+    pub revoked_count: u64,
+}
+
+fn current_token_hash(headers: &HeaderMap) -> String {
+    extract_token_from_headers(headers)
+        .map(|raw| hash_session_token(&raw))
+        .unwrap_or_default()
+}
+
+async fn build_remote_access_overview(
+    state: &AppState,
+    client_ip: IpAddr,
+    headers: &HeaderMap,
+) -> Result<RemoteAccessOverviewResponse, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let policy = load_remote_policy(state).await?;
+    let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
+
+    let active_port = state.bind_port;
+    let tailscale = probe_tailscale_status(active_port).await;
+
+    let mut lan_urls: Vec<String> = detect_lan_ipv4_addresses()
+        .into_iter()
+        .filter(|ip| {
+            ip.parse::<IpAddr>()
+                .map(|addr| !matches!(classify_client_ip(addr, &[]), AccessOrigin::RemoteVpn))
+                .unwrap_or(true)
+        })
+        .map(|ip| format!("http://{ip}:{active_port}"))
+        .collect();
+    let local_url = format!("http://127.0.0.1:{active_port}");
+    if !lan_urls.contains(&local_url) {
+        lan_urls.push(local_url);
+    }
+
+    let token_hash = current_token_hash(headers);
+    let raw_sessions = list_active_sessions(pool, &token_hash).await?;
+    let sessions = raw_sessions
+        .into_iter()
+        .map(|s| {
+            let is_remote = s
+                .ip_address
+                .as_deref()
+                .and_then(|ip| ip.trim().parse::<IpAddr>().ok())
+                .map(|addr| classify_client_ip(addr, &policy.custom_cidrs).is_remote())
+                .unwrap_or(false);
+            ActiveSessionItemResponse {
+                id: s.id,
+                user_id: s.user_id,
+                username: s.username,
+                user_name: s.user_name,
+                role: s.role,
+                branch_id: s.branch_id,
+                branch_name: s.branch_name,
+                ip_address: s.ip_address,
+                user_agent: s.user_agent,
+                last_activity: s.last_activity,
+                expires_at: s.expires_at,
+                created_at: s.created_at,
+                is_current: s.is_current,
+                is_remote,
+            }
+        })
+        .collect();
+
+    Ok(RemoteAccessOverviewResponse {
+        policy: policy.settings,
+        tailscale,
+        active_port,
+        lan_urls,
+        current_access_mode: origin.as_str(),
+        sessions,
+    })
+}
+
+pub async fn get_remote_access(
+    State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+) -> Result<Json<RemoteAccessOverviewResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    Ok(Json(
+        build_remote_access_overview(&state, client_ip, &headers).await?,
+    ))
+}
+
+pub async fn post_remote_access(
+    State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+    Json(payload): Json<RemoteAccessSettingsPayload>,
+) -> Result<Json<RemoteAccessOverviewResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+
+    if let Err(err_msg) = parse_cidr_list(&payload.remote_custom_cidrs) {
+        return Err(ApiError::Unprocessable(err_msg));
+    }
+
+    let updated = update_remote_access_settings(pool, &payload).await?;
+    invalidate_remote_policy_cache(&state).await;
+
+    let details = format!(
+        "تفعيل={}, مدير_الفرع={}, قراءة_فقط={}, نطاقات={}",
+        updated.remote_access_enabled,
+        updated.remote_allow_branch_manager,
+        updated.remote_read_only,
+        updated.remote_custom_cidrs
+    );
+    let client_ip_str = client_ip.to_string();
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحديث إعدادات الوصول عن بُعد",
+        Some(&details),
+        Some(&client_ip_str),
+    )
+    .await;
+
+    state
+        .realtime
+        .publish_global("remote_access_updated", auth.0.id, Some("updated"))
+        .await;
+
+    Ok(Json(
+        build_remote_access_overview(&state, client_ip, &headers).await?,
+    ))
+}
+
+pub async fn post_revoke_session(
+    State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+    Path(session_id): Path<i64>,
+) -> Result<Json<OwnerActionResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+
+    let token_hash = current_token_hash(&headers);
+    let sessions = list_active_sessions(pool, &token_hash).await?;
+    let Some(target) = sessions.into_iter().find(|s| s.id == session_id) else {
+        return Err(ApiError::NotFound("الجلسة غير موجودة أو منتهية".to_string()));
+    };
+    if target.is_current {
+        return Err(ApiError::Unprocessable(
+            "لا يمكن إنهاء الجلسة الحالية من هذه الشاشة؛ استخدم زر تسجيل الخروج بدلاً من ذلك"
+                .to_string(),
+        ));
+    }
+
+    let deleted = delete_session_by_id(pool, session_id).await?;
+    if !deleted {
+        return Err(ApiError::NotFound("الجلسة غير موجودة أو منتهية".to_string()));
+    }
+
+    let details = format!(
+        "إنهاء جلسة للمستخدم {} ({})",
+        target.username,
+        target.ip_address.as_deref().unwrap_or("-")
+    );
+    let client_ip_str = client_ip.to_string();
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "إنهاء جلسة نشطة",
+        Some(&details),
+        Some(&client_ip_str),
+    )
+    .await;
+
+    Ok(Json(OwnerActionResponse {
+        success: true,
+        id: session_id,
+    }))
+}
+
+pub async fn post_revoke_remote_sessions(
+    State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+) -> Result<Json<RevokeRemoteSessionsResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+
+    let policy = load_remote_policy(&state).await?;
+    let token_hash = current_token_hash(&headers);
+    let sessions = list_active_sessions(pool, &token_hash).await?;
+    let target_ids: Vec<i64> = sessions
+        .into_iter()
+        .filter(|s| {
+            !s.is_current
+                && s.ip_address
+                    .as_deref()
+                    .and_then(|ip| ip.trim().parse::<IpAddr>().ok())
+                    .map(|addr| classify_client_ip(addr, &policy.custom_cidrs).is_remote())
+                    .unwrap_or(false)
+        })
+        .map(|s| s.id)
+        .collect();
+
+    let revoked_count = delete_sessions_by_ids(pool, &target_ids).await?;
+    let details = format!("إنهاء {revoked_count} جلسة بعيدة");
+    let client_ip_str = client_ip.to_string();
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "إنهاء كل الجلسات البعيدة",
+        Some(&details),
+        Some(&client_ip_str),
+    )
+    .await;
+
+    Ok(Json(RevokeRemoteSessionsResponse {
+        success: true,
+        revoked_count,
     }))
 }

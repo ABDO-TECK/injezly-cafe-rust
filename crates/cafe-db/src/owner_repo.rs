@@ -98,6 +98,7 @@ pub struct OwnerOverview {
     pub inventory_enabled: bool,
     pub allow_negative_stock: bool,
     pub require_open_shift_for_sales: bool,
+    pub remote_access_enabled: bool,
     pub low_stock_count: i64,
     pub out_of_stock_count: i64,
     pub materials_count: i64,
@@ -973,6 +974,7 @@ pub async fn get_owner_overview(
     let allow_negative_stock = branch_override_cfg
         .as_ref()
         .map_or(global_cfg.allow_negative_stock, |c| c.allow_negative_stock);
+    let remote_access_cfg = get_remote_access_settings(pool).await?;
     let require_open_shift_for_sales = branch_override_cfg
         .as_ref()
         .map_or(global_cfg.require_open_shift_for_sales, |c| {
@@ -1294,6 +1296,7 @@ pub async fn get_owner_overview(
         inventory_enabled,
         allow_negative_stock,
         require_open_shift_for_sales,
+        remote_access_enabled: remote_access_cfg.remote_access_enabled,
         low_stock_count,
         out_of_stock_count,
         materials_count,
@@ -3831,4 +3834,104 @@ pub async fn delete_backup_record(pool: &PgPool, backup_id: i64) -> Result<Strin
             .fetch_optional(pool)
             .await?;
     filename.ok_or_else(|| PosRepoError::NotFound("سجل النسخة الاحتياطية غير موجود".to_string()))
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteAccessSettingsPayload {
+    #[serde(default)]
+    pub remote_access_enabled: bool,
+    #[serde(default)]
+    pub remote_allow_branch_manager: bool,
+    #[serde(default)]
+    pub remote_read_only: bool,
+    #[serde(default)]
+    pub remote_custom_cidrs: String,
+}
+
+pub async fn get_remote_access_settings(
+    pool: &PgPool,
+) -> Result<RemoteAccessSettingsPayload, PosRepoError> {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT setting_key, setting_value
+         FROM system_settings
+         WHERE setting_key IN (
+           'remote_access_enabled',
+           'remote_allow_branch_manager',
+           'remote_read_only',
+           'remote_custom_cidrs'
+         )",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut payload = RemoteAccessSettingsPayload::default();
+    for (k, v) in rows {
+        let val = v.unwrap_or_default();
+        match k.as_str() {
+            "remote_access_enabled" => payload.remote_access_enabled = val == "1" || val == "true",
+            "remote_allow_branch_manager" => {
+                payload.remote_allow_branch_manager = val == "1" || val == "true";
+            }
+            "remote_read_only" => payload.remote_read_only = val == "1" || val == "true",
+            "remote_custom_cidrs" => payload.remote_custom_cidrs = val,
+            _ => {}
+        }
+    }
+    Ok(payload)
+}
+
+pub async fn update_remote_access_settings(
+    pool: &PgPool,
+    payload: &RemoteAccessSettingsPayload,
+) -> Result<RemoteAccessSettingsPayload, PosRepoError> {
+    let entries = [
+        (
+            "remote_access_enabled",
+            if payload.remote_access_enabled {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "remote_allow_branch_manager",
+            if payload.remote_allow_branch_manager {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "remote_read_only",
+            if payload.remote_read_only {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        ),
+        (
+            "remote_custom_cidrs",
+            payload.remote_custom_cidrs.trim().to_string(),
+        ),
+    ];
+
+    let mut tx = pool.begin().await?;
+    for (key, value) in entries {
+        sqlx::query(
+            "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (setting_key)
+             DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    get_remote_access_settings(pool).await
 }

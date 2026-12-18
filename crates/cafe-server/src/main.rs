@@ -165,7 +165,10 @@ async fn main() {
         .await
         .expect("bind HTTP listener");
     tracing::info!("injezly-cafe-rust listening on http://{addr}");
-    axum::serve(listener, app)
-        .await
-        .expect("run Axum HTTP server");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .expect("run Axum HTTP server");
 }

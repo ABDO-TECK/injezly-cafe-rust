@@ -1,6 +1,9 @@
 use crate::error::ApiError;
+use crate::remote_access::{
+    classify_client_ip, enforce_remote_access_for_role, extract_client_ip, load_remote_policy,
+};
 use crate::AppState;
-use axum::extract::{FromRequestParts, State};
+use axum::extract::{ConnectInfo, FromRequestParts, State};
 use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -23,6 +26,8 @@ use cafe_security::password::{hash_password, verify_password};
 use cafe_security::tokens::{generate_session_token, hash_session_token};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
 
 pub const SESSION_COOKIE_NAME: &str = "injezly_session";
 
@@ -63,14 +68,22 @@ pub(crate) fn extract_token_from_headers(headers: &HeaderMap) -> Option<String> 
     None
 }
 
-fn extract_client_key(headers: &HeaderMap) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "local-client".to_string())
+#[derive(Debug, Clone, Copy)]
+pub struct ClientIp(pub IpAddr);
+
+impl FromRequestParts<AppState> for ClientIp {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let peer_ip = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0.ip());
+        Ok(Self(extract_client_ip(peer_ip, &parts.headers)))
+    }
 }
 
 pub struct AuthenticatedUser(pub AuthUser);
@@ -129,6 +142,21 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
             .await?
             .ok_or_else(|| ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string()))?;
 
+        let peer_ip = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0.ip());
+        let client_ip = extract_client_ip(peer_ip, &parts.headers);
+        let policy = load_remote_policy(state).await?;
+        let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
+        enforce_remote_access_for_role(
+            origin,
+            &policy,
+            user.role,
+            &parts.method,
+            parts.uri.path(),
+        )?;
+
         Ok(Self(user))
     }
 }
@@ -148,19 +176,33 @@ pub struct LoginResponse {
 
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let client_key = extract_client_key(&headers);
+    let policy = load_remote_policy(&state).await?;
+    let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
+    if origin.is_remote() && !policy.settings.remote_access_enabled {
+        return Err(ApiError::Forbidden(
+            "الوصول عن بُعد غير مُفعّل من إعدادات المالك".to_string(),
+        ));
+    }
 
-    if state.login_limiter.is_blocked(&client_key).await {
+    let client_ip_str = client_ip.to_string();
+    let username = payload.username.trim();
+    let username_lower = username.to_ascii_lowercase();
+    let ip_rate_key = format!("ip:{client_ip_str}");
+    let user_rate_key = format!("user:{client_ip_str}:{username_lower}");
+
+    if state.login_limiter.is_blocked(&ip_rate_key).await
+        || (!username_lower.is_empty() && state.login_limiter.is_blocked(&user_rate_key).await)
+    {
         return Err(ApiError::TooManyRequests(
             "لقد تجاوزت عدد المحاولات المسموح بها. يرجى الانتظار دقيقة واحدة.".to_string(),
         ));
     }
 
-    let username = payload.username.trim();
     if username.is_empty() || payload.password.is_empty() {
         return Err(ApiError::Unprocessable(
             "اسم المستخدم وكلمة المرور مطلوبان".to_string(),
@@ -168,7 +210,8 @@ pub async fn login(
     }
 
     let Some(record) = find_active_user_by_username(pool, username).await? else {
-        state.login_limiter.record_failure(&client_key).await;
+        state.login_limiter.record_failure(&ip_rate_key).await;
+        state.login_limiter.record_failure(&user_rate_key).await;
         return Err(ApiError::Unauthorized(
             "اسم المستخدم أو كلمة المرور غير صحيحة".to_string(),
         ));
@@ -178,7 +221,8 @@ pub async fn login(
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
     if !verification.valid {
-        state.login_limiter.record_failure(&client_key).await;
+        state.login_limiter.record_failure(&ip_rate_key).await;
+        state.login_limiter.record_failure(&user_rate_key).await;
         return Err(ApiError::Unauthorized(
             "اسم المستخدم أو كلمة المرور غير صحيحة".to_string(),
         ));
@@ -194,24 +238,59 @@ pub async fn login(
         .into_auth_user()
         .ok_or_else(|| ApiError::Internal("دور المستخدم غير معروف".to_string()))?;
 
-    state.login_limiter.clear(&client_key).await;
+    if origin.is_remote() {
+        if let Err(err) = enforce_remote_access_for_role(
+            origin,
+            &policy,
+            user.role,
+            &axum::http::Method::POST,
+            "/api/v1/auth/login",
+        ) {
+            let role_detail = format!("الدور: {}", user.role.as_str());
+            let _ = log_activity(
+                pool,
+                user.id,
+                "محاولة دخول عن بُعد مرفوضة",
+                Some(&role_detail),
+                Some(&client_ip_str),
+            )
+            .await;
+            return Err(err);
+        }
+    }
+
+    state.login_limiter.clear(&ip_rate_key).await;
+    state.login_limiter.clear(&user_rate_key).await;
 
     let raw_token = generate_session_token();
     let token_hash = hash_session_token(&raw_token);
     let ua = headers
         .get(axum::http::header::USER_AGENT)
         .and_then(|v| v.to_str().ok());
-    let _ = create_session(pool, user.id, &token_hash, Some(&client_key), ua, 12).await?;
+    let _ = create_session(pool, user.id, &token_hash, Some(&client_ip_str), ua, 12).await?;
+    let login_source = if origin.is_remote() {
+        "دخول عن بُعد عبر VPN"
+    } else {
+        "عبر نظام Rust"
+    };
     let _ = log_activity(
         pool,
         user.id,
         "تسجيل دخول",
-        Some("عبر نظام Rust"),
-        Some(&client_key),
+        Some(login_source),
+        Some(&client_ip_str),
     )
     .await;
 
-    let secure_attr = if state.is_production { "; Secure" } else { "" };
+    let is_https = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"));
+    let secure_attr = if state.is_production || is_https {
+        "; Secure"
+    } else {
+        ""
+    };
     let cookie_val = format!(
         "{SESSION_COOKIE_NAME}={raw_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200{secure_attr}"
     );
@@ -239,9 +318,11 @@ pub struct LogoutResponse {
 
 pub async fn logout(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let client_ip_str = client_ip.to_string();
     if let Some(raw_token) = extract_token_from_headers(&headers) {
         let token_hash = hash_session_token(&raw_token);
         if let Ok(Some(user)) = find_session_user(pool, &token_hash).await {
@@ -250,7 +331,7 @@ pub async fn logout(
                 user.id,
                 "تسجيل خروج",
                 Some("عبر نظام Rust"),
-                Some(&extract_client_key(&headers)),
+                Some(&client_ip_str),
             )
             .await;
         }
@@ -275,14 +356,28 @@ pub async fn logout(
 pub struct MeResponse {
     pub user: AuthUser,
     pub redirect_path: &'static str,
+    pub access_mode: &'static str,
+    pub remote_read_only: bool,
+    pub client_ip: String,
 }
 
-pub async fn me(auth: AuthenticatedUser) -> Json<MeResponse> {
+pub async fn me(
+    State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    auth: AuthenticatedUser,
+) -> Result<Json<MeResponse>, ApiError> {
+    let policy = load_remote_policy(&state).await?;
+    let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
+    let access_mode = origin.as_str();
+    let remote_read_only = origin.is_remote() && policy.settings.remote_read_only;
     let redirect_path = role_redirect_path(auth.0.role);
-    Json(MeResponse {
+    Ok(Json(MeResponse {
         user: auth.0,
         redirect_path,
-    })
+        access_mode,
+        remote_read_only,
+        client_ip: client_ip.to_string(),
+    }))
 }
 
 #[derive(Serialize)]
@@ -411,8 +506,8 @@ pub struct UpdateProfileRequest {
 
 pub async fn post_update_profile(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     auth: AuthenticatedUser,
-    headers: HeaderMap,
     Json(payload): Json<UpdateProfileRequest>,
 ) -> Result<Json<UserProfilePayload>, ApiError> {
     let name = payload.name.trim();
@@ -439,13 +534,14 @@ pub async fn post_update_profile(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let client_ip_str = client_ip.to_string();
     update_user_profile_info(pool, auth.0.id, name, email, phone).await?;
     let _ = log_activity(
         pool,
         auth.0.id,
         "تحديث الملف الشخصي",
         Some(&format!("تحديث الاسم/البريد للحساب {}", auth.0.username)),
-        Some(&extract_client_key(&headers)),
+        Some(&client_ip_str),
     )
     .await;
 
@@ -478,8 +574,8 @@ pub struct ChangePasswordResponse {
 
 pub async fn post_change_password(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     auth: AuthenticatedUser,
-    headers: HeaderMap,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<Json<ChangePasswordResponse>, ApiError> {
     if payload.new_password.len() < 8 {
@@ -505,12 +601,13 @@ pub async fn post_change_password(
         .map_err(|_| ApiError::Internal("تعذر تشفير كلمة المرور الجديدة".to_string()))?;
     update_user_password(pool, auth.0.id, &new_hash).await?;
 
+    let client_ip_str = client_ip.to_string();
     let _ = log_activity(
         pool,
         auth.0.id,
         "تغيير كلمة المرور",
         Some("تم تغيير كلمة المرور من الملف الشخصي"),
-        Some(&extract_client_key(&headers)),
+        Some(&client_ip_str),
     )
     .await;
 

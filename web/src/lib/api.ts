@@ -77,6 +77,54 @@ export interface LoginPayload {
 export interface MePayload {
   user: AuthUser;
   redirect_path: string;
+  access_mode?: 'local' | 'remote';
+  remote_read_only?: boolean;
+  client_ip?: string;
+}
+
+export interface RemoteAccessPolicy {
+  remote_access_enabled: boolean;
+  remote_allow_branch_manager: boolean;
+  remote_read_only: boolean;
+  remote_custom_cidrs: string;
+}
+
+export interface TailscaleStatusPayload {
+  installed: boolean;
+  connected: boolean;
+  backend_state: string;
+  tailscale_ipv4: string | null;
+  dns_name: string | null;
+  host_name: string | null;
+  primary_url: string | null;
+  remote_urls: string[];
+  qr_svg: string | null;
+}
+
+export interface ActiveSessionRow {
+  id: number;
+  user_id: number;
+  username: string;
+  user_name: string;
+  role: string;
+  branch_id: number | null;
+  branch_name: string | null;
+  ip_address: string | null;
+  user_agent: string | null;
+  last_activity: string;
+  expires_at: string;
+  created_at: string;
+  is_current: boolean;
+  is_remote: boolean;
+}
+
+export interface RemoteAccessOverviewPayload {
+  policy: RemoteAccessPolicy;
+  tailscale: TailscaleStatusPayload;
+  active_port: number;
+  lan_urls: string[];
+  current_access_mode: 'local' | 'remote';
+  sessions: ActiveSessionRow[];
 }
 
 export interface BranchesPayload {
@@ -118,6 +166,7 @@ export interface PosConfig {
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
+  remote_access_enabled?: boolean;
   reset_order_counter_on_shift: boolean;
 }
 
@@ -615,6 +664,7 @@ export interface BranchOverview {
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
+  remote_access_enabled?: boolean;
   reset_order_counter_on_shift: boolean;
   low_stock_count: number;
   out_of_stock_count: number;
@@ -748,6 +798,7 @@ export interface BranchSettingsPayload {
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
+  remote_access_enabled?: boolean;
   reset_order_counter_on_shift: boolean;
   barista_sound_preset: string;
   barista_custom_sound: string;
@@ -859,6 +910,7 @@ export interface OwnerOverview {
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
+  remote_access_enabled?: boolean;
   low_stock_count: number;
   out_of_stock_count: number;
   materials_count: number;
@@ -1119,6 +1171,7 @@ export interface SystemSettingsPayload {
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
+  remote_access_enabled?: boolean;
   reset_order_counter_on_shift: boolean;
 }
 
@@ -2781,6 +2834,22 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getOwnerRemoteAccess: () =>
+    apiFetch<RemoteAccessOverviewPayload>('/api/v1/owner/remote-access'),
+  updateOwnerRemoteAccess: (payload: RemoteAccessPolicy) =>
+    apiFetch<RemoteAccessOverviewPayload>('/api/v1/owner/remote-access', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  revokeOwnerSession: (sessionId: number) =>
+    apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/sessions/${sessionId}/revoke`, {
+      method: 'POST',
+    }),
+  revokeAllRemoteSessions: () =>
+    apiFetch<{ success: boolean; revoked_count: number }>(
+      '/api/v1/owner/sessions/revoke-remote',
+      { method: 'POST' },
+    ),
   getOwnerCurrencies: () => apiFetch<CurrencyRecord[]>('/api/v1/owner/currencies'),
   upsertOwnerCurrency: (payload: {
     id?: number | null;

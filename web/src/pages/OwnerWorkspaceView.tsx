@@ -16,6 +16,7 @@ import {
 import { BaristaSoundSettingsSection } from '../components/BaristaSoundSettingsSection';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
+import { RemoteAccessSettingsSection } from '../components/RemoteAccessSettingsSection';
 import {
   apiClient,
   ApiError,
@@ -333,6 +334,7 @@ export function OwnerWorkspaceView({
           ev.event === 'inventory_updated' ||
           ev.event === 'availability_updated' ||
           ev.event === 'settings_updated' ||
+          ev.event === 'remote_access_updated' ||
           ev.event === 'currency_updated' ||
           ev.event === 'shift_updated' ||
           ev.event === 'drivers_updated' ||
@@ -381,6 +383,7 @@ export function OwnerWorkspaceView({
       if (tab === 'settings') {
         return (
           ev.event === 'settings_updated' ||
+          ev.event === 'remote_access_updated' ||
           ev.event === 'currency_updated' ||
           ev.event === 'backup_updated' ||
           ev.event === 'branch_updated' ||
@@ -1221,6 +1224,9 @@ export function OwnerWorkspaceView({
                 <Badge tone={overview.require_open_shift_for_sales ? 'accent' : 'neutral'}>
                   {overview.require_open_shift_for_sales ? t('الوردية: إجبارية', 'Shift: Req') : t('الوردية: اختيارية', 'Shift: Opt')}
                 </Badge>
+                <Badge tone={overview.remote_access_enabled ? 'good' : 'neutral'}>
+                  {overview.remote_access_enabled ? t('عن بُعد (VPN): مفعّل', 'Remote VPN: On') : t('عن بُعد (VPN): مغلق', 'Remote VPN: Off')}
+                </Badge>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {onNavigateTab && (
@@ -1678,6 +1684,8 @@ export function OwnerWorkspaceView({
               </form>
             </Surface>
           )}
+
+          <RemoteAccessSettingsSection />
 
           <Surface
             title={t('العملات وأسعار الصرف', 'Currencies & Exchange Rates')}

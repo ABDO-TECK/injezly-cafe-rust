@@ -1,10 +1,13 @@
 use crate::auth::extract_token_from_headers;
 use crate::error::ApiError;
 use crate::pos::resolve_branch_scope_user;
+use crate::remote_access::{
+    classify_client_ip, enforce_remote_access_for_role, extract_client_ip, load_remote_policy,
+};
 use crate::AppState;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Query, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::request::Parts;
 use axum::http::{Method, Request};
@@ -22,6 +25,7 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use tokio::sync::{broadcast, mpsc, RwLock};
 use tower::ServiceExt;
 
@@ -133,7 +137,7 @@ pub struct WsBranchQuery {
 async fn authenticate_ws_parts(
     parts: &mut Parts,
     state: &AppState,
-) -> Result<(WsBranchQuery, String, AuthUser), ApiError> {
+) -> Result<(WsBranchQuery, String, AuthUser, IpAddr), ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
 
     let fp = read_hardware_fingerprint();
@@ -173,7 +177,22 @@ async fn authenticate_ws_parts(
         .await?
         .ok_or_else(|| ApiError::Unauthorized("انتهت صلاحية الجلسة أو غير صالحة".to_string()))?;
 
-    Ok((query, raw_token, user))
+    let peer_ip = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    let client_ip = extract_client_ip(peer_ip, &parts.headers);
+    let policy = load_remote_policy(state).await?;
+    let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
+    enforce_remote_access_for_role(
+        origin,
+        &policy,
+        user.role,
+        &parts.method,
+        parts.uri.path(),
+    )?;
+
+    Ok((query, raw_token, user, client_ip))
 }
 
 pub struct WsBranchAuth {
@@ -189,7 +208,7 @@ impl FromRequestParts<AppState> for WsBranchAuth {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let (query, _raw_token, user) = authenticate_ws_parts(parts, state).await?;
+        let (query, _raw_token, user, _client_ip) = authenticate_ws_parts(parts, state).await?;
         let branch_id = resolve_branch_scope_user(&user, query.branch_id)?;
         Ok(Self {
             user_id: user.id,
@@ -205,6 +224,7 @@ pub struct WsAppAuth {
     pub is_owner: bool,
     pub initial_branch_id: Option<i64>,
     pub raw_token: String,
+    pub client_ip: IpAddr,
 }
 
 impl FromRequestParts<AppState> for WsAppAuth {
@@ -214,7 +234,7 @@ impl FromRequestParts<AppState> for WsAppAuth {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let (query, raw_token, user) = authenticate_ws_parts(parts, state).await?;
+        let (query, raw_token, user, client_ip) = authenticate_ws_parts(parts, state).await?;
         let is_owner = user.role == UserRole::Owner;
         let initial_branch_id = if is_owner {
             query.branch_id
@@ -228,6 +248,7 @@ impl FromRequestParts<AppState> for WsAppAuth {
             is_owner,
             initial_branch_id,
             raw_token,
+            client_ip,
         })
     }
 }
@@ -309,6 +330,15 @@ pub async fn execute_ws_rpc(
     raw_token: &str,
     req: WsRpcRequest,
 ) -> WsRpcResponse {
+    execute_ws_rpc_with_ip(api_router, raw_token, req, None).await
+}
+
+pub async fn execute_ws_rpc_with_ip(
+    api_router: Router,
+    raw_token: &str,
+    req: WsRpcRequest,
+    client_ip: Option<IpAddr>,
+) -> WsRpcResponse {
     let path = req.path.trim();
     if !path.starts_with("/api/v1/")
         || path.contains('\r')
@@ -371,7 +401,7 @@ pub async fn execute_ws_rpc(
         _ => Body::empty(),
     };
 
-    let http_req = match builder.body(http_body) {
+    let mut http_req = match builder.body(http_body) {
         Ok(r) => r,
         Err(_) => {
             return rpc_error(
@@ -382,6 +412,11 @@ pub async fn execute_ws_rpc(
             );
         }
     };
+    if let Some(ip) = client_ip {
+        http_req
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(ip, 0)));
+    }
 
     let response = match api_router.oneshot(http_req).await {
         Ok(res) => res,
@@ -618,12 +653,14 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
                             WsClientFrame::RpcReq { id, method, path, body } => {
                                 let router = api_router.clone();
                                 let token = auth.raw_token.clone();
+                                let client_ip = auth.client_ip;
                                 let tx = out_tx.clone();
                                 tokio::spawn(async move {
-                                    let res = execute_ws_rpc(
+                                    let res = execute_ws_rpc_with_ip(
                                         router,
                                         &token,
                                         WsRpcRequest { id, method, path, body },
+                                        Some(client_ip),
                                     )
                                     .await;
                                     let frame = WsServerFrame::RpcRes {

@@ -41,6 +41,8 @@ interface AuthContextValue {
   redirectPath: string | null;
   branches: BranchSummary[];
   selectedBranchId: number | null;
+  accessMode: 'local' | 'remote';
+  remoteReadOnly: boolean;
   lastError: string | null;
   setSelectedBranchId: (id: number | null) => void;
   refreshBootstrap: () => Promise<void>;
@@ -68,6 +70,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [redirectPath, setRedirectPath] = useState<string | null>(null);
   const [branches, setBranches] = useState<BranchSummary[]>([]);
   const [selectedBranchId, setSelectedBranchIdState] = useState<number | null>(null);
+  const [accessMode, setAccessMode] = useState<'local' | 'remote'>('local');
+  const [remoteReadOnly, setRemoteReadOnly] = useState<boolean>(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const isInitialBootRef = useRef(true);
 
@@ -222,6 +226,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const me = await apiClient.getMe();
       setUser(me.user);
       setRedirectPath(me.redirect_path);
+      setAccessMode(me.access_mode === 'remote' ? 'remote' : 'local');
+      setRemoteReadOnly(Boolean(me.remote_read_only));
       await loadBranchesForUser(me.user);
       setPhase('authenticated');
       syncHistoryPath(me.redirect_path);
@@ -229,6 +235,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setBranches([]);
       setRedirectPath(null);
+      setAccessMode('local');
+      setRemoteReadOnly(false);
       if (err instanceof ApiError) {
         if (err.code === 'clock_tampered') {
           setLastError(err.message);
@@ -291,6 +299,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const me = await apiClient.getMe();
             setUser(me.user);
             setRedirectPath(me.redirect_path);
+            setAccessMode(me.access_mode === 'remote' ? 'remote' : 'local');
+            setRemoteReadOnly(Boolean(me.remote_read_only));
           } catch (err) {
             if (err instanceof ApiError && err.status === 401) {
               setStoredToken(null);
@@ -325,12 +335,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const res = await apiClient.postLogin(username, password);
       setStoredToken(res.token);
       appRealtime.connect(res.token, res.user.branch_id);
-      await Promise.all([
+      const [_, __, meInfo] = await Promise.all([
         appRealtime.waitUntilReady(600),
         loadBranchesForUser(res.user),
+        apiClient.getMe().catch(() => null),
       ]);
       setUser(res.user);
       setRedirectPath(res.redirect_path);
+      setAccessMode(meInfo?.access_mode === 'remote' ? 'remote' : 'local');
+      setRemoteReadOnly(Boolean(meInfo?.remote_read_only));
       setPhase('authenticated');
       syncHistoryPath(res.redirect_path);
     },
@@ -348,6 +361,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setBranches([]);
       setRedirectPath(null);
+      setAccessMode('local');
+      setRemoteReadOnly(false);
       setPhase('unauthenticated');
       syncHistoryPath('/login');
     }
@@ -364,6 +379,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         redirectPath,
         branches,
         selectedBranchId,
+        accessMode,
+        remoteReadOnly,
         lastError,
         setSelectedBranchId,
         refreshBootstrap,
