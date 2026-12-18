@@ -1,15 +1,42 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.23` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50186298795`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.24` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50203337371`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 25 (`v0.2.0-beta.23` — Issue `#17`) مكتملة ومنشورة — تدقيق وترقية لوحتَي المالك ومدير الفرع (دقة تنبيهات المخزون للوصفات والمستلزمات المشتركة والمواد الخام، الورديات المفتوحة، التحصيل اليومي، ومستحقات التوصيل)، ترقية نغمات إشعار الباريستا (`KDS`) مع رفع صوت مخصص بالإعدادات، فتح نافذة سطح المكتب بوضع التكبير التلقائي ودعم ملء الشاشة، والعمل في خلفية النظام (`System Tray`) مع قائمة كلك يمين
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.23` ميدانياً (التحقق من دقة تنبيهات المخزون في لوحتَي المالك ومدير الفرع للوصفات والأكواب المشتركة، تجربة نغمات إشعار الباريستا الافتراضية والمرفوعة من الإعدادات، والتأكد من التكبير التلقائي وسلوك أيقونة الـ Tray عند الإغلاق والكلك الأيسر/الأيمن)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 26 (`v0.2.0-beta.24` — Issue `#18`) مكتملة ومنشورة — الوصول والمتابعة عن بُعد عبر شبكة VPN خاصة (`Tailscale` / نطاقات VPN مخصصة)، حصر الدخول البعيد على المالك مع خيار السماح لمدير الفرع ومنع أدوار الصالة والكاشير من خارج الشبكة المحلية، خيار وضع القراءة فقط عن بُعد عبر `HTTP` و`WebSocket RPC`، لوحة إدارة وإنهاء الجلسات النشطة وتوليد رمز `QR` للفتح من الموبايل، وتحصين `CORS` وتحديد هوية الـ IP الحقيقية وضغط `Gzip` وتخزين الأصول الثابتة مؤقتاً
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.24` ميدانياً (تثبيت `Tailscale` على جهاز الكاشير وموبايل المالك، تفعيل الوصول عن بُعد من إعدادات المالك ومسح رمز `QR`، التحقق من حصر الكاشير داخل الشبكة المحلية ووضع القراءة فقط وإدارة الجلسات البعيدة)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### الوصول والمتابعة عن بُعد عبر Tailscale/VPN للمالك ومدير الفرع وإدارة الجلسات النشطة (`v0.2.0-beta.24` · Issue `#18`) ✅
+- **ما تم تنفيذه:**
+  - **محرك تصنيف الشبكة والفحص التلقائي لـ `Tailscale` وتوليد رمز `QR` (`crates/cafe-api/src/remote_access.rs`):**
+    - إضافة محلل ومصنّف عناوين الشبكة (`IpCidr`, `parse_cidr_list`, `classify_client_ip`) لتمييز الاتصالات المحلية (`LAN` / `loopback`) عن شبكات `Tailscale` (`100.64.0.0/10` و`fd7a:115c:a1e0::/48`) ونطاقات `VPN` المخصصة (مثل `ZeroTier`) مع أولوية الفحص قبل `RFC1918` ومنع بادئة `/0`.
+    - إضافة استخراج آمن لعنوان العميل الفعلي (`extract_client_ip`) يمنع تزوير `X-Forwarded-For` على الاتصالات المباشرة، مع ذاكرة تخزين مؤقت للسياسة (`CachedRemotePolicy`) لمدة ثانيتين تتحدث فورياً عند الحفظ.
+    - إضافة فاحص `Tailscale` التلقائي (`probe_tailscale_status`) بدون نوافذ أوامر منبثقة (`CREATE_NO_WINDOW`) مع استخراج الروابط وتوليد رمز `QR` بصيغة `SVG`.
+  - **إعدادات الوصول عن بُعد وإدارة الجلسات في قاعدة البيانات والـ API (`auth_repo.rs`, `owner_repo.rs`, `auth.rs`, `realtime.rs`, `owner.rs`):**
+    - إضافة `RemoteAccessSettingsPayload` في `system_settings` (`remote_access_enabled` مغلق افتراضياً، `remote_allow_branch_manager`، `remote_read_only`، `remote_custom_cidrs`) و`OwnerOverview.remote_access_enabled`.
+    - تطبيق التحقق عبر `ClientIp` و`AuthenticatedUser` و`WsAppAuth` / `execute_ws_rpc_with_ip` (بما يمنع التعديل عبر `HTTP` و`WebSocket JSON-RPC` عند تفعيل وضع القراءة فقط عن بُعد، ويسجل محاولات الدخول البعيد المرفوضة في `activity_log`، ويفعّل `; Secure` ديناميكياً لـ `X-Forwarded-Proto: https`).
+    - إضافة مسارات المالك `/api/v1/owner/remote-access` و`/api/v1/owner/sessions/{id}/revoke` و`/api/v1/owner/sessions/revoke-remote` وإرجاع `access_mode` و`remote_read_only` في `/api/v1/auth/me`.
+  - **تحصين CORS وتحسين أداء الاتصال البعيد (`lib.rs`, `Cargo.toml`, `cafe-desktop/src/main.rs`, `cafe-server/src/main.rs`):**
+    - استبدال `AllowOrigin::mirror_request()` بدالة `is_allowed_cors_origin` المقيدة بالشبكة المحلية ونطاقات `Tailscale`/`Tauri`/`localhost`.
+    - تفعيل `CompressionLayer` (`Gzip`) وإضافة `Cache-Control: public, max-age=31536000, immutable` لأصول `/assets`، وتشغيل `into_make_service_with_connect_info::<SocketAddr>()` في الخادمين.
+  - **واجهة المالك وشريط الوضع البعيد (`RemoteAccessSettingsSection.tsx`, `OwnerWorkspaceView.tsx`, `RoleWorkspacePage.tsx`, `api.ts`, `auth.tsx`):**
+    - بطاقة حالة `Tailscale` مع خطوات الإعداد العربية المبسطة والرابط المباشر ورمز `QR`، وضوابط السياسة والصلاحيات، وجدول الجلسات النشطة مع إنهاء أي جلسة أو جميع الجلسات البعيدة، وشريط إعلام عند الاتصال عن بُعد.
+  - **اختبارات التكامل (`stage20_remote_access_and_sessions_integration.rs`):**
+    - التحقق من حظر الدخول عن بُعد عند التعطيل، السماح للمالك ثم مدير الفرع مع حظر الكاشير عن بُعد، حظر التعديلات عبر `HTTP` و`WebSocket RPC` في وضع القراءة فقط، نطاق `ZeroTier` المخصص، إنهاء الجلسات البعيدة، ومنع تزوير `X-Forwarded-For`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `50202774867` (على Commit `d9fc0b7`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في `18s`، `Tauri v2 Desktop Check (Windows)` في `1m24s`، `Rust Workspace + PostgreSQL Tests` في `3m39s` شاملة `clippy -D warnings` وجميع اختبارات الوحدة والتكامل `stage1`–`stage20` بما فيها `stage20_remote_access_and_sessions_integration` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `50203337371` للوسم `v0.2.0-beta.24`: نجح (`12m47s`) مع توليد ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.24`:
+    - `Injezly-Cafe-delta-0.2.0-beta.23-to-0.2.0-beta.24.injzpatch` (`4,200,451` بايت)
+    - `Injezly-Cafe-0.2.0-beta.24-app-files.zip` (`16,648,128` بايت)
+    - `Injezly-Cafe-0.2.0-beta.24-Windows-x64-Setup.exe` (`51,521,047` بايت)
+    - `update-manifest.json` (`3,526` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#18` مغلقة بالإصدار `v0.2.0-beta.24`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### ترقية لوحتَي المالك ومدير الفرع، نغمات الباريستا المخصصة، الفتح بحجم الشاشة، ونظام Tray (`v0.2.0-beta.23` · Issue `#17`) ✅
 - **ما تم تنفيذه:**
