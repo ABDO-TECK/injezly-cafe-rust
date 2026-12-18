@@ -326,7 +326,7 @@ pub fn is_allowed_cors_origin(origin: &HeaderValue) -> bool {
         return is_lan_ip(ip) || is_tailscale_ip(ip);
     }
 
-    if lower == "localhost"
+    lower == "localhost"
         || lower == "tauri.localhost"
         || lower.ends_with(".localhost")
         || lower.ends_with(".local")
@@ -334,11 +334,6 @@ pub fn is_allowed_cors_origin(origin: &HeaderValue) -> bool {
         || lower.ends_with(".home.arpa")
         || lower.ends_with(".ts.net")
         || !lower.contains('.')
-    {
-        return true;
-    }
-
-    false
 }
 
 #[derive(Debug, Clone, Serialize)]
