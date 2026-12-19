@@ -89,11 +89,12 @@ export interface WaiterFloorViewProps {
   branchId: number | null;
   userRole: UserRole;
   readOnly?: boolean;
+  embedded?: boolean;
 }
 
 type OrderFilterKey = 'all' | 'active' | 'ready' | 'delivered' | 'completed' | 'cancelled';
 
-export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFloorViewProps) {
+export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }: WaiterFloorViewProps) {
   const { t } = useI18n();
   const { pushToast } = useToast();
   const isReadOnly = Boolean(readOnly) || userRole !== 'waiter';
@@ -979,26 +980,16 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      <div className="ids-page-head">
-        <div>
-          <div className="ids-eyebrow">{t('إدارة الصالة والطاولات', 'FLOOR & TABLE OPERATIONS')}</div>
-          <h1>
-            {tab === 'floor'
-              ? t('خريطة الطاولات', 'Floor & tables')
-              : tab === 'orders'
-                ? t('طلبات الصالة والخدمة', 'Service Orders')
-                : t('الحجوزات وطلبات الطاولات', 'Reservations & requests')}
-            <span style={{ color: 'var(--ids-accent)' }}>.</span>
-          </h1>
-          <p>
-            {t(
-              'عرض تفاصيل طلبات الطاولات لحظياً، إضافة أصناف، وإرسال الفاتورة للكاشير مع تحرير الطاولة.',
-              'Inspect table tickets in real time, append items, and send bills to the Cashier while freeing tables.',
-            )}
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      {embedded ? (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            gap: 8,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+          }}
+        >
           <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
             {wsState === 'live' ? t('مباشر', 'Live') : wsState === 'reconnecting' ? t('إعادة اتصال', 'Syncing') : t('منقطع', 'Offline')}
           </Badge>
@@ -1033,7 +1024,63 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
             {t('تحديث', 'Refresh')}
           </Button>
         </div>
-      </div>
+      ) : (
+        <div className="ids-page-head">
+          <div>
+            <div className="ids-eyebrow">{t('إدارة الصالة والطاولات', 'FLOOR & TABLE OPERATIONS')}</div>
+            <h1>
+              {tab === 'floor'
+                ? t('خريطة الطاولات', 'Floor & tables')
+                : tab === 'orders'
+                  ? t('طلبات الصالة والخدمة', 'Service Orders')
+                  : t('الحجوزات وطلبات الطاولات', 'Reservations & requests')}
+              <span style={{ color: 'var(--ids-accent)' }}>.</span>
+            </h1>
+            <p>
+              {t(
+                'عرض تفاصيل طلبات الطاولات لحظياً، إضافة أصناف، وإرسال الفاتورة للكاشير مع تحرير الطاولة.',
+                'Inspect table tickets in real time, append items, and send bills to the Cashier while freeing tables.',
+              )}
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
+              {wsState === 'live' ? t('مباشر', 'Live') : wsState === 'reconnecting' ? t('إعادة اتصال', 'Syncing') : t('منقطع', 'Offline')}
+            </Badge>
+            {isReadOnly && (
+              <Badge tone="info">
+                {t('مشاهدة فقط · التنفيذ للنادل', 'Read-Only · Waiter Operates')}
+              </Badge>
+            )}
+            {!isReadOnly && (
+              <>
+                {canCreateReservation && (
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    icon="layers"
+                    onClick={() => {
+                      setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
+                      setMergeResOpen(true);
+                    }}
+                  >
+                    {t('حجز مدمج لعدة طاولات', 'Merged Reservation')}
+                  </Button>
+                )}
+                {canCreateTableRequest && (
+                  <Button variant="secondary" size="compact" icon="plus" onClick={() => setReqDialogOpen(true)}>
+                    {t('طلب طاولة إضافية', 'Request Table')}
+                  </Button>
+                )}
+              </>
+            )}
+            <Button variant="secondary" size="compact" icon="refresh" loading={loading} onClick={() => void loadData()}>
+              {t('تحديث', 'Refresh')}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {upcomingReservations.length > 0 && (
         <Alert

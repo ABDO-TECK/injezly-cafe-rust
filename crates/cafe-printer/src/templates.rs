@@ -221,6 +221,339 @@ fn default_detail_blocks() -> Vec<ReceiptDetailSlot> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptCustomFont {
+    pub id: String,
+    pub name: String,
+    pub format: String,
+    pub data_url: String,
+}
+
+fn default_font_inherit() -> String {
+    "inherit".to_string()
+}
+
+fn default_font_default() -> String {
+    "default".to_string()
+}
+
+fn default_size_pct_100() -> i32 {
+    100
+}
+
+fn default_border_style_full() -> String {
+    "full".to_string()
+}
+
+fn default_border_style_none() -> String {
+    "none".to_string()
+}
+
+fn default_density_compact() -> String {
+    "compact".to_string()
+}
+
+fn default_table_width_100() -> i32 {
+    100
+}
+
+fn default_pad_y_5() -> i32 {
+    5
+}
+
+fn default_pad_x_6() -> i32 {
+    6
+}
+
+fn default_margin_y_10() -> i32 {
+    10
+}
+
+fn default_section_gap_12() -> i32 {
+    12
+}
+
+fn default_details_row_gap_4() -> i32 {
+    4
+}
+
+fn default_details_col_gap_10() -> i32 {
+    10
+}
+
+fn default_totals_label_pct_62() -> i32 {
+    62
+}
+
+fn default_col_index_8() -> i32 {
+    8
+}
+
+fn default_col_product_44() -> i32 {
+    44
+}
+
+fn default_col_qty_12() -> i32 {
+    12
+}
+
+fn default_col_price_17() -> i32 {
+    17
+}
+
+fn default_col_total_19() -> i32 {
+    19
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptTextStyle {
+    #[serde(default = "default_font_inherit")]
+    pub font_family: String,
+    #[serde(default = "default_size_pct_100")]
+    pub size_pct: i32,
+    #[serde(default)]
+    pub font_weight: i32,
+}
+
+impl Default for ReceiptTextStyle {
+    fn default() -> Self {
+        Self {
+            font_family: default_font_inherit(),
+            size_pct: 100,
+            font_weight: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptTypographyConfig {
+    #[serde(default = "default_font_default")]
+    pub global_font: String,
+    #[serde(default)]
+    pub header_title: ReceiptTextStyle,
+    #[serde(default)]
+    pub invoice_title: ReceiptTextStyle,
+    #[serde(default)]
+    pub header_sub: ReceiptTextStyle,
+    #[serde(default)]
+    pub details: ReceiptTextStyle,
+    #[serde(default)]
+    pub table_header: ReceiptTextStyle,
+    #[serde(default)]
+    pub table_body: ReceiptTextStyle,
+    #[serde(default)]
+    pub totals: ReceiptTextStyle,
+    #[serde(default)]
+    pub footer: ReceiptTextStyle,
+}
+
+impl Default for ReceiptTypographyConfig {
+    fn default() -> Self {
+        Self {
+            global_font: default_font_default(),
+            header_title: ReceiptTextStyle::default(),
+            invoice_title: ReceiptTextStyle::default(),
+            header_sub: ReceiptTextStyle::default(),
+            details: ReceiptTextStyle::default(),
+            table_header: ReceiptTextStyle::default(),
+            table_body: ReceiptTextStyle::default(),
+            totals: ReceiptTextStyle::default(),
+            footer: ReceiptTextStyle::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TableSectionStyle {
+    #[serde(default = "default_table_width_100")]
+    pub width_pct: i32,
+    #[serde(default = "default_pad_y_5")]
+    pub cell_pad_y_tenths_mm: i32,
+    #[serde(default = "default_pad_x_6")]
+    pub cell_pad_x_tenths_mm: i32,
+    #[serde(default = "default_margin_y_10")]
+    pub margin_y_tenths_mm: i32,
+    #[serde(default = "default_border_style_full")]
+    pub border_style: String,
+}
+
+impl Default for TableSectionStyle {
+    fn default() -> Self {
+        Self {
+            width_pct: 100,
+            cell_pad_y_tenths_mm: 5,
+            cell_pad_x_tenths_mm: 6,
+            margin_y_tenths_mm: 10,
+            border_style: default_border_style_full(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptColumnWidths {
+    #[serde(default = "default_col_index_8")]
+    pub index_pct: i32,
+    #[serde(default = "default_col_product_44")]
+    pub product_pct: i32,
+    #[serde(default = "default_col_qty_12")]
+    pub quantity_pct: i32,
+    #[serde(default = "default_col_price_17")]
+    pub unit_price_pct: i32,
+    #[serde(default = "default_col_total_19")]
+    pub line_total_pct: i32,
+}
+
+impl Default for ReceiptColumnWidths {
+    fn default() -> Self {
+        Self {
+            index_pct: 8,
+            product_pct: 44,
+            quantity_pct: 12,
+            unit_price_pct: 17,
+            line_total_pct: 19,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReceiptTablesConfig {
+    #[serde(default = "default_density_compact")]
+    pub density_preset: String,
+    #[serde(default = "default_section_gap_12")]
+    pub global_section_gap_tenths_mm: i32,
+    #[serde(default = "default_details_row_gap_4")]
+    pub details_row_gap_tenths_mm: i32,
+    #[serde(default = "default_details_col_gap_10")]
+    pub details_col_gap_tenths_mm: i32,
+    #[serde(default = "default_border_style_none")]
+    pub details_border_style: String,
+    #[serde(default)]
+    pub items_table: TableSectionStyle,
+    #[serde(default)]
+    pub totals_table: TableSectionStyle,
+    #[serde(default = "default_totals_label_pct_62")]
+    pub totals_label_pct: i32,
+    #[serde(default)]
+    pub column_widths: ReceiptColumnWidths,
+    #[serde(default)]
+    pub kitchen_table: TableSectionStyle,
+}
+
+impl Default for ReceiptTablesConfig {
+    fn default() -> Self {
+        Self {
+            density_preset: default_density_compact(),
+            global_section_gap_tenths_mm: 12,
+            details_row_gap_tenths_mm: 4,
+            details_col_gap_tenths_mm: 10,
+            details_border_style: default_border_style_none(),
+            items_table: TableSectionStyle::default(),
+            totals_table: TableSectionStyle {
+                width_pct: 100,
+                cell_pad_y_tenths_mm: 5,
+                cell_pad_x_tenths_mm: 7,
+                margin_y_tenths_mm: 8,
+                border_style: default_border_style_full(),
+            },
+            totals_label_pct: 62,
+            column_widths: ReceiptColumnWidths::default(),
+            kitchen_table: TableSectionStyle::default(),
+        }
+    }
+}
+
+fn is_valid_builtin_font(key: &str) -> bool {
+    matches!(
+        key,
+        "default"
+            | "tahoma"
+            | "segoe_ui"
+            | "arial"
+            | "simplified_arabic"
+            | "sakkal_majalla"
+            | "traditional_arabic"
+            | "andalus"
+            | "courier_new"
+            | "calibri"
+    )
+}
+
+fn sanitize_font_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 48 {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn sanitize_font_data_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 20 || trimmed.len() > 5_500_000 {
+        return None;
+    }
+    if !trimmed.starts_with("data:") || !trimmed.contains(";base64,") {
+        return None;
+    }
+    if trimmed.contains(['\'', '"', ')', '(', '\n', '\r']) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn sanitize_font_key(raw: &str, allow_inherit: bool, valid_custom: &[String]) -> String {
+    let key = raw.trim();
+    if allow_inherit && (key.is_empty() || key == "inherit") {
+        return "inherit".to_string();
+    }
+    if is_valid_builtin_font(key) {
+        return key.to_string();
+    }
+    if let Some(cid) = key.strip_prefix("custom:") {
+        if valid_custom.iter().any(|x| x == cid) {
+            return format!("custom:{cid}");
+        }
+    }
+    if allow_inherit {
+        "inherit".to_string()
+    } else {
+        "default".to_string()
+    }
+}
+
+fn sanitize_text_style(s: &ReceiptTextStyle, valid_custom: &[String]) -> ReceiptTextStyle {
+    let weight = if s.font_weight <= 0 {
+        0
+    } else {
+        (((s.font_weight.clamp(400, 900) + 50) / 100) * 100).clamp(400, 900)
+    };
+    ReceiptTextStyle {
+        font_family: sanitize_font_key(&s.font_family, true, valid_custom),
+        size_pct: s.size_pct.clamp(65, 180),
+        font_weight: weight,
+    }
+}
+
+fn sanitize_table_style(s: &TableSectionStyle) -> TableSectionStyle {
+    let border_style = match s.border_style.trim() {
+        "full" | "horizontal" | "dashed" | "none" => s.border_style.trim().to_string(),
+        _ => "full".to_string(),
+    };
+    TableSectionStyle {
+        width_pct: s.width_pct.clamp(60, 100),
+        cell_pad_y_tenths_mm: s.cell_pad_y_tenths_mm.clamp(1, 30),
+        cell_pad_x_tenths_mm: s.cell_pad_x_tenths_mm.clamp(1, 30),
+        margin_y_tenths_mm: s.margin_y_tenths_mm.clamp(0, 40),
+        border_style,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PrintTemplateSettings {
     #[serde(default = "default_true_bool")]
     pub show_logo: bool,
@@ -236,6 +569,12 @@ pub struct PrintTemplateSettings {
     pub receipt_columns: ReceiptColumnsConfig,
     #[serde(default)]
     pub kitchen_columns: KitchenColumnsConfig,
+    #[serde(default)]
+    pub custom_fonts: Vec<ReceiptCustomFont>,
+    #[serde(default)]
+    pub typography: ReceiptTypographyConfig,
+    #[serde(default)]
+    pub tables: ReceiptTablesConfig,
 }
 
 impl Default for PrintTemplateSettings {
@@ -248,6 +587,9 @@ impl Default for PrintTemplateSettings {
             detail_blocks: default_detail_blocks(),
             receipt_columns: ReceiptColumnsConfig::default(),
             kitchen_columns: KitchenColumnsConfig::default(),
+            custom_fonts: Vec::new(),
+            typography: ReceiptTypographyConfig::default(),
+            tables: ReceiptTablesConfig::default(),
         }
     }
 }
@@ -345,6 +687,84 @@ impl PrintTemplateSettings {
             kitchen_columns.show_product = true;
         }
 
+        let mut custom_fonts = Vec::new();
+        let mut seen_fonts = std::collections::BTreeSet::new();
+        for f in &self.custom_fonts {
+            if custom_fonts.len() >= 6 {
+                break;
+            }
+            let Some(id) = sanitize_font_id(&f.id) else {
+                continue;
+            };
+            let name = f.name.trim().chars().take(60).collect::<String>();
+            if name.is_empty() {
+                continue;
+            }
+            let format = match f.format.trim().to_ascii_lowercase().as_str() {
+                "truetype" | "ttf" => "truetype".to_string(),
+                "opentype" | "otf" => "opentype".to_string(),
+                "woff" => "woff".to_string(),
+                "woff2" => "woff2".to_string(),
+                _ => continue,
+            };
+            let Some(data_url) = sanitize_font_data_url(&f.data_url) else {
+                continue;
+            };
+            if seen_fonts.insert(id.clone()) {
+                custom_fonts.push(ReceiptCustomFont {
+                    id,
+                    name,
+                    format,
+                    data_url,
+                });
+            }
+        }
+        let valid_custom_ids: Vec<String> = custom_fonts.iter().map(|f| f.id.clone()).collect();
+
+        let typography = ReceiptTypographyConfig {
+            global_font: sanitize_font_key(&self.typography.global_font, false, &valid_custom_ids),
+            header_title: sanitize_text_style(&self.typography.header_title, &valid_custom_ids),
+            invoice_title: sanitize_text_style(&self.typography.invoice_title, &valid_custom_ids),
+            header_sub: sanitize_text_style(&self.typography.header_sub, &valid_custom_ids),
+            details: sanitize_text_style(&self.typography.details, &valid_custom_ids),
+            table_header: sanitize_text_style(&self.typography.table_header, &valid_custom_ids),
+            table_body: sanitize_text_style(&self.typography.table_body, &valid_custom_ids),
+            totals: sanitize_text_style(&self.typography.totals, &valid_custom_ids),
+            footer: sanitize_text_style(&self.typography.footer, &valid_custom_ids),
+        };
+
+        let density_preset = match self.tables.density_preset.trim() {
+            "ultra_compact" | "compact" | "balanced" | "spacious" | "custom" => {
+                self.tables.density_preset.trim().to_string()
+            }
+            _ => "compact".to_string(),
+        };
+        let details_border_style = match self.tables.details_border_style.trim() {
+            "none" | "bottom" | "box" | "dashed_box" => {
+                self.tables.details_border_style.trim().to_string()
+            }
+            _ => "none".to_string(),
+        };
+        let cw = &self.tables.column_widths;
+        let tables = ReceiptTablesConfig {
+            density_preset,
+            global_section_gap_tenths_mm: self.tables.global_section_gap_tenths_mm.clamp(2, 40),
+            details_row_gap_tenths_mm: self.tables.details_row_gap_tenths_mm.clamp(1, 25),
+            details_col_gap_tenths_mm: self.tables.details_col_gap_tenths_mm.clamp(2, 30),
+            details_border_style,
+            items_table: sanitize_table_style(&self.tables.items_table),
+            totals_table: sanitize_table_style(&self.tables.totals_table),
+            totals_label_pct: self.tables.totals_label_pct.clamp(40, 80),
+            column_widths: ReceiptColumnWidths {
+                index_pct: cw.index_pct.clamp(4, 25),
+                product_pct: cw.product_pct.clamp(20, 75),
+                quantity_pct: cw.quantity_pct.clamp(6, 30),
+                unit_price_pct: cw.unit_price_pct.clamp(8, 35),
+                line_total_pct: cw.line_total_pct.clamp(10, 35),
+            },
+            kitchen_table: sanitize_table_style(&self.tables.kitchen_table),
+        };
+
         Self {
             show_logo: self.show_logo,
             show_qr: self.show_qr,
@@ -353,6 +773,9 @@ impl PrintTemplateSettings {
             detail_blocks,
             receipt_columns,
             kitchen_columns,
+            custom_fonts,
+            typography,
+            tables,
         }
     }
 }

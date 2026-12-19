@@ -18,15 +18,14 @@ import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
 import { ErrorReportsSettingsSection } from '../components/ErrorReportsSettingsSection';
 import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import { RemoteAccessSettingsSection } from '../components/RemoteAccessSettingsSection';
+import { FinancialReportView } from '../components/FinancialReportView';
 import {
   apiClient,
   ApiError,
   type ActiveShiftOverviewRow,
   type ActivityLogRecord,
   type BackupRecord,
-  type BranchPerformanceRow,
   type CurrencyRecord,
-  type FinancialDailyRow,
   type FinancialReport,
   type MaterialStockItem,
   type OverviewStockAlertRow,
@@ -36,9 +35,7 @@ import {
   type OwnerOverview,
   type OwnerRecentOrder,
   type OwnerUser,
-  type StaffReportRow,
   type SystemSettingsPayload,
-  type TopProductReportRow,
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -948,33 +945,6 @@ export function OwnerWorkspaceView({
     },
   ];
 
-  const dailyCols: TableColumn<FinancialDailyRow>[] = [
-    { key: 'date', header: t('التاريخ', 'Date'), numeric: true, render: (r) => r.date },
-    { key: 'cnt', header: t('الفواتير', 'Invoices'), numeric: true, render: (r) => r.invoices_count },
-    { key: 'disc', header: t('الخصم', 'Discounts'), numeric: true, render: (r) => moneyFmt(r.discounts, sym) },
-    { key: 'tax', header: t('الضريبة', 'Tax'), numeric: true, render: (r) => moneyFmt(r.tax_amount, sym) },
-    { key: 'net', header: t('الصافي', 'Net Sales'), numeric: true, render: (r) => moneyFmt(r.net_sales, sym) },
-  ];
-
-  const topProdCols: TableColumn<TopProductReportRow>[] = [
-    { key: 'name', header: t('الصنف', 'Product'), render: (r) => r.product_name },
-    { key: 'qty', header: t('الكمية', 'Units'), numeric: true, render: (r) => r.units_sold },
-    { key: 'rev', header: t('الإيراد', 'Revenue'), numeric: true, render: (r) => moneyFmt(r.revenue, sym) },
-  ];
-
-  const staffPerfCols: TableColumn<StaffReportRow>[] = [
-    { key: 'name', header: t('الموظف', 'Staff'), render: (r) => r.user_name },
-    { key: 'cnt', header: t('الفواتير', 'Invoices'), numeric: true, render: (r) => r.invoices_count },
-    { key: 'tot', header: t('المبيعات', 'Sales'), numeric: true, render: (r) => moneyFmt(r.total_sales, sym) },
-  ];
-
-  const branchReportCols: TableColumn<BranchPerformanceRow>[] = [
-    { key: 'br', header: t('الفرع', 'Branch'), render: (r) => r.branch_name },
-    { key: 'cnt', header: t('الفواتير', 'Invoices'), numeric: true, render: (r) => r.orders_count },
-    { key: 'tot', header: t('المبيعات', 'Sales'), numeric: true, render: (r) => moneyFmt(r.sales_30d, sym) },
-    { key: 'sh', header: t('النسبة %', 'Share'), numeric: true, render: (r) => `${r.share_percent}%` },
-  ];
-
   const currencyCols: TableColumn<CurrencyRecord>[] = [
     { key: 'name', header: t('العملة', 'Currency'), render: (c) => `${c.name} (${c.code})` },
     { key: 'sym', header: t('الرمز', 'Symbol'), render: (c) => c.symbol },
@@ -1456,121 +1426,17 @@ export function OwnerWorkspaceView({
       )}
 
       {tab === 'reports' && (
-        <>
-          <div className="own-filter-bar">
-            <Input
-              label={t('من تاريخ', 'Start Date')}
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-            />
-            <Input
-              label={t('إلى تاريخ', 'End Date')}
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-            />
-            <Button variant="primary" icon="refresh" loading={loading} onClick={() => void loadData()}>
-              {t('تطبيق الفلتر', 'Apply Filter')}
-            </Button>
-          </div>
-
-          {report && (
-            <>
-              <div className="ids-stat-grid">
-                <StatCard
-                  label={t('صافي المبيعات', 'Net Sales')}
-                  value={moneyFmt(report.net_sales, report.currency_symbol)}
-                  hint={t(
-                    `إجمالي قبل الخصم: ${moneyFmt(report.gross_sales, report.currency_symbol)}`,
-                    `Gross: ${moneyFmt(report.gross_sales, report.currency_symbol)}`,
-                  )}
-                  icon="orders"
-                  tone="good"
-                />
-                <StatCard
-                  label={t('الربح التقديري والهامش', 'Est. Profit & Margin')}
-                  value={moneyFmt(report.estimated_profit, report.currency_symbol)}
-                  hint={t(`الهامش: ${report.profit_margin_pct}%`, `Margin: ${report.profit_margin_pct}%`)}
-                  icon="all"
-                  tone="accent"
-                />
-                <StatCard
-                  label={t('الخصومات والضرائب', 'Discounts & Tax')}
-                  value={moneyFmt(report.total_tax, report.currency_symbol)}
-                  hint={t(
-                    `خصم: ${moneyFmt(report.total_discounts, report.currency_symbol)}`,
-                    `Discounts: ${moneyFmt(report.total_discounts, report.currency_symbol)}`,
-                  )}
-                  icon="cash"
-                  tone="info"
-                />
-                <StatCard
-                  label={t('عدد الفواتير', 'Completed Invoices')}
-                  value={<span className="ids-num">{report.invoices_count}</span>}
-                  hint={t(
-                    `متوسط: ${moneyFmt(report.average_invoice, report.currency_symbol)} · ملغى: ${report.cancelled_orders_count}`,
-                    `Avg: ${moneyFmt(report.average_invoice, report.currency_symbol)} · Cancelled: ${report.cancelled_orders_count}`,
-                  )}
-                  icon="pos"
-                />
-              </div>
-
-              <div className="own-grid-2">
-                <Surface title={t('توزيع وسائل الدفع', 'Payment Methods')} noPadding>
-                  <DataTable
-                    columns={[
-                      { key: 'm', header: t('الوسيلة', 'Method'), render: (r) => paymentMethodLabel(r.payment_method) },
-                      { key: 'c', header: t('الفواتير', 'Count'), numeric: true, render: (r) => r.invoices_count },
-                      { key: 'a', header: t('الإجمالي', 'Total'), numeric: true, render: (r) => moneyFmt(r.total_amount, sym) },
-                    ]}
-                    rows={report.payment_breakdown}
-                    rowKey={(r) => r.payment_method}
-                    emptyTitle={t('لا توجد مدفوعات بالفترة', 'No payments in period')}
-                  />
-                </Surface>
-
-                <Surface title={t('مبيعات الفروع بالفترة', 'Branch Breakdown')} noPadding>
-                  <DataTable
-                    columns={branchReportCols}
-                    rows={report.branch_breakdown}
-                    rowKey={(r) => String(r.branch_id)}
-                    emptyTitle={t('لا توجد بيانات فروع', 'No branch data')}
-                  />
-                </Surface>
-              </div>
-
-              <div className="own-grid-2">
-                <Surface title={t('الأصناف الأكثر مبيعاً', 'Top Products')} noPadding>
-                  <DataTable
-                    columns={topProdCols}
-                    rows={report.top_products}
-                    rowKey={(r) => r.product_name}
-                    emptyTitle={t('لا توجد مبيعات أصناف', 'No product sales')}
-                  />
-                </Surface>
-
-                <Surface title={t('أداء الكاشير والموظفين', 'Staff Sales Performance')} noPadding>
-                  <DataTable
-                    columns={staffPerfCols}
-                    rows={report.staff_performance}
-                    rowKey={(r) => String(r.user_id)}
-                    emptyTitle={t('لا توجد فواتير موظفين', 'No staff invoices')}
-                  />
-                </Surface>
-              </div>
-
-              <Surface title={t('التفصيل اليومي للفترة', 'Daily Revenue Breakdown')} noPadding>
-                <DataTable
-                  columns={dailyCols}
-                  rows={report.daily_series}
-                  rowKey={(r) => r.date}
-                  emptyTitle={t('لا توجد مبيعات يومية', 'No daily rows')}
-                />
-              </Surface>
-            </>
-          )}
-        </>
+        <FinancialReportView
+          report={report}
+          loading={loading}
+          startDate={startDate}
+          endDate={endDate}
+          onChangeStartDate={setStartDate}
+          onChangeEndDate={setEndDate}
+          onReload={() => void loadData()}
+          onExportCsv={() => void handleExportCsv()}
+          showBranchComparison
+        />
       )}
 
       {tab === 'users' && (

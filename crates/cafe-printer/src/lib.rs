@@ -18,10 +18,11 @@ pub use html_templates::{
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
     build_test_slip_escpos, render_shift_report, KitchenColumnsConfig, KitchenTicketDocument,
-    KitchenTicketLineItem, PrintTemplateSettings, PrinterProfile, ReceiptColumnsConfig,
-    ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot, ReceiptLineItem, RenderedPrintJob,
-    ShiftReportDocument, ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
-    ShiftReportProductItem,
+    KitchenTicketLineItem, PrintTemplateSettings, PrinterProfile, ReceiptColumnWidths,
+    ReceiptColumnsConfig, ReceiptCustomFont, ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot,
+    ReceiptLineItem, ReceiptTablesConfig, ReceiptTextStyle, ReceiptTypographyConfig,
+    RenderedPrintJob, ShiftReportDocument, ShiftReportDriverItem, ShiftReportInvoiceItem,
+    ShiftReportOrderTypeItem, ShiftReportProductItem, TableSectionStyle,
 };
 pub use transport::{
     detect_lan_ipv4_addresses, discover_system_printers, discover_system_printers_detailed,
@@ -124,6 +125,11 @@ mod tests {
         assert!(html80.contains("width: 72mm !important;"));
         assert!(html80.contains("1.00pt solid #000000"));
         assert!(html80.contains("powered by injezly"));
+        assert!(html80.contains("injezly.com"));
+        assert!(!html80.contains("01096352154"));
+        assert!(html80.contains("items-table"));
+        assert!(html80.contains("totals-table"));
+        assert!(html80.contains("<colgroup>"));
         assert!(html80.contains("<svg"));
 
         let mut profile58 = profile80;
@@ -408,7 +414,7 @@ mod tests {
         assert!(html.contains("<h2 class=\"align-left\">Injezly Roastery</h2>"));
         assert!(html.contains("<p class=\"align-left\">هاتف: 01011223344</p>"));
         assert!(html.contains("info-row row-align-center full-span"));
-        assert!(html.contains("colspan=\"2\""));
+        assert!(html.contains("totals-table"));
         assert!(!html.contains("<th>#</th>"));
         assert!(!html.contains("<th>السعر</th>"));
         assert!(html.contains("حليب قليل الدسم"));
@@ -430,5 +436,58 @@ mod tests {
         );
         assert!(!khtml.contains("<th>الملاحظات</th>"));
         assert!(!khtml.contains("<th>#</th>"));
+    }
+
+    #[test]
+    fn custom_fonts_per_section_typography_and_table_styles_render_safely() {
+        let mut template = PrintTemplateSettings::default();
+        template.custom_fonts.push(ReceiptCustomFont {
+            id: "my_arabic_font".to_string(),
+            name: "My Arabic Font".to_string(),
+            format: "woff2".to_string(),
+            data_url: "data:font/woff2;base64,d09GMgABAAAAAA==".to_string(),
+        });
+        template.custom_fonts.push(ReceiptCustomFont {
+            id: "bad'id".to_string(),
+            name: "Injected".to_string(),
+            format: "woff2".to_string(),
+            data_url: "data:font/woff2;base64,AAA')".to_string(),
+        });
+        template.typography.global_font = "tahoma".to_string();
+        template.typography.header_title = ReceiptTextStyle {
+            font_family: "custom:my_arabic_font".to_string(),
+            size_pct: 120,
+            font_weight: 800,
+        };
+        template.tables.items_table.width_pct = 94;
+        template.tables.items_table.border_style = "horizontal".to_string();
+        template.tables.totals_table.border_style = "dashed".to_string();
+        template.tables.totals_label_pct = 66;
+        template.tables.column_widths.product_pct = 50;
+
+        let layout = PrinterLayoutSettings::for_paper_width(80);
+        let html = build_sample_preview_html_with_settings(
+            "receipt",
+            &layout,
+            "Injezly Font Lab",
+            "فرع وسط البلد",
+            SamplePreviewSettings {
+                template: &template,
+                cafe_logo: "",
+                logo_size: "small",
+                qr_code_url: "https://injezly.com",
+                receipt_footer: "شكراً لكم",
+                branch_address: "شارع التحرير",
+                branch_phone: None,
+            },
+        );
+        assert!(html.contains("@font-face"));
+        assert!(html.contains("InjezlyCustom_my_arabic_font"));
+        assert!(!html.contains("bad'id"));
+        assert!(html.contains("width: 94% !important;"));
+        assert!(html.contains("dashed #000000"));
+        assert!(html.contains("width: 66.00%;"));
+        assert!(html.contains("injezly.com"));
+        assert!(!html.contains("01096352154"));
     }
 }

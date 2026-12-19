@@ -37,6 +37,13 @@ import {
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
+import {
+  DEFAULT_TABLES_CONFIG,
+  DEFAULT_TYPOGRAPHY_CONFIG,
+  normalizePrintTemplate,
+  ReceiptTablesControls,
+  ReceiptTypographyControls,
+} from '../components/ReceiptDesignerAdvancedControls';
 
 export interface PrintersWorkspaceViewProps {
   branchId: number | null;
@@ -130,6 +137,9 @@ const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
     show_quantity: true,
     show_notes: true,
   },
+  custom_fonts: [],
+  typography: DEFAULT_TYPOGRAPHY_CONFIG,
+  tables: DEFAULT_TABLES_CONFIG,
 };
 
 function fmtUptime(seconds: number): string {
@@ -200,6 +210,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
   const [deleteTarget, setDeleteTarget] = useState<PrinterRecord | null>(null);
 
   const [activeTab, setActiveTab] = useState<'printers' | 'design'>('printers');
+  const [designSubTab, setDesignSubTab] = useState<'brand' | 'fonts' | 'tables' | 'workflow'>('brand');
   const [printSettings, setPrintSettings] = useState<CashierPrintSettingsPayload | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [designPreviewSample, setDesignPreviewSample] = useState<'receipt' | 'kitchen'>('receipt');
@@ -258,7 +269,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       if (cfg) {
         setPrintSettings({
           ...cfg,
-          template: cfg.template ?? DEFAULT_PRINT_TEMPLATE,
+          template: normalizePrintTemplate(cfg.template, DEFAULT_PRINT_TEMPLATE),
         });
       }
     } catch (err) {
@@ -707,7 +718,10 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     setSettingsSaving(true);
     try {
       const updated = await apiClient.updatePrinterSettings(printSettings);
-      setPrintSettings(updated);
+      setPrintSettings({
+        ...updated,
+        template: normalizePrintTemplate(updated.template, DEFAULT_PRINT_TEMPLATE),
+      });
       pushToast(
         t('تم حفظ تصميم الفاتورة وإعدادات الطباعة بنجاح', 'Saved receipt design and print settings'),
         'good',
@@ -727,7 +741,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       prev
         ? {
             ...prev,
-            template: updater(prev.template ?? DEFAULT_PRINT_TEMPLATE),
+            template: updater(normalizePrintTemplate(prev.template, DEFAULT_PRINT_TEMPLATE)),
           }
         : prev,
     );
@@ -1024,10 +1038,47 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       )}
 
       {activeTab === 'design' && printSettings && (() => {
-        const tmpl = printSettings.template ?? DEFAULT_PRINT_TEMPLATE;
+        const tmpl = normalizePrintTemplate(printSettings.template, DEFAULT_PRINT_TEMPLATE);
         return (
           <div className="prn-design-split">
-            <div style={{ display: 'grid', gap: 16 }}>
+            <div style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Button
+                  size="compact"
+                  variant={designSubTab === 'brand' ? 'primary' : 'secondary'}
+                  icon="store"
+                  onClick={() => setDesignSubTab('brand')}
+                >
+                  {t('الهوية والعناصر', 'Branding & Layout')}
+                </Button>
+                <Button
+                  size="compact"
+                  variant={designSubTab === 'fonts' ? 'primary' : 'secondary'}
+                  icon="edit"
+                  onClick={() => setDesignSubTab('fonts')}
+                >
+                  {t('الخطوط والنصوص', 'Fonts & Typography')}
+                </Button>
+                <Button
+                  size="compact"
+                  variant={designSubTab === 'tables' ? 'primary' : 'secondary'}
+                  icon="layers"
+                  onClick={() => setDesignSubTab('tables')}
+                >
+                  {t('الجداول والأحجام', 'Tables & Sizing')}
+                </Button>
+                <Button
+                  size="compact"
+                  variant={designSubTab === 'workflow' ? 'primary' : 'secondary'}
+                  icon="settings"
+                  onClick={() => setDesignSubTab('workflow')}
+                >
+                  {t('التلقائي والباريستا', 'Auto-Print & Barista')}
+                </Button>
+              </div>
+
+              {designSubTab === 'brand' && (
+                <>
               <Surface
                 title={t('الهوية والشعار والتذييل ورمز المسح السريع', 'Branding, Footer & QR Code')}
                 subtitle={t(
@@ -1170,6 +1221,26 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                         </Button>
                       )}
                     </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      border: '1px dashed var(--ids-border)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <span className="ids-muted">
+                      {t('العلامة المائية الثابتة أسفل الفاتورة (غير قابلة للتعديل)', 'Permanent Non-Editable Footer Watermark')}
+                    </span>
+                    <Badge tone="info" mono>
+                      powered by injezly · injezly.com
+                    </Badge>
                   </div>
                 </div>
               </Surface>
@@ -1347,7 +1418,16 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   ))}
                 </div>
               </Surface>
+                </>
+              )}
 
+              {designSubTab === 'fonts' && (
+                <ReceiptTypographyControls tmpl={tmpl} onUpdate={updateTemplate} />
+              )}
+
+              {designSubTab === 'tables' && (
+                <>
+                  <ReceiptTablesControls tmpl={tmpl} onUpdate={updateTemplate} />
               <Surface
                 title={t('إظهار وإخفاء أعمدة الجداول (الفاتورة والبون)', 'Table Columns Visibility (Receipt & Kitchen)')}
               >
@@ -1423,7 +1503,10 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   </div>
                 </div>
               </Surface>
+                </>
+              )}
 
+              {designSubTab === 'workflow' && (
               <Surface
                 title={t('إعدادات الطباعة التلقائية وسير عمل الباريستا', 'Auto-Print & Barista Workflow Settings')}
               >
@@ -1491,6 +1574,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   </div>
                 </div>
               </Surface>
+              )}
             </div>
 
             <div className="prn-preview-pane">

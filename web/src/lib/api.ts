@@ -1040,15 +1040,25 @@ export interface PaymentBreakdownRow {
 export interface FinancialDailyRow {
   date: string;
   invoices_count: number;
-  net_sales: string;
+  gross_sales: string;
   discounts: string;
   tax_amount: string;
+  service_charge: string;
+  net_sales: string;
+  estimated_cost: string;
+  waste_cost: string;
+  estimated_profit: string;
+  profit_margin_pct: string;
+  cancelled_orders_count: number;
 }
 
 export interface TopProductReportRow {
   product_name: string;
   units_sold: number;
   revenue: string;
+  estimated_cost: string;
+  estimated_profit: string;
+  profit_margin_pct: string;
 }
 
 export interface StaffReportRow {
@@ -1057,6 +1067,90 @@ export interface StaffReportRow {
   role: string;
   invoices_count: number;
   total_sales: string;
+  total_discounts: string;
+  average_invoice: string;
+}
+
+export interface OrderTypeReportRow {
+  order_type: string;
+  invoices_count: number;
+  gross_sales: string;
+  net_sales: string;
+  estimated_cost: string;
+  estimated_profit: string;
+  share_percent: string;
+}
+
+export interface ShiftPeriodRow {
+  shift_id: number;
+  branch_id: number;
+  branch_name: string;
+  cashier_name: string;
+  status: string;
+  opened_at: string;
+  closed_at: string | null;
+  opening_cash: string;
+  expected_cash: string;
+  closing_cash: string | null;
+  cash_variance: string;
+  invoices_count: number;
+  net_sales: string;
+}
+
+export interface ShiftsPeriodSummary {
+  total_shifts: number;
+  open_shifts: number;
+  closed_shifts: number;
+  total_opening_cash: string;
+  total_expected_cash: string;
+  total_closing_cash: string;
+  total_cash_variance: string;
+  shifts: ShiftPeriodRow[];
+}
+
+export interface DriverReportRow {
+  driver_name: string;
+  orders_count: number;
+  paid_orders_count: number;
+  unpaid_orders_count: number;
+  paid_total: string;
+  unpaid_total: string;
+  total_sales: string;
+}
+
+export interface ModifierReportRow {
+  modifier_name: string;
+  group_name: string;
+  times_selected: number;
+  revenue: string;
+  estimated_cost: string;
+}
+
+export interface InventoryFinancialSummary {
+  direct_stock_value: string;
+  materials_stock_value: string;
+  total_stock_value: string;
+  low_stock_products: number;
+  out_of_stock_products: number;
+  low_stock_materials: number;
+  out_of_stock_materials: number;
+  period_waste_cost: string;
+  period_restock_cost: string;
+}
+
+export interface BranchFinancialRow {
+  branch_id: number;
+  branch_name: string;
+  invoices_count: number;
+  gross_sales: string;
+  discounts: string;
+  net_sales: string;
+  estimated_cost: string;
+  waste_cost: string;
+  estimated_profit: string;
+  profit_margin_pct: string;
+  cancelled_orders_count: number;
+  share_percent: string;
 }
 
 export interface FinancialReport {
@@ -1070,17 +1164,35 @@ export interface FinancialReport {
   total_tax: string;
   total_service_charge: string;
   net_sales: string;
+  items_cogs: string;
+  modifiers_cogs: string;
+  manual_costs: string;
   estimated_cost: string;
   estimated_profit: string;
   profit_margin_pct: string;
+  waste_cost: string;
+  net_profit_after_waste: string;
+  net_margin_after_waste_pct: string;
+  modifiers_revenue: string;
   invoices_count: number;
   cancelled_orders_count: number;
+  cancelled_orders_amount: string;
+  cancelled_invoices_count: number;
+  cancelled_invoices_amount: string;
+  unpaid_orders_count: number;
+  unpaid_orders_amount: string;
   average_invoice: string;
   payment_breakdown: PaymentBreakdownRow[];
+  order_type_breakdown: OrderTypeReportRow[];
   daily_series: FinancialDailyRow[];
   branch_breakdown: BranchPerformanceRow[];
+  branch_financials: BranchFinancialRow[];
   top_products: TopProductReportRow[];
+  top_modifiers: ModifierReportRow[];
   staff_performance: StaffReportRow[];
+  delivery_drivers: DriverReportRow[];
+  shifts_summary: ShiftsPeriodSummary;
+  inventory_summary: InventoryFinancialSummary;
 }
 
 export interface WorkflowSettingsPayload {
@@ -1143,6 +1255,62 @@ export interface KitchenColumnsConfig {
   show_notes: boolean;
 }
 
+export interface ReceiptCustomFont {
+  id: string;
+  name: string;
+  format: 'truetype' | 'opentype' | 'woff' | 'woff2';
+  data_url: string;
+}
+
+export interface ReceiptTextStyle {
+  font_family: string;
+  size_pct: number;
+  font_weight: number;
+}
+
+export interface ReceiptTypographyConfig {
+  global_font: string;
+  header_title: ReceiptTextStyle;
+  invoice_title: ReceiptTextStyle;
+  header_sub: ReceiptTextStyle;
+  details: ReceiptTextStyle;
+  table_header: ReceiptTextStyle;
+  table_body: ReceiptTextStyle;
+  totals: ReceiptTextStyle;
+  footer: ReceiptTextStyle;
+}
+
+export type ReceiptTableBorderStyle = 'full' | 'horizontal' | 'dashed' | 'none';
+
+export interface TableSectionStyle {
+  width_pct: number;
+  cell_pad_y_tenths_mm: number;
+  cell_pad_x_tenths_mm: number;
+  margin_y_tenths_mm: number;
+  border_style: ReceiptTableBorderStyle;
+}
+
+export interface ReceiptColumnWidths {
+  index_pct: number;
+  product_pct: number;
+  quantity_pct: number;
+  unit_price_pct: number;
+  line_total_pct: number;
+}
+
+export interface ReceiptTablesConfig {
+  density_preset: 'ultra_compact' | 'compact' | 'balanced' | 'spacious' | 'custom';
+  global_section_gap_tenths_mm: number;
+  details_row_gap_tenths_mm: number;
+  details_col_gap_tenths_mm: number;
+  details_border_style: 'none' | 'bottom' | 'box' | 'dashed_box';
+  items_table: TableSectionStyle;
+  totals_table: TableSectionStyle;
+  totals_label_pct: number;
+  column_widths: ReceiptColumnWidths;
+  kitchen_table: TableSectionStyle;
+}
+
 export interface PrintTemplateSettings {
   show_logo: boolean;
   show_qr: boolean;
@@ -1151,6 +1319,9 @@ export interface PrintTemplateSettings {
   detail_blocks: ReceiptDetailSlot[];
   receipt_columns: ReceiptColumnsConfig;
   kitchen_columns: KitchenColumnsConfig;
+  custom_fonts: ReceiptCustomFont[];
+  typography: ReceiptTypographyConfig;
+  tables: ReceiptTablesConfig;
 }
 
 export interface CashierPrintSettingsPayload {

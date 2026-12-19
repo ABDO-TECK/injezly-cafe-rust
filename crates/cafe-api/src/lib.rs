@@ -675,11 +675,14 @@ pub fn api_routes() -> Router<AppState> {
         .route("/printers/system", get(printing::get_system_printers))
         .route(
             "/printers/settings",
-            get(printing::get_cashier_print_settings).post(printing::post_cashier_print_settings),
+            get(printing::get_cashier_print_settings)
+                .post(printing::post_cashier_print_settings)
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route(
             "/printers/preview-layout",
-            post(printing::post_preview_printer_layout),
+            post(printing::post_preview_printer_layout)
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route("/printers/jobs", get(printing::get_print_jobs))
         .route("/printers/{id}/update", post(printing::post_update_printer))

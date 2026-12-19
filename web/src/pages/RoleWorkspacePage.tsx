@@ -43,9 +43,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'staff', label: t('الموظفون', 'Staff'), icon: 'users' },
         { id: 'availability', label: t('القائمة والتسعير والتوفر', 'Catalog & Availability'), icon: 'all' },
         { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
-        { id: 'tables', label: t('إدارة الطاولات', 'Manage Tables'), icon: 'table' },
-        { id: 'floor', label: t('صالة الطاولات', 'Floor View'), icon: 'dine' },
-        { id: 'requests', label: t('الحجوزات وطلبات الطاولات', 'Bookings & Requests'), icon: 'dine' },
+        { id: 'tables', label: t('الصالة والطاولات والحجوزات', 'Tables, Floor & Bookings'), icon: 'table' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
         { id: 'reports', label: t('التقارير المالية', 'Financial Reports'), icon: 'orders' },
         { id: 'settings', label: t('إعدادات الفرع', 'Branch Settings'), icon: 'settings' },
@@ -148,9 +146,7 @@ export function RoleWorkspacePage() {
       activeNav !== 'reservations') ||
     ((user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'orders');
   const isCashierReservationsView = user.role === 'cashier' && activeNav === 'reservations';
-  const isWaiterFloorView =
-    (user.role === 'waiter' && activeNav !== 'profile') ||
-    (user.role === 'branch_manager' && (activeNav === 'floor' || activeNav === 'requests'));
+  const isWaiterFloorView = user.role === 'waiter' && activeNav !== 'profile';
   const isKitchenView = user.role === 'employee' && activeNav !== 'profile';
   const isPrintersView = user.role === 'cashier' && activeNav === 'printers';
   const isUpdatesView = user.role === 'owner' && activeNav === 'updates';
@@ -282,7 +278,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.26'}
+              {health?.version ?? 'v0.2.0-beta.27'}
             </Badge>
           </div>
         </div>

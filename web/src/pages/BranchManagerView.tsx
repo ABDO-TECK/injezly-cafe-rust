@@ -17,6 +17,8 @@ import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
 import { ErrorReportsSettingsSection } from '../components/ErrorReportsSettingsSection';
 import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
+import { FinancialReportView } from '../components/FinancialReportView';
+import { WaiterFloorView } from './WaiterFloorView';
 import {
   apiClient,
   ApiError,
@@ -24,7 +26,6 @@ import {
   type BranchAvailabilityCatalog,
   type BranchOverview,
   type BranchSettingsPayload,
-  type FinancialDailyRow,
   type FinancialReport,
   type FloorTableSummary,
   type InventoryAdjustMode,
@@ -32,10 +33,8 @@ import {
   type ManagerRecentOrder,
   type MaterialStockItem,
   type OwnerCatalog,
-  type PaymentBreakdownRow,
   type StaffMember,
   type TableStatus,
-  type TopProductReportRow,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
@@ -88,6 +87,7 @@ export function BranchManagerView({
   const { isAr, t, roleLabel } = useI18n();
   const { pushToast } = useToast();
   const [watchMode, setWatchMode] = useState<'items' | 'materials'>('items');
+  const [tablesSubTab, setTablesSubTab] = useState<'manage' | 'floor' | 'requests'>('manage');
 
   function orderStatusLabel(status: string): string {
     switch (status) {
@@ -918,49 +918,6 @@ export function BranchManagerView({
     },
   ];
 
-  const reportPaymentCols: TableColumn<PaymentBreakdownRow>[] = [
-    {
-      key: 'method',
-      header: t('طريقة الدفع', 'Method'),
-      render: (r) => paymentMethodLabel(r.payment_method),
-    },
-    { key: 'cnt', header: t('عدد الفواتير', 'Count'), numeric: true, render: (r) => r.invoices_count },
-    {
-      key: 'amt',
-      header: t('الإجمالي', 'Total'),
-      numeric: true,
-      render: (r) => formatMoney(r.total_amount, report?.currency_symbol ?? 'ج.م'),
-    },
-  ];
-
-  const reportTopProdCols: TableColumn<TopProductReportRow>[] = [
-    { key: 'prod', header: t('الصنف', 'Product'), render: (r) => r.product_name },
-    { key: 'units', header: t('الكمية المباعة', 'Units Sold'), numeric: true, render: (r) => r.units_sold },
-    {
-      key: 'rev',
-      header: t('الإيراد', 'Revenue'),
-      numeric: true,
-      render: (r) => formatMoney(r.revenue, report?.currency_symbol ?? 'ج.م'),
-    },
-  ];
-
-  const reportDailyCols: TableColumn<FinancialDailyRow>[] = [
-    { key: 'dt', header: t('التاريخ', 'Date'), numeric: true, render: (r) => r.date },
-    { key: 'cnt', header: t('الفواتير', 'Invoices'), numeric: true, render: (r) => r.invoices_count },
-    {
-      key: 'net',
-      header: t('صافي المبيعات', 'Net Sales'),
-      numeric: true,
-      render: (r) => formatMoney(r.net_sales, report?.currency_symbol ?? 'ج.م'),
-    },
-    {
-      key: 'disc',
-      header: t('الخصومات', 'Discounts'),
-      numeric: true,
-      render: (r) => formatMoney(r.discounts, report?.currency_symbol ?? 'ج.م'),
-    },
-  ];
-
   if (!branchId) {
     return (
       <Alert tone="warn">
@@ -985,7 +942,7 @@ export function BranchManagerView({
                 : tab === 'staff'
                   ? t('إدارة طاقم الفرع', 'Branch Staff Management')
                   : tab === 'tables'
-                    ? t('إدارة طاولات الفرع', 'Branch Tables CRUD')
+                    ? t('الصالة والطاولات والحجوزات', 'Tables, Floor & Bookings')
                     : tab === 'reports'
                       ? t('التقارير المالية للفرع', 'Branch Financial Reports')
                       : tab === 'settings'
@@ -1012,7 +969,7 @@ export function BranchManagerView({
               {t('إضافة موظف', 'Add Staff')}
             </Button>
           )}
-          {tab === 'tables' && (
+          {tab === 'tables' && tablesSubTab === 'manage' && (
             <Button variant="primary" icon="plus" onClick={() => openTableModal(null)}>
               {t('إضافة طاولة', 'Add Table')}
             </Button>
@@ -1496,103 +1453,81 @@ export function BranchManagerView({
       )}
 
       {tab === 'tables' && (
-        <Surface
-          title={t('طاولات الفرع', 'Branch Tables Directory')}
-          subtitle={t('إضافة وتعديل وحذف طاولات الصالة وسعة المقاعد', 'Create, update and remove floor tables and seating capacity')}
-          noPadding
-        >
-          <DataTable
-            columns={tableColumns}
-            rows={tables}
-            rowKey={(row) => String(row.id)}
-            loading={loading}
-            emptyTitle={t('لا توجد طاولات مسجلة في هذا الفرع', 'No tables configured for this branch')}
-          />
-        </Surface>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Button
+              size="compact"
+              variant={tablesSubTab === 'manage' ? 'primary' : 'secondary'}
+              icon="table"
+              onClick={() => setTablesSubTab('manage')}
+            >
+              {t('إدارة الطاولات', 'Manage Tables')} ({tables.length})
+            </Button>
+            <Button
+              size="compact"
+              variant={tablesSubTab === 'floor' ? 'primary' : 'secondary'}
+              icon="dine"
+              onClick={() => setTablesSubTab('floor')}
+            >
+              {t('صالة الطاولات المباشرة', 'Live Floor Map')}
+            </Button>
+            <Button
+              size="compact"
+              variant={tablesSubTab === 'requests' ? 'primary' : 'secondary'}
+              icon="orders"
+              onClick={() => setTablesSubTab('requests')}
+            >
+              {t('الحجوزات وطلبات الطاولات', 'Bookings & Table Requests')}
+            </Button>
+          </div>
+
+          {tablesSubTab === 'manage' && (
+            <Surface
+              title={t('طاولات الفرع', 'Branch Tables Directory')}
+              subtitle={t(
+                'إدارة طاولات الفرع، متابعة خريطة الصالة المباشرة، والرد على الحجوزات وطلبات الطاولات من مكان واحد',
+                'Manage branch tables, monitor the live floor map, and handle reservations & table requests in one place',
+              )}
+              noPadding
+            >
+              <DataTable
+                columns={tableColumns}
+                rows={tables}
+                rowKey={(row) => String(row.id)}
+                loading={loading}
+                emptyTitle={t('لا توجد طاولات مسجلة في هذا الفرع', 'No tables configured for this branch')}
+              />
+            </Surface>
+          )}
+
+          {tablesSubTab === 'floor' && (
+            <WaiterFloorView tab="floor" branchId={branchId} userRole="branch_manager" readOnly embedded />
+          )}
+
+          {tablesSubTab === 'requests' && (
+            <WaiterFloorView tab="requests" branchId={branchId} userRole="branch_manager" readOnly embedded />
+          )}
+        </div>
       )}
 
       {tab === 'reports' && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          <Surface title={t('تحديد الفترة المالية', 'Report Period')}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
-              <Input
-                label={t('من تاريخ', 'From')}
-                type="date"
-                value={reportStartDate}
-                onChange={(e) => setReportStartDate(e.target.value)}
-                dir="ltr"
-              />
-              <Input
-                label={t('إلى تاريخ', 'To')}
-                type="date"
-                value={reportEndDate}
-                onChange={(e) => setReportEndDate(e.target.value)}
-                dir="ltr"
-              />
-              <Button variant="primary" loading={loading} onClick={() => void loadData()}>
-                {t('عرض التقرير', 'Load Report')}
-              </Button>
-            </div>
-          </Surface>
-
-          <div className="ids-stat-grid">
-            <StatCard
-              label={t('صافي المبيعات', 'Net Sales')}
-              value={formatMoney(report?.net_sales ?? '0', report?.currency_symbol ?? 'ج.م')}
-              icon="cash"
-              tone="good"
-            />
-            <StatCard
-              label={t('الربح التقديري', 'Estimated Profit')}
-              value={formatMoney(report?.estimated_profit ?? '0', report?.currency_symbol ?? 'ج.م')}
-              hint={`${report?.profit_margin_pct ?? '0'}%`}
-              icon="pos"
-              tone="accent"
-            />
-            <StatCard
-              label={t('عدد الفواتير', 'Invoices')}
-              value={<span className="ids-num">{report?.invoices_count ?? 0}</span>}
-              icon="orders"
-              tone="info"
-            />
-            <StatCard
-              label={t('متوسط الفاتورة', 'Average Invoice')}
-              value={formatMoney(report?.average_invoice ?? '0', report?.currency_symbol ?? 'ج.م')}
-              icon="shift"
-              tone="warn"
-            />
-          </div>
-
-          <Surface title={t('توزيع طرق الدفع', 'Payment Methods Breakdown')} noPadding>
-            <DataTable
-              columns={reportPaymentCols}
-              rows={report?.payment_breakdown ?? []}
-              rowKey={(r) => r.payment_method}
-              loading={loading}
-              emptyTitle={t('لا توجد مدفوعات في الفترة', 'No payments in period')}
-            />
-          </Surface>
-
-          <Surface title={t('الأصناف الأكثر مبيعاً', 'Top Selling Products')} noPadding>
-            <DataTable
-              columns={reportTopProdCols}
-              rows={report?.top_products ?? []}
-              rowKey={(r) => r.product_name}
-              loading={loading}
-              emptyTitle={t('لا توجد مبيعات مسجلة', 'No product sales recorded')}
-            />
-          </Surface>
-
-          <Surface title={t('التفصيل اليومي', 'Daily Breakdown')} noPadding>
-            <DataTable
-              columns={reportDailyCols}
-              rows={report?.daily_series ?? []}
-              rowKey={(r) => r.date}
-              loading={loading}
-              emptyTitle={t('لا توجد بيانات يومية', 'No daily rows')}
-            />
-          </Surface>
-        </div>
+        <FinancialReportView
+          report={report}
+          loading={loading}
+          startDate={reportStartDate}
+          endDate={reportEndDate}
+          onChangeStartDate={setReportStartDate}
+          onChangeEndDate={setReportEndDate}
+          onReload={() => void loadData()}
+          onExportCsv={() =>
+            void apiClient.downloadManagerReportCsv({
+              startDate: reportStartDate,
+              endDate: reportEndDate,
+              branchId,
+            })
+          }
+          showBranchComparison={false}
+        />
       )}
 
       {/* Adjust Inventory Dialog */}

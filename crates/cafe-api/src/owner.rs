@@ -656,12 +656,75 @@ pub(crate) fn build_financial_report_csv_response(
     let mut csv = String::from("\u{FEFF}");
     csv.push_str("section,label,count,amount,extra\n");
     csv.push_str(&format!(
+        "summary,gross_sales,{},{},{}\n",
+        report.invoices_count, report.gross_sales, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,discounts,{},{},{}\n",
+        report.invoices_count, report.total_discounts, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,tax,{},{},{}\n",
+        report.invoices_count, report.total_tax, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,service_charge,{},{},{}\n",
+        report.invoices_count, report.total_service_charge, report.currency_code
+    ));
+    csv.push_str(&format!(
         "summary,net_sales,{},{},{}\n",
         report.invoices_count, report.net_sales, report.currency_code
     ));
     csv.push_str(&format!(
+        "summary,items_cogs,{},{},{}\n",
+        report.invoices_count, report.items_cogs, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,modifiers_cogs,{},{},{}\n",
+        report.invoices_count, report.modifiers_cogs, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,manual_costs,{},{},{}\n",
+        report.invoices_count, report.manual_costs, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,estimated_cost,{},{},{}\n",
+        report.invoices_count, report.estimated_cost, report.currency_code
+    ));
+    csv.push_str(&format!(
         "summary,estimated_profit,{},{},margin={}%\n",
         report.invoices_count, report.estimated_profit, report.profit_margin_pct
+    ));
+    csv.push_str(&format!(
+        "summary,waste_cost,0,{},{}\n",
+        report.waste_cost, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,net_profit_after_waste,{},{},margin={}%\n",
+        report.invoices_count, report.net_profit_after_waste, report.net_margin_after_waste_pct
+    ));
+    csv.push_str(&format!(
+        "summary,modifiers_revenue,0,{},{}\n",
+        report.modifiers_revenue, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,cancelled_orders,{},{},{}\n",
+        report.cancelled_orders_count, report.cancelled_orders_amount, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,cancelled_invoices,{},{},{}\n",
+        report.cancelled_invoices_count, report.cancelled_invoices_amount, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,unpaid_orders,{},{},{}\n",
+        report.unpaid_orders_count, report.unpaid_orders_amount, report.currency_code
+    ));
+    csv.push_str(&format!(
+        "summary,inventory_total_value,0,{},direct={};materials={};restock={}\n",
+        report.inventory_summary.total_stock_value,
+        report.inventory_summary.direct_stock_value,
+        report.inventory_summary.materials_stock_value,
+        report.inventory_summary.period_restock_cost
     ));
     for p in &report.payment_breakdown {
         csv.push_str(&format!(
@@ -671,18 +734,102 @@ pub(crate) fn build_financial_report_csv_response(
             p.total_amount
         ));
     }
+    for ot in &report.order_type_breakdown {
+        csv.push_str(&format!(
+            "order_type,{},{},{},gross={};cost={};profit={};share={}%\n",
+            csv_cell(&ot.order_type),
+            ot.invoices_count,
+            ot.net_sales,
+            ot.gross_sales,
+            ot.estimated_cost,
+            ot.estimated_profit,
+            ot.share_percent
+        ));
+    }
     for d in &report.daily_series {
         csv.push_str(&format!(
-            "daily,{},{},{},discount={};tax={}\n",
-            d.date, d.invoices_count, d.net_sales, d.discounts, d.tax_amount
+            "daily,{},{},{},gross={};discount={};tax={};service={};cost={};waste={};profit={};margin={}%;cancelled={}\n",
+            d.date,
+            d.invoices_count,
+            d.net_sales,
+            d.gross_sales,
+            d.discounts,
+            d.tax_amount,
+            d.service_charge,
+            d.estimated_cost,
+            d.waste_cost,
+            d.estimated_profit,
+            d.profit_margin_pct,
+            d.cancelled_orders_count
         ));
     }
     for prod in &report.top_products {
         csv.push_str(&format!(
-            "product,{},{},{},\n",
+            "product,{},{},{},cost={};profit={};margin={}%\n",
             csv_cell(&prod.product_name),
             prod.units_sold,
-            prod.revenue
+            prod.revenue,
+            prod.estimated_cost,
+            prod.estimated_profit,
+            prod.profit_margin_pct
+        ));
+    }
+    for m in &report.top_modifiers {
+        csv.push_str(&format!(
+            "modifier,{},{},{},group={};cost={}\n",
+            csv_cell(&m.modifier_name),
+            m.times_selected,
+            m.revenue,
+            csv_cell(&m.group_name),
+            m.estimated_cost
+        ));
+    }
+    for drv in &report.delivery_drivers {
+        csv.push_str(&format!(
+            "driver,{},{},{},paid={};unpaid={}\n",
+            csv_cell(&drv.driver_name),
+            drv.orders_count,
+            drv.total_sales,
+            drv.paid_total,
+            drv.unpaid_total
+        ));
+    }
+    for sh in &report.shifts_summary.shifts {
+        csv.push_str(&format!(
+            "shift,#{} {},{},{},branch={};status={};opening={};expected={};variance={}\n",
+            sh.shift_id,
+            csv_cell(&sh.cashier_name),
+            sh.invoices_count,
+            sh.net_sales,
+            csv_cell(&sh.branch_name),
+            sh.status,
+            sh.opening_cash,
+            sh.expected_cash,
+            sh.cash_variance
+        ));
+    }
+    for st in &report.staff_performance {
+        csv.push_str(&format!(
+            "staff,{},{},{},avg={};discounts={}\n",
+            csv_cell(&st.user_name),
+            st.invoices_count,
+            st.total_sales,
+            st.average_invoice,
+            st.total_discounts
+        ));
+    }
+    for bf in &report.branch_financials {
+        csv.push_str(&format!(
+            "branch,{},{},{},gross={};cost={};waste={};profit={};margin={}%;cancelled={}\n",
+            csv_cell(&bf.branch_name),
+            bf.invoices_count,
+            bf.net_sales,
+            bf.gross_sales,
+            bf.estimated_cost,
+            bf.waste_cost,
+            bf.estimated_profit,
+            bf.profit_margin_pct,
+            bf.cancelled_orders_count
         ));
     }
 

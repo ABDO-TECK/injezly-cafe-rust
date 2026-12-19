@@ -1,8 +1,8 @@
 use crate::modifier_repo::{sync_category_modifier_groups_conn, sync_product_modifier_groups_conn};
 use crate::pos_repo::PosRepoError;
 use cafe_domain::units::{
-    format_qty_clean, is_valid_unit, normalize_unit, serialize_qty_number, unit_label_ar,
-    units_compatible,
+    convert_unit_quantity, format_qty_clean, is_valid_unit, normalize_unit, serialize_qty_number,
+    unit_label_ar, units_compatible,
 };
 use cafe_domain::UserRole;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -304,17 +304,27 @@ pub struct PaymentBreakdownRow {
 pub struct FinancialDailyRow {
     pub date: NaiveDate,
     pub invoices_count: i64,
-    pub net_sales: Decimal,
+    pub gross_sales: Decimal,
     pub discounts: Decimal,
     pub tax_amount: Decimal,
+    pub service_charge: Decimal,
+    pub net_sales: Decimal,
+    pub estimated_cost: Decimal,
+    pub waste_cost: Decimal,
+    pub estimated_profit: Decimal,
+    pub profit_margin_pct: Decimal,
+    pub cancelled_orders_count: i64,
 }
 
-#[derive(Debug, Clone, Serialize, FromRow)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TopProductReportRow {
     pub product_name: String,
     #[serde(serialize_with = "serialize_qty_number")]
     pub units_sold: Decimal,
     pub revenue: Decimal,
+    pub estimated_cost: Decimal,
+    pub estimated_profit: Decimal,
+    pub profit_margin_pct: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -324,6 +334,98 @@ pub struct StaffReportRow {
     pub role: String,
     pub invoices_count: i64,
     pub total_sales: Decimal,
+    pub total_discounts: Decimal,
+    pub average_invoice: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OrderTypeReportRow {
+    pub order_type: String,
+    pub invoices_count: i64,
+    pub gross_sales: Decimal,
+    pub net_sales: Decimal,
+    pub estimated_cost: Decimal,
+    pub estimated_profit: Decimal,
+    pub share_percent: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ShiftPeriodRow {
+    pub shift_id: i64,
+    pub branch_id: i64,
+    pub branch_name: String,
+    pub cashier_name: String,
+    pub status: String,
+    pub opened_at: DateTime<Utc>,
+    pub closed_at: Option<DateTime<Utc>>,
+    pub opening_cash: Decimal,
+    pub expected_cash: Decimal,
+    pub closing_cash: Option<Decimal>,
+    pub cash_variance: Decimal,
+    pub invoices_count: i64,
+    pub net_sales: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ShiftsPeriodSummary {
+    pub total_shifts: i64,
+    pub open_shifts: i64,
+    pub closed_shifts: i64,
+    pub total_opening_cash: Decimal,
+    pub total_expected_cash: Decimal,
+    pub total_closing_cash: Decimal,
+    pub total_cash_variance: Decimal,
+    pub shifts: Vec<ShiftPeriodRow>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct DriverReportRow {
+    pub driver_name: String,
+    pub orders_count: i64,
+    pub paid_orders_count: i64,
+    pub unpaid_orders_count: i64,
+    pub paid_total: Decimal,
+    pub unpaid_total: Decimal,
+    pub total_sales: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModifierReportRow {
+    pub modifier_name: String,
+    pub group_name: String,
+    #[serde(serialize_with = "serialize_qty_number")]
+    pub times_selected: Decimal,
+    pub revenue: Decimal,
+    pub estimated_cost: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InventoryFinancialSummary {
+    pub direct_stock_value: Decimal,
+    pub materials_stock_value: Decimal,
+    pub total_stock_value: Decimal,
+    pub low_stock_products: i64,
+    pub out_of_stock_products: i64,
+    pub low_stock_materials: i64,
+    pub out_of_stock_materials: i64,
+    pub period_waste_cost: Decimal,
+    pub period_restock_cost: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BranchFinancialRow {
+    pub branch_id: i64,
+    pub branch_name: String,
+    pub invoices_count: i64,
+    pub gross_sales: Decimal,
+    pub discounts: Decimal,
+    pub net_sales: Decimal,
+    pub estimated_cost: Decimal,
+    pub waste_cost: Decimal,
+    pub estimated_profit: Decimal,
+    pub profit_margin_pct: Decimal,
+    pub cancelled_orders_count: i64,
+    pub share_percent: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -338,17 +440,35 @@ pub struct FinancialReport {
     pub total_tax: Decimal,
     pub total_service_charge: Decimal,
     pub net_sales: Decimal,
+    pub items_cogs: Decimal,
+    pub modifiers_cogs: Decimal,
+    pub manual_costs: Decimal,
     pub estimated_cost: Decimal,
     pub estimated_profit: Decimal,
     pub profit_margin_pct: Decimal,
+    pub waste_cost: Decimal,
+    pub net_profit_after_waste: Decimal,
+    pub net_margin_after_waste_pct: Decimal,
+    pub modifiers_revenue: Decimal,
     pub invoices_count: i64,
     pub cancelled_orders_count: i64,
+    pub cancelled_orders_amount: Decimal,
+    pub cancelled_invoices_count: i64,
+    pub cancelled_invoices_amount: Decimal,
+    pub unpaid_orders_count: i64,
+    pub unpaid_orders_amount: Decimal,
     pub average_invoice: Decimal,
     pub payment_breakdown: Vec<PaymentBreakdownRow>,
+    pub order_type_breakdown: Vec<OrderTypeReportRow>,
     pub daily_series: Vec<FinancialDailyRow>,
     pub branch_breakdown: Vec<BranchPerformanceRow>,
+    pub branch_financials: Vec<BranchFinancialRow>,
     pub top_products: Vec<TopProductReportRow>,
+    pub top_modifiers: Vec<ModifierReportRow>,
     pub staff_performance: Vec<StaffReportRow>,
+    pub delivery_drivers: Vec<DriverReportRow>,
+    pub shifts_summary: ShiftsPeriodSummary,
+    pub inventory_summary: InventoryFinancialSummary,
 }
 
 pub fn default_logo_size() -> String {
@@ -2660,12 +2780,69 @@ pub async fn get_financial_report(
     .fetch_one(&mut *conn)
     .await?;
 
-    let order_items_cost: Decimal = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(oi.quantity::NUMERIC * COALESCE(pv.cost_price, p.cost_price, 0::NUMERIC)), 0::NUMERIC)
+    // A. Precompute recipe unit costs per product_variant_id using raw material unit conversion.
+    let recipe_rows: Vec<(i64, Decimal, String, String, Decimal)> = sqlx::query_as(
+        "SELECT r.product_variant_id,
+                r.quantity_required,
+                r.unit,
+                m.unit AS material_unit,
+                m.cost_per_unit
+         FROM variant_stock_recipes r
+         JOIN inventory_materials m ON m.id = r.material_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut recipe_cost_by_variant: HashMap<i64, Decimal> = HashMap::new();
+    for (variant_id, qty_req, req_unit, mat_unit, cost_per_unit) in recipe_rows {
+        if cost_per_unit <= Decimal::ZERO || qty_req <= Decimal::ZERO {
+            continue;
+        }
+        let converted = convert_unit_quantity(qty_req, &req_unit, &mat_unit).unwrap_or(qty_req);
+        *recipe_cost_by_variant.entry(variant_id).or_insert(Decimal::ZERO) +=
+            converted * cost_per_unit;
+    }
+
+    // B. Attribute completed order items COGS by date, branch, order type, and product display name.
+    #[derive(FromRow)]
+    struct ItemCostRow {
+        inv_date: NaiveDate,
+        branch_id: i64,
+        order_type: String,
+        prod_name: String,
+        variant_size: Option<String>,
+        product_variant_id: Option<i64>,
+        quantity: Decimal,
+        pv_cost: Option<Decimal>,
+        p_cost: Option<Decimal>,
+        inv_cost: Option<Decimal>,
+        ded_qty: Decimal,
+        ded_unit: String,
+        inv_unit: String,
+    }
+
+    let item_cost_rows: Vec<ItemCostRow> = sqlx::query_as(
+        "SELECT (i.created_at AT TIME ZONE 'UTC')::DATE AS inv_date,
+                i.branch_id,
+                COALESCE(o.order_type, 'dine_in') AS order_type,
+                COALESCE(p.name, '') AS prod_name,
+                pv.size AS variant_size,
+                oi.product_variant_id,
+                oi.quantity::NUMERIC AS quantity,
+                pv.cost_price AS pv_cost,
+                p.cost_price AS p_cost,
+                inv.cost_per_unit AS inv_cost,
+                COALESCE(pv.stock_deduction_qty, 1::NUMERIC) AS ded_qty,
+                COALESCE(pv.stock_deduction_unit, 'piece') AS ded_unit,
+                COALESCE(inv.unit, 'piece') AS inv_unit
          FROM invoices i
          JOIN order_items oi ON oi.order_id = i.order_id
+         LEFT JOIN orders o ON o.id = i.order_id
          LEFT JOIN product_variants pv ON pv.id = oi.product_variant_id
          LEFT JOIN products p ON p.id = oi.product_id
+         LEFT JOIN inventory inv
+           ON inv.product_variant_id = oi.product_variant_id
+          AND inv.branch_id = i.branch_id
          WHERE i.status = 'completed'
            AND i.deleted_at IS NULL
            AND i.created_at >= $1
@@ -2675,27 +2852,252 @@ pub async fn get_financial_report(
     .bind(start_dt)
     .bind(end_exclusive)
     .bind(branch_id)
-    .fetch_one(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
 
-    let manual_cost: Decimal = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(mic.total_cost), 0::NUMERIC)
+    let mut items_cogs = Decimal::ZERO;
+    let mut daily_cost_map: HashMap<NaiveDate, Decimal> = HashMap::new();
+    let mut branch_cost_map: HashMap<i64, Decimal> = HashMap::new();
+    let mut order_type_cost_map: HashMap<String, Decimal> = HashMap::new();
+    let mut product_cost_map: HashMap<String, Decimal> = HashMap::new();
+
+    for row in item_cost_rows {
+        let recipe_unit_cost = row
+            .product_variant_id
+            .and_then(|vid| recipe_cost_by_variant.get(&vid).copied())
+            .filter(|c| *c > Decimal::ZERO);
+        let unit_cost = if let Some(rc) = recipe_unit_cost {
+            rc
+        } else if let Some(c) = row.pv_cost.filter(|c| *c > Decimal::ZERO) {
+            c
+        } else if let Some(c) = row.p_cost.filter(|c| *c > Decimal::ZERO) {
+            c
+        } else if let Some(c) = row.inv_cost.filter(|c| *c > Decimal::ZERO) {
+            let ded = convert_unit_quantity(row.ded_qty, &row.ded_unit, &row.inv_unit)
+                .unwrap_or(row.ded_qty);
+            c * ded
+        } else {
+            Decimal::ZERO
+        };
+
+        let line_cost = row.quantity * unit_cost;
+        items_cogs += line_cost;
+        *daily_cost_map.entry(row.inv_date).or_insert(Decimal::ZERO) += line_cost;
+        *branch_cost_map.entry(row.branch_id).or_insert(Decimal::ZERO) += line_cost;
+        *order_type_cost_map
+            .entry(row.order_type)
+            .or_insert(Decimal::ZERO) += line_cost;
+
+        let display_name = match row.variant_size.as_deref() {
+            Some(sz) if !sz.is_empty() && sz != "قياسي" => format!("{} ({sz})", row.prod_name),
+            _ => row.prod_name,
+        };
+        if !display_name.is_empty() {
+            *product_cost_map.entry(display_name).or_insert(Decimal::ZERO) += line_cost;
+        }
+    }
+
+    // C. Modifiers / Add-ons revenue & raw material COGS.
+    #[derive(FromRow)]
+    struct ModCostRow {
+        inv_date: NaiveDate,
+        branch_id: i64,
+        order_type: String,
+        group_name: String,
+        modifier_name: String,
+        item_qty: Decimal,
+        mod_price: Decimal,
+        deduct_qty: Decimal,
+        deduct_unit: String,
+        mat_unit: Option<String>,
+        mat_cost: Option<Decimal>,
+    }
+
+    let mod_rows: Vec<ModCostRow> = sqlx::query_as(
+        "SELECT (i.created_at AT TIME ZONE 'UTC')::DATE AS inv_date,
+                i.branch_id,
+                COALESCE(o.order_type, 'dine_in') AS order_type,
+                oim.group_name,
+                oim.modifier_name,
+                oi.quantity::NUMERIC AS item_qty,
+                oim.price AS mod_price,
+                oim.deduct_quantity::NUMERIC AS deduct_qty,
+                oim.deduct_unit,
+                m.unit AS mat_unit,
+                m.cost_per_unit AS mat_cost
+         FROM order_item_modifiers oim
+         JOIN order_items oi ON oi.id = oim.order_item_id
+         JOIN invoices i ON i.order_id = oi.order_id
+         LEFT JOIN orders o ON o.id = i.order_id
+         LEFT JOIN inventory_materials m ON m.id = oim.material_id
+         WHERE i.status = 'completed'
+           AND i.deleted_at IS NULL
+           AND i.created_at >= $1
+           AND i.created_at < $2
+           AND ($3::BIGINT IS NULL OR i.branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut modifiers_revenue = Decimal::ZERO;
+    let mut modifiers_cogs = Decimal::ZERO;
+    let mut mod_agg: HashMap<(String, String), (Decimal, Decimal, Decimal)> = HashMap::new();
+
+    for mr in mod_rows {
+        let rev = mr.item_qty * mr.mod_price;
+        let cost = match (mr.mat_cost, mr.mat_unit.as_deref()) {
+            (Some(c), Some(mu)) if c > Decimal::ZERO && mr.deduct_qty > Decimal::ZERO => {
+                let total_ded = mr.item_qty * mr.deduct_qty;
+                let conv = convert_unit_quantity(total_ded, &mr.deduct_unit, mu)
+                    .unwrap_or(total_ded);
+                conv * c
+            }
+            _ => Decimal::ZERO,
+        };
+        modifiers_revenue += rev;
+        modifiers_cogs += cost;
+        *daily_cost_map.entry(mr.inv_date).or_insert(Decimal::ZERO) += cost;
+        *branch_cost_map.entry(mr.branch_id).or_insert(Decimal::ZERO) += cost;
+        *order_type_cost_map
+            .entry(mr.order_type)
+            .or_insert(Decimal::ZERO) += cost;
+        let entry = mod_agg
+            .entry((mr.modifier_name, mr.group_name))
+            .or_insert((Decimal::ZERO, Decimal::ZERO, Decimal::ZERO));
+        entry.0 += mr.item_qty;
+        entry.1 += rev;
+        entry.2 += cost;
+    }
+
+    let mut top_modifiers: Vec<ModifierReportRow> = mod_agg
+        .into_iter()
+        .map(
+            |((modifier_name, group_name), (times_selected, revenue, estimated_cost))| {
+                ModifierReportRow {
+                    modifier_name,
+                    group_name,
+                    times_selected: times_selected.round_dp(3),
+                    revenue: revenue.round_dp(2),
+                    estimated_cost: estimated_cost.round_dp(2),
+                }
+            },
+        )
+        .collect();
+    top_modifiers.sort_by(|a, b| {
+        b.revenue
+            .cmp(&a.revenue)
+            .then_with(|| b.times_selected.cmp(&a.times_selected))
+    });
+    top_modifiers.truncate(15);
+
+    // D. Manual invoice costs attributed by date, branch, and order type.
+    let manual_rows: Vec<(NaiveDate, i64, String, Decimal)> = sqlx::query_as(
+        "SELECT (i.created_at AT TIME ZONE 'UTC')::DATE AS inv_date,
+                i.branch_id,
+                COALESCE(o.order_type, 'manual') AS order_type,
+                COALESCE(SUM(mic.total_cost), 0::NUMERIC) AS total_cost
          FROM manual_invoice_costs mic
          JOIN invoices i ON i.id = mic.invoice_id
+         LEFT JOIN orders o ON o.id = i.order_id
          WHERE i.status = 'completed'
            AND i.deleted_at IS NULL
            AND i.created_at >= $1
            AND i.created_at < $2
-           AND ($3::BIGINT IS NULL OR i.branch_id = $3)",
+           AND ($3::BIGINT IS NULL OR i.branch_id = $3)
+         GROUP BY (i.created_at AT TIME ZONE 'UTC')::DATE, i.branch_id, COALESCE(o.order_type, 'manual')",
     )
     .bind(start_dt)
     .bind(end_exclusive)
     .bind(branch_id)
-    .fetch_one(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
 
-    let cancelled_orders_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)
+    let mut manual_costs = Decimal::ZERO;
+    for (dt, bid, otype, mc) in manual_rows {
+        manual_costs += mc;
+        *daily_cost_map.entry(dt).or_insert(Decimal::ZERO) += mc;
+        *branch_cost_map.entry(bid).or_insert(Decimal::ZERO) += mc;
+        *order_type_cost_map.entry(otype).or_insert(Decimal::ZERO) += mc;
+    }
+
+    // E. Waste & Restock costs from direct inventory and raw materials.
+    let mut waste_cost = Decimal::ZERO;
+    let mut period_restock_cost = Decimal::ZERO;
+    let mut daily_waste_map: HashMap<NaiveDate, Decimal> = HashMap::new();
+    let mut branch_waste_map: HashMap<i64, Decimal> = HashMap::new();
+
+    let inv_hist_rows: Vec<(NaiveDate, i64, String, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT (ih.created_at AT TIME ZONE 'UTC')::DATE AS h_date,
+                ih.branch_id,
+                ih.type,
+                ABS(ih.change_amount::NUMERIC) AS qty,
+                COALESCE(inv.cost_per_unit, pv.cost_price, p.cost_price, 0::NUMERIC) AS unit_cost
+         FROM inventory_history ih
+         LEFT JOIN inventory inv ON inv.id = ih.inventory_id
+         LEFT JOIN product_variants pv ON pv.id = ih.product_variant_id
+         LEFT JOIN products p ON p.id = pv.product_id
+         WHERE ih.type IN ('waste', 'add')
+           AND ih.created_at >= $1
+           AND ih.created_at < $2
+           AND ($3::BIGINT IS NULL OR ih.branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    for (dt, bid, htype, qty, ucost) in inv_hist_rows {
+        let amt = qty * ucost;
+        if htype == "waste" {
+            waste_cost += amt;
+            *daily_waste_map.entry(dt).or_insert(Decimal::ZERO) += amt;
+            *branch_waste_map.entry(bid).or_insert(Decimal::ZERO) += amt;
+        } else {
+            period_restock_cost += amt;
+        }
+    }
+
+    let mat_hist_rows: Vec<(NaiveDate, i64, String, Decimal, String, String, Decimal)> =
+        sqlx::query_as(
+            "SELECT (msh.created_at AT TIME ZONE 'UTC')::DATE AS h_date,
+                    msh.branch_id,
+                    msh.type,
+                    ABS(msh.change_amount::NUMERIC) AS qty,
+                    msh.unit,
+                    m.unit AS mat_unit,
+                    m.cost_per_unit
+             FROM material_stock_history msh
+             JOIN inventory_materials m ON m.id = msh.material_id
+             WHERE msh.type IN ('waste', 'add')
+               AND msh.created_at >= $1
+               AND msh.created_at < $2
+               AND ($3::BIGINT IS NULL OR msh.branch_id = $3)",
+        )
+        .bind(start_dt)
+        .bind(end_exclusive)
+        .bind(branch_id)
+        .fetch_all(&mut *conn)
+        .await?;
+
+    for (dt, bid, htype, qty, unit, mat_unit, ucost) in mat_hist_rows {
+        let conv = convert_unit_quantity(qty, &unit, &mat_unit).unwrap_or(qty);
+        let amt = conv * ucost;
+        if htype == "waste" {
+            waste_cost += amt;
+            *daily_waste_map.entry(dt).or_insert(Decimal::ZERO) += amt;
+            *branch_waste_map.entry(bid).or_insert(Decimal::ZERO) += amt;
+        } else {
+            period_restock_cost += amt;
+        }
+    }
+
+    // F. Cancelled orders, cancelled invoices, and unpaid active orders.
+    let (cancelled_orders_count, cancelled_orders_amount): (i64, Decimal) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(amount), 0::NUMERIC)
          FROM orders
          WHERE status = 'cancelled'
            AND deleted_at IS NULL
@@ -2709,10 +3111,87 @@ pub async fn get_financial_report(
     .fetch_one(&mut *conn)
     .await?;
 
-    let estimated_cost = (order_items_cost + manual_cost).round_dp(2);
+    let cancelled_daily_rows: Vec<(NaiveDate, i64)> = sqlx::query_as(
+        "SELECT (created_at AT TIME ZONE 'UTC')::DATE AS c_date, COUNT(*)
+         FROM orders
+         WHERE status = 'cancelled'
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)
+         GROUP BY (created_at AT TIME ZONE 'UTC')::DATE",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let cancelled_daily_map: HashMap<NaiveDate, i64> = cancelled_daily_rows.into_iter().collect();
+
+    let cancelled_branch_rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT branch_id, COUNT(*)
+         FROM orders
+         WHERE status = 'cancelled'
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)
+         GROUP BY branch_id",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let cancelled_branch_map: HashMap<i64, i64> = cancelled_branch_rows.into_iter().collect();
+
+    let (cancelled_invoices_count, cancelled_invoices_amount): (i64, Decimal) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(final_amount), 0::NUMERIC)
+         FROM invoices
+         WHERE status = 'cancelled'
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let (unpaid_orders_count, unpaid_orders_amount): (i64, Decimal) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(amount), 0::NUMERIC)
+         FROM orders
+         WHERE payment_status = 'unpaid'
+           AND status NOT IN ('cancelled', 'completed')
+           AND deleted_at IS NULL
+           AND created_at >= $1
+           AND created_at < $2
+           AND ($3::BIGINT IS NULL OR branch_id = $3)",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let items_cogs = items_cogs.round_dp(2);
+    let modifiers_cogs = modifiers_cogs.round_dp(2);
+    let manual_costs = manual_costs.round_dp(2);
+    let waste_cost = waste_cost.round_dp(2);
+    let period_restock_cost = period_restock_cost.round_dp(2);
+    let modifiers_revenue = modifiers_revenue.round_dp(2);
+    let estimated_cost = (items_cogs + modifiers_cogs + manual_costs).round_dp(2);
     let estimated_profit = (net_sales - estimated_cost).round_dp(2);
     let profit_margin_pct = if net_sales > Decimal::ZERO {
         ((estimated_profit * Decimal::from(100)) / net_sales).round_dp(1)
+    } else {
+        Decimal::ZERO
+    };
+    let net_profit_after_waste = (estimated_profit - waste_cost).round_dp(2);
+    let net_margin_after_waste_pct = if net_sales > Decimal::ZERO {
+        ((net_profit_after_waste * Decimal::from(100)) / net_sales).round_dp(1)
     } else {
         Decimal::ZERO
     };
@@ -2722,6 +3201,7 @@ pub async fn get_financial_report(
         Decimal::ZERO
     };
 
+    // G. Payment breakdown & Order type breakdown.
     let payment_breakdown = sqlx::query_as::<_, PaymentBreakdownRow>(
         "SELECT payment_method,
                 COUNT(*) AS invoices_count,
@@ -2741,12 +3221,73 @@ pub async fn get_financial_report(
     .fetch_all(&mut *conn)
     .await?;
 
-    let daily_series = sqlx::query_as::<_, FinancialDailyRow>(
+    let order_type_raw: Vec<(String, i64, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT COALESCE(o.order_type, 'manual') AS order_type,
+                COUNT(*) AS invoices_count,
+                COALESCE(SUM(i.amount), 0::NUMERIC) AS gross_sales,
+                COALESCE(SUM(i.final_amount), 0::NUMERIC) AS net_sales
+         FROM invoices i
+         LEFT JOIN orders o ON o.id = i.order_id
+         WHERE i.status = 'completed'
+           AND i.deleted_at IS NULL
+           AND i.created_at >= $1
+           AND i.created_at < $2
+           AND ($3::BIGINT IS NULL OR i.branch_id = $3)
+         GROUP BY COALESCE(o.order_type, 'manual')
+         ORDER BY net_sales DESC",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let order_type_breakdown: Vec<OrderTypeReportRow> = order_type_raw
+        .into_iter()
+        .map(|(order_type, count, gross, net)| {
+            let cost = order_type_cost_map
+                .get(&order_type)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .round_dp(2);
+            let profit = (net - cost).round_dp(2);
+            let share = if net_sales > Decimal::ZERO {
+                ((net * Decimal::from(100)) / net_sales).round_dp(1)
+            } else {
+                Decimal::ZERO
+            };
+            OrderTypeReportRow {
+                order_type,
+                invoices_count: count,
+                gross_sales: gross,
+                net_sales: net,
+                estimated_cost: cost,
+                estimated_profit: profit,
+                share_percent: share,
+            }
+        })
+        .collect();
+
+    // H. Daily P&L series.
+    #[derive(FromRow)]
+    struct DailyRawRow {
+        date: NaiveDate,
+        invoices_count: i64,
+        gross_sales: Decimal,
+        net_sales: Decimal,
+        discounts: Decimal,
+        tax_amount: Decimal,
+        service_charge: Decimal,
+    }
+
+    let daily_raw = sqlx::query_as::<_, DailyRawRow>(
         "SELECT (created_at AT TIME ZONE 'UTC')::DATE AS date,
                 COUNT(*) AS invoices_count,
+                COALESCE(SUM(amount), 0::NUMERIC) AS gross_sales,
                 COALESCE(SUM(final_amount), 0::NUMERIC) AS net_sales,
                 COALESCE(SUM(discount), 0::NUMERIC) AS discounts,
-                COALESCE(SUM(tax_amount), 0::NUMERIC) AS tax_amount
+                COALESCE(SUM(tax_amount), 0::NUMERIC) AS tax_amount,
+                COALESCE(SUM(service_charge), 0::NUMERIC) AS service_charge
          FROM invoices
          WHERE status = 'completed'
            AND deleted_at IS NULL
@@ -2762,6 +3303,44 @@ pub async fn get_financial_report(
     .fetch_all(&mut *conn)
     .await?;
 
+    let daily_series: Vec<FinancialDailyRow> = daily_raw
+        .into_iter()
+        .map(|d| {
+            let cost = daily_cost_map
+                .get(&d.date)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .round_dp(2);
+            let waste = daily_waste_map
+                .get(&d.date)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .round_dp(2);
+            let profit = (d.net_sales - cost).round_dp(2);
+            let margin = if d.net_sales > Decimal::ZERO {
+                ((profit * Decimal::from(100)) / d.net_sales).round_dp(1)
+            } else {
+                Decimal::ZERO
+            };
+            let cancelled = cancelled_daily_map.get(&d.date).copied().unwrap_or(0);
+            FinancialDailyRow {
+                date: d.date,
+                invoices_count: d.invoices_count,
+                gross_sales: d.gross_sales,
+                discounts: d.discounts,
+                tax_amount: d.tax_amount,
+                service_charge: d.service_charge,
+                net_sales: d.net_sales,
+                estimated_cost: cost,
+                waste_cost: waste,
+                estimated_profit: profit,
+                profit_margin_pct: margin,
+                cancelled_orders_count: cancelled,
+            }
+        })
+        .collect();
+
+    // I. Branch performance & branch financial P&L.
     let branch_perf_raw = sqlx::query_as::<_, BranchPerfRawRow>(
         "SELECT b.id AS branch_id,
                 b.name AS branch_name,
@@ -2794,7 +3373,89 @@ pub async fn get_financial_report(
     .fetch_all(&mut *conn)
     .await?;
 
-    let top_products = sqlx::query_as::<_, TopProductReportRow>(
+    let branch_fin_raw: Vec<(i64, String, i64, Decimal, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT b.id AS branch_id,
+                b.name AS branch_name,
+                COUNT(i.id) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= $1
+                    AND i.created_at < $2
+                ) AS invoices_count,
+                COALESCE(SUM(i.amount) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= $1
+                    AND i.created_at < $2
+                ), 0::NUMERIC) AS gross_sales,
+                COALESCE(SUM(i.discount) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= $1
+                    AND i.created_at < $2
+                ), 0::NUMERIC) AS discounts,
+                COALESCE(SUM(i.final_amount) FILTER (
+                  WHERE i.status = 'completed'
+                    AND i.deleted_at IS NULL
+                    AND i.created_at >= $1
+                    AND i.created_at < $2
+                ), 0::NUMERIC) AS net_sales
+         FROM branches b
+         LEFT JOIN invoices i ON i.branch_id = b.id
+         WHERE ($3::BIGINT IS NULL OR b.id = $3)
+         GROUP BY b.id, b.name
+         ORDER BY net_sales DESC, b.id ASC",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let branch_financials: Vec<BranchFinancialRow> = branch_fin_raw
+        .into_iter()
+        .map(|(bid, bname, inv_cnt, gross, disc, net)| {
+            let cost = branch_cost_map
+                .get(&bid)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .round_dp(2);
+            let waste = branch_waste_map
+                .get(&bid)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .round_dp(2);
+            let profit = (net - cost).round_dp(2);
+            let margin = if net > Decimal::ZERO {
+                ((profit * Decimal::from(100)) / net).round_dp(1)
+            } else {
+                Decimal::ZERO
+            };
+            let share = if net_sales > Decimal::ZERO {
+                ((net * Decimal::from(100)) / net_sales).round_dp(1)
+            } else {
+                Decimal::ZERO
+            };
+            let cancelled = cancelled_branch_map.get(&bid).copied().unwrap_or(0);
+            BranchFinancialRow {
+                branch_id: bid,
+                branch_name: bname,
+                invoices_count: inv_cnt,
+                gross_sales: gross,
+                discounts: disc,
+                net_sales: net,
+                estimated_cost: cost,
+                waste_cost: waste,
+                estimated_profit: profit,
+                profit_margin_pct: margin,
+                cancelled_orders_count: cancelled,
+                share_percent: share,
+            }
+        })
+        .collect();
+
+    // J. Top products with COGS & Profit margin.
+    let top_prod_raw: Vec<(String, Decimal, Decimal)> = sqlx::query_as(
         "SELECT ii.product_name,
                 COALESCE(SUM(ii.quantity), 0::NUMERIC) AS units_sold,
                 COALESCE(SUM(ii.total), 0::NUMERIC) AS revenue
@@ -2807,7 +3468,7 @@ pub async fn get_financial_report(
            AND ($3::BIGINT IS NULL OR i.branch_id = $3)
          GROUP BY ii.product_name
          ORDER BY revenue DESC, units_sold DESC
-         LIMIT 15",
+         LIMIT 20",
     )
     .bind(start_dt)
     .bind(end_exclusive)
@@ -2815,12 +3476,43 @@ pub async fn get_financial_report(
     .fetch_all(&mut *conn)
     .await?;
 
+    let top_products: Vec<TopProductReportRow> = top_prod_raw
+        .into_iter()
+        .map(|(product_name, units_sold, revenue)| {
+            let cost = product_cost_map
+                .get(&product_name)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .round_dp(2);
+            let profit = (revenue - cost).round_dp(2);
+            let margin = if revenue > Decimal::ZERO {
+                ((profit * Decimal::from(100)) / revenue).round_dp(1)
+            } else {
+                Decimal::ZERO
+            };
+            TopProductReportRow {
+                product_name,
+                units_sold,
+                revenue,
+                estimated_cost: cost,
+                estimated_profit: profit,
+                profit_margin_pct: margin,
+            }
+        })
+        .collect();
+
+    // K. Staff performance with discounts & average invoice.
     let staff_performance = sqlx::query_as::<_, StaffReportRow>(
         "SELECT u.id AS user_id,
                 u.name AS user_name,
                 u.role,
                 COUNT(i.id) AS invoices_count,
-                COALESCE(SUM(i.final_amount), 0::NUMERIC) AS total_sales
+                COALESCE(SUM(i.final_amount), 0::NUMERIC) AS total_sales,
+                COALESCE(SUM(i.discount), 0::NUMERIC) AS total_discounts,
+                CASE WHEN COUNT(i.id) > 0
+                  THEN ROUND(SUM(i.final_amount) / COUNT(i.id), 2)
+                  ELSE 0::NUMERIC
+                END AS average_invoice
          FROM invoices i
          JOIN users u ON u.id = i.cashier_id
          WHERE i.status = 'completed'
@@ -2830,13 +3522,201 @@ pub async fn get_financial_report(
            AND ($3::BIGINT IS NULL OR i.branch_id = $3)
          GROUP BY u.id, u.name, u.role
          ORDER BY total_sales DESC
-         LIMIT 15",
+         LIMIT 20",
     )
     .bind(start_dt)
     .bind(end_exclusive)
     .bind(branch_id)
     .fetch_all(&mut *conn)
     .await?;
+
+    // L. Delivery drivers performance (paid vs unpaid COD).
+    let delivery_drivers = sqlx::query_as::<_, DriverReportRow>(
+        "SELECT BTRIM(o.driver_name) AS driver_name,
+                COUNT(*) AS orders_count,
+                COUNT(*) FILTER (WHERE o.payment_status = 'paid') AS paid_orders_count,
+                COUNT(*) FILTER (WHERE o.payment_status <> 'paid') AS unpaid_orders_count,
+                COALESCE(SUM(o.amount) FILTER (WHERE o.payment_status = 'paid'), 0::NUMERIC)
+                  AS paid_total,
+                COALESCE(SUM(o.amount) FILTER (WHERE o.payment_status <> 'paid'), 0::NUMERIC)
+                  AS unpaid_total,
+                COALESCE(SUM(o.amount), 0::NUMERIC) AS total_sales
+         FROM orders o
+         WHERE o.order_type = 'delivery'
+           AND o.deleted_at IS NULL
+           AND o.status <> 'cancelled'
+           AND o.driver_name IS NOT NULL
+           AND BTRIM(o.driver_name) <> ''
+           AND o.created_at >= $1
+           AND o.created_at < $2
+           AND ($3::BIGINT IS NULL OR o.branch_id = $3)
+         GROUP BY BTRIM(o.driver_name)
+         ORDER BY total_sales DESC
+         LIMIT 25",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    // M. Shifts summary in period.
+    #[derive(FromRow)]
+    struct ShiftRawRow {
+        shift_id: i64,
+        branch_id: i64,
+        branch_name: String,
+        cashier_name: String,
+        status: String,
+        opened_at: DateTime<Utc>,
+        closed_at: Option<DateTime<Utc>>,
+        opening_cash: Decimal,
+        expected_cash: Decimal,
+        closing_cash: Option<Decimal>,
+        cash_variance: Decimal,
+        invoices_count: i64,
+        net_sales: Decimal,
+    }
+
+    let shifts_raw: Vec<ShiftRawRow> = sqlx::query_as(
+        "SELECT cs.id AS shift_id,
+                cs.branch_id,
+                b.name AS branch_name,
+                u.name AS cashier_name,
+                cs.status,
+                cs.opened_at,
+                cs.closed_at,
+                cs.opening_cash,
+                cs.expected_cash,
+                cs.closing_cash,
+                cs.cash_variance,
+                COALESCE(inv.cnt, 0) AS invoices_count,
+                COALESCE(inv.sales, 0::NUMERIC) AS net_sales
+         FROM cashier_shifts cs
+         JOIN branches b ON b.id = cs.branch_id
+         JOIN users u ON u.id = cs.cashier_id
+         LEFT JOIN (
+           SELECT shift_id,
+                  COUNT(*) AS cnt,
+                  COALESCE(SUM(final_amount), 0::NUMERIC) AS sales
+           FROM invoices
+           WHERE status = 'completed'
+             AND deleted_at IS NULL
+             AND shift_id IS NOT NULL
+           GROUP BY shift_id
+         ) inv ON inv.shift_id = cs.id
+         WHERE cs.opened_at >= $1
+           AND cs.opened_at < $2
+           AND ($3::BIGINT IS NULL OR cs.branch_id = $3)
+         ORDER BY cs.opened_at DESC",
+    )
+    .bind(start_dt)
+    .bind(end_exclusive)
+    .bind(branch_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut total_shifts = 0_i64;
+    let mut open_shifts = 0_i64;
+    let mut closed_shifts = 0_i64;
+    let mut total_opening_cash = Decimal::ZERO;
+    let mut total_expected_cash = Decimal::ZERO;
+    let mut total_closing_cash = Decimal::ZERO;
+    let mut total_cash_variance = Decimal::ZERO;
+    let mut shift_rows = Vec::with_capacity(shifts_raw.len().min(50));
+
+    for sr in shifts_raw {
+        total_shifts += 1;
+        if sr.status == "open" {
+            open_shifts += 1;
+        } else {
+            closed_shifts += 1;
+        }
+        total_opening_cash += sr.opening_cash;
+        total_expected_cash += sr.expected_cash;
+        total_closing_cash += sr.closing_cash.unwrap_or(Decimal::ZERO);
+        total_cash_variance += sr.cash_variance;
+        if shift_rows.len() < 50 {
+            shift_rows.push(ShiftPeriodRow {
+                shift_id: sr.shift_id,
+                branch_id: sr.branch_id,
+                branch_name: sr.branch_name,
+                cashier_name: sr.cashier_name,
+                status: sr.status,
+                opened_at: sr.opened_at,
+                closed_at: sr.closed_at,
+                opening_cash: sr.opening_cash,
+                expected_cash: sr.expected_cash,
+                closing_cash: sr.closing_cash,
+                cash_variance: sr.cash_variance,
+                invoices_count: sr.invoices_count,
+                net_sales: sr.net_sales,
+            });
+        }
+    }
+
+    let shifts_summary = ShiftsPeriodSummary {
+        total_shifts,
+        open_shifts,
+        closed_shifts,
+        total_opening_cash: total_opening_cash.round_dp(2),
+        total_expected_cash: total_expected_cash.round_dp(2),
+        total_closing_cash: total_closing_cash.round_dp(2),
+        total_cash_variance: total_cash_variance.round_dp(2),
+        shifts: shift_rows,
+    };
+
+    // N. Current inventory valuation & stock alert counts.
+    let (direct_stock_value, low_stock_products, out_of_stock_products): (Decimal, i64, i64) =
+        sqlx::query_as(
+            "SELECT COALESCE(SUM(
+                      GREATEST(inv.quantity, 0::NUMERIC)
+                        * COALESCE(inv.cost_per_unit, pv.cost_price, p.cost_price, 0::NUMERIC)
+                    ), 0::NUMERIC),
+                    COUNT(*) FILTER (
+                      WHERE inv.quantity > 0 AND inv.quantity <= inv.min_stock_level
+                    ),
+                    COUNT(*) FILTER (WHERE inv.quantity <= 0)
+             FROM inventory inv
+             JOIN product_variants pv ON pv.id = inv.product_variant_id
+             JOIN products p ON p.id = pv.product_id
+             WHERE p.track_inventory = TRUE
+               AND ($1::BIGINT IS NULL OR inv.branch_id = $1)",
+        )
+        .bind(branch_id)
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let (materials_stock_value, low_stock_materials, out_of_stock_materials): (Decimal, i64, i64) =
+        sqlx::query_as(
+            "SELECT COALESCE(SUM(GREATEST(bms.quantity, 0::NUMERIC) * m.cost_per_unit), 0::NUMERIC),
+                    COUNT(*) FILTER (
+                      WHERE bms.quantity > 0
+                        AND bms.quantity <= COALESCE(bms.min_stock_level, m.min_stock_level)
+                    ),
+                    COUNT(*) FILTER (WHERE bms.quantity <= 0)
+             FROM branch_material_stock bms
+             JOIN inventory_materials m ON m.id = bms.material_id
+             WHERE m.is_active = TRUE
+               AND ($1::BIGINT IS NULL OR bms.branch_id = $1)",
+        )
+        .bind(branch_id)
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let direct_stock_value = direct_stock_value.round_dp(2);
+    let materials_stock_value = materials_stock_value.round_dp(2);
+    let inventory_summary = InventoryFinancialSummary {
+        direct_stock_value,
+        materials_stock_value,
+        total_stock_value: (direct_stock_value + materials_stock_value).round_dp(2),
+        low_stock_products,
+        out_of_stock_products,
+        low_stock_materials,
+        out_of_stock_materials,
+        period_waste_cost: waste_cost,
+        period_restock_cost,
+    };
 
     Ok(FinancialReport {
         start_date,
@@ -2849,17 +3729,35 @@ pub async fn get_financial_report(
         total_tax,
         total_service_charge,
         net_sales,
+        items_cogs,
+        modifiers_cogs,
+        manual_costs,
         estimated_cost,
         estimated_profit,
         profit_margin_pct,
+        waste_cost,
+        net_profit_after_waste,
+        net_margin_after_waste_pct,
+        modifiers_revenue,
         invoices_count,
         cancelled_orders_count,
+        cancelled_orders_amount,
+        cancelled_invoices_count,
+        cancelled_invoices_amount,
+        unpaid_orders_count,
+        unpaid_orders_amount,
         average_invoice,
         payment_breakdown,
+        order_type_breakdown,
         daily_series,
         branch_breakdown: attach_share_percent(branch_perf_raw),
+        branch_financials,
         top_products,
+        top_modifiers,
         staff_performance,
+        delivery_drivers,
+        shifts_summary,
+        inventory_summary,
     })
 }
 
