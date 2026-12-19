@@ -262,6 +262,16 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     assert_eq!(single_res.status(), StatusCode::CREATED);
     let single_res_id = body_json(single_res).await["id"].as_i64().unwrap();
 
+    let cancel_single = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/floor/reservations/{single_res_id}/status"),
+        &cashier_token,
+        Some(json!({ "branch_id": bid, "status": "cancelled" })),
+    )
+    .await;
+    assert_eq!(cancel_single.status(), StatusCode::OK);
+
     let merge_res = api_call(
         &state,
         "POST",
@@ -269,7 +279,7 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
         &cashier_token,
         Some(json!({
             "branch_id": bid,
-            "table_ids": [tbl_2],
+            "table_ids": [tbl_1, tbl_2],
             "customer_name": "Merged Guest",
             "reservation_datetime": (Utc::now() + Duration::hours(5)).to_rfc3339(),
             "persons": 6
@@ -278,9 +288,8 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     .await;
     assert_eq!(merge_res.status(), StatusCode::CREATED);
     let merge_arr = body_json(merge_res).await;
-    let merge_res_id = merge_arr[0]["id"].as_i64().unwrap();
-
-    for rid in [single_res_id, merge_res_id] {
+    for row in merge_arr.as_array().unwrap() {
+        let rid = row["id"].as_i64().unwrap();
         let cancel_resp = api_call(
             &state,
             "POST",
