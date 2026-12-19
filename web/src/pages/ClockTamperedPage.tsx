@@ -24,7 +24,11 @@ export function ClockTamperedPage() {
           <BrandMark size={34} />
           <div>
             <div className="ids-wordmark">
-              injezly<b>.</b> cafe
+              {lang === 'ar' ? (
+                <>إنجزلي<b>.</b> كافيه</>
+              ) : (
+                <>injezly<b>.</b> cafe</>
+              )}
             </div>
             <div className="ids-eyebrow">{t('قفل الساعة الرتيبة', 'MONOTONIC CLOCK GUARD')}</div>
           </div>
@@ -73,7 +77,7 @@ export function ClockTamperedPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية السجلات المالية والفواتير', 'Invoice & Ledger Clock Integrity')}</span>
-            <span className="ids-num">v0.2.0-beta.25</span>
+            <span className="ids-num">v0.2.0-beta.26</span>
           </footer>
         </section>
       </main>

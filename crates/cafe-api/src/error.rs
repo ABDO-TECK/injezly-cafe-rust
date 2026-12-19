@@ -5,6 +5,13 @@ use cafe_db::pos_repo::PosRepoError;
 use serde::Serialize;
 use thiserror::Error;
 
+#[derive(Debug, Clone)]
+pub struct TechnicalErrorDetail {
+    pub source: &'static str,
+    pub code: &'static str,
+    pub detail: String,
+}
+
 #[derive(Debug, Error)]
 pub enum ApiError {
     #[error("system clock rollback detected")]
@@ -25,6 +32,11 @@ pub enum ApiError {
     TooManyRequests(String),
     #[error("database not configured or unavailable")]
     DatabaseUnavailable,
+    #[error("database error: {detail}")]
+    Database {
+        user_message: String,
+        detail: String,
+    },
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -37,6 +49,7 @@ struct ErrorBody {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let mut tech_detail: Option<TechnicalErrorDetail> = None;
         let (status, code, message) = match self {
             Self::ClockTampered => (
                 StatusCode::BAD_REQUEST,
@@ -54,29 +67,66 @@ impl IntoResponse for ApiError {
             ),
             Self::Unprocessable(msg) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error", msg),
             Self::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", msg),
-            Self::DatabaseUnavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "database_unavailable",
-                "قاعدة البيانات غير متاحة حالياً.".to_string(),
-            ),
-            Self::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg),
+            Self::DatabaseUnavailable => {
+                tech_detail = Some(TechnicalErrorDetail {
+                    source: "database",
+                    code: "database_unavailable",
+                    detail: "Database pool is unavailable".to_string(),
+                });
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "database_unavailable",
+                    "قاعدة البيانات غير متاحة حالياً.".to_string(),
+                )
+            }
+            Self::Database {
+                user_message,
+                detail,
+            } => {
+                tech_detail = Some(TechnicalErrorDetail {
+                    source: "database",
+                    code: "database_error",
+                    detail,
+                });
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "database_error",
+                    user_message,
+                )
+            }
+            Self::Internal(msg) => {
+                tech_detail = Some(TechnicalErrorDetail {
+                    source: "backend",
+                    code: "internal_error",
+                    detail: msg.clone(),
+                });
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
+            }
         };
 
-        (
+        let mut resp = (
             status,
             Json(ErrorBody {
                 error: code,
                 message,
             }),
         )
-            .into_response()
+            .into_response();
+        if let Some(detail) = tech_detail {
+            resp.extensions_mut().insert(detail);
+        }
+        resp
     }
 }
 
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
-        tracing::error!("database error: {err}");
-        Self::Internal("خطأ في قاعدة البيانات".to_string())
+        let detail = err.to_string();
+        tracing::error!("database error: {detail}");
+        Self::Database {
+            user_message: "خطأ في قاعدة البيانات".to_string(),
+            detail,
+        }
     }
 }
 

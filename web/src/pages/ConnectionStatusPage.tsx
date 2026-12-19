@@ -380,36 +380,36 @@ export function ConnectionStatusPage() {
                       opacity: 0.9,
                     }}
                   >
-                    <div><strong>Stage:</strong> {diagnostics?.stage ?? phase}</div>
+                    <div><strong>{t('المرحلة:', 'Stage:')}</strong> {diagnostics?.stage ?? phase}</div>
                     <div>
-                      <strong>Listener:</strong>{' '}
+                      <strong>{t('الخادم:', 'Listener:')}</strong>{' '}
                       {diagnostics
                         ? diagnostics.server_listening
-                          ? `UP (${diagnostics.bind_address}${diagnostics.actual_port ? `:${diagnostics.actual_port}` : ''})`
-                          : `DOWN (${diagnostics.bind_address})`
+                          ? `${t('يعمل', 'UP')} (${diagnostics.bind_address}${diagnostics.actual_port ? `:${diagnostics.actual_port}` : ''})`
+                          : `${t('متوقف', 'DOWN')} (${diagnostics.bind_address})`
                         : health
-                          ? 'UP'
-                          : 'UNREACHABLE'}
+                          ? t('يعمل', 'UP')
+                          : t('غير متاح', 'UNREACHABLE')}
                     </div>
                     <div>
-                      <strong>Bridge:</strong>{' '}
+                      <strong>{t('الجسر الداخلي:', 'Bridge:')}</strong>{' '}
                       {diagnostics
                         ? diagnostics.ipc_bridge_ready
                           ? isIpcTransportActive()
-                            ? 'IPC Active'
-                            : 'Ready'
-                          : 'Not Ready'
-                        : 'N/A'}
+                            ? t('نشط', 'IPC Active')
+                            : t('جاهز', 'Ready')
+                          : t('غير جاهز', 'Not Ready')
+                        : '—'}
                     </div>
                     <div>
-                      <strong>Data:</strong>{' '}
+                      <strong>{t('البيانات:', 'Data:')}</strong>{' '}
                       {diagnostics
                         ? `${diagnostics.database_mode} (${diagnostics.database_source})`
-                        : health?.database_source ?? 'unknown'}
+                        : health?.database_source ?? t('غير معروف', 'unknown')}
                     </div>
                     {diagnostics?.data_dir && (
                       <div style={{ gridColumn: '1 / -1', wordBreak: 'break-all' }}>
-                        <strong>Data Dir:</strong> {diagnostics.data_dir}
+                        <strong>{t('مجلد البيانات:', 'Data Dir:')}</strong> {diagnostics.data_dir}
                       </div>
                     )}
                   </div>
@@ -432,8 +432,8 @@ export function ConnectionStatusPage() {
           </div>
 
           <footer className="ids-auth-footer">
-            <span>Injezly Cafe POS</span>
-            <span className="ids-num">v0.2.0-beta.25</span>
+            <span>{t('إنجزلي كافيه', 'Injezly Cafe POS')}</span>
+            <span className="ids-num">v0.2.0-beta.26</span>
           </footer>
         </section>
       </main>

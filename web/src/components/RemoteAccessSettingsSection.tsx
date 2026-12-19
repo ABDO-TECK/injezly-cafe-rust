@@ -221,7 +221,7 @@ export function RemoteAccessSettingsSection() {
     },
     {
       key: 'ip',
-      header: t('عنوان IP والجهاز', 'IP & Client'),
+      header: t('العنوان والجهاز', 'IP & Client'),
       render: (s) => (
         <div style={{ display: 'grid', gap: 2 }}>
           <span className="ids-mono" dir="ltr">
@@ -397,7 +397,7 @@ export function RemoteAccessSettingsSection() {
                 >
                   <img
                     src={qrSrc}
-                    alt={t('رمز QR للوصول عن بُعد', 'Remote Access QR Code')}
+                    alt={t('رمز المسح السريع للوصول عن بُعد', 'Remote Access QR Code')}
                     style={{ width: 148, height: 148, display: 'block' }}
                   />
                   <span style={{ color: '#111111', fontSize: 11, fontWeight: 600 }}>

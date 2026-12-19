@@ -270,7 +270,7 @@ export function UpdatesWorkspaceView() {
           <h1>{t('التحديثات وإدارة القنوات', 'System Updates & Channels')}</h1>
           <p>
             {t(
-              'يتم تحميل التعديلات المتغيرة فقط مع التحقق الرقمي SHA-256 ونقطة استعادة تلقائية.',
+              'يتم تحميل التعديلات المتغيرة فقط مع التحقق الأمني الرقمي ونقطة استعادة تلقائية.',
               'Downloads only binary delta patches or changed files with SHA-256 verification and automatic rollback protection.',
             )}
           </p>
@@ -556,7 +556,7 @@ export function UpdatesWorkspaceView() {
           >
             <div style={{ display: 'grid', gap: 10 }}>
               <Input
-                label={t('رقم الإصدار الهدف (اختياري عند رفع app-files.zip)', 'Target Version (optional for bundle zip)')}
+                label={t('رقم الإصدار الهدف (اختياري لملف التحديث الكامل)', 'Target Version (optional for bundle zip)')}
                 value={localTargetVer}
                 onChange={(e) => setLocalTargetVer(e.target.value)}
                 dir="ltr"
@@ -585,7 +585,7 @@ export function UpdatesWorkspaceView() {
                 />
                 {uploadingLocal
                   ? t('جاري التحقق من الحزمة وتجهيز الملفات...', 'Verifying & staging patch...')
-                  : t('اختيار ملف .injzpatch أو app-files.zip', 'Select .injzpatch or app-files.zip')}
+                  : t('اختيار ملف التحديث المحلي', 'Select .injzpatch or app-files.zip')}
               </label>
             </div>
           </Surface>

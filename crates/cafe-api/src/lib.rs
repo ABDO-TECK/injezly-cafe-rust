@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod diagnostics;
 pub mod error;
 pub mod manager;
 pub mod ops;
@@ -720,18 +721,45 @@ pub fn api_routes() -> Router<AppState> {
             post(updater::post_stage_local).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route("/owner/updates/apply", post(updater::post_apply))
+        .route(
+            "/diagnostics/reports",
+            get(diagnostics::get_error_reports).post(diagnostics::post_create_error_report),
+        )
+        .route(
+            "/diagnostics/reports/clear-resolved",
+            post(diagnostics::post_clear_resolved_reports),
+        )
+        .route(
+            "/diagnostics/reports/{id}/resolve",
+            post(diagnostics::post_resolve_error_report),
+        )
+        .route("/diagnostics/bundle", get(diagnostics::get_diagnostics_bundle))
 }
 
 pub fn build_api_router(state: AppState) -> Router {
+    let diag_state = state.clone();
     Router::new()
-        .nest("/api/v1", api_routes())
+        .nest(
+            "/api/v1",
+            api_routes().layer(axum::middleware::from_fn_with_state(
+                diag_state,
+                diagnostics::capture_server_errors_middleware,
+            )),
+        )
         .with_state(state)
 }
 
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let instance_id = state.instance_id.clone();
+    let diag_state = state.clone();
     let mut router = Router::new()
-        .nest("/api/v1", api_routes())
+        .nest(
+            "/api/v1",
+            api_routes().layer(axum::middleware::from_fn_with_state(
+                diag_state,
+                diagnostics::capture_server_errors_middleware,
+            )),
+        )
         .route("/ws/branch", get(realtime::ws_branch_handler))
         .route("/ws/app", get(realtime::ws_app_handler))
         .with_state(state);
@@ -805,7 +833,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.25",
+                "0.2.0-beta.26",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -840,7 +868,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.25",
+            "0.2.0-beta.26",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -927,7 +955,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.25",
+                "0.2.0-beta.26",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -957,7 +985,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.25",
+                "0.2.0-beta.26",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -995,7 +1023,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.25",
+                "0.2.0-beta.26",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1024,7 +1052,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.25",
+                "0.2.0-beta.26",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1064,7 +1092,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.25",
+                "0.2.0-beta.26",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

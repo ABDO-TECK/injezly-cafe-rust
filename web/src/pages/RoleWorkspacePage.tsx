@@ -14,6 +14,7 @@ import { useI18n } from '../lib/i18n';
 import { useRealtimeState, appRealtime } from '../lib/realtime';
 import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
+import { CashierReservationsPanel } from '../components/CashierReservationsPanel';
 import { KitchenDisplayView } from './KitchenDisplayView';
 import { OwnerWorkspaceView } from './OwnerWorkspaceView';
 import { PrintersWorkspaceView } from './PrintersWorkspaceView';
@@ -54,6 +55,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
       return [
         { id: 'overview', label: t('نقطة البيع والتحصيل', 'POS Terminal'), icon: 'pos' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
+        { id: 'reservations', label: t('حجوزات الطاولات', 'Reservations'), icon: 'table' },
         { id: 'drivers', label: t('الطيارين', 'Drivers'), icon: 'delivery' },
         { id: 'shift', label: t('الوردية', 'Shift'), icon: 'shift' },
         { id: 'printers', label: t('الطابعات', 'Printers'), icon: 'printer' },
@@ -140,8 +142,12 @@ export function RoleWorkspacePage() {
       activeNav === 'reports' ||
       activeNav === 'settings');
   const isCashierPosView =
-    (user.role === 'cashier' && activeNav !== 'profile' && activeNav !== 'printers') ||
+    (user.role === 'cashier' &&
+      activeNav !== 'profile' &&
+      activeNav !== 'printers' &&
+      activeNav !== 'reservations') ||
     ((user.role === 'owner' || user.role === 'branch_manager') && activeNav === 'orders');
+  const isCashierReservationsView = user.role === 'cashier' && activeNav === 'reservations';
   const isWaiterFloorView =
     (user.role === 'waiter' && activeNav !== 'profile') ||
     (user.role === 'branch_manager' && (activeNav === 'floor' || activeNav === 'requests'));
@@ -153,6 +159,7 @@ export function RoleWorkspacePage() {
     isOwnerWorkspaceView ||
     isBranchManagerView ||
     (isCashierPosView && (activeNav === 'overview' || activeNav === 'pos' || activeNav === 'drivers')) ||
+    isCashierReservationsView ||
     isWaiterFloorView ||
     isKitchenView ||
     isPrintersView ||
@@ -275,7 +282,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.25'}
+              {health?.version ?? 'v0.2.0-beta.26'}
             </Badge>
           </div>
         </div>
@@ -335,6 +342,8 @@ export function RoleWorkspacePage() {
           userRole={user.role}
           readOnly={user.role !== 'waiter'}
         />
+      ) : isCashierReservationsView ? (
+        <CashierReservationsPanel branchId={posBranchId} readOnly={user.role !== 'cashier'} />
       ) : isCashierPosView ? (
         <CashierPosView
           tab={

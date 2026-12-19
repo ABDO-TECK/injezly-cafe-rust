@@ -974,7 +974,34 @@ async fn apply_backup_restore(
     let safety_rec = create_backup_internal(state, auth.0.id, "injezly-safety-pre-restore").await?;
 
     let preserve_hash = current_token_hash(headers);
-    let mut summary = restore_logical_snapshot_json(pool, &snapshot, &preserve_hash).await?;
+    let mut summary = match restore_logical_snapshot_json(pool, &snapshot, &preserve_hash).await {
+        Ok(s) => s,
+        Err(err) => {
+            let _ = crate::diagnostics::record_error_best_effort(
+                state,
+                cafe_db::diagnostics_repo::CreateErrorReportInput {
+                    error_code: Some("backup_restore_failed".to_string()),
+                    severity: Some("critical".to_string()),
+                    source: Some("backup".to_string()),
+                    module: Some("backups".to_string()),
+                    title: "فشل استعادة النسخة الاحتياطية".to_string(),
+                    message: format!("تعذرت الاستعادة من {source_label}: {err}"),
+                    technical_details: Some(format!("{err:?}")),
+                    http_method: Some("POST".to_string()),
+                    endpoint: Some("/api/v1/owner/backups/restore".to_string()),
+                    http_status: Some(422),
+                    branch_id: auth.0.branch_id,
+                    user_id: Some(auth.0.id),
+                    user_name: Some(auth.0.name.clone()),
+                    user_role: Some(auth.0.role.as_str().to_string()),
+                    app_version: Some(state.version.to_string()),
+                    client_info: None,
+                },
+            )
+            .await;
+            return Err(err.into());
+        }
+    };
     summary.safety_backup_filename = Some(safety_rec.filename.clone());
 
     invalidate_remote_policy_cache(state).await;

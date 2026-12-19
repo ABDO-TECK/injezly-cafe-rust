@@ -109,7 +109,7 @@ async fn stage19_dashboards_stock_accuracy_and_barista_sound() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.25",
+        "0.2.0-beta.26",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

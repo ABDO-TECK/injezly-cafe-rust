@@ -140,7 +140,19 @@ export function ProfileWorkspaceView() {
     {
       key: 'action',
       header: t('الإجراء', 'Action'),
-      render: (row) => <Badge tone="info">{row.action}</Badge>,
+      render: (row) => {
+        const mapped =
+          row.action === 'login'
+            ? t('تسجيل دخول', 'Login')
+            : row.action === 'logout'
+              ? t('تسجيل خروج', 'Logout')
+              : row.action === 'profile_update'
+                ? t('تحديث الملف الشخصي', 'Profile Update')
+                : row.action === 'password_change'
+                  ? t('تغيير كلمة المرور', 'Password Change')
+                  : row.action;
+        return <Badge tone="info">{mapped}</Badge>;
+      },
     },
     {
       key: 'details',

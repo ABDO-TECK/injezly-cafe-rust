@@ -15,6 +15,7 @@ import {
 } from '../components/iids';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
+import { ErrorReportsSettingsSection } from '../components/ErrorReportsSettingsSection';
 import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import {
   apiClient,
@@ -893,7 +894,11 @@ export function BranchManagerView({
       header: t('الحالة', 'Status'),
       render: (r) => (
         <Badge tone={r.status === 'available' ? 'good' : r.status === 'occupied' ? 'warn' : 'info'}>
-          {r.status}
+          {r.status === 'available'
+            ? t('متاحة', 'Available')
+            : r.status === 'occupied'
+              ? t('مشغولة', 'Occupied')
+              : t('محجوزة', 'Reserved')}
         </Badge>
       ),
     },
@@ -1204,7 +1209,7 @@ export function BranchManagerView({
                 {(overview?.unpaid_cod_orders_count ?? 0) > 0 && (
                   <Alert tone="warn">
                     {t(
-                      `يوجد ${overview?.unpaid_cod_orders_count ?? 0} طلب توصيل آجل (COD) بانتظار التحصيل بإجمالي ${formatMoney(overview?.unpaid_cod_total ?? '0', overview?.currency_symbol ?? 'ج.م')}.`,
+                      `يوجد ${overview?.unpaid_cod_orders_count ?? 0} طلب توصيل آجل بانتظار التحصيل بإجمالي ${formatMoney(overview?.unpaid_cod_total ?? '0', overview?.currency_symbol ?? 'ج.م')}.`,
                       `${overview?.unpaid_cod_orders_count ?? 0} unpaid COD delivery order(s) totaling ${formatMoney(overview?.unpaid_cod_total ?? '0', overview?.currency_symbol ?? 'ج.م')}.`,
                     )}
                   </Alert>
@@ -1379,6 +1384,7 @@ export function BranchManagerView({
       )}
 
       {tab === 'settings' && branchSettings && (
+        <>
         <Surface
           title={t('إعدادات هذا الفرع فقط', 'Branch-Scoped Settings')}
           subtitle={t(
@@ -1467,6 +1473,10 @@ export function BranchManagerView({
             />
           </form>
         </Surface>
+        <div style={{ marginTop: 18 }}>
+          <ErrorReportsSettingsSection mode="manager" branchId={branchId} />
+        </div>
+        </>
       )}
 
       {tab === 'staff' && (

@@ -2276,10 +2276,31 @@ pub async fn add_items_to_order(
 
     let added_requires_barista = lines.iter().any(|l| l.requires_barista);
     let extra_note = notes.map(str::trim).filter(|s| !s.is_empty());
+    let had_done_or_dismissed: bool = sqlx::query_scalar(
+        "SELECT (barista_dismissed_at IS NOT NULL)
+                OR EXISTS(
+                    SELECT 1 FROM order_items
+                    WHERE order_id = $1 AND status IN ('ready', 'delivered', 'completed')
+                )
+         FROM orders WHERE id = $1",
+    )
+    .bind(locked.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let next_status = if added_requires_barista
+        && matches!(locked.status.as_str(), "ready" | "delivered")
+    {
+        OrderStatus::Pending.as_str()
+    } else {
+        locked.status.as_str()
+    };
+    let next_attention = added_requires_barista && had_done_or_dismissed;
     sqlx::query(
         "UPDATE orders
          SET amount = COALESCE((SELECT SUM(price * quantity) FROM order_items WHERE order_id = $1), 0),
+             status = $4,
              requires_barista = (COALESCE(requires_barista, FALSE) OR $3),
+             needs_kitchen_attention = (COALESCE(needs_kitchen_attention, FALSE) OR $5),
              barista_dismissed_at = CASE WHEN $3 THEN NULL ELSE barista_dismissed_at END,
              notes = CASE
                  WHEN $2::TEXT IS NULL THEN notes
@@ -2292,6 +2313,8 @@ pub async fn add_items_to_order(
     .bind(locked.id)
     .bind(extra_note)
     .bind(added_requires_barista)
+    .bind(next_status)
+    .bind(next_attention)
     .execute(&mut *tx)
     .await?;
 
@@ -2316,12 +2339,37 @@ struct EditOrderLockedRow {
     id: i64,
     table_id: Option<i64>,
     status: String,
+    payment_status: String,
     order_type: String,
+    barista_dismissed_at: Option<DateTime<Utc>>,
+    needs_kitchen_attention: bool,
     customer_name: Option<String>,
     customer_phone: Option<String>,
     customer_address: Option<String>,
     driver_name: Option<String>,
 }
+
+#[derive(Debug, FromRow)]
+struct OldOrderItemRow {
+    id: i64,
+    product_id: i64,
+    product_variant_id: Option<i64>,
+    quantity: Decimal,
+    notes: Option<String>,
+    status: String,
+}
+
+#[derive(Debug, FromRow)]
+struct LinkedInvoiceRow {
+    id: i64,
+    discount: Decimal,
+    tax_rate: Decimal,
+    service_charge_type: String,
+    service_charge_rate: Decimal,
+    amount_paid: Option<Decimal>,
+}
+
+type OrderLineSig = (i64, Option<i64>, String, Vec<i64>);
 
 pub async fn edit_existing_order(
     pool: &PgPool,
@@ -2330,7 +2378,10 @@ pub async fn edit_existing_order(
     let mut tx = pool.begin().await?;
 
     let locked = sqlx::query_as::<_, EditOrderLockedRow>(
-        "SELECT id, table_id, status, order_type, customer_name, customer_phone, customer_address, driver_name
+        "SELECT id, table_id, status, COALESCE(payment_status, 'unpaid') AS payment_status,
+                order_type, barista_dismissed_at,
+                COALESCE(needs_kitchen_attention, FALSE) AS needs_kitchen_attention,
+                customer_name, customer_phone, customer_address, driver_name
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -2353,28 +2404,71 @@ pub async fn edit_existing_order(
     let (resolved, subtotal) =
         resolve_order_items_conn(&mut tx, input.branch_id, &input.items).await?;
 
-    let old_rows: Vec<(i64, Option<i64>, Decimal)> = sqlx::query_as(
-        "SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1",
+    let old_rows = sqlx::query_as::<_, OldOrderItemRow>(
+        "SELECT id, product_id, product_variant_id, quantity, notes, status
+         FROM order_items
+         WHERE order_id = $1",
     )
     .bind(locked.id)
     .fetch_all(&mut *tx)
     .await?;
 
+    let old_item_ids: Vec<i64> = old_rows.iter().map(|r| r.id).collect();
+    let old_mod_rows: Vec<(i64, Option<i64>)> = if old_item_ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as(
+            "SELECT order_item_id, modifier_option_id
+             FROM order_item_modifiers
+             WHERE order_item_id = ANY($1)",
+        )
+        .bind(&old_item_ids)
+        .fetch_all(&mut *tx)
+        .await?
+    };
+    let mut old_mods_by_item: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (item_id, opt_id) in old_mod_rows {
+        if let Some(oid) = opt_id {
+            old_mods_by_item.entry(item_id).or_default().push(oid);
+        }
+    }
+    for vec in old_mods_by_item.values_mut() {
+        vec.sort_unstable();
+    }
+
+    let mut prepared_qty_by_sig: HashMap<OrderLineSig, Decimal> = HashMap::new();
+    let mut had_prepared_items = locked.barista_dismissed_at.is_some();
+    for old_it in &old_rows {
+        if matches!(
+            old_it.status.as_str(),
+            "ready" | "delivered" | "completed"
+        ) {
+            had_prepared_items = true;
+            let mod_ids = old_mods_by_item
+                .get(&old_it.id)
+                .cloned()
+                .unwrap_or_default();
+            let note_key = old_it.notes.as_deref().unwrap_or("").trim().to_string();
+            let sig: OrderLineSig = (old_it.product_id, old_it.product_variant_id, note_key, mod_ids);
+            *prepared_qty_by_sig.entry(sig).or_insert(Decimal::ZERO) += old_it.quantity;
+        }
+    }
+
     let mut old_by_var: BTreeMap<i64, Decimal> = BTreeMap::new();
     let note_hist = format!("تعديل أصناف الطلب #{}", locked.id);
-    for (old_item_id, vid_opt, qty) in &old_rows {
+    for old_it in &old_rows {
         apply_saved_item_modifiers_stock_conn(
             &mut tx,
             input.branch_id,
             input.user_id,
-            *old_item_id,
-            -(*qty),
+            old_it.id,
+            -old_it.quantity,
             &note_hist,
             &config,
         )
         .await?;
-        if let Some(vid) = vid_opt {
-            *old_by_var.entry(*vid).or_insert(Decimal::ZERO) += *qty;
+        if let Some(vid) = old_it.product_variant_id {
+            *old_by_var.entry(vid).or_insert(Decimal::ZERO) += old_it.quantity;
         }
     }
 
@@ -2459,24 +2553,84 @@ pub async fn edit_existing_order(
         .execute(&mut *tx)
         .await?;
 
-    let item_status = if matches!(locked.status.as_str(), "ready" | "delivered")
-        && resolved.iter().any(|l| l.requires_barista)
-    {
-        OrderStatus::Pending.as_str()
-    } else if locked.status == OrderStatus::Delivered.as_str() {
-        OrderStatus::Ready.as_str()
-    } else {
-        locked.status.as_str()
-    };
+    let mut has_new_barista_work = false;
     for line in &resolved {
-        insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, item_status).await?;
+        let mut mod_ids: Vec<i64> = line
+            .modifiers
+            .iter()
+            .map(|m| m.modifier_option_id)
+            .collect();
+        mod_ids.sort_unstable();
+        let note_key = line.notes.as_deref().unwrap_or("").trim().to_string();
+        let sig: OrderLineSig = (line.product_id, line.variant_id, note_key, mod_ids);
+
+        if had_prepared_items {
+            let avail_prepared = prepared_qty_by_sig
+                .get(&sig)
+                .copied()
+                .unwrap_or(Decimal::ZERO);
+            if avail_prepared >= line.quantity {
+                if let Some(entry) = prepared_qty_by_sig.get_mut(&sig) {
+                    *entry -= line.quantity;
+                }
+                insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, "ready").await?;
+            } else if avail_prepared > Decimal::ZERO {
+                if let Some(entry) = prepared_qty_by_sig.get_mut(&sig) {
+                    *entry = Decimal::ZERO;
+                }
+                let mut done_part = line.clone();
+                done_part.quantity = avail_prepared;
+                insert_order_item_with_modifiers_conn(&mut tx, locked.id, &done_part, "ready")
+                    .await?;
+
+                let mut new_part = line.clone();
+                new_part.quantity = (line.quantity - avail_prepared).round_dp(3);
+                let new_status = if line.requires_barista {
+                    has_new_barista_work = true;
+                    "pending"
+                } else {
+                    "ready"
+                };
+                insert_order_item_with_modifiers_conn(&mut tx, locked.id, &new_part, new_status)
+                    .await?;
+            } else {
+                let new_status = if line.requires_barista {
+                    has_new_barista_work = true;
+                    "pending"
+                } else {
+                    "ready"
+                };
+                insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, new_status)
+                    .await?;
+            }
+        } else {
+            let status_str = if !line.requires_barista {
+                "ready"
+            } else if locked.status == OrderStatus::Delivered.as_str() {
+                has_new_barista_work = true;
+                "pending"
+            } else {
+                has_new_barista_work = true;
+                locked.status.as_str()
+            };
+            insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, status_str).await?;
+        }
     }
 
     let edited_requires_barista = resolved.iter().any(|l| l.requires_barista);
-    let edited_dismissed_now = if edited_requires_barista {
+    let next_needs_attention = if !edited_requires_barista {
+        false
+    } else if had_prepared_items && has_new_barista_work {
+        true
+    } else {
+        locked.needs_kitchen_attention
+    };
+    let edited_dismissed_now = if !edited_requires_barista {
+        Some(Utc::now())
+    } else if has_new_barista_work {
         None
     } else {
-        Some(Utc::now())
+        locked.barista_dismissed_at
     };
     let clean_notes = input
         .notes
@@ -2500,12 +2654,13 @@ pub async fn edit_existing_order(
     let next_customer_phone = resolve_opt_str(input.customer_phone, locked.customer_phone);
     let next_customer_address = resolve_opt_str(input.customer_address, locked.customer_address);
     let next_driver_name = resolve_opt_str(input.driver_name, locked.driver_name);
-    let next_order_status =
-        if edited_requires_barista && locked.status == OrderStatus::Ready.as_str() {
-            OrderStatus::Pending.as_str().to_string()
-        } else {
-            locked.status.clone()
-        };
+    let next_order_status = if has_new_barista_work
+        && matches!(locked.status.as_str(), "ready" | "delivered")
+    {
+        OrderStatus::Pending.as_str().to_string()
+    } else {
+        locked.status.clone()
+    };
 
     sqlx::query(
         "UPDATE orders
@@ -2515,6 +2670,7 @@ pub async fn edit_existing_order(
              status = $5,
              requires_barista = $6,
              barista_dismissed_at = $7,
+             needs_kitchen_attention = $12,
              customer_name = $8,
              customer_phone = $9,
              customer_address = $10,
@@ -2533,8 +2689,90 @@ pub async fn edit_existing_order(
     .bind(next_customer_phone.as_deref())
     .bind(next_customer_address.as_deref())
     .bind(next_driver_name.as_deref())
+    .bind(next_needs_attention)
     .execute(&mut *tx)
     .await?;
+
+    // If order is already paid (e.g. paid Takeaway edited while still in kitchen), sync invoice.
+    if locked.payment_status == "paid" {
+        let linked_inv: Option<LinkedInvoiceRow> = sqlx::query_as(
+            "SELECT id, discount, tax_rate, service_charge_type, service_charge_rate, amount_paid
+             FROM invoices
+             WHERE order_id = $1 AND status = 'completed' AND deleted_at IS NULL
+             ORDER BY id DESC
+             LIMIT 1
+             FOR UPDATE",
+        )
+        .bind(locked.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some(inv) = linked_inv {
+            let svc_type = if inv.service_charge_type == "fixed" {
+                ServiceChargeType::Fixed
+            } else {
+                ServiceChargeType::Percentage
+            };
+            let clamped_discount = inv.discount.min(subtotal).max(Decimal::ZERO);
+            let calc = calculate_invoice_totals(
+                subtotal,
+                clamped_discount,
+                inv.tax_rate,
+                svc_type,
+                inv.service_charge_rate,
+            )?;
+            let paid_val = inv
+                .amount_paid
+                .unwrap_or(calc.final_amount)
+                .max(calc.final_amount)
+                .round_dp(2);
+            let change_val = (paid_val - calc.final_amount).max(Decimal::ZERO).round_dp(2);
+            sqlx::query(
+                "UPDATE invoices
+                 SET amount = $1,
+                     discount = $2,
+                     tax_amount = $3,
+                     service_charge = $4,
+                     final_amount = $5,
+                     amount_paid = $6,
+                     change_amount = $7,
+                     updated_at = NOW()
+                 WHERE id = $8",
+            )
+            .bind(calc.subtotal)
+            .bind(calc.discount)
+            .bind(calc.tax_amount)
+            .bind(calc.service_charge_amount)
+            .bind(calc.final_amount)
+            .bind(paid_val)
+            .bind(change_val)
+            .bind(inv.id)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query("DELETE FROM invoice_items WHERE invoice_id = $1")
+                .bind(inv.id)
+                .execute(&mut *tx)
+                .await?;
+            for line in &resolved {
+                let line_total = (line.unit_price * line.quantity).round_dp(2);
+                let mods_text = format_resolved_modifiers_text(&line.modifiers);
+                sqlx::query(
+                    "INSERT INTO invoice_items
+                     (invoice_id, product_name, quantity, price, total, modifiers_text)
+                     VALUES ($1, $2, $3, $4, $5, $6)",
+                )
+                .bind(inv.id)
+                .bind(&line.display_name)
+                .bind(line.quantity)
+                .bind(line.unit_price)
+                .bind(line_total)
+                .bind(mods_text)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
 
     sqlx::query(
         "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)

@@ -3,6 +3,7 @@ import {
   Alert,
   Badge,
   Button,
+  Icon,
   Surface,
   useToast,
 } from '../components/iids';
@@ -95,7 +96,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     expiresAt: number;
   } | null>(null);
 
-  const seenTicketIdsRef = useRef<Set<number> | null>(null);
+  const seenTicketFingerprintsRef = useRef<Map<number, string> | null>(null);
   const bufferTimeoutRef = useRef<number | null>(null);
 
   const loadQueue = useCallback(async () => {
@@ -112,13 +113,31 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
       setRecentTickets(recentData);
       setWorkflow(wfData);
 
-      const pendingIds = queueData.filter((tk) => tk.status === 'pending').map((tk) => tk.id);
-      if (seenTicketIdsRef.current === null) {
-        seenTicketIdsRef.current = new Set(queueData.map((tk) => tk.id));
+      const fingerprintOf = (tk: KdsTicket) => {
+        const pendingQty = tk.items
+          .filter((it) => it.status === 'pending' || it.status === 'preparing')
+          .reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+        return `${tk.needs_kitchen_attention ? 1 : 0}:${pendingQty}:${tk.items.length}`;
+      };
+
+      if (seenTicketFingerprintsRef.current === null) {
+        const initialMap = new Map<number, string>();
+        queueData.forEach((tk) => initialMap.set(tk.id, fingerprintOf(tk)));
+        seenTicketFingerprintsRef.current = initialMap;
       } else {
-        const hasNew = pendingIds.some((id) => !seenTicketIdsRef.current?.has(id));
-        queueData.forEach((tk) => seenTicketIdsRef.current?.add(tk.id));
-        if (hasNew && soundEnabled) {
+        const prevMap = seenTicketFingerprintsRef.current;
+        const hasNewOrModified = queueData.some((tk) => {
+          const prevFp = prevMap.get(tk.id);
+          const nextFp = fingerprintOf(tk);
+          return (
+            (tk.status === 'pending' && prevFp === undefined) ||
+            (prevFp !== undefined && prevFp !== nextFp && Boolean(tk.needs_kitchen_attention))
+          );
+        });
+        const nextMap = new Map<number, string>();
+        queueData.forEach((tk) => nextMap.set(tk.id, fingerprintOf(tk)));
+        seenTicketFingerprintsRef.current = nextMap;
+        if (hasNewOrModified && soundEnabled) {
           void playBaristaNotificationSound({
             preset: wfData.barista_sound_preset,
             customSound: wfData.barista_custom_sound,
@@ -680,13 +699,24 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
               : -1;
             const isFocusedCard = takeawayFocusPos >= 0 && takeawayFocusPos === focusedTakeawayIdx;
 
+            const hasOldDone = ticket.items.some(
+              (i) => i.status === 'ready' || i.status === 'delivered' || i.status === 'completed',
+            );
+            const hasNewPending = ticket.items.some(
+              (i) => i.status === 'pending' || i.status === 'preparing',
+            );
+            const isModifiedTicket =
+              !isRecentTab && (Boolean(ticket.needs_kitchen_attention) || (hasOldDone && hasNewPending));
+
             const ticketColor = isRecentTab
               ? 'var(--ids-muted)'
-              : isLate
-                ? 'var(--ids-danger)'
-                : isPaidTakeaway
-                  ? 'var(--ids-success)'
-                  : 'var(--ids-info)';
+              : isModifiedTicket
+                ? 'var(--ids-warn, #f59e0b)'
+                : isLate
+                  ? 'var(--ids-danger)'
+                  : isPaidTakeaway
+                    ? 'var(--ids-success)'
+                    : 'var(--ids-info)';
 
             const grouped = ticket.items.reduce<Record<string, typeof ticket.items>>((acc, item) => {
               const cat = item.category_name || t('عام', 'General');
@@ -694,6 +724,21 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
               acc[cat].push(item);
               return acc;
             }, {});
+            if (isModifiedTicket) {
+              Object.values(grouped).forEach((arr) => {
+                arr.sort((a, b) => {
+                  const aDone =
+                    a.status === 'ready' || a.status === 'delivered' || a.status === 'completed'
+                      ? 1
+                      : 0;
+                  const bDone =
+                    b.status === 'ready' || b.status === 'delivered' || b.status === 'completed'
+                      ? 1
+                      : 0;
+                  return aDone - bDone;
+                });
+              });
+            }
 
             const typeLabel =
               ticket.order_type === 'dine_in'
@@ -708,7 +753,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
             return (
               <article
                 key={ticket.id}
-                className="ops-ticket"
+                className={isModifiedTicket ? 'ops-ticket is-modified' : 'ops-ticket'}
                 onDoubleClick={() => {
                   if (!isRecentTab && isBumpable && workflow.barista_enable_double_tap_bump) {
                     void handleDismissTakeaway(ticket);
@@ -742,6 +787,11 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                   </div>
                   <div style={{ textAlign: 'end', display: 'grid', gap: 4, justifyItems: 'end' }}>
                     <div className="ops-ticket-time ids-num">{elapsed.label}</div>
+                    {isModifiedTicket && (
+                      <Badge tone="warn">
+                        {t('إضافة جديدة · طلب معدّل', 'Modified · New Items')}
+                      </Badge>
+                    )}
                     <Badge tone={isPaidTakeaway ? 'good' : 'info'}>
                       {isRecentTab
                         ? t('منتهٍ', 'Completed')
@@ -774,30 +824,63 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                   {Object.entries(grouped).map(([category, items]) => (
                     <div key={category}>
                       <div className="ops-ticket-cat">{category}</div>
-                      {items.map((item) => (
-                        <div key={item.id} className="ops-ticket-item">
-                          <b className="ids-num">{item.quantity}×</b>
-                          <div style={{ minWidth: 0 }}>
-                            <div>
-                              {item.product_name}
-                              {item.variant_size && item.variant_size !== 'قياسي'
-                                ? ` (${item.variant_size})`
-                                : ''}
+                      {items.map((item) => {
+                        const isItemDone =
+                          isModifiedTicket &&
+                          (item.status === 'ready' ||
+                            item.status === 'delivered' ||
+                            item.status === 'completed');
+                        const isItemNew =
+                          isModifiedTicket &&
+                          (item.status === 'pending' || item.status === 'preparing');
+                        const itemCls = isItemNew
+                          ? 'ops-ticket-item is-new-addition'
+                          : isItemDone
+                            ? 'ops-ticket-item is-already-done'
+                            : 'ops-ticket-item';
+                        return (
+                          <div key={item.id} className={itemCls}>
+                            <b className="ids-num">{item.quantity}×</b>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  flexWrap: 'wrap',
+                                }}
+                              >
+                                <span>
+                                  {item.product_name}
+                                  {item.variant_size && item.variant_size !== 'قياسي'
+                                    ? ` (${item.variant_size})`
+                                    : ''}
+                                </span>
+                                {isItemNew && (
+                                  <Badge tone="accent">{t('+ جديد', '+ NEW')}</Badge>
+                                )}
+                                {isItemDone && (
+                                  <span className="ops-done-tag">
+                                    <Icon name="check" size={12} />
+                                    {t('تم تحضيره', 'Done')}
+                                  </span>
+                                )}
+                              </div>
+                              {item.modifiers && item.modifiers.length > 0 && (
+                                <div className="ops-ticket-note" style={{ color: 'var(--ids-accent)', fontWeight: 600 }}>
+                                  {item.modifiers.map((m) => `+ ${m.modifier_name}`).join(' · ')}
+                                </div>
+                              )}
+                              {item.notes && (
+                                <div className="ops-ticket-note">
+                                  <span>{noteArrow}</span>
+                                  <span>{item.notes}</span>
+                                </div>
+                              )}
                             </div>
-                            {item.modifiers && item.modifiers.length > 0 && (
-                              <div className="ops-ticket-note" style={{ color: 'var(--ids-accent)', fontWeight: 600 }}>
-                                {item.modifiers.map((m) => `+ ${m.modifier_name}`).join(' · ')}
-                              </div>
-                            )}
-                            {item.notes && (
-                              <div className="ops-ticket-note">
-                                <span>{noteArrow}</span>
-                                <span>{item.notes}</span>
-                              </div>
-                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ))}
                   {ticket.notes && (

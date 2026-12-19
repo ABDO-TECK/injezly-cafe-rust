@@ -54,7 +54,11 @@ export function LoginPage() {
           <BrandMark size={34} />
           <div>
             <div className="ids-wordmark">
-              injezly<b>.</b> cafe
+              {lang === 'ar' ? (
+                <>إنجزلي<b>.</b> كافيه</>
+              ) : (
+                <>injezly<b>.</b> cafe</>
+              )}
             </div>
             <div className="ids-eyebrow">
               {t('نقطة البيع والإدارة الصناعية', 'INDUSTRIAL CAFE POS')}
@@ -77,7 +81,7 @@ export function LoginPage() {
               <h1 id="login-heading">{t('تسجيل الدخول إلى النظام', 'Sign in to Terminal')}</h1>
             </div>
             <Badge tone="accent" mono>
-              v0.2.0-beta.25
+              v0.2.0-beta.26
             </Badge>
           </header>
 
@@ -104,7 +108,7 @@ export function LoginPage() {
               dir="ltr"
               autoComplete="username"
               autoFocus
-              placeholder="admin"
+              placeholder={t('اسم المستخدم', 'admin')}
               disabled={submitting}
             />
 

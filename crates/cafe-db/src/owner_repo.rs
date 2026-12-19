@@ -4042,19 +4042,157 @@ struct SavedSessionRow {
     expires_at: DateTime<Utc>,
 }
 
+async fn get_table_columns(conn: &mut PgConnection, table: &str) -> Result<Vec<String>, PosRepoError> {
+    let cols: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name
+         FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = $1
+         ORDER BY ordinal_position ASC",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| PosRepoError::Validation(format!("تعذر قراءة أعمدة جدول {table}: {e}")))?;
+    Ok(cols)
+}
+
 async fn reset_table_id_sequence(conn: &mut PgConnection, table: &str) -> Result<(), PosRepoError> {
+    let has_id: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1
+             FROM information_schema.columns
+             WHERE table_schema = current_schema()
+               AND table_name = $1
+               AND column_name = 'id'
+         )",
+    )
+    .bind(table)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| PosRepoError::Validation(format!("تعذر فحص مفتاح جدول {table}: {e}")))?;
+    if !has_id {
+        return Ok(());
+    }
     let seq: Option<String> = sqlx::query_scalar("SELECT pg_get_serial_sequence($1, 'id')")
         .bind(table)
         .fetch_one(&mut *conn)
-        .await?;
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر قراءة تسلسل جدول {table}: {e}")))?;
     if let Some(seq_name) = seq {
         let sql = format!(
             "SELECT setval($1, GREATEST(COALESCE((SELECT MAX(id) FROM {table}), 1), 1), \
              (SELECT COUNT(*) > 0 FROM {table}))"
         );
-        let _ = sqlx::query(&sql).bind(seq_name).execute(&mut *conn).await?;
+        let _ = sqlx::query(&sql)
+            .bind(seq_name)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تحديث تسلسل جدول {table}: {e}")))?;
     }
     Ok(())
+}
+
+fn collect_common_object_keys(rows: &[serde_json::Value], db_cols: &[String]) -> Vec<String> {
+    db_cols
+        .iter()
+        .filter(|col| {
+            rows.iter()
+                .all(|row| row.as_object().is_some_and(|obj| obj.contains_key(*col)))
+        })
+        .cloned()
+        .collect()
+}
+
+fn collect_i64_ids(rows: Option<&[serde_json::Value]>, key: &str) -> HashSet<i64> {
+    let mut set = HashSet::new();
+    if let Some(arr) = rows {
+        for r in arr {
+            if let Some(id) = r.get(key).and_then(|v| v.as_i64()) {
+                set.insert(id);
+            }
+        }
+    }
+    set
+}
+
+fn sanitize_nullable_fk(rows: &mut [serde_json::Value], field: &str, valid_ids: &HashSet<i64>) {
+    for row in rows {
+        if let Some(obj) = row.as_object_mut() {
+            if let Some(val) = obj.get(field) {
+                if let Some(id) = val.as_i64() {
+                    if !valid_ids.contains(&id) {
+                        obj.insert(field.to_string(), serde_json::Value::Null);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn remap_required_fk(
+    rows: &mut [serde_json::Value],
+    field: &str,
+    valid_ids: &HashSet<i64>,
+    fallback_id: Option<i64>,
+) {
+    let Some(fb) = fallback_id else {
+        return;
+    };
+    for row in rows {
+        if let Some(obj) = row.as_object_mut() {
+            let needs_remap = match obj.get(field) {
+                Some(v) => match v.as_i64() {
+                    Some(id) => !valid_ids.contains(&id),
+                    None => false,
+                },
+                None => false,
+            };
+            if needs_remap {
+                obj.insert(field.to_string(), json!(fb));
+            }
+        }
+    }
+}
+
+async fn safe_insert_jsonb_table(
+    conn: &mut PgConnection,
+    table: &str,
+    rows: &[serde_json::Value],
+    null_override_cols: &[&str],
+) -> Result<i64, PosRepoError> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let db_cols = get_table_columns(conn, table).await?;
+    let common_cols = collect_common_object_keys(rows, &db_cols);
+    if common_cols.is_empty() {
+        return Ok(0);
+    }
+    let col_list = common_cols.join(", ");
+    let select_list = common_cols
+        .iter()
+        .map(|c| {
+            if null_override_cols.contains(&c.as_str()) {
+                format!("NULL AS {c}")
+            } else {
+                c.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let raw = serde_json::to_string(rows)
+        .map_err(|e| PosRepoError::Validation(format!("خطأ ترميز بيانات جدول {table}: {e}")))?;
+    let sql = format!(
+        "INSERT INTO {table} ({col_list}) \
+         SELECT {select_list} FROM jsonb_populate_recordset(NULL::{table}, $1::jsonb)"
+    );
+    let res = sqlx::query(&sql)
+        .bind(&raw)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر استعادة جدول {table}: {e}")))?;
+    reset_table_id_sequence(conn, table).await?;
+    Ok(res.rows_affected() as i64)
 }
 
 pub async fn restore_logical_snapshot_json(
@@ -4079,18 +4217,17 @@ pub async fn restore_logical_snapshot_json(
             PosRepoError::Validation("بيانات النسخة الاحتياطية غير مكتملة".to_string())
         })?;
 
-    let table_non_empty = |name: &str| -> Option<&serde_json::Value> {
-        let val = tables_obj.get(name)?;
-        let arr = val.as_array()?;
+    let table_rows = |name: &str| -> Option<Vec<serde_json::Value>> {
+        let arr = tables_obj.get(name)?.as_array()?;
         if arr.is_empty() {
             None
         } else {
-            Some(val)
+            Some(arr.clone())
         }
     };
 
-    let restore_branches = table_non_empty("branches").is_some();
-    let restore_users = table_non_empty("users").is_some();
+    let restore_branches = table_rows("branches").is_some();
+    let restore_users = table_rows("users").is_some();
 
     let saved_session: Option<SavedSessionRow> = if preserve_token_hash.is_empty() {
         None
@@ -4103,24 +4240,51 @@ pub async fn restore_logical_snapshot_json(
         )
         .bind(preserve_token_hash)
         .fetch_optional(pool)
-        .await?
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر قراءة الجلسة الحالية: {e}")))?
     };
 
     let saved_user_branches: Vec<(i64, i64)> = if !restore_users && restore_branches {
         sqlx::query_as("SELECT id, branch_id FROM users WHERE branch_id IS NOT NULL")
             .fetch_all(pool)
-            .await?
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر قراءة روابط المستخدمين: {e}")))?
     } else {
         Vec::new()
     };
 
-    let mut tx = pool.begin().await?;
+    let existing_user_ids: HashSet<i64> = if !restore_users {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM users")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر قراءة المستخدمين: {e}")))?;
+        ids.into_iter().collect()
+    } else {
+        HashSet::new()
+    };
+    let existing_owner_id: Option<i64> = if !restore_users {
+        sqlx::query_scalar(
+            "SELECT id FROM users WHERE role = 'owner' AND deleted_at IS NULL \
+             ORDER BY id ASC LIMIT 1",
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر تحديد حساب المالك: {e}")))?
+    } else {
+        None
+    };
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر بدء معاملة الاستعادة: {e}")))?;
     sqlx::query("UPDATE branches SET manager_id = NULL")
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر فك ربط مديري الفروع: {e}")))?;
 
     // Delete in strict reverse-FK order. Preserves system_activations, backup_records,
-    // and system_settings.last_valid_time.
+    // system_error_reports, and system_settings.last_valid_time.
     let delete_order = [
         "print_jobs",
         "printers",
@@ -4159,55 +4323,50 @@ pub async fn restore_logical_snapshot_json(
     ];
     for table in delete_order {
         let sql = format!("DELETE FROM {table}");
-        sqlx::query(&sql).execute(&mut *tx).await?;
+        sqlx::query(&sql)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تفريغ جدول {table}: {e}")))?;
     }
 
     if restore_users || tables_obj.contains_key("activity_log") {
         sqlx::query("DELETE FROM activity_log")
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تفريغ سجل النشاط: {e}")))?;
     }
     if restore_users {
-        sqlx::query("DELETE FROM users").execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM users")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تفريغ جدول المستخدمين: {e}")))?;
     }
     if restore_branches {
         sqlx::query("DELETE FROM branches")
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تفريغ جدول الفروع: {e}")))?;
     }
 
     let mut tables_restored = 0usize;
     let mut rows_restored = 0i64;
 
-    if let Some(branches_val) = table_non_empty("branches") {
-        let raw = serde_json::to_string(branches_val)
-            .map_err(|e| PosRepoError::Validation(format!("خطأ بيانات الفروع: {e}")))?;
-        let res = sqlx::query(
-            "INSERT INTO branches (id, name, address, phone, manager_id, created_at)
-             SELECT id, name, address, phone, NULL, created_at
-             FROM jsonb_populate_recordset(NULL::branches, $1::jsonb)",
-        )
-        .bind(&raw)
-        .execute(&mut *tx)
-        .await?;
-        tables_restored += 1;
-        rows_restored += res.rows_affected() as i64;
-        reset_table_id_sequence(&mut tx, "branches").await?;
+    let branches_opt = table_rows("branches");
+    if let Some(ref b_rows) = branches_opt {
+        let count = safe_insert_jsonb_table(&mut tx, "branches", b_rows, &["manager_id"]).await?;
+        if count > 0 {
+            tables_restored += 1;
+            rows_restored += count;
+        }
     }
 
-    if let Some(users_val) = table_non_empty("users") {
-        let raw = serde_json::to_string(users_val)
-            .map_err(|e| PosRepoError::Validation(format!("خطأ بيانات المستخدمين: {e}")))?;
-        let res = sqlx::query(
-            "INSERT INTO users
-             SELECT * FROM jsonb_populate_recordset(NULL::users, $1::jsonb)",
-        )
-        .bind(&raw)
-        .execute(&mut *tx)
-        .await?;
-        tables_restored += 1;
-        rows_restored += res.rows_affected() as i64;
-        reset_table_id_sequence(&mut tx, "users").await?;
+    let users_opt = table_rows("users");
+    if let Some(ref u_rows) = users_opt {
+        let count = safe_insert_jsonb_table(&mut tx, "users", u_rows, &[]).await?;
+        if count > 0 {
+            tables_restored += 1;
+            rows_restored += count;
+        }
     } else if !saved_user_branches.is_empty() {
         for (uid, bid) in saved_user_branches {
             sqlx::query(
@@ -4218,32 +4377,42 @@ pub async fn restore_logical_snapshot_json(
             .bind(uid)
             .bind(bid)
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر إعادة ربط فرع المستخدم: {e}")))?;
         }
     }
 
-    if let Some(branches_val) = table_non_empty("branches") {
-        let raw = serde_json::to_string(branches_val)
-            .map_err(|e| PosRepoError::Validation(format!("خطأ ربط مديري الفروع: {e}")))?;
-        sqlx::query(
-            "UPDATE branches b
-             SET manager_id = src.manager_id
-             FROM jsonb_populate_recordset(NULL::branches, $1::jsonb) src
-             WHERE b.id = src.id
-               AND src.manager_id IS NOT NULL
-               AND EXISTS (SELECT 1 FROM users u WHERE u.id = src.manager_id)",
-        )
-        .bind(&raw)
-        .execute(&mut *tx)
-        .await?;
+    if let Some(ref b_rows) = branches_opt {
+        let b_cols = get_table_columns(&mut tx, "branches").await?;
+        if b_cols.iter().any(|c| c == "manager_id")
+            && b_rows
+                .iter()
+                .all(|r| r.as_object().is_some_and(|o| o.contains_key("manager_id")))
+        {
+            let raw = serde_json::to_string(b_rows)
+                .map_err(|e| PosRepoError::Validation(format!("خطأ ربط مديري الفروع: {e}")))?;
+            sqlx::query(
+                "UPDATE branches b
+                 SET manager_id = src.manager_id
+                 FROM jsonb_populate_recordset(NULL::branches, $1::jsonb) src
+                 WHERE b.id = src.id
+                   AND src.manager_id IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM users u WHERE u.id = src.manager_id)",
+            )
+            .bind(&raw)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر ربط مديري الفروع: {e}")))?;
+        }
     }
 
-    if let Some(settings_val) = table_non_empty("system_settings") {
-        let raw = serde_json::to_string(settings_val)
+    if let Some(settings_rows) = table_rows("system_settings") {
+        let raw = serde_json::to_string(&settings_rows)
             .map_err(|e| PosRepoError::Validation(format!("خطأ إعدادات النظام: {e}")))?;
         sqlx::query("DELETE FROM system_settings WHERE setting_key <> 'last_valid_time'")
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تحديث إعدادات النظام: {e}")))?;
         let res = sqlx::query(
             "INSERT INTO system_settings (setting_key, setting_value, updated_at)
              SELECT setting_key, setting_value, COALESCE(updated_at, NOW())
@@ -4255,31 +4424,86 @@ pub async fn restore_logical_snapshot_json(
         )
         .bind(&raw)
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر استعادة إعدادات النظام: {e}")))?;
         tables_restored += 1;
         rows_restored += res.rows_affected() as i64;
+        reset_table_id_sequence(&mut tx, "system_settings").await?;
     }
+
+    // Build valid ID sets for FK sanitization across legacy/partial snapshots.
+    let valid_user_ids = if restore_users {
+        collect_i64_ids(users_opt.as_deref(), "id")
+    } else {
+        existing_user_ids
+    };
+    let valid_shift_ids = collect_i64_ids(table_rows("cashier_shifts").as_deref(), "id");
+    let valid_table_ids = collect_i64_ids(table_rows("tables").as_deref(), "id");
+    let valid_material_ids = collect_i64_ids(table_rows("inventory_materials").as_deref(), "id");
+    let valid_mod_opt_ids = collect_i64_ids(table_rows("modifier_options").as_deref(), "id");
+    let valid_printer_ids = collect_i64_ids(table_rows("printers").as_deref(), "id");
 
     for table in BACKUP_TABLES_FORWARD {
         if matches!(table, "branches" | "users" | "system_settings") {
             continue;
         }
-        let Some(val) = table_non_empty(table) else {
+        let Some(mut rows) = table_rows(table) else {
             continue;
         };
-        let raw = serde_json::to_string(val)
-            .map_err(|e| PosRepoError::Validation(format!("خطأ استعادة جدول {table}: {e}")))?;
-        let sql = format!(
-            "INSERT INTO {table} SELECT * FROM jsonb_populate_recordset(NULL::{table}, $1::jsonb)"
-        );
-        let res = sqlx::query(&sql)
-            .bind(&raw)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| PosRepoError::Validation(format!("تعذر استعادة جدول {table}: {e}")))?;
-        tables_restored += 1;
-        rows_restored += res.rows_affected() as i64;
-        reset_table_id_sequence(&mut tx, table).await?;
+
+        // Sanitize cross-table nullable/required FKs for legacy v1 & partial snapshots.
+        match table {
+            "branch_settings"
+            | "category_branch_availability"
+            | "product_branch_availability"
+            | "product_variant_branch_availability" => {
+                sanitize_nullable_fk(&mut rows, "updated_by", &valid_user_ids);
+            }
+            "inventory_history" | "material_stock_history" => {
+                remap_required_fk(&mut rows, "user_id", &valid_user_ids, existing_owner_id);
+            }
+            "modifier_options" => {
+                sanitize_nullable_fk(&mut rows, "material_id", &valid_material_ids);
+            }
+            "table_requests" => {
+                remap_required_fk(&mut rows, "waiter_id", &valid_user_ids, existing_owner_id);
+                sanitize_nullable_fk(&mut rows, "manager_id", &valid_user_ids);
+            }
+            "table_reservations" => {
+                remap_required_fk(&mut rows, "created_by", &valid_user_ids, existing_owner_id);
+            }
+            "cashier_shifts" => {
+                remap_required_fk(&mut rows, "cashier_id", &valid_user_ids, existing_owner_id);
+            }
+            "orders" => {
+                remap_required_fk(&mut rows, "waiter_id", &valid_user_ids, existing_owner_id);
+                sanitize_nullable_fk(&mut rows, "cashier_id", &valid_user_ids);
+                sanitize_nullable_fk(&mut rows, "table_id", &valid_table_ids);
+                sanitize_nullable_fk(&mut rows, "shift_id", &valid_shift_ids);
+            }
+            "order_item_modifiers" => {
+                sanitize_nullable_fk(&mut rows, "modifier_option_id", &valid_mod_opt_ids);
+                sanitize_nullable_fk(&mut rows, "material_id", &valid_material_ids);
+            }
+            "order_status_logs" | "activity_log" => {
+                remap_required_fk(&mut rows, "user_id", &valid_user_ids, existing_owner_id);
+            }
+            "invoices" => {
+                remap_required_fk(&mut rows, "cashier_id", &valid_user_ids, existing_owner_id);
+                sanitize_nullable_fk(&mut rows, "shift_id", &valid_shift_ids);
+            }
+            "print_jobs" => {
+                sanitize_nullable_fk(&mut rows, "printer_id", &valid_printer_ids);
+                sanitize_nullable_fk(&mut rows, "created_by", &valid_user_ids);
+            }
+            _ => {}
+        }
+
+        let count = safe_insert_jsonb_table(&mut tx, table, &rows, &[]).await?;
+        if count > 0 {
+            tables_restored += 1;
+            rows_restored += count;
+        }
     }
 
     if let Some(sess) = saved_session {
@@ -4288,7 +4512,8 @@ pub async fn restore_logical_snapshot_json(
         )
         .bind(sess.user_id)
         .fetch_one(&mut *tx)
-        .await?;
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر التحقق من جلسة المالك: {e}")))?;
         let target_uid: Option<i64> = if user_exists {
             Some(sess.user_id)
         } else {
@@ -4297,7 +4522,8 @@ pub async fn restore_logical_snapshot_json(
                  ORDER BY id ASC LIMIT 1",
             )
             .fetch_optional(&mut *tx)
-            .await?
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تحديد جلسة المالك البديلة: {e}")))?
         };
         if let Some(uid) = target_uid {
             sqlx::query(
@@ -4311,11 +4537,14 @@ pub async fn restore_logical_snapshot_json(
             .bind(sess.user_agent)
             .bind(sess.expires_at)
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر حفظ جلسة المالك: {e}")))?;
         }
     }
 
-    tx.commit().await?;
+    tx.commit()
+        .await
+        .map_err(|e| PosRepoError::Validation(format!("تعذر اعتماد الاستعادة: {e}")))?;
 
     Ok(RestoreBackupSummary {
         format,

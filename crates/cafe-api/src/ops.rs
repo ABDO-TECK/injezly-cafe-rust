@@ -40,7 +40,16 @@ fn ensure_floor_writer(auth: &AuthenticatedUser) -> Result<(), ApiError> {
     match auth.0.role {
         UserRole::Waiter => Ok(()),
         _ => Err(ApiError::Forbidden(
-            "إدارة الطاولات والحجوزات مخصصة لحساب النادل فقط (يمكن للمدير المشاهدة فقط)".to_string(),
+            "إدارة الطاولات مخصصة لحساب النادل فقط (يمكن للمدير المشاهدة فقط)".to_string(),
+        )),
+    }
+}
+
+fn ensure_reservation_writer(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Waiter | UserRole::Cashier => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "إدارة الحجوزات متاحة للنادل والكاشير فقط".to_string(),
         )),
     }
 }
@@ -302,7 +311,7 @@ pub async fn post_merged_reservation(
     auth: AuthenticatedUser,
     Json(payload): Json<CreateMergedReservationRequest>,
 ) -> Result<(StatusCode, Json<Vec<TableReservationRow>>), ApiError> {
-    ensure_floor_writer(&auth)?;
+    ensure_reservation_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     if auth.0.role == UserRole::Waiter {
@@ -414,7 +423,7 @@ pub async fn post_reservation(
     auth: AuthenticatedUser,
     Json(payload): Json<CreateReservationRequest>,
 ) -> Result<(StatusCode, Json<TableReservationRow>), ApiError> {
-    ensure_floor_writer(&auth)?;
+    ensure_reservation_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     if auth.0.role == UserRole::Waiter {
@@ -470,7 +479,7 @@ pub async fn post_reservation_status(
     Path(reservation_id): Path<i64>,
     Json(payload): Json<UpdateReservationStatusRequest>,
 ) -> Result<Json<TableReservationRow>, ApiError> {
-    ensure_floor_writer(&auth)?;
+    ensure_reservation_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let updated =

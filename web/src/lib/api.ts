@@ -548,6 +548,7 @@ export interface KdsTicket {
   payment_status: 'unpaid' | 'paid';
   driver_name: string | null;
   barista_dismissed_at: string | null;
+  needs_kitchen_attention?: boolean;
   notes: string | null;
   customer_name: string | null;
   created_at: string;
@@ -2926,6 +2927,42 @@ export const apiClient = {
     apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/backups/${backupId}/delete`, {
       method: 'POST',
     }),
+  reportSystemError: (payload: CreateErrorReportPayload) =>
+    apiFetch<SystemErrorReport>('/api/v1/diagnostics/reports', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listErrorReports: (params?: {
+    branch_id?: number | null;
+    only_unresolved?: boolean;
+    source?: string;
+    limit?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.branch_id) sp.set('branch_id', String(params.branch_id));
+    if (params?.only_unresolved) sp.set('only_unresolved', 'true');
+    if (params?.source && params.source !== 'all') sp.set('source', params.source);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return apiFetch<SystemErrorReport[]>(`/api/v1/diagnostics/reports${qs}`);
+  },
+  setErrorReportResolved: (id: number, is_resolved: boolean, branch_id?: number | null) =>
+    apiFetch<SystemErrorReport>(`/api/v1/diagnostics/reports/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ is_resolved, branch_id: branch_id ?? null }),
+    }),
+  clearResolvedErrorReports: (branch_id?: number | null) =>
+    apiFetch<{ deleted: number }>('/api/v1/diagnostics/reports/clear-resolved', {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branch_id ?? null }),
+    }),
+  downloadDiagnosticsBundle: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiDownloadBlob(
+      `/api/v1/diagnostics/bundle${qs}`,
+      `injezly-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
+    );
+  },
   getNodeInfo: () => apiFetch<NodeInfoPayload>('/api/v1/system/node-info'),
   getPrinters: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
@@ -3313,4 +3350,51 @@ export interface UpdateApplyPayload {
   script_path: string;
   plan_path: string;
   log_path: string;
+}
+
+export type ErrorSeverity = 'warning' | 'error' | 'critical';
+export type ErrorSource =
+  | 'backend'
+  | 'frontend'
+  | 'database'
+  | 'backup'
+  | 'printer'
+  | 'network'
+  | 'user_report';
+
+export interface SystemErrorReport {
+  id: number;
+  error_code: string;
+  severity: ErrorSeverity;
+  source: ErrorSource;
+  module: string;
+  title: string;
+  message: string;
+  technical_details: string | null;
+  http_method: string | null;
+  endpoint: string | null;
+  http_status: number | null;
+  branch_id: number | null;
+  user_id: number | null;
+  user_name: string | null;
+  user_role: string | null;
+  app_version: string;
+  client_info: string | null;
+  is_resolved: boolean;
+  resolved_by: number | null;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface CreateErrorReportPayload {
+  error_code?: string;
+  severity?: ErrorSeverity;
+  source?: ErrorSource;
+  module?: string;
+  title: string;
+  message: string;
+  technical_details?: string;
+  endpoint?: string;
+  http_status?: number;
+  client_info?: string;
 }

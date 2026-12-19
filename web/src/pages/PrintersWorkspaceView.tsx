@@ -897,14 +897,38 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
     {
       key: 'job_type',
       header: t('النوع', 'Type'),
-      render: (row) => <Badge tone="neutral" mono>{row.job_type}</Badge>,
+      render: (row) => {
+        const label =
+          row.job_type === 'receipt'
+            ? t('فاتورة عميل', 'Receipt')
+            : row.job_type === 'kitchen_ticket'
+              ? t('تذكرة باريستا', 'Kitchen Ticket')
+              : row.job_type === 'test_slip'
+                ? t('طباعة تجريبية', 'Test Slip')
+                : row.job_type === 'drawer_kick'
+                  ? t('فتح الدرج', 'Drawer Kick')
+                  : row.job_type === 'shift_report'
+                    ? t('تقرير وردية', 'Shift Report')
+                    : row.job_type;
+        return <Badge tone="neutral">{label}</Badge>;
+      },
     },
     {
       key: 'status',
       header: t('الحالة', 'Status'),
       render: (row) => (
         <Badge tone={row.status === 'sent' ? 'good' : row.status === 'previewed' ? 'info' : 'bad'}>
-          {row.status}
+          {row.status === 'sent'
+            ? t('تمت الطباعة', 'Sent')
+            : row.status === 'previewed'
+              ? t('معاينة', 'Previewed')
+              : row.status === 'failed'
+                ? t('فشل', 'Failed')
+                : row.status === 'pending'
+                  ? t('قيد الانتظار', 'Pending')
+                  : row.status === 'completed'
+                    ? t('مكتمل', 'Completed')
+                    : row.status}
         </Badge>
       ),
     },
@@ -1005,9 +1029,9 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
           <div className="prn-design-split">
             <div style={{ display: 'grid', gap: 16 }}>
               <Surface
-                title={t('الهوية والشعار والتذييل ورمز QR', 'Branding, Footer & QR Code')}
+                title={t('الهوية والشعار والتذييل ورمز المسح السريع', 'Branding, Footer & QR Code')}
                 subtitle={t(
-                  'تحكم في الشعار والتذييل ورابط وحجم رمز QR Code الظاهر أسفل الفاتورة',
+                  'تحكم في الشعار والتذييل ورابط وحجم رمز الاستجابة السريعة الظاهر أسفل الفاتورة',
                   'Manage receipt logo, footer message, and QR Code link & print size',
                 )}
                 action={
@@ -1042,7 +1066,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                       }
                     />
                     <Input
-                      label={t('رابط رمز الاستجابة السريعة (QR)', 'QR Code URL (Optional)')}
+                      label={t('رابط رمز الاستجابة السريعة', 'QR Code URL (Optional)')}
                       dir="ltr"
                       mono
                       placeholder="https://..."
@@ -1068,7 +1092,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                     />
                     <div className="prn-slider-field">
                       <div className="prn-slider-head">
-                        <span>{t('حجم رمز QR Code في الفاتورة', 'QR Code Size')}</span>
+                        <span>{t('حجم رمز الاستجابة السريعة في الفاتورة', 'QR Code Size')}</span>
                         <strong>{tmpl.qr_size_mm} mm</strong>
                       </div>
                       <input
@@ -1105,7 +1129,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                     />
                     <Switch
                       checked={tmpl.show_qr}
-                      label={t('إظهار رمز QR في الفاتورة', 'Show QR Code on Receipt')}
+                      label={t('إظهار رمز الاستجابة السريعة في الفاتورة', 'Show QR Code on Receipt')}
                       onChange={(v) => updateTemplate((prev) => ({ ...prev, show_qr: v }))}
                     />
                   </div>
@@ -1122,7 +1146,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                       <div>
                         <strong style={{ fontSize: 13 }}>{t('شعار الفاتورة', 'Receipt Logo Image')}</strong>
                         <div className="ids-muted" style={{ fontSize: 11.5 }}>
-                          {t('صيغة PNG أو JPG بحد أقصى 300 KB', 'PNG/JPG up to 300 KB')}
+                          {t('صورة بحد أقصى 300 كيلوبايت', 'PNG/JPG up to 300 KB')}
                         </div>
                       </div>
                     </div>
@@ -1452,7 +1476,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                     />
                     <Switch
                       checked={printSettings.barista_enable_keyboard_bump}
-                      label={t('تفعيل الإنهاء برقم الطلب + Enter / Space', 'Enable Keypad & Space Bump')}
+                      label={t('تفعيل الإنهاء برقم الطلب ومفتاح الإدخال أو المسافة', 'Enable Keypad & Space Bump')}
                       onChange={(v) =>
                         setPrintSettings({ ...printSettings, barista_enable_keyboard_bump: v })
                       }
@@ -1654,7 +1678,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
         <>
           {nodeInfo && (
             <Surface
-              title={t('معلومات الجهاز الرئيسي وروابط الأجهزة الفرعية (LAN)', 'Master Node & LAN Tablet Access')}
+              title={t('معلومات الجهاز الرئيسي وروابط الشبكة المحلية', 'Master Node & LAN Tablet Access')}
               subtitle={t('استخدم أحد الروابط التالية لربط أجهزة النادل والباريستا على نفس الواي فاي', 'Use any URL below to connect waiter and barista devices on the same Wi-Fi')}
             >
               <div className="prn-node-grid">
@@ -1677,12 +1701,12 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   value={
                     nodeInfo.html_print_available
                       ? t('مدمج ونشط', 'Embedded & Active')
-                      : t('خادم LAN فقط', 'LAN Server Only')
+                      : t('خادم شبكة محلية فقط', 'LAN Server Only')
                   }
                   hint={
                     nodeInfo.html_print_available
-                      ? t('يطبع مباشرة بدون QZ Tray', 'Prints silently without QZ Tray')
-                      : t('شغّل InjezlyCafe.exe على جهاز الكاشير', 'Run InjezlyCafe.exe on the cashier PC')
+                      ? t('يطبع مباشرة بدون برامج إضافية', 'Prints silently without QZ Tray')
+                      : t('شغّل تطبيق سطح المكتب على جهاز الكاشير', 'Run InjezlyCafe.exe on the cashier PC')
                   }
                   icon="check"
                   tone={nodeInfo.html_print_available ? 'good' : 'warn'}
@@ -1781,7 +1805,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 <Input
                   label={
                     connType === 'network_tcp'
-                      ? t('عنوان IP والمنفذ للطابعة الشبكية', 'Network Printer IP:Port')
+                      ? t('عنوان الشبكة والمنفذ للطابعة', 'Network Printer IP:Port')
                       : connType === 'windows_spooler'
                         ? t('اسم الطابعة في ويندوز', 'Windows Printer Name')
                         : t('مسار منفذ الجهاز', 'USB / Serial Device Path')
@@ -2126,7 +2150,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
               >
                 {showAdvanced
                   ? t('إخفاء الخيارات المتقدمة', 'Hide Advanced Settings')
-                  : t('خيارات التوصيل المتقدمة (طابعات الشبكة أو USB)', 'Advanced Connection Options (Network or USB)')}
+                  : t('خيارات التوصيل المتقدمة (طابعات الشبكة أو التوصيل المباشر)', 'Advanced Connection Options (Network or USB)')}
               </Button>
             </div>
 
@@ -2137,8 +2161,8 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                     label={t('طريقة الاتصال', 'Connection Type')}
                     options={[
                       { value: 'windows_spooler', label: t('طابعة ويندوز (الموصى به)', 'Windows Printer (Recommended)') },
-                      { value: 'network_tcp', label: t('طابعة شبكة محلية (LAN)', 'Network Printer (LAN)') },
-                      { value: 'raw_device', label: t('منفذ توصيل مباشر (USB)', 'Direct Port (USB)') },
+                      { value: 'network_tcp', label: t('طابعة شبكة محلية', 'Network Printer (LAN)') },
+                      { value: 'raw_device', label: t('منفذ توصيل مباشر', 'Direct Port (USB)') },
                       { value: 'preview_only', label: t('معاينة فقط (بدون طباعة)', 'Preview Only') },
                     ]}
                     value={connType}

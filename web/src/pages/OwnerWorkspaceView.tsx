@@ -15,6 +15,7 @@ import {
 } from '../components/iids';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
+import { ErrorReportsSettingsSection } from '../components/ErrorReportsSettingsSection';
 import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import { RemoteAccessSettingsSection } from '../components/RemoteAccessSettingsSection';
 import {
@@ -766,7 +767,7 @@ export function OwnerWorkspaceView({
         endDate,
         branchId: selectedBranchId,
       });
-      pushToast(t('تم تصدير التقرير المالي CSV بنجاح', 'Financial CSV exported'), 'good');
+      pushToast(t('تم تصدير التقرير المالي بنجاح', 'Financial CSV exported'), 'good');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر التصدير', 'Export failed'), 'bad');
     }
@@ -1675,6 +1676,8 @@ export function OwnerWorkspaceView({
 
           <RemoteAccessSettingsSection />
 
+          <ErrorReportsSettingsSection mode="owner" />
+
           <Surface
             title={t('العملات وأسعار الصرف', 'Currencies & Exchange Rates')}
             action={
@@ -1943,7 +1946,7 @@ export function OwnerWorkspaceView({
         <form id="owner-cur-form" className="own-form-grid" onSubmit={(e) => void handleSaveCurrency(e)}>
           <Input label={t('اسم العملة', 'Name')} required value={curName} onChange={(e) => setCurName(e.target.value)} />
           <div className="own-form-2">
-            <Input label={t('الكود (مثل EGP, SAR)', 'ISO Code')} required mono value={curCode} onChange={(e) => setCurCode(e.target.value)} />
+            <Input label={t('الرمز الدولي للعملة', 'ISO Code')} required mono value={curCode} onChange={(e) => setCurCode(e.target.value)} />
             <Input label={t('الرمز', 'Symbol')} required value={curSymbol} onChange={(e) => setCurSymbol(e.target.value)} />
           </div>
           <Input label={t('سعر الصرف مقابل العملة الافتراضية', 'Exchange Rate')} required mono value={curRate} onChange={(e) => setCurRate(e.target.value)} />
@@ -1990,7 +1993,7 @@ export function OwnerWorkspaceView({
                 {t('الطلبات المفتوحة:', 'Open Tickets:')} {branchDetails.open_tickets}
               </Badge>
               <Badge tone={Number(branchDetails.unpaid_cod_total) > 0 ? 'warn' : 'neutral'}>
-                {t('توصيل آجل (COD):', 'Unpaid COD:')} {moneyFmt(branchDetails.unpaid_cod_total, branchDetails.currency_symbol)}
+                {t('توصيل آجل:', 'Unpaid COD:')} {moneyFmt(branchDetails.unpaid_cod_total, branchDetails.currency_symbol)}
               </Badge>
               <Badge
                 tone={

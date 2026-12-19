@@ -105,7 +105,7 @@ async fn stage17_inventory_capacity_node_ports_and_cookie_ws() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.25",
+        "0.2.0-beta.26",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

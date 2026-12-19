@@ -498,6 +498,28 @@
   color: var(--ids-danger);
 }
 
+.pos-remove-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ids-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--ids-danger) 10%, transparent);
+  color: var(--ids-danger);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-inline-start: auto;
+  transition: background-color var(--ids-motion-fast) ease, color var(--ids-motion-fast) ease,
+    border-color var(--ids-motion-fast) ease;
+}
+
+.pos-remove-btn:hover {
+  background: var(--ids-danger);
+  border-color: var(--ids-danger);
+  color: #fff;
+}
+
 .pos-cart-empty {
   padding: 36px 12px;
   text-align: center;

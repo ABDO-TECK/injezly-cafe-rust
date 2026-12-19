@@ -169,7 +169,7 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.25",
+        "0.2.0-beta.26",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

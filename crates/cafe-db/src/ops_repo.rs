@@ -37,6 +37,7 @@ pub struct KdsOrderHeader {
     pub payment_status: String,
     pub driver_name: Option<String>,
     pub barista_dismissed_at: Option<DateTime<Utc>>,
+    pub needs_kitchen_attention: bool,
     pub notes: Option<String>,
     pub customer_name: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -235,7 +236,9 @@ pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTick
     let headers = sqlx::query_as::<_, KdsOrderHeader>(
         "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
                 o.order_type, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
-                o.driver_name, o.barista_dismissed_at, o.notes, o.customer_name, o.created_at
+                o.driver_name, o.barista_dismissed_at,
+                COALESCE(o.needs_kitchen_attention, FALSE) AS needs_kitchen_attention,
+                o.notes, o.customer_name, o.created_at
          FROM orders o
          LEFT JOIN tables t ON t.id = o.table_id
          WHERE o.branch_id = $1
@@ -272,7 +275,9 @@ pub async fn list_recent_dismissed_kds(
     let headers = sqlx::query_as::<_, KdsOrderHeader>(
         "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
                 o.order_type, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
-                o.driver_name, o.barista_dismissed_at, o.notes, o.customer_name, o.created_at
+                o.driver_name, o.barista_dismissed_at,
+                COALESCE(o.needs_kitchen_attention, FALSE) AS needs_kitchen_attention,
+                o.notes, o.customer_name, o.created_at
          FROM orders o
          LEFT JOIN tables t ON t.id = o.table_id
          WHERE o.branch_id = $1
@@ -314,7 +319,9 @@ pub async fn get_kds_ticket_by_order_id(
     let header = sqlx::query_as::<_, KdsOrderHeader>(
         "SELECT o.id, o.daily_order_number, o.branch_id, o.table_id, t.number AS table_number,
                 o.order_type, o.status, COALESCE(o.payment_status, 'unpaid') AS payment_status,
-                o.driver_name, o.barista_dismissed_at, o.notes, o.customer_name, o.created_at
+                o.driver_name, o.barista_dismissed_at,
+                COALESCE(o.needs_kitchen_attention, FALSE) AS needs_kitchen_attention,
+                o.notes, o.customer_name, o.created_at
          FROM orders o
          LEFT JOIN tables t ON t.id = o.table_id
          WHERE o.id = $1 AND o.branch_id = $2 AND o.deleted_at IS NULL
@@ -413,6 +420,7 @@ pub async fn transition_order_status(
             "UPDATE orders
              SET status = $1,
                  delivered_at = NOW(),
+                 needs_kitchen_attention = FALSE,
                  cashier_id = COALESCE($2, cashier_id),
                  updated_at = NOW()
              WHERE id = $3",
@@ -451,11 +459,20 @@ pub async fn transition_order_status(
             }
         }
     } else {
-        sqlx::query("UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2")
-            .bind(next_str)
-            .bind(locked.id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE orders
+             SET status = $1,
+                 needs_kitchen_attention = CASE
+                     WHEN $1 IN ('ready', 'delivered', 'completed', 'cancelled') THEN FALSE
+                     ELSE needs_kitchen_attention
+                 END,
+                 updated_at = NOW()
+             WHERE id = $2",
+        )
+        .bind(next_str)
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     sqlx::query("UPDATE order_items SET status = $1 WHERE order_id = $2")
@@ -1153,6 +1170,7 @@ async fn dismiss_barista_takeaway_conn(
             "UPDATE orders
              SET status = 'completed',
                  barista_dismissed_at = NOW(),
+                 needs_kitchen_attention = FALSE,
                  completed_at = COALESCE(completed_at, NOW()),
                  updated_at = NOW()
              WHERE id = $1",
@@ -1179,6 +1197,7 @@ async fn dismiss_barista_takeaway_conn(
         sqlx::query(
             "UPDATE orders
              SET barista_dismissed_at = NOW(),
+                 needs_kitchen_attention = FALSE,
                  status = CASE
                      WHEN status IN ('pending', 'preparing') THEN 'ready'
                      ELSE status

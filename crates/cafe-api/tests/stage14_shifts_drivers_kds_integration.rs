@@ -122,7 +122,7 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.25",
+        "0.2.0-beta.26",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

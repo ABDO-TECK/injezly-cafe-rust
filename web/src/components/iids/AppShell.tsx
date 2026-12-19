@@ -171,7 +171,11 @@ export function AppShell({
             </button>
             <div className="ids-brand-text">
               <div className="ids-wordmark">
-                injezly<b>.</b> cafe
+                {lang === 'ar' ? (
+                  <>إنجزلي<b>.</b> كافيه</>
+                ) : (
+                  <>injezly<b>.</b> cafe</>
+                )}
               </div>
               <div className="ids-eyebrow ids-wordmark-sub">{wordmarkSub}</div>
             </div>

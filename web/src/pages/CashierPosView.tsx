@@ -797,7 +797,8 @@ export function CashierPosView({
   }
 
   function startEditingOrderInCart(order: OrderDetail) {
-    const hydrated: CartEntry[] = order.items.map((it) => {
+    const mergedMap = new Map<string, CartEntry>();
+    for (const it of order.items) {
       const catProduct = catalog?.products.find((p) => p.id === it.product_id);
       const catVariant =
         it.product_variant_id != null
@@ -810,28 +811,37 @@ export function CashierPosView({
       })).filter((m) => m.id > 0);
       const unitPrice = Number(it.price) || 0;
       const modSum = modifiers.reduce((s, m) => s + m.price, 0);
-      return {
-        key: buildCartLineKey(
-          it.product_id,
-          it.product_variant_id,
-          modifiers.map((m) => m.id),
-        ),
-        productId: it.product_id,
-        variantId: it.product_variant_id,
-        productName: it.product_name,
-        variantSize: it.variant_size ?? t('قياسي', 'Standard'),
-        baseUnitPrice: Math.max(0, round2(unitPrice - modSum)),
-        unitPrice,
-        modifiers,
-        stockQty: catVariant ? (catVariant.available_servings ?? catVariant.stock_qty) : null,
-        trackInventory: catProduct?.track_inventory ?? true,
-        sellByWeight: catProduct?.sell_by_weight ?? false,
-        stockUnit: catVariant?.stock_unit || catProduct?.stock_unit || 'piece',
-        requiresBarista: catProduct?.requires_barista ?? true,
-        quantity: Number(it.quantity) || 1,
-        notes: it.notes ?? '',
-      };
-    });
+      const lineKey = buildCartLineKey(
+        it.product_id,
+        it.product_variant_id,
+        modifiers.map((m) => m.id),
+      );
+      const qty = Number(it.quantity) || 1;
+      const existing = mergedMap.get(lineKey);
+      if (existing) {
+        existing.quantity = round2(existing.quantity + qty);
+        if (!existing.notes && it.notes) existing.notes = it.notes;
+      } else {
+        mergedMap.set(lineKey, {
+          key: lineKey,
+          productId: it.product_id,
+          variantId: it.product_variant_id,
+          productName: it.product_name,
+          variantSize: it.variant_size ?? t('قياسي', 'Standard'),
+          baseUnitPrice: Math.max(0, round2(unitPrice - modSum)),
+          unitPrice,
+          modifiers,
+          stockQty: catVariant ? (catVariant.available_servings ?? catVariant.stock_qty) : null,
+          trackInventory: catProduct?.track_inventory ?? true,
+          sellByWeight: catProduct?.sell_by_weight ?? false,
+          stockUnit: catVariant?.stock_unit || catProduct?.stock_unit || 'piece',
+          requiresBarista: catProduct?.requires_barista ?? true,
+          quantity: qty,
+          notes: it.notes ?? '',
+        });
+      }
+    }
+    const hydrated = Array.from(mergedMap.values());
     const noteMap: Record<string, boolean> = {};
     hydrated.forEach((entry) => {
       if (entry.notes.trim()) noteMap[entry.key] = true;
@@ -1024,9 +1034,9 @@ export function CashierPosView({
       const latestEditing = orders.find((o) => o.id === editingOrder.id);
       if (
         latestEditing &&
-        (latestEditing.payment_status === 'paid' ||
-          latestEditing.status === 'completed' ||
-          latestEditing.status === 'cancelled')
+        (latestEditing.status === 'completed' ||
+          latestEditing.status === 'cancelled' ||
+          (editingOrder.payment_status !== 'paid' && latestEditing.payment_status === 'paid'))
       ) {
         resetCartState();
         pushToast(t('تم سداد هذا الطلب أو إغلاقه بالفعل', 'This order was already settled'), 'info');
@@ -1601,10 +1611,23 @@ export function CashierPosView({
           modifier_option_ids: (entry.modifiers ?? []).map((m) => m.id).filter((id) => id > 0),
         })),
       });
+      const diff = round2(Number(updated.amount) - Number(editingOrder.amount));
+      const diffNote =
+        editingOrder.payment_status === 'paid' && Math.abs(diff) > 0.009
+          ? diff > 0
+            ? t(
+                ` · فرق مطلوب تحصيله: +${moneyFmt(diff)} ${currencySymbol}`,
+                ` · Collect diff: +${moneyFmt(diff)} ${currencySymbol}`,
+              )
+            : t(
+                ` · فرق يُرد للعميل: ${moneyFmt(Math.abs(diff))} ${currencySymbol}`,
+                ` · Refund diff: ${moneyFmt(Math.abs(diff))} ${currencySymbol}`,
+              )
+          : '';
       pushToast(
         t(
-          `تم حفظ تعديلات الطلب #${updated.daily_order_number ?? updated.id} وتحديث شاشة الباريستا`,
-          `Saved changes to Order #${updated.daily_order_number ?? updated.id}`,
+          `تم حفظ تعديلات الطلب #${updated.daily_order_number ?? updated.id} وتحديث شاشة الباريستا${diffNote}`,
+          `Saved changes to Order #${updated.daily_order_number ?? updated.id}${diffNote}`,
         ),
         'good',
       );
@@ -1752,12 +1775,7 @@ export function CashierPosView({
     };
     const q = orderSearchFilter.trim().toLowerCase();
     return orders
-      .filter(
-        (o) =>
-          o.status !== 'completed' &&
-          o.status !== 'cancelled' &&
-          !(o.order_type === 'takeaway' && o.payment_status === 'paid'),
-      )
+      .filter((o) => o.status !== 'completed' && o.status !== 'cancelled')
       .filter((o) => orderTypeFilter === 'all' || o.order_type === orderTypeFilter)
       .filter((o) => {
         if (!q) return true;
@@ -1972,7 +1990,12 @@ export function CashierPosView({
       header: t('الحالة', 'Status'),
       render: (row) => {
         const meta = orderStatusMeta(row.status, t);
-        return <Badge tone={meta.tone}>{meta.label}</Badge>;
+        return (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Badge tone={meta.tone}>{meta.label}</Badge>
+            {row.payment_status === 'paid' && <Badge tone="good">{t('مدفوع', 'Paid')}</Badge>}
+          </div>
+        );
       },
     },
     {
@@ -2126,9 +2149,9 @@ export function CashierPosView({
                 )}
                 <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
                   {wsState === 'live'
-                    ? t('مباشر · WS', 'Live · WS')
+                    ? t('متصل مباشر', 'Live')
                     : wsState === 'reconnecting'
-                      ? t('مزامنة WS', 'Syncing')
+                      ? t('جاري المزامنة', 'Syncing')
                       : t('منقطع', 'Offline')}
                 </Badge>
                 <Button
@@ -2236,6 +2259,9 @@ export function CashierPosView({
                                   : t('تيك أواي', 'Takeaway')}
                             </span>
                             <Badge tone={meta.tone}>{meta.label}</Badge>
+                            {ord.payment_status === 'paid' && (
+                              <Badge tone="good">{t('مدفوع', 'Paid')}</Badge>
+                            )}
                           </div>
                           <div className="ids-muted" style={{ fontSize: 12 }}>
                             {ord.items.map((it) => `${it.quantity}× ${it.product_name}`).join(' · ')}
@@ -2246,6 +2272,17 @@ export function CashierPosView({
                           <strong className="ids-num">
                             {moneyFmt(ord.amount)} {currencySymbol}
                           </strong>
+                          {!readOnly && (
+                            <Button
+                              variant="secondary"
+                              size="compact"
+                              icon="edit"
+                              disabled={submitting}
+                              onClick={() => startEditingOrderInCart(ord)}
+                            >
+                              {t('تعديل', 'Edit')}
+                            </Button>
+                          )}
                           {!readOnly && (ord.status === 'pending' || ord.status === 'preparing') && (
                             <Button
                               variant="secondary"
@@ -2257,14 +2294,16 @@ export function CashierPosView({
                               {t('استلام من الباريستا', 'Pickup from Barista')}
                             </Button>
                           )}
-                          <Button
-                            variant="primary"
-                            size="compact"
-                            icon="cash"
-                            onClick={() => openPayOrderDialog(ord)}
-                          >
-                            {t('تحصيل الفاتورة', 'Pay Bill')}
-                          </Button>
+                          {ord.payment_status !== 'paid' && (
+                            <Button
+                              variant="primary"
+                              size="compact"
+                              icon="cash"
+                              onClick={() => openPayOrderDialog(ord)}
+                            >
+                              {t('تحصيل الفاتورة', 'Pay Bill')}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     );
@@ -2991,10 +3030,12 @@ export function CashierPosView({
                         </strong>
                         <button
                           type="button"
-                          className="pos-remove-link"
+                          className="pos-remove-btn"
+                          title={t('حذف الصنف من السلة', 'Remove item')}
+                          aria-label={t('حذف الصنف من السلة', 'Remove item')}
                           onClick={() => updateCartQty(entry.key, -entry.quantity)}
                         >
-                          {t('حذف', 'Remove')}
+                          <Icon name="trash" size={15} />
                         </button>
                       </div>
                     </div>
@@ -4719,7 +4760,7 @@ export function CashierPosView({
                 icon="download"
                 onClick={() => shiftReportIframeRef.current?.contentWindow?.print()}
               >
-                {t('طباعة النظام / حفظ PDF', 'System Print / Save PDF')}
+                {t('طباعة النظام / حفظ ملف', 'System Print / Save PDF')}
               </Button>
               {!readOnly && (
                 <Button
@@ -4729,7 +4770,7 @@ export function CashierPosView({
                   onClick={() => void handleHardwarePrintShiftReport()}
                 >
                   {t(
-                    shiftReportFormat === 'a4' ? 'طباعة التقرير على A4' : 'طباعة على طابعة الكاشير',
+                    shiftReportFormat === 'a4' ? 'طباعة التقرير على ورق كبير' : 'طباعة على طابعة الكاشير',
                     shiftReportFormat === 'a4' ? 'Print A4 Report' : 'Print Thermal Report',
                   )}
                 </Button>
@@ -4760,7 +4801,7 @@ export function CashierPosView({
                     setShiftReportPrinterId(null);
                   }}
                 >
-                  {t('تقرير مكتبي كبير A4', 'Office A4 Sheet')}
+                  {t('تقرير مكتبي كبير', 'Office A4 Sheet')}
                 </Button>
                 <Badge tone={shiftReportEngine === 'webview2-driver-pdf' && shiftReportPdfUrl ? 'good' : 'neutral'}>
                   {shiftReportEngine === 'webview2-driver-pdf' && shiftReportPdfUrl
@@ -4918,18 +4959,34 @@ export function CashierPosView({
             </div>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <Button
-              type="button"
-              size="compact"
-              variant={selectedTableId === null ? 'primary' : 'secondary'}
-              onClick={() => {
-                setSelectedTableId(null);
-                setTablePickerOpen(false);
-              }}
-            >
-              {t('بدون طاولة محددة', 'No specific table')}
-            </Button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <Button
+                type="button"
+                size="compact"
+                variant={selectedTableId === null ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setSelectedTableId(null);
+                  setTablePickerOpen(false);
+                }}
+              >
+                {t('بدون طاولة محددة', 'No specific table')}
+              </Button>
+              {userRole === 'cashier' && onNavigateTab && (
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="secondary"
+                  icon="shift"
+                  onClick={() => {
+                    setTablePickerOpen(false);
+                    onNavigateTab('reservations');
+                  }}
+                >
+                  {t('إدارة وحجز الطاولات', 'Manage Reservations')}
+                </Button>
+              )}
+            </div>
             <span className="ids-muted" style={{ fontSize: 12 }}>
               {t(
                 `${filteredPickerTables.length} طاولة مطابقة`,

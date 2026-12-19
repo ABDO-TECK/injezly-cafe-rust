@@ -54,6 +54,27 @@ function historyTone(type: string): 'good' | 'warn' | 'bad' | 'info' {
   }
 }
 
+function historyTypeLabel(type: string, t: (ar: string, en: string) => string): string {
+  switch (type) {
+    case 'add':
+      return t('إضافة رصيد', 'Add');
+    case 'remove':
+      return t('سحب يدوي', 'Remove');
+    case 'order':
+      return t('خصم مبيعات', 'Order');
+    case 'waste':
+      return t('هالك', 'Waste');
+    case 'audit':
+      return t('جرد وتسوية', 'Audit');
+    case 'transfer_in':
+      return t('تحويل وارد', 'Transfer In');
+    case 'transfer_out':
+      return t('تحويل صادر', 'Transfer Out');
+    default:
+      return type;
+  }
+}
+
 export function InventoryWorkspacePanel({
   mode,
   branchId,
@@ -963,7 +984,7 @@ export function InventoryWorkspacePanel({
     {
       key: 'type',
       header: t('النوع', 'Type'),
-      render: (r) => <Badge tone={historyTone(r.type)}>{r.type}</Badge>,
+      render: (r) => <Badge tone={historyTone(r.type)}>{historyTypeLabel(r.type, t)}</Badge>,
     },
     {
       key: 'delta',
@@ -1018,7 +1039,7 @@ export function InventoryWorkspacePanel({
     {
       key: 'type',
       header: t('النوع', 'Type'),
-      render: (r) => <Badge tone={historyTone(r.type)}>{r.type}</Badge>,
+      render: (r) => <Badge tone={historyTone(r.type)}>{historyTypeLabel(r.type, t)}</Badge>,
     },
     {
       key: 'delta',
