@@ -547,8 +547,8 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
     let me_again = api_call(&state, "GET", "/api/v1/auth/me", &owner_token, None).await;
     assert_eq!(me_again.status(), StatusCode::OK);
 
-    // Cleanup settings and test backup artifacts
-    let _ = api_call(
+    // Cleanup using owner_token (non-owner sessions are invalidated on restore)
+    let owner_restore_resp = api_call(
         &state,
         "POST",
         "/api/v1/owner/settings",
@@ -556,14 +556,16 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
         Some(base_owner_settings),
     )
     .await;
-    let _ = api_call(
+    assert_eq!(owner_restore_resp.status(), StatusCode::OK);
+    let mgr_reset_resp = api_call(
         &state,
         "POST",
         "/api/v1/manager/settings/reset",
-        &mgr_token,
+        &owner_token,
         Some(json!({ "branch_id": bid })),
     )
     .await;
+    assert_eq!(mgr_reset_resp.status(), StatusCode::OK);
     for fname in [backup_filename, safety_filename, safety_filename_2] {
         let _ = sqlx::query("DELETE FROM backup_records WHERE filename = $1")
             .bind(&fname)
