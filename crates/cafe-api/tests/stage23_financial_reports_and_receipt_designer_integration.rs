@@ -82,16 +82,32 @@ fn dec_f64(val: &Value) -> f64 {
 
 #[tokio::test]
 async fn stage23_financial_reports_and_receipt_designer() {
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://postgres:postgres@127.0.0.1:5432/injezly_cafe".to_string());
-    let pool = sqlx::PgPool::connect(&database_url).await.expect("db");
-    run_migrations(&pool).await.expect("migrations");
-    seed_defaults(&pool).await.expect("seed");
+    let Ok(database_url) = std::env::var("DATABASE_URL") else {
+        eprintln!("DATABASE_URL not set; skipping Stage 23 integration test");
+        return;
+    };
 
-    let branch_id: i64 = sqlx::query_scalar("SELECT id FROM branches ORDER BY id ASC LIMIT 1")
-        .fetch_one(&pool)
+    let pool = cafe_db::create_pool(&database_url)
         .await
-        .unwrap();
+        .expect("connect to PostgreSQL");
+    let mut _lock_conn = pool.acquire().await.expect("acquire lock connection");
+    sqlx::query("SELECT pg_advisory_lock(9001001)")
+        .execute(&mut *_lock_conn)
+        .await
+        .expect("acquire global integration lock");
+
+    run_migrations(&pool).await.expect("run migrations");
+
+    sqlx::query("DELETE FROM system_settings WHERE setting_key = 'last_valid_time'")
+        .execute(&pool)
+        .await
+        .expect("reset clock");
+
+    let admin_hash = hash_password("admin123").expect("hash admin password");
+    let seed = seed_defaults(&pool, &admin_hash)
+        .await
+        .expect("seed defaults");
+    let branch_id = seed.main_branch_id;
 
     let pw_hash = hash_password("passWord#23").unwrap();
     for (uname, email, name, role) in [
