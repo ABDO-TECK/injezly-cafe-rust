@@ -366,7 +366,8 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         assert!(receipt_job.html.contains("font-size: 12.65px !important;"));
         assert!(receipt_job.html.contains("font-size: 10.45px !important;"));
         assert!(receipt_job.html.contains("1.00pt solid #000000"));
-        assert!(receipt_job.html.contains("phone: 01096352154"));
+        assert!(receipt_job.html.contains("injezly.com"));
+        assert!(!receipt_job.html.contains("01096352154"));
         assert!(receipt_job.html.contains("<svg"));
         assert!(receipt_job.html.contains("تيكاواي"));
         assert!(receipt_job.html.contains("السعر</th>"));
