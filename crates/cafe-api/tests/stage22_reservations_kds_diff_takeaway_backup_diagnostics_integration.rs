@@ -679,6 +679,16 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     )
     .await;
     assert_eq!(mgr_reset.status(), StatusCode::OK);
+    let _ = sqlx::query("DELETE FROM orders WHERE id IN ($1, $2)")
+        .bind(dine_order_id)
+        .bind(takeaway_order_id)
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("UPDATE tables SET status = 'available' WHERE id IN ($1, $2)")
+        .bind(tbl_1)
+        .bind(tbl_2)
+        .execute(&pool)
+        .await;
     let _ = sqlx::query("DELETE FROM modifier_groups WHERE id = $1")
         .bind(mod_grp_id)
         .execute(&pool)
