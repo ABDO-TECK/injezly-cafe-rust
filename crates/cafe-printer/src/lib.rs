@@ -391,6 +391,7 @@ mod tests {
                 show_quantity: true,
                 show_notes: false,
             },
+            ..PrintTemplateSettings::default()
         };
         template = template.sanitized();
 
