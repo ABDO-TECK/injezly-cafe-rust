@@ -1,15 +1,50 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.24` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50203337371`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.25` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50420292389`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 26 (`v0.2.0-beta.24` — Issue `#18`) مكتملة ومنشورة — الوصول والمتابعة عن بُعد عبر شبكة VPN خاصة (`Tailscale` / نطاقات VPN مخصصة)، حصر الدخول البعيد على المالك مع خيار السماح لمدير الفرع ومنع أدوار الصالة والكاشير من خارج الشبكة المحلية، خيار وضع القراءة فقط عن بُعد عبر `HTTP` و`WebSocket RPC`، لوحة إدارة وإنهاء الجلسات النشطة وتوليد رمز `QR` للفتح من الموبايل، وتحصين `CORS` وتحديد هوية الـ IP الحقيقية وضغط `Gzip` وتخزين الأصول الثابتة مؤقتاً
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.24` ميدانياً (تثبيت `Tailscale` على جهاز الكاشير وموبايل المالك، تفعيل الوصول عن بُعد من إعدادات المالك ومسح رمز `QR`، التحقق من حصر الكاشير داخل الشبكة المحلية ووضع القراءة فقط وإدارة الجلسات البعيدة)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 27 (`v0.2.0-beta.25` — Issue `#19`) مكتملة ومنشورة — التجاوب الكامل مع الهواتف (قائمة جانبية منزلقة وشريط سفلي وتبديل القائمة/السلة بالكاشير)، إعادة تنظيم شاشة الباريستا (`KDS`) مع تحكم كامل بعدد الأعمدة والكثافة والصفوف من إعدادات المالك ومدير الفرع وإصلاح اتجاه السهم العربي (`↲`)، استبدال قائمة طاولات الكاشير المنسدلة بمنتقي طاولات بصري قابل للبحث والتصفية، خيار عرض الأصناف غير المتاحة مشطوبة في الكاشير والنادل، ترقية النسخ الاحتياطي والاستعادة الكاملة (`v2` لجميع الجداول الـ 38 مع نسخة أمان تلقائية واستعادة من ملف مرفوع)، مراجعة الصلاحيات الموحدة للكاشير والنادل والباريستا، وتعريب كامل وتنظيف الإشعارات الزائدة
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.25` ميدانياً (التحقق من واجهة الموبايل الفعلية، ضبط تقسيم شاشة الباريستا على شاشات المطعم، تجربة منتقي الطاولات البصري وعرض الأصناف غير المتاحة مشطوبة، واختبار إنشاء واستعادة النسخة الاحتياطية الكاملة)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### التجاوب الكامل مع الهواتف، تطوير شاشة الباريستا، منتقي الطاولات، الأصناف غير المتاحة، النسخ الاحتياطي الكامل، والتعريب (`v0.2.0-beta.25` · Issue `#19`) ✅
+- **ما تم تنفيذه:**
+  - **تجاوب حقيقي مع شاشات الهواتف (`web/index.html`, `AppShell.tsx`, `Icon.tsx`, `base.css`, `owner.css`, `manager.css`, `ops.css`, `pos.css`, `CashierPosView.tsx`, `RemoteAccessSettingsSection.tsx`):**
+    - منع التمدد الأفقي (`overflow-x: clip`) وإضافة `viewport-fit=cover`، وزر قائمة جانبية منزلقة (`ids-mobile-drawer`) مع شريط تنقل سفلي مخصص للهاتف (`ids-mobile-bottom-nav`)، وشبكات إحصاءات ثنائية العمود وتخطيط نماذج عمود واحد للهاتف (`.mgr-form-2`، `.own-qr-layout`).
+    - إضافة مبدّل `قائمة الأصناف / السلة` على الهواتف داخل شاشة الكاشير (`pos-mobile-tabs` و`is-mobile-catalog` / `is-mobile-cart`).
+  - **إعادة تنظيم شاشة الباريستا (`KDS`) وإصلاح السهم العربي (`KitchenDisplayView.tsx`, `owner_repo.rs`, `ops.css`):**
+    - إزالة الترويسة الثقيلة والتنبيهات وبطاقات الإحصاء الأربع لتعظيم عدد الطلبات الظاهرة على الشاشة عبر شريط أدوات مدمج (`.ops-kds-toolbar`).
+    - إضافة إعدادات تخطيط الشاشة للمالك ومدير الفرع (`barista_grid_columns` تلقائي أو 2–6، `barista_card_density`: مضغوط/متوازن/مريح، `barista_max_rows` تلقائي أو 1–3 بدون تمرير) مع احتساب تلقائي حسب أبعاد الشاشة وتوريث وتجاوز على مستوى الفرع.
+    - إصلاح اتجاه سهم الإضافات/الملاحظات في العربية (`↲` بدلاً من `↳` عند `lang === 'ar'`).
+  - **مراجعة وتوحيد إعدادات الكاشير والنادل والباريستا (`OperationalSettingsSections.tsx`, `OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`, `ops.rs`, `WaiterFloorView.tsx`):**
+    - توحيد عناصر التحكم التشغيلية للكاشير والمخزون والباريستا والنادل (`allow_waiter_table_requests`, `allow_waiter_reservations`, `show_kitchen_buttons`, `barista_workflow_mode`, `auto_print_*`, مفاتيح الـ bump و`barista_auto_clear_minutes`) في لوحتَي المالك ومدير الفرع.
+    - فرض `allow_waiter_table_requests` و`allow_waiter_reservations` برمجياً في الخادم (`403 Forbidden` عند التعطيل) وواجهياً في `WaiterFloorView.tsx`.
+  - **منتقي الطاولات البصري في الكاشير (`CashierPosView.tsx`, `pos.css`):**
+    - استبدال القائمة المنسدلة `pos-table-select` بزر يوضح الطاولة المختارة ويفتح نافذة اختيار بصرية (`Dialog size="lg"`) تدعم البحث برقم الطاولة أو المنطقة أو السعة والتصفية حسب الحالة والموقع مع خيار مسح التحديد.
+  - **خيار عرض الأصناف غير المتاحة مشطوبة في الكاشير والنادل (`owner_repo.rs`, `pos_repo.rs`, `CashierPosView.tsx`, `WaiterOrderEditorView.tsx`, `pos.css`, `ops.css`):**
+    - إضافة إعداد `show_unavailable_products_in_pos` للمالك ومدير الفرع؛ عند التفعيل تُرجَع الأصناف المعطّلة في `/api/v1/pos/catalog` مع `is_available = false` وتُعرض باهتة ومشطوبة بشارة `غير متاح` وغير قابلة للنقر، مع استمرار رفض طلبها من الخادم (`422 Unprocessable Entity`).
+  - **ترقية النسخ الاحتياطي والاستعادة الكاملة (`owner_repo.rs`, `owner.rs`, `lib.rs`, `api.ts`, `OwnerWorkspaceView.tsx`):**
+    - ترقية صيغة اللقطة إلى `injezly-cafe-backup-v2` لتغطي جميع جداول العمل والإعدادات الـ 38 (باستثناء `last_valid_time`) مع دعم استعادة النسخ القديمة `v1`.
+    - إضافة `restore_logical_snapshot_json` بشكل معاملاتي يحافظ على `system_activations` و`backup_records` و`last_valid_time` وجلسة المالك النشطة، مع إنشاء نسخة أمان تلقائية (`injezly-safety-pre-restore-...`) قبل أي استعادة.
+    - إضافة مسارَي `POST /api/v1/owner/backups/{id}/restore` و`POST /api/v1/owner/backups/restore-upload` (`64MB` حد أقصى)، وإبراز أزرار `إنشاء نسخة احتياطية` و`استعادة من ملف` وزر `استعادة` لكل صف داخل قسم النسخ الاحتياطي.
+  - **التعريب الكامل وإزالة التنبيهات غير الضرورية (`RemoteAccessSettingsSection.tsx`, `RoleWorkspacePage.tsx`, `InventoryWorkspacePanel.tsx`, `CatalogManagerPanel.tsx`, `ModifiersManagerSection.tsx`, `UpdatesWorkspaceView.tsx`, `ActivationPage.tsx`, `CashierPosView.tsx`, `WaiterFloorView.tsx`, `OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`, `crates/cafe-desktop/src/main.rs`):**
+    - إزالة المسميات الإنجليزية الدخيلة داخل الواجهة العربية (بما فيها خيارات شريط النظام في سطح المكتب وحالات الطاولات والحجوزات والطلبات ورموز `CSV`/`COD`/`SKU`/`VPN`/`Add-ons`/`Auto`/`WYSIWYG` وغيرها)، وتصحيح الأسهم الاتجاهية في العربية (`←`).
+    - حذف صناديق الملاحظات التوضيحية الزائدة وملاحظة نقل إعدادات الطباعة مع الإبقاء على الأخطاء والتحذيرات الفعلية والحالات الفارغة ونوافذ التأكيد.
+  - **اختبارات التكامل (`stage21_kds_pos_settings_and_backup_restore_integration.rs`):**
+    - تغطية توارث وتجاوز إعدادات تخطيط الباريستا، إظهار/إخفاء الأصناف غير المتاحة ورفض طلبها (`422`)، صلاحيات النادل (`403`)، وإنشاء واستعادة نسخة احتياطية كاملة `v2` (من السجل المحفوظ ومن ملف مرفوع) مع بقاء جلسة المالك صالحة وعودة الإعدادات بدقة.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `50419762894` (على Commit `5f84dd9`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في `15s`، `Tauri v2 Desktop Check (Windows)` في `2m16s`، `Rust Workspace + PostgreSQL Tests` في `3m38s` شاملة `clippy -D warnings` وجميع اختبارات الوحدة والتكامل `stage1`–`stage21` بما فيها `stage21_kds_pos_settings_and_backup_restore_integration` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `50420292389` للوسم `v0.2.0-beta.25`: نجح (`12m47s`) مع توليد ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.25`:
+    - `Injezly-Cafe-delta-0.2.0-beta.24-to-0.2.0-beta.25.injzpatch` (`3,345,868` بايت)
+    - `Injezly-Cafe-0.2.0-beta.25-app-files.zip` (`16,752,777` بايت)
+    - `Injezly-Cafe-0.2.0-beta.25-Windows-x64-Setup.exe` (`51,573,754` بايت)
+    - `update-manifest.json` (`3,627` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#19` مغلقة بالإصدار `v0.2.0-beta.25`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### الوصول والمتابعة عن بُعد عبر Tailscale/VPN للمالك ومدير الفرع وإدارة الجلسات النشطة (`v0.2.0-beta.24` · Issue `#18`) ✅
 - **ما تم تنفيذه:**
