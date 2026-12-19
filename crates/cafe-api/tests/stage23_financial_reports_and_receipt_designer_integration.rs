@@ -127,9 +127,10 @@ async fn stage23_financial_reports_and_receipt_designer() {
         sqlx::query(
             "INSERT INTO users (username, email, password, name, role, branch_id)
              VALUES ($1, $2, $3, $4, $5, $6)
-             ON CONFLICT (username) DO UPDATE
-               SET password = EXCLUDED.password,
-                   branch_id = EXCLUDED.branch_id",
+             ON CONFLICT (username) WHERE deleted_at IS NULL
+             DO UPDATE SET password = EXCLUDED.password,
+                           role = EXCLUDED.role,
+                           branch_id = EXCLUDED.branch_id",
         )
         .bind(uname)
         .bind(email)
