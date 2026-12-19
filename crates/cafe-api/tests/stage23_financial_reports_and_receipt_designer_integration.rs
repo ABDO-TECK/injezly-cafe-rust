@@ -404,10 +404,22 @@ async fn stage23_financial_reports_and_receipt_designer() {
     let est_profit = dec_f64(&rep["estimated_profit"]);
     let net_after_waste = dec_f64(&rep["net_profit_after_waste"]);
 
-    assert!(items_cogs >= 5.0, "expected items_cogs >= 5.0, got {items_cogs}");
-    assert!(mod_rev >= 4.0, "expected modifiers_revenue >= 4.0, got {mod_rev}");
-    assert!(mod_cogs >= 1.0, "expected modifiers_cogs >= 1.0, got {mod_cogs}");
-    assert!(waste_cost >= 2.5, "expected waste_cost >= 2.5, got {waste_cost}");
+    assert!(
+        items_cogs >= 5.0,
+        "expected items_cogs >= 5.0, got {items_cogs}"
+    );
+    assert!(
+        mod_rev >= 4.0,
+        "expected modifiers_revenue >= 4.0, got {mod_rev}"
+    );
+    assert!(
+        mod_cogs >= 1.0,
+        "expected modifiers_cogs >= 1.0, got {mod_cogs}"
+    );
+    assert!(
+        waste_cost >= 2.5,
+        "expected waste_cost >= 2.5, got {waste_cost}"
+    );
     assert!(
         (net_after_waste - (est_profit - waste_cost)).abs() < 0.02,
         "net_profit_after_waste mismatch: {net_after_waste} vs {est_profit} - {waste_cost}"
@@ -448,9 +460,17 @@ async fn stage23_financial_reports_and_receipt_designer() {
     assert!(csv_text.contains("modifier,"));
 
     // 2. Receipt Designer: custom font, per-section fonts, table styles & permanent watermark
-    let orig_prn_cfg =
-        body_json(api_call(&state, "GET", "/api/v1/printers/settings", &cashier_token, None).await)
-            .await;
+    let orig_prn_cfg = body_json(
+        api_call(
+            &state,
+            "GET",
+            "/api/v1/printers/settings",
+            &cashier_token,
+            None,
+        )
+        .await,
+    )
+    .await;
 
     let mut custom_prn_cfg = orig_prn_cfg.clone();
     custom_prn_cfg["template"]["custom_fonts"] = json!([{
@@ -477,9 +497,17 @@ async fn stage23_financial_reports_and_receipt_designer() {
     .await;
     assert_eq!(save_prn_resp.status(), StatusCode::OK);
 
-    let reloaded_prn_cfg =
-        body_json(api_call(&state, "GET", "/api/v1/printers/settings", &cashier_token, None).await)
-            .await;
+    let reloaded_prn_cfg = body_json(
+        api_call(
+            &state,
+            "GET",
+            "/api/v1/printers/settings",
+            &cashier_token,
+            None,
+        )
+        .await,
+    )
+    .await;
     assert_eq!(
         reloaded_prn_cfg["template"]["custom_fonts"][0]["id"],
         json!("s23font")

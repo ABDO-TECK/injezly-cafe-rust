@@ -2799,8 +2799,9 @@ pub async fn get_financial_report(
             continue;
         }
         let converted = convert_unit_quantity(qty_req, &req_unit, &mat_unit).unwrap_or(qty_req);
-        *recipe_cost_by_variant.entry(variant_id).or_insert(Decimal::ZERO) +=
-            converted * cost_per_unit;
+        *recipe_cost_by_variant
+            .entry(variant_id)
+            .or_insert(Decimal::ZERO) += converted * cost_per_unit;
     }
 
     // B. Attribute completed order items COGS by date, branch, order type, and product display name.
@@ -2883,7 +2884,9 @@ pub async fn get_financial_report(
         let line_cost = row.quantity * unit_cost;
         items_cogs += line_cost;
         *daily_cost_map.entry(row.inv_date).or_insert(Decimal::ZERO) += line_cost;
-        *branch_cost_map.entry(row.branch_id).or_insert(Decimal::ZERO) += line_cost;
+        *branch_cost_map
+            .entry(row.branch_id)
+            .or_insert(Decimal::ZERO) += line_cost;
         *order_type_cost_map
             .entry(row.order_type)
             .or_insert(Decimal::ZERO) += line_cost;
@@ -2893,7 +2896,9 @@ pub async fn get_financial_report(
             _ => row.prod_name,
         };
         if !display_name.is_empty() {
-            *product_cost_map.entry(display_name).or_insert(Decimal::ZERO) += line_cost;
+            *product_cost_map
+                .entry(display_name)
+                .or_insert(Decimal::ZERO) += line_cost;
         }
     }
 
@@ -2951,8 +2956,8 @@ pub async fn get_financial_report(
         let cost = match (mr.mat_cost, mr.mat_unit.as_deref()) {
             (Some(c), Some(mu)) if c > Decimal::ZERO && mr.deduct_qty > Decimal::ZERO => {
                 let total_ded = mr.item_qty * mr.deduct_qty;
-                let conv = convert_unit_quantity(total_ded, &mr.deduct_unit, mu)
-                    .unwrap_or(total_ded);
+                let conv =
+                    convert_unit_quantity(total_ded, &mr.deduct_unit, mu).unwrap_or(total_ded);
                 conv * c
             }
             _ => Decimal::ZERO,
@@ -2964,9 +2969,11 @@ pub async fn get_financial_report(
         *order_type_cost_map
             .entry(mr.order_type)
             .or_insert(Decimal::ZERO) += cost;
-        let entry = mod_agg
-            .entry((mr.modifier_name, mr.group_name))
-            .or_insert((Decimal::ZERO, Decimal::ZERO, Decimal::ZERO));
+        let entry = mod_agg.entry((mr.modifier_name, mr.group_name)).or_insert((
+            Decimal::ZERO,
+            Decimal::ZERO,
+            Decimal::ZERO,
+        ));
         entry.0 += mr.item_qty;
         entry.1 += rev;
         entry.2 += cost;

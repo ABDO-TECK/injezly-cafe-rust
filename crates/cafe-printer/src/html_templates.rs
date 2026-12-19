@@ -133,11 +133,7 @@ fn builtin_font_stack(key: &str) -> &'static str {
     }
 }
 
-fn resolve_font_stack(
-    key: &str,
-    global_stack: &str,
-    custom_fonts: &[ReceiptCustomFont],
-) -> String {
+fn resolve_font_stack(key: &str, global_stack: &str, custom_fonts: &[ReceiptCustomFont]) -> String {
     let trimmed = key.trim();
     if trimmed.is_empty() || trimmed == "inherit" {
         return global_stack.to_string();
@@ -182,11 +178,7 @@ fn format_text_css_props(
     )
 }
 
-fn format_table_css(
-    selector: &str,
-    style: &TableSectionStyle,
-    border_width_pt: f64,
-) -> String {
+fn format_table_css(selector: &str, style: &TableSectionStyle, border_width_pt: f64) -> String {
     let pad_y = f64::from(style.cell_pad_y_tenths_mm) / 10.0;
     let pad_x = f64::from(style.cell_pad_x_tenths_mm) / 10.0;
     let margin_y = f64::from(style.margin_y_tenths_mm) / 10.0;
@@ -226,7 +218,11 @@ fn render_thermal_css(
     let border_rule = format!("{:.2}pt solid #000000", l.border_width_pt);
     let dashed_rule = format!("{:.2}pt dashed #000000", l.border_width_pt);
     let line_height = format!("{:.2}", f64::from(l.line_height_pct) / 100.0);
-    let cell_pad = if is_compact { "0.45mm 0.55mm" } else { "0.5mm 0.65mm" };
+    let cell_pad = if is_compact {
+        "0.45mm 0.55mm"
+    } else {
+        "0.5mm 0.65mm"
+    };
     let clamped_qr = t.qr_size_mm.clamp(12, l.printable_width_mm.max(12));
     let qr_size = format!("{clamped_qr}mm");
     let printable_mm = l.printable_width_mm;
@@ -239,16 +235,68 @@ fn render_thermal_css(
     };
 
     let font_faces = format_font_faces(&t.custom_fonts);
-    let global_stack = resolve_font_stack(&t.typography.global_font, builtin_font_stack("default"), &t.custom_fonts);
+    let global_stack = resolve_font_stack(
+        &t.typography.global_font,
+        builtin_font_stack("default"),
+        &t.custom_fonts,
+    );
 
-    let h2_props = format_text_css_props(&t.typography.header_title, base * 1.32, strong_weight, &global_stack, &t.custom_fonts);
-    let title_props = format_text_css_props(&t.typography.invoice_title, base * 1.15, strong_weight, &global_stack, &t.custom_fonts);
-    let header_sub_props = format_text_css_props(&t.typography.header_sub, base * 0.95, body_weight, &global_stack, &t.custom_fonts);
-    let details_props = format_text_css_props(&t.typography.details, base * 0.94, body_weight, &global_stack, &t.custom_fonts);
-    let th_props = format_text_css_props(&t.typography.table_header, base * 0.92, strong_weight, &global_stack, &t.custom_fonts);
-    let td_props = format_text_css_props(&t.typography.table_body, base * 0.92, body_weight, &global_stack, &t.custom_fonts);
-    let totals_props = format_text_css_props(&t.typography.totals, base * 0.93, body_weight, &global_stack, &t.custom_fonts);
-    let footer_props = format_text_css_props(&t.typography.footer, base * 0.90, body_weight, &global_stack, &t.custom_fonts);
+    let h2_props = format_text_css_props(
+        &t.typography.header_title,
+        base * 1.32,
+        strong_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
+    let title_props = format_text_css_props(
+        &t.typography.invoice_title,
+        base * 1.15,
+        strong_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
+    let header_sub_props = format_text_css_props(
+        &t.typography.header_sub,
+        base * 0.95,
+        body_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
+    let details_props = format_text_css_props(
+        &t.typography.details,
+        base * 0.94,
+        body_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
+    let th_props = format_text_css_props(
+        &t.typography.table_header,
+        base * 0.92,
+        strong_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
+    let td_props = format_text_css_props(
+        &t.typography.table_body,
+        base * 0.92,
+        body_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
+    let totals_props = format_text_css_props(
+        &t.typography.totals,
+        base * 0.93,
+        body_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
+    let footer_props = format_text_css_props(
+        &t.typography.footer,
+        base * 0.90,
+        body_weight,
+        &global_stack,
+        &t.custom_fonts,
+    );
     let brand_px = format!("{:.2}px", base * 0.88);
     let info_px = format!("{:.2}px", base * 0.94);
 
@@ -256,15 +304,20 @@ fn render_thermal_css(
     let details_row_gap = f64::from(t.tables.details_row_gap_tenths_mm) / 10.0;
     let details_col_gap = f64::from(t.tables.details_col_gap_tenths_mm) / 10.0;
     let details_border_css = match t.tables.details_border_style.as_str() {
-        "bottom" => format!("border-bottom: {border_rule} !important;\n    padding-bottom: 1mm !important;"),
+        "bottom" => {
+            format!("border-bottom: {border_rule} !important;\n    padding-bottom: 1mm !important;")
+        }
         "box" => format!("border: {border_rule} !important;\n    padding: 1mm !important;"),
         "dashed_box" => format!("border: {dashed_rule} !important;\n    padding: 1mm !important;"),
         _ => "padding-bottom: 0.4mm !important;".to_string(),
     };
 
-    let items_table_css = format_table_css(".items-table", &t.tables.items_table, l.border_width_pt);
-    let totals_table_css = format_table_css(".totals-table", &t.tables.totals_table, l.border_width_pt);
-    let kitchen_table_css = format_table_css(".kitchen-table", &t.tables.kitchen_table, l.border_width_pt);
+    let items_table_css =
+        format_table_css(".items-table", &t.tables.items_table, l.border_width_pt);
+    let totals_table_css =
+        format_table_css(".totals-table", &t.tables.totals_table, l.border_width_pt);
+    let kitchen_table_css =
+        format_table_css(".kitchen-table", &t.tables.kitchen_table, l.border_width_pt);
 
     format!(
         r#"{font_faces}@page {{
