@@ -1,15 +1,47 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.25` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50420292389`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.26` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50431488221`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 27 (`v0.2.0-beta.25` — Issue `#19`) مكتملة ومنشورة — التجاوب الكامل مع الهواتف (قائمة جانبية منزلقة وشريط سفلي وتبديل القائمة/السلة بالكاشير)، إعادة تنظيم شاشة الباريستا (`KDS`) مع تحكم كامل بعدد الأعمدة والكثافة والصفوف من إعدادات المالك ومدير الفرع وإصلاح اتجاه السهم العربي (`↲`)، استبدال قائمة طاولات الكاشير المنسدلة بمنتقي طاولات بصري قابل للبحث والتصفية، خيار عرض الأصناف غير المتاحة مشطوبة في الكاشير والنادل، ترقية النسخ الاحتياطي والاستعادة الكاملة (`v2` لجميع الجداول الـ 38 مع نسخة أمان تلقائية واستعادة من ملف مرفوع)، مراجعة الصلاحيات الموحدة للكاشير والنادل والباريستا، وتعريب كامل وتنظيف الإشعارات الزائدة
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.25` ميدانياً (التحقق من واجهة الموبايل الفعلية، ضبط تقسيم شاشة الباريستا على شاشات المطعم، تجربة منتقي الطاولات البصري وعرض الأصناف غير المتاحة مشطوبة، واختبار إنشاء واستعادة النسخة الاحتياطية الكاملة)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 28 (`v0.2.0-beta.26` — Issue `#20`) مكتملة ومنشورة — حجز الطاولات من شاشة الكاشير (فردي ومدمج وحضور وإلغاء)، تحسين زر حذف الصنف بالسلة إلى أيقونة سلة مهملات واضحة، تمييز الطلبات المعدّلة والأصناف الجديدة مقابل المحضّرة مسبقاً في شاشة الباريستا (`KDS`) مع إعادة تشغيل النغمة، تعديل طلبات التيك أواي (غير المدفوعة والمدفوعة أثناء التحضير) مع مزامنة الفاتورة وحساب الفرق، إصلاح أخطاء استعادة النسخ الاحتياطي في قاعدة البيانات (جداول بدون `id` وتوافق المخطط وتنظيف الروابط المرجعية لـ `v1`/`v2`)، نظام تسجيل الأعطال والتشخيص الشامل داخل إعدادات المالك ومدير الفرع مع ملف تشخيص كامل و`ErrorBoundary`، واستكمال تعريب الواجهة بالكامل
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.26` ميدانياً (حجز الطاولات من الكاشير، تعديل طلب تيك أواي مدفوع وطلب صالة والتحقق من تمييز الإضافات بالباريستا، اختبار استعادة النسخ الاحتياطية على بيانات حقيقية، والتحقق من لوحة تقارير الأعطال وتنزيل ملف التشخيص)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
 
 ---
 
 ## سجل المراحل
+
+### حجوزات الكاشير، تمييز إضافات الباريستا، تعديل التيك أواي، إصلاح استعادة النسخ الاحتياطي، نظام تقارير الأعطال، والتعريب الكامل (`v0.2.0-beta.26` · Issue `#20`) ✅
+- **ما تم تنفيذه:**
+  - **إصلاح جذري لاستعادة النسخ الاحتياطي (`crates/cafe-db/src/owner_repo.rs`, `crates/cafe-api/src/owner.rs`):**
+    - معالجة خطأ `42703: column "id" does not exist` عبر فحص وجود عمود `id` في `information_schema.columns` داخل `reset_table_id_sequence` قبل تحديث التسلسل (خاصةً لجدولَي `product_modifier_groups` و`category_modifier_groups`).
+    - إضافة تقاطع الأعمدة الآمن (`get_table_columns` و`safe_insert_jsonb_table`) لضمان استعادة النسخ القديمة دون فشل عند إضافة أعمدة جديدة ذات قيم افتراضية.
+    - تنظيف وإعادة ربط المفاتيح المرجعية (`shift_id`, `waiter_id`, `cashier_id`, `table_id`, `material_id`, `modifier_option_id`, `printer_id`, `created_by`, `updated_by`) للقطات `v1` أو الجزئية، وإضافة سياق خطأ عربي دقيق لكل جدول مع تسجيل فشل الاستعادة تلقائياً في سجل الأعطال.
+  - **نظام تسجيل الأعطال والتشخيص الشامل (`0010_system_error_reports.sql`, `diagnostics_repo.rs`, `error.rs`, `diagnostics.rs`, `lib.rs`, `diagnostics.ts`, `ErrorBoundary.tsx`, `ErrorReportsSettingsSection.tsx`, `App.tsx`, `OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`):**
+    - إنشاء جدول `system_error_reports` (محفوظ ولا يُمسح عند الاستعادة) مع نسخة احتياطية نصية محلية (`error-reports.jsonl`) بحد تدوير `2MB`.
+    - إضافة الوسيط `capture_server_errors_middleware` لالتقاط أخطاء الخادم `>= 500` بالتفاصيل التقنية من `TechnicalErrorDetail` دون حلقات لا نهائية.
+    - إضافة مسارات `/api/v1/diagnostics/reports` و`/{id}/resolve` و`/clear-resolved` و`/bundle` (تنزيل تقرير تشخيص كامل `JSON`).
+    - تغليف التطبيق بـ `ErrorBoundary` ومراقبة أخطاء `window.onerror` / `unhandledrejection` وإضافة قسم إدارة الأعطال والتقارير داخل إعدادات المالك ومدير الفرع مع أزرار الإبلاغ اليدوي، نسخ ملخص الدعم، وتنزيل ملف التشخيص.
+  - **تعديل طلبات التيك أواي وتمييز إضافات الباريستا (`pos_repo.rs`, `ops_repo.rs`, `KitchenDisplayView.tsx`, `CashierPosView.tsx`, `ops.css`, `pos.css`):**
+    - تحديث `edit_existing_order` لمقارنة الأصناف القديمة المحضّرة (`ready`/`delivered`/`completed`) بالجديدة وتقسيم الكميات المضافة لصفوف `pending` مع إبقاء الكميات السابقة `ready`، وتفعيل `needs_kitchen_attention = TRUE` لإعادة عرض الطلب في شاشة الباريستا مميزاً بوضوح (`.is-modified`، شارة `+ جديد` للأصناف الجديدة، وشطب وشارة `تم تحضيره` للأصناف القديمة) وإعادة تشغيل صوت التنبيه، مع تصفير العلم عند الإنهاء/الإخفاء.
+    - إتاحة تعديل طلبات التيك أواي غير المدفوعة والمدفوعة أثناء وجودها قيد التحضير في المطبخ، ومزامنة الفاتورة المرتبطة وبنودها (`invoices`, `invoice_items`) تلقائياً مع عرض فرق المبلغ المطلوب تحصيله أو رده.
+    - تطوير زر حذف الصنف في سلة الكاشير إلى أيقونة سلة مهملات واضحة (`.pos-remove-btn`).
+  - **حجز الطاولات من شاشة الكاشير (`ops.rs`, `CashierReservationsPanel.tsx`, `RoleWorkspacePage.tsx`, `CashierPosView.tsx`):**
+    - إضافة `ensure_reservation_writer` للسماح للكاشير والنادل بإدارة الحجوزات الفردية والمدمجة وتحديث حالتها (مع إبقاء شرط `allow_waiter_reservations` للنادل فقط).
+    - إنشاء لوحة `CashierReservationsPanel.tsx` متزامنة لحظياً مع النادل وتضمينها في قائمة الكاشير وربطها بزر سريع داخل منتقي الطاولات.
+  - **التعريب الكامل (`PrintersWorkspaceView.tsx`, `InventoryWorkspacePanel.tsx`, `BranchManagerView.tsx`, `OwnerWorkspaceView.tsx`, `CashierPosView.tsx`, `ProfileWorkspaceView.tsx`, `ConnectionStatusPage.tsx`, `LoginPage.tsx`, `ActivationPage.tsx`, `ClockTamperedPage.tsx`, `AppShell.tsx`, `RemoteAccessSettingsSection.tsx`, `UpdatesWorkspaceView.tsx`):**
+    - ترجمة حالات الطاولات وأنواع وحالات حركات المخزون ومهام وحالات الطباعة والإجراءات، وتعريب اسم العلامة التجارية (`إنجزلي. كافيه`) وتنظيف جميع المصطلحات الإنجليزية المتبقية في الوضع العربي (`WS`, `PDF`, `A4`, `COD`, `CSV`, `QR`, `LAN`, `USB`, `IP`, `Stage/Listener/Bridge`).
+  - **اختبارات التكامل (`stage22_reservations_kds_diff_takeaway_backup_diagnostics_integration.rs`):**
+    - التحقق من حجوزات الكاشير، تمييز الأصناف الجديدة والمحضّرة مسبقاً في الباريستا، تعديل تيك أواي مدفوع ومزامنة فاتورته، استعادة `v2` متضمنة `product_modifier_groups` واستعادة `v1` ذات `shift_id` غير موجود، ومسارات تقارير الأعطال وتنزيل ملف التشخيص.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `50431008200` (على Commit `5a622c3`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في `24s`، `Tauri v2 Desktop Check (Windows)` في `2m32s`، `Rust Workspace + PostgreSQL Tests` في `4m9s` شاملة `clippy -D warnings` وجميع اختبارات الوحدة والتكامل `stage1`–`stage22` بما فيها `stage22_reservations_kds_diff_takeaway_backup_diagnostics` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `50431488221` للوسم `v0.2.0-beta.26`: نجح (`10m56s`) مع توليد ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.26`:
+    - `Injezly-Cafe-delta-0.2.0-beta.25-to-0.2.0-beta.26.injzpatch` (`5,068,591` بايت)
+    - `Injezly-Cafe-0.2.0-beta.26-app-files.zip` (`17,037,138` بايت)
+    - `Injezly-Cafe-0.2.0-beta.26-Windows-x64-Setup.exe` (`51,706,148` بايت)
+    - `update-manifest.json` (`3,611` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#20` مغلقة بالإصدار `v0.2.0-beta.26`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### التجاوب الكامل مع الهواتف، تطوير شاشة الباريستا، منتقي الطاولات، الأصناف غير المتاحة، النسخ الاحتياطي الكامل، والتعريب (`v0.2.0-beta.25` · Issue `#19`) ✅
 - **ما تم تنفيذه:**
