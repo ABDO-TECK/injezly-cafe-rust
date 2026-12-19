@@ -3,7 +3,6 @@ import {
   Alert,
   Badge,
   Button,
-  StatCard,
   Surface,
   useToast,
 } from '../components/iids';
@@ -53,7 +52,7 @@ export interface KitchenDisplayViewProps {
 type KdsTabFilter = 'all' | 'takeaway' | 'delivery' | 'dine_in' | 'recent';
 
 export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const { pushToast } = useToast();
 
   const [tickets, setTickets] = useState<KdsTicket[]>([]);
@@ -68,7 +67,15 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     barista_sound_preset: 'chime',
     barista_custom_sound: '',
     barista_custom_sound_name: '',
+    barista_grid_columns: 0,
+    barista_card_density: 'compact',
+    barista_max_rows: 0,
   });
+
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1366,
+    height: typeof window !== 'undefined' ? window.innerHeight : 768,
+  }));
 
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -131,8 +138,14 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onResize = () =>
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   async function toggleFullscreen() {
@@ -467,42 +480,74 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
     );
   }
 
-  const workflowModeBanner =
-    workflow.barista_workflow_mode === 'ticket_only'
-      ? t(
-          'الوضع الحالي: طباعة بون المطبخ تلقائياً (ticket_only) — الشاشة تبقى متاحة للمتابعة اللحظية وإخفاء التيك أواي المدفوع.',
-          'Mode: Auto Kitchen Ticket (ticket_only) — Display stays live for monitoring and paid takeaway bump.',
-        )
-      : workflow.barista_workflow_mode === 'screen_only'
-        ? t(
-            'الوضع الحالي: شاشة الباريستا فقط بدون طابعة مطبخ (screen_only).',
-            'Mode: Barista Screen Only (screen_only).',
-          )
-        : t(
-            'الوضع الحالي: الشاشة + طابعة البون معاً (screen_and_ticket).',
-            'Mode: Screen + Kitchen Ticket (screen_and_ticket).',
-          );
-
   const showUndoToast = lastBumped && lastBumped.expiresAt > nowMs;
+  const noteArrow = lang === 'ar' ? '↲' : '↳';
+
+  const density = workflow.barista_card_density ?? 'compact';
+  const configuredCols = workflow.barista_grid_columns ?? 0;
+  const maxRows = workflow.barista_max_rows ?? 0;
+
+  const computedCols = useMemo(() => {
+    const w = viewportSize.width;
+    if (configuredCols >= 2) {
+      if (w < 768) return 1;
+      if (w < 1024) return Math.min(configuredCols, 2);
+      return Math.min(configuredCols, 6);
+    }
+    if (density === 'comfortable') {
+      if (w >= 1440) return 3;
+      if (w >= 900) return 2;
+      return 1;
+    }
+    if (density === 'balanced') {
+      if (w >= 1680) return 4;
+      if (w >= 1180) return 3;
+      if (w >= 760) return 2;
+      return 1;
+    }
+    // compact (default): maximize orders visible on screen
+    if (w >= 1600) return 5;
+    if (w >= 1280) return 4;
+    if (w >= 960) return 3;
+    if (w >= 680) return 2;
+    return 1;
+  }, [configuredCols, density, viewportSize.width]);
+
+  const rowHeightPx =
+    maxRows > 0 && viewportSize.width >= 768
+      ? Math.max(210, Math.floor((viewportSize.height - 155 - (maxRows - 1) * 10) / maxRows))
+      : null;
+
+  const kdsGridStyle = {
+    '--kds-cols': String(computedCols),
+    ...(rowHeightPx ? { '--kds-row-height': `${rowHeightPx}px` } : {}),
+  } as CSSProperties;
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="ids-page-head">
-        <div>
-          <div className="ids-eyebrow">{t('شاشة الباريستا · إنهاء التحضير لجميع الطلبات', 'BARISTA DISPLAY · UNIFIED KDS BUMP')}</div>
-          <h1>
-            {t('طلبات الباريستا الواردة', 'Incoming Barista Orders')}
-            <span style={{ color: 'var(--ids-accent)' }}>.</span>
-          </h1>
-          <p>
-            {t(
-              'جميع الطلبات (التيك أواي والتوصيل والصالة) تُخفى من شاشة الباريستا عبر الزر أو النقر المزدوج أو رقم الطلب + Enter / Space وتبقى طلبات الصالة والتوصيل مفتوحة لدى الكاشير.',
-              'All orders (Takeaway, Delivery, and Dine-in) bump from Barista via button, double-tap, or daily # + Enter / Space while Dine-in and Delivery remain open at Cashier.',
-            )}
-          </p>
+    <div style={{ display: 'grid', gap: 10 }}>
+      <div className="ops-kds-toolbar">
+        <div className="ops-kds-toolbar-tabs">
+          {(
+            [
+              ['all', t(`الكل (${tickets.length})`, `All (${tickets.length})`)],
+              ['takeaway', t(`تيك أواي (${paidTakeawayTickets.length})`, `Takeaway (${paidTakeawayTickets.length})`)],
+              ['delivery', t(`توصيل (${deliveryTickets.length})`, `Delivery (${deliveryTickets.length})`)],
+              ['dine_in', t(`صالة (${dineInTickets.length})`, `Dine-in (${dineInTickets.length})`)],
+              ['recent', t(`المنتهية (${recentTickets.length})`, `Done 1h (${recentTickets.length})`)],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              variant={filter === key ? 'primary' : 'secondary'}
+              size="compact"
+              onClick={() => setFilter(key)}
+            >
+              {label}
+            </Button>
+          ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="ops-kds-toolbar-actions">
           <Badge tone="neutral" mono>
             {new Date(nowMs).toLocaleTimeString([], {
               hour: '2-digit',
@@ -512,9 +557,9 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
           </Badge>
           <Badge tone={wsState === 'live' ? 'good' : wsState === 'reconnecting' ? 'warn' : 'bad'}>
             {wsState === 'live'
-              ? t('تحديث لحظي مباشر', 'Live Updates')
+              ? t('مباشر', 'Live')
               : wsState === 'reconnecting'
-                ? t('إعادة اتصال...', 'Reconnecting...')
+                ? t('إعادة اتصال...', 'Syncing...')
                 : t('غير متصل', 'Offline')}
           </Badge>
           <Button
@@ -522,7 +567,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
             size="compact"
             onClick={() => setSoundEnabled((v) => !v)}
           >
-            {soundEnabled ? t('🔔 الصوت مفعل', '🔔 Sound On') : t('🔕 صامت', '🔕 Muted')}
+            {soundEnabled ? t('🔔 صوت', '🔔 On') : t('🔕 صامت', '🔕 Off')}
           </Button>
           <Button
             variant="secondary"
@@ -534,38 +579,39 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
               })
             }
           >
-            {t('🔊 تجربة الصوت', '🔊 Test Sound')}
+            {t('تجربة', 'Test')}
           </Button>
           <Button variant="secondary" size="compact" onClick={() => void toggleFullscreen()}>
-            {isFullscreen ? t('إنهاء ملء الشاشة', 'Exit Fullscreen') : t('ملء الشاشة', 'Fullscreen')}
+            {isFullscreen ? t('تصغير', 'Exit') : t('ملء الشاشة', 'Fullscreen')}
           </Button>
-          <Button variant="secondary" size="compact" icon="refresh" loading={loading} onClick={() => void loadQueue()}>
+          <Button
+            variant="secondary"
+            size="compact"
+            icon="refresh"
+            loading={loading}
+            onClick={() => void loadQueue()}
+          >
             {t('تحديث', 'Refresh')}
           </Button>
         </div>
       </div>
 
-      <Alert tone="info">{workflowModeBanner}</Alert>
-
       {workflow.barista_enable_keyboard_bump && numberBuffer && (
         <Alert
           tone="info"
-          title={t(`رقم الطلب المدخل عبر لوحة المفاتيح: #${numberBuffer}`, `Typed Order Number: #${numberBuffer}`)}
+          title={t(`رقم الطلب المدخل: #${numberBuffer}`, `Order Number: #${numberBuffer}`)}
           action={
             <div style={{ display: 'flex', gap: 6 }}>
               <Button size="compact" variant="primary" onClick={() => void handleBumpByNumber(numberBuffer)}>
-                {t('تسليم الآن (Enter / Space)', 'Bump Now (Enter / Space)')}
+                {t('إنهاء الآن', 'Bump Now')}
               </Button>
               <Button size="compact" variant="secondary" onClick={() => setNumberBuffer('')}>
-                {t('مسح (Esc)', 'Clear')}
+                {t('مسح', 'Clear')}
               </Button>
             </div>
           }
         >
-          {t(
-            'اضغط Enter أو Space لإنهاء وإخفاء طلب التيك أواي المدفوع أو التوصيل بهذا الرقم الدقيق (طلب التوصيل يبقى مفتوحاً لدى الكاشير).',
-            'Press Enter or Space to bump the exact daily order number for Paid Takeaway or Delivery (Delivery remains open at Cashier).',
-          )}
+          {t('اضغط إدخال لتأكيد إنهاء هذا الطلب.', 'Press Enter to confirm bump.')}
         </Alert>
       )}
 
@@ -573,7 +619,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         <Alert
           tone="warn"
           title={t(
-            `تم تسليم الطلب #${lastBumped.dailyNumber ?? lastBumped.orderId}`,
+            `تم إنهاء الطلب #${lastBumped.dailyNumber ?? lastBumped.orderId}`,
             `Completed Order #${lastBumped.dailyNumber ?? lastBumped.orderId}`,
           )}
           action={
@@ -583,20 +629,13 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
               loading={busyId === lastBumped.orderId}
               onClick={() => void handleUndoTakeaway(lastBumped.orderId, lastBumped.dailyNumber)}
             >
-              {t('تراجع (Ctrl+Z / Backspace)', 'Undo')}
+              {t('تراجع', 'Undo')}
             </Button>
           }
         >
-          {t('يمكنك التراجع فوراً وإعادة التذكرة للشاشة خلال 60 ثانية أو من تبويب «المنتهية خلال آخر ساعة».', 'Undo within 60s or restore from the Recent 1h tab.')}
+          {t('يمكنك التراجع خلال 60 ثانية أو من تبويب المنتهية.', 'Undo within 60s or from Done tab.')}
         </Alert>
       )}
-
-      <div className="ids-stat-grid">
-        <StatCard label={t('إجمالي الواردة', 'Incoming Queue')} value={<span className="ids-num">{tickets.length}</span>} icon="kitchen" />
-        <StatCard label={t('طلبات قابلة للإنهاء', 'Bumpable Orders')} value={<span className="ids-num">{bumpableTickets.length}</span>} icon="bag" tone="good" />
-        <StatCard label={t('طلبات التوصيل النشطة', 'Active Delivery')} value={<span className="ids-num">{deliveryTickets.length}</span>} icon="delivery" tone="info" />
-        <StatCard label={t('المنتهية آخر ساعة', 'Recent (1h)')} value={<span className="ids-num">{recentTickets.length}</span>} icon="orders" tone="warn" />
-      </div>
 
       {error && (
         <Alert
@@ -611,39 +650,21 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         </Alert>
       )}
 
-      <div className="ids-tabs">
-        {(
-          [
-            ['all', t(`الكل (${tickets.length})`, `All (${tickets.length})`)],
-            ['takeaway', t(`تيك أواي مدفوع (${paidTakeawayTickets.length})`, `Paid Takeaway (${paidTakeawayTickets.length})`)],
-            ['delivery', t(`توصيل (${deliveryTickets.length})`, `Delivery (${deliveryTickets.length})`)],
-            ['dine_in', t(`الصالة (${dineInTickets.length})`, `Dine-in (${dineInTickets.length})`)],
-            ['recent', t(`المنتهية خلال آخر ساعة (${recentTickets.length})`, `Recent 1h (${recentTickets.length})`)],
-          ] as const
-        ).map(([key, label]) => (
-          <Button
-            key={key}
-            variant={filter === key ? 'primary' : 'secondary'}
-            size="compact"
-            onClick={() => setFilter(key)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
-
       {displayedTickets.length === 0 ? (
         <Surface>
           <div className="ids-table-state">
             <div style={{ fontSize: 15 }}>
               {filter === 'recent'
-                ? t('لا توجد طلبات تيك أواي منتهية خلال آخر ساعة.', 'No dismissed takeaways in the last hour.')
-                : t('لا توجد تذاكر في هذه القائمة حالياً.', 'No barista tickets in this view right now.')}
+                ? t('لا توجد طلبات منتهية خلال آخر ساعة.', 'No completed orders in the last hour.')
+                : t('لا توجد طلبات واردة حالياً.', 'No incoming orders right now.')}
             </div>
           </div>
         </Surface>
       ) : (
-        <div className="ops-kds-grid">
+        <div
+          className={`ops-kds-grid is-density-${density}${rowHeightPx ? ' has-max-rows' : ''}`}
+          style={kdsGridStyle}
+        >
           {displayedTickets.map((ticket) => {
             const elapsed = formatElapsed(ticket.created_at, nowMs);
             const isPaidTakeaway =
@@ -768,15 +789,21 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                                 {item.modifiers.map((m) => `+ ${m.modifier_name}`).join(' · ')}
                               </div>
                             )}
-                            {item.notes && <div className="ops-ticket-note">↳ {item.notes}</div>}
+                            {item.notes && (
+                              <div className="ops-ticket-note">
+                                <span>{noteArrow}</span>
+                                <span>{item.notes}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       ))}
                     </div>
                   ))}
                   {ticket.notes && (
-                    <div className="ops-ticket-note" style={{ marginTop: 10 }}>
-                      ↳ {ticket.notes}
+                    <div className="ops-ticket-note" style={{ marginTop: 6 }}>
+                      <span>{noteArrow}</span>
+                      <span>{ticket.notes}</span>
                     </div>
                   )}
                 </div>
@@ -796,35 +823,35 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
                   ) : isPaidTakeaway ? (
                     <Button
                       variant="primary"
-                      size="touch"
+                      size="compact"
                       icon="check"
                       fullWidth
                       loading={busyId === ticket.id}
                       onClick={() => void handleDismissTakeaway(ticket)}
                     >
-                      {t('تم التسليم للعميل · إخفاء', 'Delivered · Dismiss')}
+                      {t('تم التسليم · إخفاء', 'Delivered · Dismiss')}
                     </Button>
                   ) : isDelivery ? (
                     <Button
                       variant="primary"
-                      size="touch"
+                      size="compact"
                       icon="check"
                       fullWidth
                       loading={busyId === ticket.id}
                       onClick={() => void handleDismissTakeaway(ticket)}
                     >
-                      {t('تم التحضير · إخفاء (يبقى لدى الكاشير)', 'Prepared · Bump (Stays at Cashier)')}
+                      {t('تم التحضير · إخفاء', 'Prepared · Bump')}
                     </Button>
                   ) : (
                     <Button
                       variant="primary"
-                      size="touch"
+                      size="compact"
                       icon="check"
                       fullWidth
                       loading={busyId === ticket.id}
                       onClick={() => void handleDismissTakeaway(ticket)}
                     >
-                      {t('تم التحضير · إخفاء (تبقى الطاولة مفتوحة)', 'Prepared · Bump (Table Stays Open)')}
+                      {t('تم التحضير · إخفاء', 'Prepared · Bump')}
                     </Button>
                   )}
                 </footer>

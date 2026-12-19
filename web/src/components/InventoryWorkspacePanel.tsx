@@ -860,7 +860,7 @@ export function InventoryWorkspacePanel({
           <strong>{r.name}</strong>
           <div className="ids-muted" style={{ fontSize: 12 }}>
             {r.category ? `${r.category} · ` : ''}
-            {r.sku ? `SKU: ${r.sku} · ` : ''}
+            {r.sku ? `${t('رمز الصنف', 'SKU')}: ${r.sku} · ` : ''}
             <span className="ids-num">{r.linked_variants_count}</span> {t('وصفات مرتبطة', 'recipes')}
           </div>
         </div>
@@ -982,7 +982,7 @@ export function InventoryWorkspacePanel({
       numeric: true,
       render: (r) => (
         <span className="ids-num">
-          {formatQty(r.old_quantity)} → {formatQty(r.new_quantity)}
+          {formatQty(r.old_quantity)} {isAr ? '←' : '→'} {formatQty(r.new_quantity)}
         </span>
       ),
     },
@@ -1037,7 +1037,7 @@ export function InventoryWorkspacePanel({
       numeric: true,
       render: (r) => (
         <span className="ids-num">
-          {formatQty(r.old_quantity)} → {formatQty(r.new_quantity)}
+          {formatQty(r.old_quantity)} {isAr ? '←' : '→'} {formatQty(r.new_quantity)}
         </span>
       ),
     },
@@ -1163,7 +1163,7 @@ export function InventoryWorkspacePanel({
               <div style={{ minWidth: 260, flex: '1 1 280px', maxWidth: 420 }}>
                 <Input
                   label={t('بحث في المخزون', 'Search Inventory')}
-                  placeholder={t('الاسم، الفئة، الفرع، SKU...', 'Name, category, branch, SKU...')}
+                  placeholder={t('الاسم، الفئة، الفرع، رمز الصنف...', 'Name, category, branch, SKU...')}
                   leadingIcon="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -1204,15 +1204,6 @@ export function InventoryWorkspacePanel({
               emptyTitle={t('لا توجد أصناف مخزون مطابقة', 'No matching inventory rows')}
             />
           ) : (
-            <>
-              <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--ids-border)' }}>
-                <Alert tone="info">
-                  {t(
-                    'المستلزمات المشتركة بين أكثر من صنف (مثل الأكواب الورقية والأغطية والعلب) تُسجَّل هنا مرة واحدة كمادة خام برصيد واحد، ثم تُربط بكل الأصناف التي تستهلكها عبر زر «ربط بعدة أصناف». لا تُدخل رصيدها داخل كل صنف على حدة. لا تتبّع الأكواب والأطباق القابلة لإعادة الاستخدام.',
-                    'Shared consumables (paper cups, lids, boxes) should be created once here as a single raw material and linked to all matching products via "Link Items". Do not enter their stock inside each product separately, and do not track reusable ceramic/glassware.',
-                  )}
-                </Alert>
-              </div>
               <DataTable
                 columns={materialColumns}
                 rows={filteredMaterials}
@@ -1220,7 +1211,6 @@ export function InventoryWorkspacePanel({
                 loading={loading}
                 emptyTitle={t('لا توجد مواد خام مسجلة بعد', 'No raw materials yet')}
               />
-            </>
           )}
         </Surface>
       )}
@@ -1511,7 +1501,7 @@ export function InventoryWorkspacePanel({
               onChange={(e) => setMatCategory(e.target.value)}
             />
             <Input
-              label={t('الكود / SKU (اختياري)', 'SKU (Optional)')}
+              label={t('رمز الصنف (اختياري)', 'SKU (Optional)')}
               value={matSku}
               onChange={(e) => setMatSku(e.target.value)}
               dir="ltr"

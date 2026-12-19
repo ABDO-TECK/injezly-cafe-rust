@@ -168,6 +168,10 @@ export interface PosConfig {
   require_open_shift_for_sales: boolean;
   remote_access_enabled?: boolean;
   reset_order_counter_on_shift: boolean;
+  show_unavailable_products_in_pos?: boolean;
+  allow_waiter_table_requests?: boolean;
+  allow_waiter_reservations?: boolean;
+  show_kitchen_buttons?: boolean;
 }
 
 export interface PosCategory {
@@ -261,6 +265,7 @@ export interface PosProduct {
   track_inventory: boolean;
   sell_by_weight: boolean;
   shared_product_stock: boolean;
+  is_available?: boolean;
   modifier_group_ids: number[];
   variants: PosVariant[];
 }
@@ -795,11 +800,23 @@ export interface BranchSettingsPayload {
   time_format: string;
   show_kitchen_buttons: boolean;
   show_financial_details: boolean;
+  barista_workflow_mode: 'ticket_only' | 'screen_only' | 'screen_and_ticket';
+  auto_print_customer_receipt: boolean;
+  auto_print_kitchen_ticket: boolean;
+  barista_enable_keyboard_bump: boolean;
+  barista_enable_double_tap_bump: boolean;
+  barista_auto_clear_minutes: number;
+  barista_grid_columns: number;
+  barista_card_density: 'compact' | 'balanced' | 'comfortable';
+  barista_max_rows: number;
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
   remote_access_enabled?: boolean;
   reset_order_counter_on_shift: boolean;
+  show_unavailable_products_in_pos: boolean;
+  allow_waiter_table_requests: boolean;
+  allow_waiter_reservations: boolean;
   barista_sound_preset: string;
   barista_custom_sound: string;
   barista_custom_sound_name: string;
@@ -1075,6 +1092,9 @@ export interface WorkflowSettingsPayload {
   barista_sound_preset: string;
   barista_custom_sound: string;
   barista_custom_sound_name: string;
+  barista_grid_columns?: number;
+  barista_card_density?: 'compact' | 'balanced' | 'comfortable';
+  barista_max_rows?: number;
 }
 
 export interface ReceiptFieldSlot {
@@ -1168,11 +1188,17 @@ export interface SystemSettingsPayload {
   barista_sound_preset: string;
   barista_custom_sound: string;
   barista_custom_sound_name: string;
+  barista_grid_columns: number;
+  barista_card_density: 'compact' | 'balanced' | 'comfortable';
+  barista_max_rows: number;
   inventory_enabled: boolean;
   allow_negative_stock: boolean;
   require_open_shift_for_sales: boolean;
   remote_access_enabled?: boolean;
   reset_order_counter_on_shift: boolean;
+  show_unavailable_products_in_pos: boolean;
+  allow_waiter_table_requests: boolean;
+  allow_waiter_reservations: boolean;
 }
 
 export interface BranchDetailStaffRow {
@@ -1248,6 +1274,13 @@ export interface BackupVerifyResult {
   decrypt_ok: boolean;
   valid: boolean;
   message: string;
+}
+
+export interface RestoreBackupSummary {
+  format: string;
+  tables_restored: number;
+  rows_restored: number;
+  safety_backup_filename: string | null;
 }
 
 export class ApiError extends Error {
@@ -2879,6 +2912,16 @@ export const apiClient = {
     apiFetch<BackupVerifyResult>(`/api/v1/owner/backups/${backupId}/verify`, { method: 'POST' }),
   downloadOwnerBackup: (backupId: number, filename: string) =>
     apiDownloadBlob(`/api/v1/owner/backups/${backupId}/download`, filename),
+  restoreOwnerBackup: (backupId: number) =>
+    apiFetch<RestoreBackupSummary>(`/api/v1/owner/backups/${backupId}/restore`, {
+      method: 'POST',
+    }),
+  restoreOwnerBackupUpload: (file: File) =>
+    apiFetch<RestoreBackupSummary>('/api/v1/owner/backups/restore-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    }),
   deleteOwnerBackup: (backupId: number) =>
     apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/backups/${backupId}/delete`, {
       method: 'POST',

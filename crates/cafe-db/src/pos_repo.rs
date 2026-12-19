@@ -81,6 +81,10 @@ pub struct PosConfig {
     pub allow_negative_stock: bool,
     pub require_open_shift_for_sales: bool,
     pub reset_order_counter_on_shift: bool,
+    pub show_unavailable_products_in_pos: bool,
+    pub allow_waiter_table_requests: bool,
+    pub allow_waiter_reservations: bool,
+    pub show_kitchen_buttons: bool,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -123,6 +127,7 @@ pub struct PosProduct {
     pub sell_by_weight: bool,
     pub track_inventory: bool,
     pub shared_product_stock: bool,
+    pub is_available: bool,
     pub modifier_group_ids: Vec<i64>,
     pub variants: Vec<PosVariant>,
 }
@@ -506,6 +511,7 @@ struct ProductRow {
     sell_by_weight: bool,
     track_inventory: bool,
     shared_product_stock: bool,
+    is_available: bool,
 }
 
 #[derive(Debug, FromRow)]
@@ -591,7 +597,9 @@ async fn load_pos_config_for_branch_conn(
              'tax_rate', 'service_fee_rate', 'cafe_name', 'receipt_footer', 'cafe_logo', 'logo_size', 'qr_code_url',
              'time_format', 'barista_workflow_mode', 'auto_print_customer_receipt', 'auto_print_kitchen_ticket',
              'barista_enable_keyboard_bump', 'barista_enable_double_tap_bump', 'barista_auto_clear_minutes',
-             'inventory_enabled', 'allow_negative_stock', 'require_open_shift_for_sales', 'reset_order_counter_on_shift'
+             'inventory_enabled', 'allow_negative_stock', 'require_open_shift_for_sales', 'reset_order_counter_on_shift',
+             'show_unavailable_products_in_pos', 'allow_waiter_table_requests', 'allow_waiter_reservations',
+             'show_kitchen_buttons'
          )",
     )
     .fetch_all(&mut *conn)
@@ -628,6 +636,10 @@ async fn load_pos_config_for_branch_conn(
     let mut allow_negative_stock = false;
     let mut require_open_shift_for_sales = true;
     let mut reset_order_counter_on_shift = true;
+    let mut show_unavailable_products_in_pos = false;
+    let mut allow_waiter_table_requests = true;
+    let mut allow_waiter_reservations = true;
+    let mut show_kitchen_buttons = true;
 
     for (key, val) in settings_rows.into_iter().chain(branch_rows) {
         match key.as_str() {
@@ -699,6 +711,18 @@ async fn load_pos_config_for_branch_conn(
             "reset_order_counter_on_shift" => {
                 reset_order_counter_on_shift = parse_bool_setting(val, true);
             }
+            "show_unavailable_products_in_pos" => {
+                show_unavailable_products_in_pos = parse_bool_setting(val, false);
+            }
+            "allow_waiter_table_requests" => {
+                allow_waiter_table_requests = parse_bool_setting(val, true);
+            }
+            "allow_waiter_reservations" => {
+                allow_waiter_reservations = parse_bool_setting(val, true);
+            }
+            "show_kitchen_buttons" => {
+                show_kitchen_buttons = parse_bool_setting(val, true);
+            }
             _ => {}
         }
     }
@@ -736,6 +760,10 @@ async fn load_pos_config_for_branch_conn(
         allow_negative_stock,
         require_open_shift_for_sales,
         reset_order_counter_on_shift,
+        show_unavailable_products_in_pos,
+        allow_waiter_table_requests,
+        allow_waiter_reservations,
+        show_kitchen_buttons,
     })
 }
 
@@ -789,15 +817,20 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
                 COALESCE(p.stock_unit, 'piece') AS stock_unit,
                 COALESCE(p.sell_by_weight, FALSE) AS sell_by_weight,
                 COALESCE(p.track_inventory, TRUE) AS track_inventory,
-                COALESCE(p.shared_product_stock, FALSE) AS shared_product_stock
+                COALESCE(p.shared_product_stock, FALSE) AS shared_product_stock,
+                (p.availability
+                 AND COALESCE(pba.is_available, TRUE)
+                 AND COALESCE(cba.is_available, TRUE)) AS is_available
          FROM products p
          LEFT JOIN product_branch_availability pba
            ON pba.product_id = p.id AND pba.branch_id = $1
          LEFT JOIN category_branch_availability cba
            ON cba.category_id = p.category_id AND cba.branch_id = $1
-         WHERE p.availability = TRUE
-           AND COALESCE(pba.is_available, TRUE) = TRUE
-           AND COALESCE(cba.is_available, TRUE) = TRUE
+         WHERE ($2::BOOLEAN OR (
+                 p.availability = TRUE
+                 AND COALESCE(pba.is_available, TRUE) = TRUE
+                 AND COALESCE(cba.is_available, TRUE) = TRUE
+               ))
            AND (
              NOT EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id)
              OR EXISTS (SELECT 1 FROM product_branches pb WHERE pb.product_id = p.id AND pb.branch_id = $1)
@@ -805,6 +838,7 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
          ORDER BY p.id ASC",
     )
     .bind(branch_id)
+    .bind(config.show_unavailable_products_in_pos)
     .fetch_all(&mut *conn)
     .await?;
 
@@ -955,7 +989,7 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
                     stock_deduction_unit: v.stock_deduction_unit.clone(),
                     has_recipe,
                     available_servings,
-                    is_available: v.is_available,
+                    is_available: v.is_available && p.is_available,
                 }
             })
             .collect();
@@ -979,6 +1013,7 @@ pub async fn list_pos_catalog(pool: &PgPool, branch_id: i64) -> Result<PosCatalo
             sell_by_weight: p.sell_by_weight,
             track_inventory: p.track_inventory,
             shared_product_stock: p.shared_product_stock,
+            is_available: p.is_available,
             modifier_group_ids,
             variants,
         });

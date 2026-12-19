@@ -214,8 +214,8 @@ export function RoleWorkspacePage() {
             tone={remoteReadOnly ? 'warn' : 'info'}
             title={
               remoteReadOnly
-                ? t('وضع المتابعة عن بُعد — قراءة فقط (VPN)', 'Remote Monitoring Mode — Read-Only (VPN)')
-                : t('متصل عن بُعد عبر شبكة VPN الخاصة', 'Connected Remotely via Private VPN')
+                ? t('وضع المتابعة عن بُعد — قراءة فقط', 'Remote Monitoring Mode — Read-Only (VPN)')
+                : t('متصل عن بُعد عبر الشبكة الخاصة المشفّرة', 'Connected Remotely via Private VPN')
             }
           >
             {remoteReadOnly
@@ -275,7 +275,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.24'}
+              {health?.version ?? 'v0.2.0-beta.25'}
             </Badge>
           </div>
         </div>

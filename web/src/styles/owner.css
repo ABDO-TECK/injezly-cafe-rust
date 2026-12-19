@@ -200,9 +200,35 @@
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 768px) {
+  .own-head-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
   .own-form-2,
   .own-variant-editor {
     grid-template-columns: 1fr;
+  }
+  .own-bars {
+    gap: 4px;
+    height: 170px;
+  }
+  .own-bar {
+    width: 10px;
+  }
+}
+
+.own-qr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+
+@media (max-width: 768px) {
+  .own-qr-layout {
+    grid-template-columns: 1fr;
+    justify-items: stretch;
   }
 }

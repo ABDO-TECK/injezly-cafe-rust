@@ -418,17 +418,26 @@ export function WaiterOrderEditorView({
             ) : (
               <div className="ops-menu-grid">
                 {filteredProducts.map((prod) => {
+                  const isUnavailable = prod.is_available === false;
                   const variants = prod.variants.filter((v) => v.is_available);
                   const singleMode = variants.length <= 1;
                   const firstVariant = variants[0] ?? null;
 
                   return (
-                    <div key={prod.id} className="ops-menu-card">
+                    <div
+                      key={prod.id}
+                      className={isUnavailable ? 'ops-menu-card is-unavailable' : 'ops-menu-card'}
+                    >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
                         <strong style={{ fontSize: 15 }}>{prod.name}</strong>
-                        {prod.category && (
-                          <Badge tone="neutral">{prod.category}</Badge>
-                        )}
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          {isUnavailable && (
+                            <Badge tone="bad">{t('غير متاح', 'Unavailable')}</Badge>
+                          )}
+                          {prod.category && (
+                            <Badge tone="neutral">{prod.category}</Badge>
+                          )}
+                        </div>
                       </div>
 
                       {singleMode ? (
@@ -438,7 +447,7 @@ export function WaiterOrderEditorView({
                           size="touch"
                           fullWidth
                           icon="plus"
-                          disabled={prod.variants.length > 0 && variants.length === 0}
+                          disabled={isUnavailable || (prod.variants.length > 0 && variants.length === 0)}
                           onClick={() => addLine(prod, firstVariant)}
                         >
                           <span className="ids-num">
@@ -454,6 +463,7 @@ export function WaiterOrderEditorView({
                               type="button"
                               variant="secondary"
                               size="touch"
+                              disabled={isUnavailable}
                               onClick={() => addLine(prod, v)}
                             >
                               <span>{v.size}</span>

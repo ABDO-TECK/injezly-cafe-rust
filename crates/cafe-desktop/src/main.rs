@@ -981,14 +981,14 @@ fn main() {
             let tray_fullscreen = MenuItem::with_id(
                 app,
                 "tray_fullscreen",
-                "تبديل ملء الشاشة (Full Screen)",
+                "تبديل ملء الشاشة",
                 true,
                 None::<&str>,
             )?;
             let tray_browser = MenuItem::with_id(
                 app,
                 "tray_browser",
-                "فتح في المتصفح (Localhost)",
+                "فتح في المتصفح",
                 true,
                 None::<&str>,
             )?;

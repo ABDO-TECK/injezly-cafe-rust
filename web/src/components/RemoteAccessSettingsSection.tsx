@@ -213,7 +213,7 @@ export function RemoteAccessSettingsSection() {
       render: (s) => (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <Badge tone={s.is_remote ? 'warn' : 'good'}>
-            {s.is_remote ? t('عن بُعد (VPN)', 'Remote (VPN)') : t('محلي (LAN)', 'Local (LAN)')}
+            {s.is_remote ? t('عن بُعد', 'Remote (VPN)') : t('شبكة محلية', 'Local (LAN)')}
           </Badge>
           {s.is_current && <Badge tone="accent">{t('الجلسة الحالية', 'Current')}</Badge>}
         </div>
@@ -266,7 +266,7 @@ export function RemoteAccessSettingsSection() {
   return (
     <Surface
       title={t(
-        'الوصول والمتابعة عن بُعد عبر شبكة VPN الخاصة (Tailscale)',
+        'الوصول والمتابعة عن بُعد عبر شبكة خاصة مشفّرة',
         'Private VPN Remote Access (Tailscale)',
       )}
       subtitle={t(
@@ -281,7 +281,7 @@ export function RemoteAccessSettingsSection() {
             loading={loading}
             onClick={() => void loadRemoteAccess()}
           >
-            {t('إعادة فحص Tailscale', 'Refresh Status')}
+            {t('إعادة فحص الاتصال', 'Refresh Status')}
           </Button>
           <Button
             size="compact"
@@ -339,21 +339,14 @@ export function RemoteAccessSettingsSection() {
               )}
             </div>
             {data && (
-              <span className="ids-mono ids-muted" style={{ fontSize: 12 }} dir="ltr">
-                Port: {data.active_port}
+              <span className="ids-mono ids-muted" style={{ fontSize: 12 }}>
+                {t(`المنفذ: ${data.active_port}`, `Port: ${data.active_port}`)}
               </span>
             )}
           </div>
 
           {ts?.connected && ts.primary_url ? (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: qrSrc ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
-                gap: 16,
-                alignItems: 'center',
-              }}
-            >
+            <div className={qrSrc ? 'own-qr-layout' : undefined} style={!qrSrc ? { display: 'grid', gap: 16 } : undefined}>
               <div style={{ display: 'grid', gap: 10 }}>
                 <div style={{ fontSize: 13 }} className="ids-muted">
                   {t(
@@ -435,10 +428,7 @@ export function RemoteAccessSettingsSection() {
                 </div>
                 <div>
                   <strong>3.</strong>{' '}
-                  {t(
-                    'اضغط على «إعادة فحص Tailscale» بالأعلى ليظهر الرابط المباشر ورمز QR لمسحه وحفظه على شاشة الموبايل.',
-                    'Click "Refresh Status" above to reveal your private URL and scannable mobile QR code.',
-                  )}
+                  {t('اضغط على «إعادة فحص الاتصال» بالأعلى ليظهر الرابط المباشر ورمز المسح السريع للهاتف.', 'Click "Refresh Status" above to reveal your private URL and scannable mobile QR code.')}
                 </div>
               </div>
             </Alert>
@@ -492,15 +482,15 @@ export function RemoteAccessSettingsSection() {
               onClick={() => setShowAdvancedCidrs((prev) => !prev)}
             >
               {showAdvancedCidrs
-                ? t('إخفاء نطاقات VPN الإضافية', 'Hide Custom VPN CIDRs')
-                : t('إعدادات متقدمة: نطاقات VPN إضافية (مثل ZeroTier)', 'Advanced: Custom VPN CIDRs (e.g. ZeroTier)')}
+                ? t('إخفاء نطاقات الشبكة الخاصة الإضافية', 'Hide Custom VPN CIDRs')
+                : t('إعدادات متقدمة: نطاقات شبكة خاصة إضافية', 'Advanced: Custom VPN CIDRs (e.g. ZeroTier)')}
             </Button>
           </div>
 
           {showAdvancedCidrs && (
             <Input
               label={t(
-                'نطاقات VPN مخصصة (صيغة CIDR مفصولة بفاصلة، مثال: 10.147.20.0/24)',
+                'نطاقات شبكة خاصة مخصصة (مفصولة بفاصلة، مثال: 10.147.20.0/24)',
                 'Custom VPN CIDR Ranges (comma-separated, e.g. 10.147.20.0/24)',
               )}
               mono

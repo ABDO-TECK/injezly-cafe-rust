@@ -238,6 +238,10 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
   }, [tables, areaFilter]);
 
   const canApproveRequests = userRole === 'owner' || userRole === 'branch_manager';
+  const canCreateTableRequest =
+    !isReadOnly && (userRole !== 'waiter' || catalog?.config.allow_waiter_table_requests !== false);
+  const canCreateReservation =
+    !isReadOnly && (userRole !== 'waiter' || catalog?.config.allow_waiter_reservations !== false);
 
   async function ensureCatalogLoaded(): Promise<PosCatalogPayload | null> {
     if (catalog) return catalog;
@@ -775,8 +779,14 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
       key: 'status',
       header: t('الحالة', 'Status'),
       render: (r) => (
-        <Badge tone={r.status === 'confirmed' ? 'info' : r.status === 'completed' ? 'good' : 'bad'}>
-          {r.status}
+        <Badge tone={r.status === 'confirmed' ? 'info' : r.status === 'completed' ? 'good' : r.status === 'pending' ? 'warn' : 'bad'}>
+          {r.status === 'confirmed'
+            ? t('مؤكد', 'Confirmed')
+            : r.status === 'completed'
+              ? t('مكتمل', 'Completed')
+              : r.status === 'pending'
+                ? t('قيد الانتظار', 'Pending')
+                : t('ملغي', 'Cancelled')}
         </Badge>
       ),
     },
@@ -818,7 +828,11 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
       header: t('الحالة', 'Status'),
       render: (r) => (
         <Badge tone={r.status === 'approved' ? 'good' : r.status === 'rejected' ? 'bad' : 'warn'}>
-          {r.status}
+          {r.status === 'approved'
+            ? t('تمت الموافقة', 'Approved')
+            : r.status === 'rejected'
+              ? t('مرفوض', 'Rejected')
+              : t('قيد المراجعة', 'Pending')}
         </Badge>
       ),
     },
@@ -995,20 +1009,24 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
           )}
           {!isReadOnly && (
             <>
-              <Button
-                variant="secondary"
-                size="compact"
-                icon="layers"
-                onClick={() => {
-                  setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
-                  setMergeResOpen(true);
-                }}
-              >
-                {t('حجز مدمج لعدة طاولات', 'Merged Reservation')}
-              </Button>
-              <Button variant="secondary" size="compact" icon="plus" onClick={() => setReqDialogOpen(true)}>
-                {t('طلب طاولة إضافية', 'Request Table')}
-              </Button>
+              {canCreateReservation && (
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="layers"
+                  onClick={() => {
+                    setMergeTableIds(tables.filter((tb) => tb.status === 'available').slice(0, 2).map((tb) => tb.id));
+                    setMergeResOpen(true);
+                  }}
+                >
+                  {t('حجز مدمج لعدة طاولات', 'Merged Reservation')}
+                </Button>
+              )}
+              {canCreateTableRequest && (
+                <Button variant="secondary" size="compact" icon="plus" onClick={() => setReqDialogOpen(true)}>
+                  {t('طلب طاولة إضافية', 'Request Table')}
+                </Button>
+              )}
             </>
           )}
           <Button variant="secondary" size="compact" icon="refresh" loading={loading} onClick={() => void loadData()}>
@@ -1228,18 +1246,20 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
                         </Button>
 
                         {tb.status === 'available' ? (
-                          <Button
-                            variant="secondary"
-                            size="compact"
-                            icon="shift"
-                            disabled={busy}
-                            onClick={() => {
-                              setResTargetTableId(tb.id);
-                              setResDialogOpen(true);
-                            }}
-                          >
-                            {t('حجز', 'Reserve')}
-                          </Button>
+                          canCreateReservation ? (
+                            <Button
+                              variant="secondary"
+                              size="compact"
+                              icon="shift"
+                              disabled={busy}
+                              onClick={() => {
+                                setResTargetTableId(tb.id);
+                                setResDialogOpen(true);
+                              }}
+                            >
+                              {t('حجز', 'Reserve')}
+                            </Button>
+                          ) : null
                         ) : (
                           <Button
                             variant="secondary"
@@ -1307,7 +1327,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly }: WaiterFlo
           <Surface
             title={t('الحجوزات', 'Table Reservations')}
             action={
-              !isReadOnly ? (
+              canCreateReservation ? (
                 <Button
                   variant="secondary"
                   size="compact"

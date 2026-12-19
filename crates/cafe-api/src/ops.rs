@@ -21,7 +21,7 @@ use cafe_db::ops_repo::{
     FloorTableSummary, KdsTicket, TableRequestDecision, TableRequestRow, TableReservationRow,
     TransitionOrderStatusInput,
 };
-use cafe_db::owner_repo::{get_workflow_settings, WorkflowSettingsPayload};
+use cafe_db::owner_repo::{get_branch_settings, get_workflow_settings, WorkflowSettingsPayload};
 use cafe_db::pos_repo::{OrderDetail, PosTable};
 use cafe_domain::{OrderStatus, ReservationStatus, TableStatus, UserRole};
 use chrono::{DateTime, Utc};
@@ -305,6 +305,14 @@ pub async fn post_merged_reservation(
     ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    if auth.0.role == UserRole::Waiter {
+        let cfg = get_branch_settings(pool, branch_id).await?;
+        if !cfg.allow_waiter_reservations {
+            return Err(ApiError::Forbidden(
+                "إضافة الحجوزات للنادل معطّلة من إعدادات الفرع".to_string(),
+            ));
+        }
+    }
     let created = db_create_merged_reservations(
         pool,
         CreateMergedReservationInput {
@@ -409,6 +417,14 @@ pub async fn post_reservation(
     ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    if auth.0.role == UserRole::Waiter {
+        let cfg = get_branch_settings(pool, branch_id).await?;
+        if !cfg.allow_waiter_reservations {
+            return Err(ApiError::Forbidden(
+                "إضافة الحجوزات للنادل معطّلة من إعدادات الفرع".to_string(),
+            ));
+        }
+    }
     let created = db_create_reservation(
         pool,
         CreateReservationInput {
@@ -505,6 +521,14 @@ pub async fn post_table_request(
     ensure_floor_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    if auth.0.role == UserRole::Waiter {
+        let cfg = get_branch_settings(pool, branch_id).await?;
+        if !cfg.allow_waiter_table_requests {
+            return Err(ApiError::Forbidden(
+                "إرسال طلبات الطاولات للنادل معطّل من إعدادات الفرع".to_string(),
+            ));
+        }
+    }
     let created = db_create_table_request(
         pool,
         CreateTableRequestInput {

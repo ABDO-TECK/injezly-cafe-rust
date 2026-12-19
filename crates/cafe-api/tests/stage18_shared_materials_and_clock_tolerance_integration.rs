@@ -93,7 +93,7 @@ async fn stage18_shared_materials_and_clock_tolerance() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.24",
+        "0.2.0-beta.25",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

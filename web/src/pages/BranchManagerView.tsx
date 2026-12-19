@@ -13,9 +13,9 @@ import {
   useToast,
   type TableColumn,
 } from '../components/iids';
-import { BaristaSoundSettingsSection } from '../components/BaristaSoundSettingsSection';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
+import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import {
   apiClient,
   ApiError,
@@ -971,7 +971,7 @@ export function BranchManagerView({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="mgr-head-bar">
         <div>
-          <div className="ids-eyebrow">INDUSTRIAL PRO · {t('عمليات الفرع', 'BRANCH OPERATIONS')}</div>
+          <div className="ids-eyebrow">{t('عمليات الفرع', 'BRANCH OPERATIONS')}</div>
           <h1 style={{ margin: '4px 0', fontSize: 26 }}>
             {tab === 'inventory'
               ? t('المخزون والمواد الخام وسجل الحركات', 'Inventory, Materials & Stock Log')
@@ -1024,7 +1024,7 @@ export function BranchManagerView({
                 })
               }
             >
-              {t('تصدير CSV', 'Export CSV')}
+              {t('تصدير جدول البيانات', 'Export CSV')}
             </Button>
           )}
           <Button variant="secondary" icon="refresh" loading={loading} onClick={() => void loadData()}>
@@ -1409,7 +1409,7 @@ export function BranchManagerView({
           }
         >
           <form id="mgr-settings-form" className="mgr-form-grid" onSubmit={(e) => void handleSaveBranchSettings(e)}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="mgr-form-2">
               <Input
                 label={t('اسم الكافيه / المتجر على الفواتير', 'Cafe / Store Display Name')}
                 required
@@ -1427,7 +1427,7 @@ export function BranchManagerView({
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="mgr-form-2">
               <Input
                 label={t('نسبة الضريبة (%)', 'Tax Rate (%)')}
                 mono
@@ -1454,34 +1454,6 @@ export function BranchManagerView({
                 background: 'var(--ids-raised)',
               }}
             >
-              <strong style={{ fontSize: 13 }}>
-                {t('قواعد المخزون والبيع والورديات بالفرع', 'Branch Inventory & Shift Policies')}
-              </strong>
-              <Switch
-                checked={branchSettings.inventory_enabled}
-                label={t('تفعيل نظام المخزون والخصم التلقائي في الفرع', 'Enable Inventory & Stock Deduction')}
-                onChange={(v) => setBranchSettings({ ...branchSettings, inventory_enabled: v })}
-              />
-              <Switch
-                checked={branchSettings.allow_negative_stock}
-                label={t('السماح بالبيع بالسالب عند نفاد الرصيد', 'Allow Negative Stock Sales')}
-                onChange={(v) => setBranchSettings({ ...branchSettings, allow_negative_stock: v })}
-              />
-              <Switch
-                checked={branchSettings.require_open_shift_for_sales}
-                label={t('منع الكاشير من البيع والتحصيل بدون وردية مفتوحة', 'Require Open Shift for Cashier Sales')}
-                onChange={(v) => setBranchSettings({ ...branchSettings, require_open_shift_for_sales: v })}
-              />
-              <Switch
-                checked={branchSettings.reset_order_counter_on_shift}
-                label={t('بدء عداد أرقام الطلبات (#1) من البداية مع كل وردية جديدة', 'Reset Order Counter (#1) on Each Shift')}
-                onChange={(v) => setBranchSettings({ ...branchSettings, reset_order_counter_on_shift: v })}
-              />
-              <Switch
-                checked={branchSettings.show_kitchen_buttons}
-                label={t('إظهار أزرار المطبخ السريعة', 'Show Kitchen Quick Buttons')}
-                onChange={(v) => setBranchSettings({ ...branchSettings, show_kitchen_buttons: v })}
-              />
               <Switch
                 checked={branchSettings.show_financial_details}
                 label={t('إظهار التفاصيل المالية في تقارير الفرع', 'Show Detailed Financials')}
@@ -1489,11 +1461,9 @@ export function BranchManagerView({
               />
             </div>
 
-            <BaristaSoundSettingsSection
-              preset={branchSettings.barista_sound_preset}
-              customSound={branchSettings.barista_custom_sound}
-              customSoundName={branchSettings.barista_custom_sound_name}
-              onChange={(sound) => setBranchSettings({ ...branchSettings, ...sound })}
+            <OperationalSettingsSections
+              values={branchSettings}
+              onChange={(patch) => setBranchSettings({ ...branchSettings, ...patch })}
             />
           </form>
         </Surface>

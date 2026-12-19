@@ -34,18 +34,18 @@ function transferModeBadge(
 ): { label: string; tone: 'good' | 'info' | 'warn' | 'accent' } {
   switch (mode) {
     case 'binary_delta':
-      return { label: t('تحديث ثنائي تفاضلي (Binary Delta)', 'BINARY DELTA'), tone: 'good' };
+      return { label: t('تحديث ذكي تفاضلي', 'BINARY DELTA'), tone: 'good' };
     case 'app_file_diff':
-      return { label: t('تحديث الملفات المتغيرة فقط (File Diff)', 'APP FILE DIFF'), tone: 'info' };
+      return { label: t('تحديث الملفات المتغيرة فقط', 'APP FILE DIFF'), tone: 'info' };
     case 'full_setup':
-      return { label: t('المُثبّت الشامل الكامل (Full Setup)', 'FULL SETUP'), tone: 'warn' };
+      return { label: t('المُثبّت الشامل الكامل', 'FULL SETUP'), tone: 'warn' };
     default:
       return { label: t('مُحدَّث', 'UP TO DATE'), tone: 'accent' };
   }
 }
 
 export function UpdatesWorkspaceView() {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const { pushToast } = useToast();
 
   const [config, setConfig] = useState<UpdateConfigPayload | null>(null);
@@ -135,7 +135,7 @@ export function UpdatesWorkspaceView() {
       setChannel(updated.channel);
       pushToast(
         t(
-          `تم التبديل إلى قناة ${nextChannel === 'stable' ? 'الإصدار المستقر (Stable)' : 'الإصدار التجريبي (Beta)'}`,
+          `تم التبديل إلى قناة ${nextChannel === 'stable' ? 'الإصدار المستقر' : 'الإصدار التجريبي'}`,
           `Switched to ${nextChannel.toUpperCase()} channel`,
         ),
         'good',
@@ -270,7 +270,7 @@ export function UpdatesWorkspaceView() {
           <h1>{t('التحديثات وإدارة القنوات', 'System Updates & Channels')}</h1>
           <p>
             {t(
-              'يتم تحميل التعديلات الثنائية المتغيرة فقط (Binary Delta) مع التحقق الرقمي SHA-256 ونقطة استعادة تلقائية.',
+              'يتم تحميل التعديلات المتغيرة فقط مع التحقق الرقمي SHA-256 ونقطة استعادة تلقائية.',
               'Downloads only binary delta patches or changed files with SHA-256 verification and automatic rollback protection.',
             )}
           </p>
@@ -314,7 +314,7 @@ export function UpdatesWorkspaceView() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <span>
               {t(
-                'تم إطلاق نسخة Stable مستقرة أحدث من نسختك التجريبية. يمكنك الانتقال إلى قناة المستقر بضغطة واحدة.',
+                'تم إطلاق نسخة مستقرة أحدث من نسختك التجريبية. يمكنك الانتقال إلى قناة المستقر بضغطة واحدة.',
                 'A production Stable release is ready. Switch cleanly from Beta to the Stable channel with one click.',
               )}
             </span>
@@ -340,7 +340,7 @@ export function UpdatesWorkspaceView() {
         />
         <StatCard
           label={t('قناة التحديثات النشطة', 'Active Release Channel')}
-          value={channel === 'stable' ? t('المستقر (Stable)', 'Stable') : t('التجريبي (Beta)', 'Beta')}
+          value={channel === 'stable' ? t('مستقر', 'Stable') : t('تجريبي', 'Beta')}
           hint={
             config?.last_checked_at
               ? t(`آخر فحص: ${new Date(config.last_checked_at).toLocaleString()}`, `Last checked: ${new Date(config.last_checked_at).toLocaleString()}`)
@@ -396,7 +396,7 @@ export function UpdatesWorkspaceView() {
                 disabled={savingConfig || checking}
                 onClick={() => void handleSwitchChannel('beta', true)}
               >
-                Beta
+                {t('تجريبي', 'Beta')}
               </Button>
               <Button
                 variant={channel === 'stable' ? 'primary' : 'secondary'}
@@ -404,7 +404,7 @@ export function UpdatesWorkspaceView() {
                 disabled={savingConfig || checking}
                 onClick={() => void handleSwitchChannel('stable', true)}
               >
-                Stable
+                {t('مستقر', 'Stable')}
               </Button>
             </div>
           }
@@ -461,7 +461,7 @@ export function UpdatesWorkspaceView() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div>
                   <strong style={{ fontSize: '1.1rem' }} dir="ltr">
-                    {checkResult.current_version} → {checkResult.latest_version}
+                    {checkResult.current_version} {lang === 'ar' ? '←' : '→'} {checkResult.latest_version}
                   </strong>
                 </div>
                 <Badge tone={modeInfo.tone}>{modeInfo.label}</Badge>
@@ -548,7 +548,7 @@ export function UpdatesWorkspaceView() {
 
         <div style={{ display: 'grid', gap: 16 }}>
           <Surface
-            title={t('التحديث المحلي بدون إنترنت (Offline Patch)', 'Offline Local Patch Import')}
+            title={t('التحديث المحلي بدون إنترنت', 'Offline Local Patch Import')}
             subtitle={t(
               'استورد ملف .injzpatch أو app-files.zip مباشرة لتحديث الفروع المعزولة',
               'Import a .injzpatch binary delta or app-files.zip package directly',
@@ -620,7 +620,7 @@ export function UpdatesWorkspaceView() {
               {showAdvancedSource && (
                 <div style={{ display: 'grid', gap: 10, padding: 12, borderRadius: 10, border: '1px solid var(--ids-border)' }}>
                   <Input
-                    label={t('مستودع GitHub (owner/repo)', 'GitHub Repository (owner/repo)')}
+                    label={t('مستودع التحديثات على جيت هاب', 'GitHub Repository (owner/repo)')}
                     value={githubRepo}
                     onChange={(e) => setGithubRepo(e.target.value)}
                     dir="ltr"

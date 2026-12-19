@@ -13,9 +13,9 @@ import {
   useToast,
   type TableColumn,
 } from '../components/iids';
-import { BaristaSoundSettingsSection } from '../components/BaristaSoundSettingsSection';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
+import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import { RemoteAccessSettingsSection } from '../components/RemoteAccessSettingsSection';
 import {
   apiClient,
@@ -167,6 +167,10 @@ export function OwnerWorkspaceView({
   const [currencies, setCurrencies] = useState<CurrencyRecord[]>([]);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogRecord[]>([]);
+  const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null);
+  const [restoreUploadFile, setRestoreUploadFile] = useState<File | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const restoreFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Filters
   const [startDate, setStartDate] = useState(() => isoDateOffset(-29));
@@ -679,7 +683,7 @@ export function OwnerWorkspaceView({
     try {
       await apiClient.createOwnerBackup();
       pushToast(
-        t('تم إنشاء نسخة احتياطية مشفرة AES-256-GCM بنجاح', 'Encrypted backup created'),
+        t('تم إنشاء نسخة احتياطية شاملة بنجاح', 'Full backup created successfully'),
         'good',
       );
       await loadData();
@@ -687,6 +691,34 @@ export function OwnerWorkspaceView({
       pushToast(err instanceof ApiError ? err.message : t('تعذر إنشاء النسخة', 'Backup failed'), 'bad');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmRestore() {
+    if (!restoreTarget && !restoreUploadFile) return;
+    setRestoring(true);
+    try {
+      const summary = restoreTarget
+        ? await apiClient.restoreOwnerBackup(restoreTarget.id)
+        : await apiClient.restoreOwnerBackupUpload(restoreUploadFile as File);
+      setRestoreTarget(null);
+      setRestoreUploadFile(null);
+      pushToast(
+        t(
+          `تمت الاستعادة بنجاح (${summary.tables_restored} جدول / ${summary.rows_restored} سجل) وحُفظت نسخة أمان تلقائية قبل الاستعادة`,
+          `Restored ${summary.tables_restored} tables / ${summary.rows_restored} rows (safety backup saved)`,
+        ),
+        'good',
+      );
+      await loadData();
+      onBranchesUpdated?.();
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر استعادة النسخة الاحتياطية', 'Restore failed'),
+        'bad',
+      );
+    } finally {
+      setRestoring(false);
     }
   }
 
@@ -1006,9 +1038,21 @@ export function OwnerWorkspaceView({
     },
     {
       key: 'act',
-      header: t('التحقق والتنزيل', 'Actions'),
+      header: t('الإجراءات', 'Actions'),
       render: (b) => (
         <div className="own-row-actions">
+          <Button
+            size="compact"
+            variant="primary"
+            icon="refresh"
+            loading={restoring && restoreTarget?.id === b.id}
+            onClick={() => {
+              setRestoreUploadFile(null);
+              setRestoreTarget(b);
+            }}
+          >
+            {t('استعادة', 'Restore')}
+          </Button>
           <Button
             size="compact"
             variant="secondary"
@@ -1021,10 +1065,11 @@ export function OwnerWorkspaceView({
           <Button
             size="compact"
             variant="secondary"
+            icon="download"
             loading={backupBusyId === b.id}
             onClick={() => void handleDownloadBackup(b)}
           >
-            {t('تنزيل .injzbk', 'Download')}
+            {t('تنزيل', 'Download')}
           </Button>
           <Button
             size="compact"
@@ -1064,7 +1109,7 @@ export function OwnerWorkspaceView({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="own-head-bar">
         <div>
-          <div className="ids-eyebrow">INDUSTRIAL PRO · {t('لوحة المالك', 'OWNER OPERATIONS')}</div>
+          <div className="ids-eyebrow">{t('لوحة المالك', 'OWNER OPERATIONS')}</div>
           <h1 style={{ margin: '4px 0', fontSize: 26 }}>
             {tab === 'branches'
               ? t('إدارة الفروع', 'Multi-Branch Network')
@@ -1100,7 +1145,7 @@ export function OwnerWorkspaceView({
           )}
           {tab === 'reports' && (
             <Button variant="primary" icon="orders" onClick={() => void handleExportCsv()}>
-              {t('تصدير CSV', 'Export CSV')}
+              {t('تصدير جدول البيانات', 'Export CSV')}
             </Button>
           )}
           {tab === 'users' && (
@@ -1225,7 +1270,7 @@ export function OwnerWorkspaceView({
                   {overview.require_open_shift_for_sales ? t('الوردية: إجبارية', 'Shift: Req') : t('الوردية: اختيارية', 'Shift: Opt')}
                 </Badge>
                 <Badge tone={overview.remote_access_enabled ? 'good' : 'neutral'}>
-                  {overview.remote_access_enabled ? t('عن بُعد (VPN): مفعّل', 'Remote VPN: On') : t('عن بُعد (VPN): مغلق', 'Remote VPN: Off')}
+                  {overview.remote_access_enabled ? t('الوصول عن بُعد: مفعّل', 'Remote Access: On') : t('الوصول عن بُعد: مغلق', 'Remote Access: Off')}
                 </Badge>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1620,67 +1665,10 @@ export function OwnerWorkspaceView({
                     />
                   </div>
                 </div>
-                <div
-                  style={{
-                    display: 'grid',
-                    gap: 10,
-                    padding: 12,
-                    borderRadius: 10,
-                    border: '1px solid var(--ids-border)',
-                    background: 'var(--ids-raised)',
-                  }}
-                >
-                  <strong style={{ fontSize: 13 }}>
-                    {t('قواعد المخزون والورديات', 'Inventory & Shift Policy')}
-                  </strong>
-                  <Switch
-                    checked={settings.inventory_enabled}
-                    label={t(
-                      'تفعيل نظام المخزون والخصم التلقائي عند البيع',
-                      'Enable Inventory Tracking & Stock Deduction',
-                    )}
-                    onChange={(v) => setSettings({ ...settings, inventory_enabled: v })}
-                  />
-                  <Switch
-                    checked={settings.allow_negative_stock}
-                    label={t(
-                      'السماح بالبيع بالسالب حتى عند نفاد المخزون',
-                      'Allow Negative Stock Sales',
-                    )}
-                    onChange={(v) => setSettings({ ...settings, allow_negative_stock: v })}
-                  />
-                  <Switch
-                    checked={settings.require_open_shift_for_sales}
-                    label={t(
-                      'منع الكاشير من البيع والتحصيل بدون وردية مفتوحة',
-                      'Require Open Shift for Cashier Sales',
-                    )}
-                    onChange={(v) => setSettings({ ...settings, require_open_shift_for_sales: v })}
-                  />
-                  <Switch
-                    checked={settings.reset_order_counter_on_shift}
-                    label={t(
-                      'بدء ترقيم الطلبات من #1 عند فتح كل وردية جديدة بعد الإغلاق',
-                      'Reset Order Counter (#1) on Each New Shift',
-                    )}
-                    onChange={(v) => setSettings({ ...settings, reset_order_counter_on_shift: v })}
-                  />
-                </div>
-                <BaristaSoundSettingsSection
-                  preset={settings.barista_sound_preset}
-                  customSound={settings.barista_custom_sound}
-                  customSoundName={settings.barista_custom_sound_name}
-                  onChange={(sound) => setSettings({ ...settings, ...sound })}
+                <OperationalSettingsSections
+                  values={settings}
+                  onChange={(patch) => setSettings({ ...settings, ...patch })}
                 />
-                <Alert
-                  tone="info"
-                  title={t('تم نقل جميع إعدادات الطباعة والفواتير للكاشير', 'Print & Receipt Settings Moved to Cashier')}
-                >
-                  {t(
-                    'الشعار، التذييل، رابط وحجم رمز QR، ترتيب ومحاذاة عناصر الفاتورة، أعمدة الجداول، وإعدادات الطباعة التلقائية تُدار الآن مباشرة من حساب الكاشير ← قسم الطابعات.',
-                    'Receipt logo, footer, QR URL & size, field positioning, table columns, and auto-print settings are now managed directly in the Cashier → Printers workspace.',
-                  )}
-                </Alert>
               </form>
             </Surface>
           )}
@@ -1706,8 +1694,47 @@ export function OwnerWorkspaceView({
           </Surface>
 
           <Surface
-            title={t('مركز النسخ الاحتياطي المشفر (AES-256-GCM + SHA-256)', 'Encrypted Backup Vault (AES-256-GCM + SHA-256)')}
-            subtitle={t('نسخ لقطات البيانات مشفرة محلياً مع التحقق من سلامة البصمة قبل الاستعادة', 'Local encrypted snapshots with constant-time SHA-256 integrity checks')}
+            title={t('مركز النسخ الاحتياطي والاستعادة الشاملة', 'Full Encrypted Backup & Restore Center')}
+            subtitle={t(
+              'يحفظ نسخة مشفرة من كافة البيانات والإعدادات والمستخدمين والفواتير والمخزون، مع أخذ نسخة أمان تلقائية قبل أي استعادة',
+              'Saves encrypted snapshots of all data, settings, users, invoices & inventory with automatic pre-restore safety backup',
+            )}
+            action={
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  ref={restoreFileInputRef}
+                  type="file"
+                  accept=".injzbk"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    e.target.value = '';
+                    if (file) {
+                      setRestoreTarget(null);
+                      setRestoreUploadFile(file);
+                    }
+                  }}
+                />
+                <Button
+                  size="compact"
+                  variant="secondary"
+                  icon="upload"
+                  loading={restoring}
+                  onClick={() => restoreFileInputRef.current?.click()}
+                >
+                  {t('استعادة من ملف', 'Restore from File')}
+                </Button>
+                <Button
+                  size="compact"
+                  variant="primary"
+                  icon="shield"
+                  loading={submitting}
+                  onClick={() => void handleCreateBackup()}
+                >
+                  {t('إنشاء نسخة الآن', 'Create Backup Now')}
+                </Button>
+              </div>
+            }
             noPadding
           >
             <DataTable
@@ -1715,7 +1742,7 @@ export function OwnerWorkspaceView({
               rows={backups}
               rowKey={(b) => String(b.id)}
               loading={loading}
-              emptyTitle={t('لا توجد نسخ احتياطية منشأة بعد', 'No backups created yet')}
+              emptyTitle={t('لا توجد نسخ احتياطية منشأة بعد — اضغط «إنشاء نسخة الآن» لأخذ أول نسخة.', 'No backups yet — click "Create Backup Now" to create your first snapshot.')}
             />
           </Surface>
 
@@ -2008,7 +2035,7 @@ export function OwnerWorkspaceView({
                 columns={[
                   { key: 'num', header: t('رقم', '#'), numeric: true, render: (r) => r.number },
                   { key: 'cap', header: t('السعة', 'Capacity'), numeric: true, render: (r) => r.capacity },
-                  { key: 'status', header: t('الحالة', 'Status'), render: (r) => <Badge tone={r.status === 'available' ? 'good' : 'warn'}>{r.status}</Badge> },
+                  { key: 'status', header: t('الحالة', 'Status'), render: (r) => <Badge tone={r.status === 'available' ? 'good' : 'warn'}>{r.status === 'available' ? t('متاحة', 'Available') : r.status === 'occupied' ? t('مشغولة', 'Occupied') : t('محجوزة', 'Reserved')}</Badge> },
                   { key: 'loc', header: t('الموقع', 'Location'), render: (r) => r.location ?? '—' },
                 ]}
                 rows={branchDetails.tables}
@@ -2018,6 +2045,51 @@ export function OwnerWorkspaceView({
             </div>
           </div>
         ) : null}
+      </Dialog>
+
+      <Dialog
+        open={Boolean(restoreTarget || restoreUploadFile)}
+        onClose={() => {
+          if (!restoring) {
+            setRestoreTarget(null);
+            setRestoreUploadFile(null);
+          }
+        }}
+        size="sm"
+        title={t('تأكيد استعادة النسخة الاحتياطية', 'Confirm Backup Restore')}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={restoring}
+              onClick={() => {
+                setRestoreTarget(null);
+                setRestoreUploadFile(null);
+              }}
+            >
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={restoring}
+              onClick={() => void handleConfirmRestore()}
+            >
+              {t('تأكيد الاستعادة الآن', 'Confirm Restore')}
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Alert tone="warn">
+            {t(
+              'سيتم استبدال البيانات والإعدادات الحالية بمحتوى هذه النسخة، مع حفظ نسخة أمان تلقائية من الحالة الحالية قبل الاستعادة مباشرةً. لن يتم تسجيل خروجك.',
+              'Current data and settings will be replaced by this backup. An automatic safety backup will be created first and your session will remain active.',
+            )}
+          </Alert>
+          <div className="ids-mono ids-muted" style={{ fontSize: 12 }}>
+            {restoreTarget?.filename ?? restoreUploadFile?.name ?? ''}
+          </div>
+        </div>
       </Dialog>
     </div>
   );

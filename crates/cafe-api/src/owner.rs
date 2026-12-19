@@ -40,7 +40,7 @@ use cafe_db::owner_repo::{
     get_backup_record, get_financial_report, get_owner_branch_details, get_owner_overview,
     get_owner_settings, insert_backup_record, list_activity_logs, list_backup_records,
     list_currencies, list_owner_branches, list_owner_catalog, list_owner_users,
-    reset_owner_user_password as db_reset_owner_user_password,
+    reset_owner_user_password as db_reset_owner_user_password, restore_logical_snapshot_json,
     set_default_currency as db_set_default_currency, update_branch as db_update_branch,
     update_category as db_update_category, update_owner_settings,
     update_owner_user as db_update_owner_user, update_product as db_update_product,
@@ -48,7 +48,8 @@ use cafe_db::owner_repo::{
     BackupRecordRow, BranchUpsertInput, CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput,
     FinancialReport, OwnerBranchDetails, OwnerBranchRow, OwnerCatalog, OwnerCategoryRow,
     OwnerOverview, OwnerProductRow, OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput,
-    ProductUpsertInput, ProductVariantInput, RemoteAccessSettingsPayload, SystemSettingsPayload,
+    ProductUpsertInput, ProductVariantInput, RemoteAccessSettingsPayload, RestoreBackupSummary,
+    SystemSettingsPayload,
 };
 use cafe_domain::UserRole;
 use cafe_printer::detect_lan_ipv4_addresses;
@@ -889,11 +890,11 @@ pub async fn get_backups(
     Ok(Json(list_backup_records(pool).await?))
 }
 
-pub async fn post_create_backup(
-    State(state): State<AppState>,
-    auth: AuthenticatedUser,
-) -> Result<(StatusCode, Json<BackupRecordRow>), ApiError> {
-    auth.require_role(UserRole::Owner)?;
+async fn create_backup_internal(
+    state: &AppState,
+    user_id: i64,
+    prefix: &str,
+) -> Result<BackupRecordRow, ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
 
     tokio::fs::create_dir_all(&state.backup_dir)
@@ -903,28 +904,36 @@ pub async fn post_create_backup(
     let snapshot = build_logical_snapshot_json(pool).await?;
     let plaintext = serde_json::to_vec(&snapshot)
         .map_err(|e| ApiError::Internal(format!("تعذر ترميز النسخة الاحتياطية: {e}")))?;
-    let encrypted = encrypt_backup_payload(&plaintext, &resolve_backup_secret(&state))
+    let encrypted = encrypt_backup_payload(&plaintext, &resolve_backup_secret(state))
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     let checksum = sha256_hex(&encrypted);
     let size_bytes = encrypted.len() as i64;
 
     let filename = format!(
-        "injezly-backup-{}-{}.injzbk",
-        Utc::now().format("%Y%m%dT%H%M%S%3fZ"),
-        auth.0.id
+        "{prefix}-{}-{user_id}.injzbk",
+        Utc::now().format("%Y%m%dT%H%M%S%3fZ")
     );
     let path = safe_backup_path(&state.backup_dir, &filename)?;
     tokio::fs::write(&path, &encrypted)
         .await
         .map_err(|e| ApiError::Internal(format!("تعذر حفظ ملف النسخة الاحتياطية: {e}")))?;
 
-    let rec = match insert_backup_record(pool, &filename, size_bytes, &checksum, auth.0.id).await {
-        Ok(r) => r,
+    match insert_backup_record(pool, &filename, size_bytes, &checksum, user_id).await {
+        Ok(r) => Ok(r),
         Err(err) => {
             let _ = tokio::fs::remove_file(&path).await;
-            return Err(err.into());
+            Err(err.into())
         }
-    };
+    }
+}
+
+pub async fn post_create_backup(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<(StatusCode, Json<BackupRecordRow>), ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let rec = create_backup_internal(&state, auth.0.id, "injezly-backup").await?;
 
     let details = format!("ملف: {} ({} bytes)", rec.filename, rec.size_bytes);
     let _ = log_activity(
@@ -942,6 +951,107 @@ pub async fn post_create_backup(
         .await;
 
     Ok((StatusCode::CREATED, Json(rec)))
+}
+
+async fn apply_backup_restore(
+    state: &AppState,
+    auth: &AuthenticatedUser,
+    headers: &HeaderMap,
+    encrypted_bytes: &[u8],
+    source_label: &str,
+) -> Result<RestoreBackupSummary, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let plaintext = decrypt_backup_payload(encrypted_bytes, &resolve_backup_secret(state))
+        .map_err(|_| {
+            ApiError::Unprocessable(
+                "تعذر فك تشفير النسخة الاحتياطية. تأكد من سلامة الملف ومفتاح التشفير.".to_string(),
+            )
+        })?;
+    let snapshot: serde_json::Value = serde_json::from_slice(&plaintext).map_err(|_| {
+        ApiError::Unprocessable("محتوى ملف النسخة الاحتياطية غير صالح".to_string())
+    })?;
+
+    // Capture an automatic safety snapshot before replacing data.
+    let safety_rec = create_backup_internal(state, auth.0.id, "injezly-safety-pre-restore").await?;
+
+    let preserve_hash = current_token_hash(headers);
+    let mut summary = restore_logical_snapshot_json(pool, &snapshot, &preserve_hash).await?;
+    summary.safety_backup_filename = Some(safety_rec.filename.clone());
+
+    invalidate_remote_policy_cache(state).await;
+
+    let details = format!(
+        "استعادة من {source_label} ({} جدول / {} سجل) · نسخة أمان: {}",
+        summary.tables_restored, summary.rows_restored, safety_rec.filename
+    );
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "استعادة نسخة احتياطية",
+        Some(&details),
+        None,
+    )
+    .await;
+
+    state
+        .realtime
+        .publish_global("backup_updated", safety_rec.id, Some("restored"))
+        .await;
+    state
+        .realtime
+        .publish_global("settings_updated", auth.0.id, Some("restored"))
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", 0, Some("restored"))
+        .await;
+    state
+        .realtime
+        .publish_global("branch_updated", 0, Some("restored"))
+        .await;
+
+    Ok(summary)
+}
+
+pub async fn post_restore_backup(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+    Path(backup_id): Path<i64>,
+) -> Result<Json<RestoreBackupSummary>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let rec = get_backup_record(pool, backup_id).await?;
+    let path = safe_backup_path(&state.backup_dir, &rec.filename)?;
+
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| ApiError::NotFound("ملف النسخة الاحتياطية غير موجود على القرص".to_string()))?;
+
+    if !verify_sha256_constant_time(&bytes, &rec.checksum_sha256) {
+        return Err(ApiError::Unprocessable(
+            "تحذير: بصمة الملف لا تطابق السجل المحفوظ (الملف تالف أو معدل)".to_string(),
+        ));
+    }
+
+    let summary = apply_backup_restore(&state, &auth, &headers, &bytes, &rec.filename).await?;
+    Ok(Json(summary))
+}
+
+pub async fn post_restore_backup_upload(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Json<RestoreBackupSummary>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    if body.is_empty() {
+        return Err(ApiError::Unprocessable(
+            "ملف النسخة الاحتياطية المرفوع فارغ".to_string(),
+        ));
+    }
+    let summary = apply_backup_restore(&state, &auth, &headers, &body, "ملف مرفوع").await?;
+    Ok(Json(summary))
 }
 
 #[derive(Serialize)]

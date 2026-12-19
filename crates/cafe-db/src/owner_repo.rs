@@ -371,6 +371,43 @@ pub fn default_barista_sound_preset() -> String {
     "chime".to_string()
 }
 
+pub fn default_barista_grid_columns() -> i32 {
+    0
+}
+
+pub fn default_barista_card_density() -> String {
+    "compact".to_string()
+}
+
+pub fn default_barista_max_rows() -> i32 {
+    0
+}
+
+fn normalize_barista_grid_columns(cols: i32) -> i32 {
+    if cols <= 0 {
+        0
+    } else if cols == 1 {
+        2
+    } else {
+        cols.clamp(2, 6)
+    }
+}
+
+fn normalize_barista_card_density(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "compact" | "balanced" | "comfortable" => raw.trim().to_ascii_lowercase(),
+        _ => default_barista_card_density(),
+    }
+}
+
+fn normalize_barista_max_rows(rows: i32) -> i32 {
+    rows.clamp(0, 3)
+}
+
+fn bool_str(val: bool) -> String {
+    if val { "true" } else { "false" }.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowSettingsPayload {
     #[serde(default = "default_barista_workflow_mode")]
@@ -391,6 +428,12 @@ pub struct WorkflowSettingsPayload {
     pub barista_custom_sound: String,
     #[serde(default)]
     pub barista_custom_sound_name: String,
+    #[serde(default = "default_barista_grid_columns")]
+    pub barista_grid_columns: i32,
+    #[serde(default = "default_barista_card_density")]
+    pub barista_card_density: String,
+    #[serde(default = "default_barista_max_rows")]
+    pub barista_max_rows: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -429,6 +472,9 @@ impl Default for WorkflowSettingsPayload {
             barista_sound_preset: default_barista_sound_preset(),
             barista_custom_sound: String::new(),
             barista_custom_sound_name: String::new(),
+            barista_grid_columns: default_barista_grid_columns(),
+            barista_card_density: default_barista_card_density(),
+            barista_max_rows: default_barista_max_rows(),
         }
     }
 }
@@ -465,6 +511,12 @@ pub struct SystemSettingsPayload {
     pub barista_custom_sound: String,
     #[serde(default)]
     pub barista_custom_sound_name: String,
+    #[serde(default = "default_barista_grid_columns")]
+    pub barista_grid_columns: i32,
+    #[serde(default = "default_barista_card_density")]
+    pub barista_card_density: String,
+    #[serde(default = "default_barista_max_rows")]
+    pub barista_max_rows: i32,
     #[serde(default = "default_true_flag")]
     pub inventory_enabled: bool,
     #[serde(default = "default_false_flag")]
@@ -473,6 +525,12 @@ pub struct SystemSettingsPayload {
     pub require_open_shift_for_sales: bool,
     #[serde(default = "default_true_flag")]
     pub reset_order_counter_on_shift: bool,
+    #[serde(default = "default_false_flag")]
+    pub show_unavailable_products_in_pos: bool,
+    #[serde(default = "default_true_flag")]
+    pub allow_waiter_table_requests: bool,
+    #[serde(default = "default_true_flag")]
+    pub allow_waiter_reservations: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -485,6 +543,24 @@ pub struct BranchSettingsPayload {
     pub time_format: String,
     pub show_kitchen_buttons: bool,
     pub show_financial_details: bool,
+    #[serde(default = "default_barista_workflow_mode")]
+    pub barista_workflow_mode: String,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_customer_receipt: bool,
+    #[serde(default = "default_true_flag")]
+    pub auto_print_kitchen_ticket: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_keyboard_bump: bool,
+    #[serde(default = "default_true_flag")]
+    pub barista_enable_double_tap_bump: bool,
+    #[serde(default = "default_auto_clear_minutes")]
+    pub barista_auto_clear_minutes: i32,
+    #[serde(default = "default_barista_grid_columns")]
+    pub barista_grid_columns: i32,
+    #[serde(default = "default_barista_card_density")]
+    pub barista_card_density: String,
+    #[serde(default = "default_barista_max_rows")]
+    pub barista_max_rows: i32,
     #[serde(default = "default_true_flag")]
     pub inventory_enabled: bool,
     #[serde(default = "default_false_flag")]
@@ -493,6 +569,12 @@ pub struct BranchSettingsPayload {
     pub require_open_shift_for_sales: bool,
     #[serde(default = "default_true_flag")]
     pub reset_order_counter_on_shift: bool,
+    #[serde(default = "default_false_flag")]
+    pub show_unavailable_products_in_pos: bool,
+    #[serde(default = "default_true_flag")]
+    pub allow_waiter_table_requests: bool,
+    #[serde(default = "default_true_flag")]
+    pub allow_waiter_reservations: bool,
     #[serde(default = "default_barista_sound_preset")]
     pub barista_sound_preset: String,
     #[serde(default)]
@@ -2808,10 +2890,16 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         barista_sound_preset: default_barista_sound_preset(),
         barista_custom_sound: String::new(),
         barista_custom_sound_name: String::new(),
+        barista_grid_columns: default_barista_grid_columns(),
+        barista_card_density: default_barista_card_density(),
+        barista_max_rows: default_barista_max_rows(),
         inventory_enabled: true,
         allow_negative_stock: false,
         require_open_shift_for_sales: true,
         reset_order_counter_on_shift: true,
+        show_unavailable_products_in_pos: false,
+        allow_waiter_table_requests: true,
+        allow_waiter_reservations: true,
     };
 
     for (k, v) in rows {
@@ -2871,6 +2959,19 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             "barista_custom_sound_name" => {
                 payload.barista_custom_sound_name = val;
             }
+            "barista_grid_columns" => {
+                if let Ok(cols) = val.trim().parse::<i32>() {
+                    payload.barista_grid_columns = normalize_barista_grid_columns(cols);
+                }
+            }
+            "barista_card_density" => {
+                payload.barista_card_density = normalize_barista_card_density(&val);
+            }
+            "barista_max_rows" => {
+                if let Ok(rows) = val.trim().parse::<i32>() {
+                    payload.barista_max_rows = normalize_barista_max_rows(rows);
+                }
+            }
             "inventory_enabled" => {
                 payload.inventory_enabled = val == "1" || val == "true";
             }
@@ -2882,6 +2983,15 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             }
             "reset_order_counter_on_shift" => {
                 payload.reset_order_counter_on_shift = val == "1" || val == "true";
+            }
+            "show_unavailable_products_in_pos" => {
+                payload.show_unavailable_products_in_pos = val == "1" || val == "true";
+            }
+            "allow_waiter_table_requests" => {
+                payload.allow_waiter_table_requests = val == "1" || val == "true";
+            }
+            "allow_waiter_reservations" => {
+                payload.allow_waiter_reservations = val == "1" || val == "true";
             }
             _ => {}
         }
@@ -2953,12 +3063,24 @@ pub async fn get_workflow_settings(
         barista_sound_preset: full.barista_sound_preset,
         barista_custom_sound: full.barista_custom_sound,
         barista_custom_sound_name: full.barista_custom_sound_name,
+        barista_grid_columns: full.barista_grid_columns,
+        barista_card_density: full.barista_card_density,
+        barista_max_rows: full.barista_max_rows,
     };
     if let Some(bid) = branch_id {
         if let Ok(branch_cfg) = get_branch_settings(pool, bid).await {
+            wf.barista_workflow_mode = branch_cfg.barista_workflow_mode;
+            wf.auto_print_customer_receipt = branch_cfg.auto_print_customer_receipt;
+            wf.auto_print_kitchen_ticket = branch_cfg.auto_print_kitchen_ticket;
+            wf.barista_enable_keyboard_bump = branch_cfg.barista_enable_keyboard_bump;
+            wf.barista_enable_double_tap_bump = branch_cfg.barista_enable_double_tap_bump;
+            wf.barista_auto_clear_minutes = branch_cfg.barista_auto_clear_minutes;
             wf.barista_sound_preset = branch_cfg.barista_sound_preset;
             wf.barista_custom_sound = branch_cfg.barista_custom_sound;
             wf.barista_custom_sound_name = branch_cfg.barista_custom_sound_name;
+            wf.barista_grid_columns = branch_cfg.barista_grid_columns;
+            wf.barista_card_density = branch_cfg.barista_card_density;
+            wf.barista_max_rows = branch_cfg.barista_max_rows;
         }
     }
     Ok(wf)
@@ -3119,6 +3241,30 @@ pub async fn update_owner_settings(
         ("barista_sound_preset", sound_preset),
         ("barista_custom_sound", custom_sound),
         ("barista_custom_sound_name", custom_sound_name),
+        (
+            "barista_grid_columns",
+            normalize_barista_grid_columns(payload.barista_grid_columns).to_string(),
+        ),
+        (
+            "barista_card_density",
+            normalize_barista_card_density(&payload.barista_card_density),
+        ),
+        (
+            "barista_max_rows",
+            normalize_barista_max_rows(payload.barista_max_rows).to_string(),
+        ),
+        (
+            "show_unavailable_products_in_pos",
+            bool_str(payload.show_unavailable_products_in_pos),
+        ),
+        (
+            "allow_waiter_table_requests",
+            bool_str(payload.allow_waiter_table_requests),
+        ),
+        (
+            "allow_waiter_reservations",
+            bool_str(payload.allow_waiter_reservations),
+        ),
     ];
 
     let mut tx = pool.begin().await?;
@@ -3169,10 +3315,22 @@ pub async fn get_branch_settings(
         time_format: global.time_format,
         show_kitchen_buttons: global.show_kitchen_buttons,
         show_financial_details: global.show_financial_details,
+        barista_workflow_mode: global.barista_workflow_mode,
+        auto_print_customer_receipt: global.auto_print_customer_receipt,
+        auto_print_kitchen_ticket: global.auto_print_kitchen_ticket,
+        barista_enable_keyboard_bump: global.barista_enable_keyboard_bump,
+        barista_enable_double_tap_bump: global.barista_enable_double_tap_bump,
+        barista_auto_clear_minutes: global.barista_auto_clear_minutes,
+        barista_grid_columns: global.barista_grid_columns,
+        barista_card_density: global.barista_card_density,
+        barista_max_rows: global.barista_max_rows,
         inventory_enabled: global.inventory_enabled,
         allow_negative_stock: global.allow_negative_stock,
         require_open_shift_for_sales: global.require_open_shift_for_sales,
         reset_order_counter_on_shift: global.reset_order_counter_on_shift,
+        show_unavailable_products_in_pos: global.show_unavailable_products_in_pos,
+        allow_waiter_table_requests: global.allow_waiter_table_requests,
+        allow_waiter_reservations: global.allow_waiter_reservations,
         barista_sound_preset: global.barista_sound_preset,
         barista_custom_sound: global.barista_custom_sound,
         barista_custom_sound_name: global.barista_custom_sound_name,
@@ -3190,6 +3348,44 @@ pub async fn get_branch_settings(
             "show_financial_details" => {
                 payload.show_financial_details = val == "1" || val == "true";
             }
+            "barista_workflow_mode"
+                if matches!(
+                    val.as_str(),
+                    "ticket_only" | "screen_only" | "screen_and_ticket"
+                ) =>
+            {
+                payload.barista_workflow_mode = val;
+            }
+            "auto_print_customer_receipt" => {
+                payload.auto_print_customer_receipt = val == "1" || val == "true";
+            }
+            "auto_print_kitchen_ticket" => {
+                payload.auto_print_kitchen_ticket = val == "1" || val == "true";
+            }
+            "barista_enable_keyboard_bump" => {
+                payload.barista_enable_keyboard_bump = val == "1" || val == "true";
+            }
+            "barista_enable_double_tap_bump" => {
+                payload.barista_enable_double_tap_bump = val == "1" || val == "true";
+            }
+            "barista_auto_clear_minutes" => {
+                if let Ok(mins) = val.trim().parse::<i32>() {
+                    payload.barista_auto_clear_minutes = mins.clamp(0, 720);
+                }
+            }
+            "barista_grid_columns" => {
+                if let Ok(cols) = val.trim().parse::<i32>() {
+                    payload.barista_grid_columns = normalize_barista_grid_columns(cols);
+                }
+            }
+            "barista_card_density" => {
+                payload.barista_card_density = normalize_barista_card_density(&val);
+            }
+            "barista_max_rows" => {
+                if let Ok(rows) = val.trim().parse::<i32>() {
+                    payload.barista_max_rows = normalize_barista_max_rows(rows);
+                }
+            }
             "inventory_enabled" => payload.inventory_enabled = val == "1" || val == "true",
             "allow_negative_stock" => payload.allow_negative_stock = val == "1" || val == "true",
             "require_open_shift_for_sales" => {
@@ -3197,6 +3393,15 @@ pub async fn get_branch_settings(
             }
             "reset_order_counter_on_shift" => {
                 payload.reset_order_counter_on_shift = val == "1" || val == "true";
+            }
+            "show_unavailable_products_in_pos" => {
+                payload.show_unavailable_products_in_pos = val == "1" || val == "true";
+            }
+            "allow_waiter_table_requests" => {
+                payload.allow_waiter_table_requests = val == "1" || val == "true";
+            }
+            "allow_waiter_reservations" => {
+                payload.allow_waiter_reservations = val == "1" || val == "true";
             }
             "barista_sound_preset"
                 if matches!(
@@ -3246,6 +3451,17 @@ pub async fn update_branch_settings(
             "تنسيق الوقت يجب أن يكون 12 أو 24".to_string(),
         ));
     }
+    let workflow_mode = match payload.barista_workflow_mode.trim() {
+        "ticket_only" | "screen_only" | "screen_and_ticket" => {
+            payload.barista_workflow_mode.trim().to_string()
+        }
+        _ => {
+            return Err(PosRepoError::Validation(
+                "وضع تشغيل الباريستا غير صالح".to_string(),
+            ));
+        }
+    };
+    let auto_clear_mins = payload.barista_auto_clear_minutes.clamp(0, 720);
     let (sound_preset, custom_sound, custom_sound_name) = validate_barista_sound(
         &payload.barista_sound_preset,
         &payload.barista_custom_sound,
@@ -3275,41 +3491,60 @@ pub async fn update_branch_settings(
             }
             .to_string(),
         ),
+        ("barista_workflow_mode", workflow_mode),
         (
-            "inventory_enabled",
-            if payload.inventory_enabled {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
+            "auto_print_customer_receipt",
+            bool_str(payload.auto_print_customer_receipt),
         ),
         (
+            "auto_print_kitchen_ticket",
+            bool_str(payload.auto_print_kitchen_ticket),
+        ),
+        (
+            "barista_enable_keyboard_bump",
+            bool_str(payload.barista_enable_keyboard_bump),
+        ),
+        (
+            "barista_enable_double_tap_bump",
+            bool_str(payload.barista_enable_double_tap_bump),
+        ),
+        ("barista_auto_clear_minutes", auto_clear_mins.to_string()),
+        (
+            "barista_grid_columns",
+            normalize_barista_grid_columns(payload.barista_grid_columns).to_string(),
+        ),
+        (
+            "barista_card_density",
+            normalize_barista_card_density(&payload.barista_card_density),
+        ),
+        (
+            "barista_max_rows",
+            normalize_barista_max_rows(payload.barista_max_rows).to_string(),
+        ),
+        ("inventory_enabled", bool_str(payload.inventory_enabled)),
+        (
             "allow_negative_stock",
-            if payload.allow_negative_stock {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
+            bool_str(payload.allow_negative_stock),
         ),
         (
             "require_open_shift_for_sales",
-            if payload.require_open_shift_for_sales {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
+            bool_str(payload.require_open_shift_for_sales),
         ),
         (
             "reset_order_counter_on_shift",
-            if payload.reset_order_counter_on_shift {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
+            bool_str(payload.reset_order_counter_on_shift),
+        ),
+        (
+            "show_unavailable_products_in_pos",
+            bool_str(payload.show_unavailable_products_in_pos),
+        ),
+        (
+            "allow_waiter_table_requests",
+            bool_str(payload.allow_waiter_table_requests),
+        ),
+        (
+            "allow_waiter_reservations",
+            bool_str(payload.allow_waiter_reservations),
         ),
         ("barista_sound_preset", sound_preset),
         ("barista_custom_sound", custom_sound),
@@ -3718,11 +3953,66 @@ pub async fn list_activity_logs(
     .map_err(Into::into)
 }
 
+const BACKUP_TABLES_FORWARD: [&str; 38] = [
+    "branches",
+    "users",
+    "system_settings",
+    "branch_settings",
+    "currencies",
+    "product_categories",
+    "products",
+    "product_variants",
+    "category_branches",
+    "product_branches",
+    "category_branch_availability",
+    "product_branch_availability",
+    "product_variant_branch_availability",
+    "inventory_materials",
+    "branch_material_stock",
+    "variant_stock_recipes",
+    "inventory",
+    "inventory_history",
+    "material_stock_history",
+    "modifier_groups",
+    "modifier_options",
+    "category_modifier_groups",
+    "product_modifier_groups",
+    "tables",
+    "table_requests",
+    "table_reservations",
+    "delivery_drivers",
+    "cashier_shifts",
+    "orders",
+    "order_items",
+    "order_item_modifiers",
+    "order_status_logs",
+    "invoices",
+    "invoice_items",
+    "manual_invoice_costs",
+    "printers",
+    "print_jobs",
+    "activity_log",
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RestoreBackupSummary {
+    pub format: String,
+    pub tables_restored: usize,
+    pub rows_restored: i64,
+    pub safety_backup_filename: Option<String>,
+}
+
 async fn query_table_json(
     conn: &mut PgConnection,
     table: &str,
 ) -> Result<serde_json::Value, PosRepoError> {
-    let sql = format!("SELECT COALESCE(json_agg(t), '[]'::json)::TEXT FROM {table} t");
+    let sql = if table == "system_settings" {
+        "SELECT COALESCE(json_agg(t), '[]'::json)::TEXT
+         FROM (SELECT * FROM system_settings WHERE setting_key <> 'last_valid_time') t"
+            .to_string()
+    } else {
+        format!("SELECT COALESCE(json_agg(t), '[]'::json)::TEXT FROM {table} t")
+    };
     let raw: String = sqlx::query_scalar(&sql).fetch_one(&mut *conn).await?;
     serde_json::from_str(&raw)
         .map_err(|e| PosRepoError::Validation(format!("خطأ تسلسل جدول {table}: {e}")))
@@ -3730,38 +4020,312 @@ async fn query_table_json(
 
 pub async fn build_logical_snapshot_json(pool: &PgPool) -> Result<serde_json::Value, PosRepoError> {
     let mut conn = pool.acquire().await?;
-    let tables = [
-        "branches",
-        "system_settings",
-        "branch_settings",
-        "currencies",
-        "product_categories",
-        "products",
-        "product_variants",
-        "category_branches",
-        "product_branches",
-        "inventory",
-        "inventory_materials",
-        "branch_material_stock",
-        "variant_stock_recipes",
-        "tables",
-        "orders",
-        "order_items",
-        "invoices",
-        "invoice_items",
-    ];
-
     let mut data_map = serde_json::Map::new();
-    for t in tables {
+    for t in BACKUP_TABLES_FORWARD {
         let rows_json = query_table_json(&mut conn, t).await?;
         data_map.insert(t.to_string(), rows_json);
     }
 
     Ok(json!({
-        "format": "injezly-cafe-backup-v1",
+        "format": "injezly-cafe-backup-v2",
         "created_at": Utc::now(),
         "tables": data_map,
     }))
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct SavedSessionRow {
+    user_id: i64,
+    token_hash: String,
+    ip_address: Option<String>,
+    user_agent: Option<String>,
+    expires_at: DateTime<Utc>,
+}
+
+async fn reset_table_id_sequence(conn: &mut PgConnection, table: &str) -> Result<(), PosRepoError> {
+    let seq: Option<String> = sqlx::query_scalar("SELECT pg_get_serial_sequence($1, 'id')")
+        .bind(table)
+        .fetch_one(&mut *conn)
+        .await?;
+    if let Some(seq_name) = seq {
+        let sql = format!(
+            "SELECT setval($1, GREATEST(COALESCE((SELECT MAX(id) FROM {table}), 1), 1), \
+             (SELECT COUNT(*) > 0 FROM {table}))"
+        );
+        let _ = sqlx::query(&sql)
+            .bind(seq_name)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn restore_logical_snapshot_json(
+    pool: &PgPool,
+    snapshot: &serde_json::Value,
+    preserve_token_hash: &str,
+) -> Result<RestoreBackupSummary, PosRepoError> {
+    let format = snapshot
+        .get("format")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if format != "injezly-cafe-backup-v1" && format != "injezly-cafe-backup-v2" {
+        return Err(PosRepoError::Validation(
+            "صيغة ملف النسخة الاحتياطية غير مدعومة".to_string(),
+        ));
+    }
+    let tables_obj = snapshot
+        .get("tables")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| {
+            PosRepoError::Validation("بيانات النسخة الاحتياطية غير مكتملة".to_string())
+        })?;
+
+    let table_non_empty = |name: &str| -> Option<&serde_json::Value> {
+        let val = tables_obj.get(name)?;
+        let arr = val.as_array()?;
+        if arr.is_empty() {
+            None
+        } else {
+            Some(val)
+        }
+    };
+
+    let restore_branches = table_non_empty("branches").is_some();
+    let restore_users = table_non_empty("users").is_some();
+
+    let saved_session: Option<SavedSessionRow> = if preserve_token_hash.is_empty() {
+        None
+    } else {
+        sqlx::query_as(
+            "SELECT user_id, token_hash, ip_address, user_agent, expires_at
+             FROM user_sessions
+             WHERE token_hash = $1
+             LIMIT 1",
+        )
+        .bind(preserve_token_hash)
+        .fetch_optional(pool)
+        .await?
+    };
+
+    let saved_user_branches: Vec<(i64, i64)> = if !restore_users && restore_branches {
+        sqlx::query_as("SELECT id, branch_id FROM users WHERE branch_id IS NOT NULL")
+            .fetch_all(pool)
+            .await?
+    } else {
+        Vec::new()
+    };
+
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE branches SET manager_id = NULL")
+        .execute(&mut *tx)
+        .await?;
+
+    // Delete in strict reverse-FK order. Preserves system_activations, backup_records,
+    // and system_settings.last_valid_time.
+    let delete_order = [
+        "print_jobs",
+        "printers",
+        "manual_invoice_costs",
+        "invoice_items",
+        "invoices",
+        "order_item_modifiers",
+        "order_status_logs",
+        "order_items",
+        "orders",
+        "cashier_shifts",
+        "delivery_drivers",
+        "table_reservations",
+        "table_requests",
+        "tables",
+        "material_stock_history",
+        "inventory_history",
+        "inventory",
+        "variant_stock_recipes",
+        "branch_material_stock",
+        "inventory_materials",
+        "product_modifier_groups",
+        "category_modifier_groups",
+        "modifier_options",
+        "modifier_groups",
+        "product_variant_branch_availability",
+        "product_branch_availability",
+        "category_branch_availability",
+        "product_branches",
+        "category_branches",
+        "product_variants",
+        "products",
+        "product_categories",
+        "currencies",
+        "branch_settings",
+    ];
+    for table in delete_order {
+        let sql = format!("DELETE FROM {table}");
+        sqlx::query(&sql).execute(&mut *tx).await?;
+    }
+
+    if restore_users || tables_obj.contains_key("activity_log") {
+        sqlx::query("DELETE FROM activity_log")
+            .execute(&mut *tx)
+            .await?;
+    }
+    if restore_users {
+        sqlx::query("DELETE FROM users").execute(&mut *tx).await?;
+    }
+    if restore_branches {
+        sqlx::query("DELETE FROM branches")
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    let mut tables_restored = 0usize;
+    let mut rows_restored = 0i64;
+
+    if let Some(branches_val) = table_non_empty("branches") {
+        let raw = serde_json::to_string(branches_val)
+            .map_err(|e| PosRepoError::Validation(format!("خطأ بيانات الفروع: {e}")))?;
+        let res = sqlx::query(
+            "INSERT INTO branches (id, name, address, phone, manager_id, created_at)
+             SELECT id, name, address, phone, NULL, created_at
+             FROM jsonb_populate_recordset(NULL::branches, $1::jsonb)",
+        )
+        .bind(&raw)
+        .execute(&mut *tx)
+        .await?;
+        tables_restored += 1;
+        rows_restored += res.rows_affected() as i64;
+        reset_table_id_sequence(&mut tx, "branches").await?;
+    }
+
+    if let Some(users_val) = table_non_empty("users") {
+        let raw = serde_json::to_string(users_val)
+            .map_err(|e| PosRepoError::Validation(format!("خطأ بيانات المستخدمين: {e}")))?;
+        let res = sqlx::query(
+            "INSERT INTO users
+             SELECT * FROM jsonb_populate_recordset(NULL::users, $1::jsonb)",
+        )
+        .bind(&raw)
+        .execute(&mut *tx)
+        .await?;
+        tables_restored += 1;
+        rows_restored += res.rows_affected() as i64;
+        reset_table_id_sequence(&mut tx, "users").await?;
+    } else if !saved_user_branches.is_empty() {
+        for (uid, bid) in saved_user_branches {
+            sqlx::query(
+                "UPDATE users
+                 SET branch_id = $2
+                 WHERE id = $1 AND EXISTS (SELECT 1 FROM branches WHERE id = $2)",
+            )
+            .bind(uid)
+            .bind(bid)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    if let Some(branches_val) = table_non_empty("branches") {
+        let raw = serde_json::to_string(branches_val)
+            .map_err(|e| PosRepoError::Validation(format!("خطأ ربط مديري الفروع: {e}")))?;
+        sqlx::query(
+            "UPDATE branches b
+             SET manager_id = src.manager_id
+             FROM jsonb_populate_recordset(NULL::branches, $1::jsonb) src
+             WHERE b.id = src.id
+               AND src.manager_id IS NOT NULL
+               AND EXISTS (SELECT 1 FROM users u WHERE u.id = src.manager_id)",
+        )
+        .bind(&raw)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    if let Some(settings_val) = table_non_empty("system_settings") {
+        let raw = serde_json::to_string(settings_val)
+            .map_err(|e| PosRepoError::Validation(format!("خطأ إعدادات النظام: {e}")))?;
+        sqlx::query("DELETE FROM system_settings WHERE setting_key <> 'last_valid_time'")
+            .execute(&mut *tx)
+            .await?;
+        let res = sqlx::query(
+            "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+             SELECT setting_key, setting_value, COALESCE(updated_at, NOW())
+             FROM jsonb_populate_recordset(NULL::system_settings, $1::jsonb)
+             WHERE setting_key <> 'last_valid_time'
+             ON CONFLICT (setting_key)
+             DO UPDATE SET setting_value = EXCLUDED.setting_value,
+                           updated_at = EXCLUDED.updated_at",
+        )
+        .bind(&raw)
+        .execute(&mut *tx)
+        .await?;
+        tables_restored += 1;
+        rows_restored += res.rows_affected() as i64;
+    }
+
+    for table in BACKUP_TABLES_FORWARD {
+        if matches!(table, "branches" | "users" | "system_settings") {
+            continue;
+        }
+        let Some(val) = table_non_empty(table) else {
+            continue;
+        };
+        let raw = serde_json::to_string(val)
+            .map_err(|e| PosRepoError::Validation(format!("خطأ استعادة جدول {table}: {e}")))?;
+        let sql = format!(
+            "INSERT INTO {table} SELECT * FROM jsonb_populate_recordset(NULL::{table}, $1::jsonb)"
+        );
+        let res = sqlx::query(&sql)
+            .bind(&raw)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر استعادة جدول {table}: {e}")))?;
+        tables_restored += 1;
+        rows_restored += res.rows_affected() as i64;
+        reset_table_id_sequence(&mut tx, table).await?;
+    }
+
+    if let Some(sess) = saved_session {
+        let user_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)",
+        )
+        .bind(sess.user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let target_uid: Option<i64> = if user_exists {
+            Some(sess.user_id)
+        } else {
+            sqlx::query_scalar(
+                "SELECT id FROM users WHERE role = 'owner' AND deleted_at IS NULL \
+                 ORDER BY id ASC LIMIT 1",
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+        };
+        if let Some(uid) = target_uid {
+            sqlx::query(
+                "INSERT INTO user_sessions (user_id, token_hash, ip_address, user_agent, expires_at)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (token_hash) DO NOTHING",
+            )
+            .bind(uid)
+            .bind(sess.token_hash)
+            .bind(sess.ip_address)
+            .bind(sess.user_agent)
+            .bind(sess.expires_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    tx.commit().await?;
+
+    Ok(RestoreBackupSummary {
+        format,
+        tables_restored,
+        rows_restored,
+        safety_backup_filename: None,
+    })
 }
 
 pub async fn list_backup_records(pool: &PgPool) -> Result<Vec<BackupRecordRow>, PosRepoError> {

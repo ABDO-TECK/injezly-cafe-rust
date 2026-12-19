@@ -233,7 +233,7 @@ export function ModifiersManagerSection({
   return (
     <>
       <Surface
-        title={t('الإضافات الاختيارية والخصائص (Add-ons)', 'Add-ons & Modifiers')}
+        title={t('الإضافات الاختيارية والخصائص', 'Add-ons & Modifiers')}
         subtitle={t(
           'أنشئ مجموعات إضافات (مثل: قرنفل، نعناع، شوت إضافي، نوع الحليب) واربطها بفئة كاملة أو بأصناف محددة لتظهر تحت الصنف في الكاشير والباريستا والفاتورة.',
           'Create optional or required add-ons (e.g. Clove, Mint, Extra Shot) and attach them to categories or products.',
@@ -245,12 +245,9 @@ export function ModifiersManagerSection({
         }
       >
         {groups.length === 0 ? (
-          <Alert tone="info">
-            {t(
-              'لا توجد إضافات مسجلة بعد. اضغط "إضافة مجموعة إضافات" لإنشاء أول مجموعة (مثل: إضافات الشاي، إضافات القهوة) — أو اتركها فارغة إذا كان النشاط لا يحتاج إضافات.',
-              'No add-on groups yet. Click "New Add-on Group" to create one, or leave empty if not needed.',
-            )}
-          </Alert>
+          <div className="ids-muted" style={{ padding: '18px 0', textAlign: 'center', fontSize: 13 }}>
+            {t('لا توجد إضافات مسجلة بعد.', 'No add-on groups yet.')}
+          </div>
         ) : (
           <div className="mgr-prod-grid">
             {groups.map((g) => {

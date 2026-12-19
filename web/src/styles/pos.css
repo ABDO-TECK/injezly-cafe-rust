@@ -617,11 +617,96 @@
   }
 }
 
-@media (max-width: 760px) {
+.pos-product.is-unavailable {
+  opacity: 0.52;
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.pos-product.is-unavailable .pos-product-name {
+  text-decoration: line-through;
+  color: var(--ids-muted);
+}
+
+.pos-mobile-tabs {
+  display: none;
+}
+
+.pos-table-picker-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--ids-radius-control);
+  border: 1px solid var(--ids-border-strong);
+  background: var(--ids-surface);
+  color: var(--ids-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: start;
+  transition: border-color var(--ids-motion-fast) ease, background-color var(--ids-motion-fast) ease;
+}
+
+.pos-table-picker-btn:hover {
+  border-color: var(--ids-accent);
+  background: var(--ids-hover);
+}
+
+.pos-table-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.pos-table-picker-card {
+  padding: 10px 12px;
+  border-radius: var(--ids-radius-card);
+  border: 1px solid var(--ids-border);
+  background: var(--ids-raised);
+  display: grid;
+  gap: 5px;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--ids-motion-fast) ease, background-color var(--ids-motion-fast) ease;
+}
+
+.pos-table-picker-card:hover {
+  border-color: var(--ids-border-strong);
+  background: var(--ids-hover);
+}
+
+.pos-table-picker-card.is-selected {
+  border-color: var(--ids-accent);
+  background: var(--ids-accent-subtle);
+}
+
+@media (max-width: 768px) {
+  .pos-mobile-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+    position: sticky;
+    top: 54px;
+    z-index: 20;
+    background: var(--ids-canvas);
+    padding-block: 6px;
+  }
   .pos-shell-split {
     grid-template-columns: 1fr;
-    margin-inline: -16px;
-    margin-block: -18px;
+    margin-inline: -12px;
+    margin-block: -12px;
+  }
+  .pos-shell-split.is-mobile-cart .pos-catalog {
+    display: none;
+  }
+  .pos-shell-split.is-mobile-catalog .pos-cart {
+    display: none;
   }
   .pos-cart {
     position: static;
@@ -631,7 +716,8 @@
     border-top: 1px solid var(--ids-border);
   }
   .pos-products {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 }
 

@@ -219,6 +219,13 @@ export function CashierPosView({
     replaceKey?: string;
   } | null>(null);
   const [deliveryExpanded, setDeliveryExpanded] = useState(true);
+  const [mobilePane, setMobilePane] = useState<'catalog' | 'cart'>('catalog');
+  const [tablePickerOpen, setTablePickerOpen] = useState(false);
+  const [tablePickerSearch, setTablePickerSearch] = useState('');
+  const [tablePickerStatus, setTablePickerStatus] = useState<
+    'all' | 'available' | 'occupied' | 'reserved'
+  >('all');
+  const [tablePickerLocation, setTablePickerLocation] = useState<string>('all');
   const hydratedBranchRef = useRef<number | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
@@ -731,6 +738,7 @@ export function CashierPosView({
   }
 
   function addVariantToCart(product: PosProduct, variant: PosVariant | null) {
+    if (product.is_available === false) return;
     if (shiftRequiredAndMissing) {
       pushToast(
         t('يرجى فتح وردية جديدة أولاً قبل إضافة أصناف وبدء البيع', 'Please open a cashier shift before selling'),
@@ -753,6 +761,7 @@ export function CashierPosView({
   }
 
   function handleProductCardClick(product: PosProduct) {
+    if (product.is_available === false) return;
     if (shiftRequiredAndMissing) {
       pushToast(
         t('يرجى فتح وردية جديدة أولاً قبل إضافة أصناف وبدء البيع', 'Please open a cashier shift before selling'),
@@ -941,6 +950,37 @@ export function CashierPosView({
     if (!Number.isFinite(tendered) || tendered <= 0) return 0;
     return round2(tendered - paymentDueTotal);
   }, [cashTendered, paymentDueTotal]);
+
+  const selectedTable = useMemo(
+    () => catalog?.tables.find((tb) => tb.id === selectedTableId) ?? null,
+    [catalog?.tables, selectedTableId],
+  );
+
+  const tableLocations = useMemo(() => {
+    const set = new Set<string>();
+    (catalog?.tables ?? []).forEach((tb) => {
+      if (tb.location && tb.location.trim()) set.add(tb.location.trim());
+    });
+    return Array.from(set);
+  }, [catalog?.tables]);
+
+  const filteredPickerTables = useMemo(() => {
+    const q = tablePickerSearch.trim().toLowerCase();
+    return [...(catalog?.tables ?? [])]
+      .sort((a, b) => a.number - b.number)
+      .filter((tb) => {
+        if (tablePickerStatus !== 'all' && tb.status !== tablePickerStatus) return false;
+        if (tablePickerLocation !== 'all' && (tb.location?.trim() ?? '') !== tablePickerLocation) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          String(tb.number).includes(q) ||
+          (tb.location ?? '').toLowerCase().includes(q) ||
+          String(tb.capacity).includes(q)
+        );
+      });
+  }, [catalog?.tables, tablePickerSearch, tablePickerStatus, tablePickerLocation]);
 
   const resetCartState = useCallback(() => {
     setCart([]);
@@ -2017,7 +2057,28 @@ export function CashierPosView({
       </datalist>
 
       {tab === 'pos' && (
-        <div className="pos-shell-split">
+        <>
+          <div className="pos-mobile-tabs">
+            <Button
+              type="button"
+              variant={mobilePane === 'catalog' ? 'primary' : 'secondary'}
+              size="touch"
+              icon="orders"
+              onClick={() => setMobilePane('catalog')}
+            >
+              {t('قائمة الأصناف', 'Menu')}
+            </Button>
+            <Button
+              type="button"
+              variant={mobilePane === 'cart' ? 'primary' : 'secondary'}
+              size="touch"
+              icon="pos"
+              onClick={() => setMobilePane('cart')}
+            >
+              {t(`السلة (${formatQty(totals.itemCount)})`, `Cart (${formatQty(totals.itemCount)})`)}
+            </Button>
+          </div>
+          <div className={`pos-shell-split is-mobile-${mobilePane}`}>
           <section className="pos-catalog">
             <div className="pos-head">
               <div>
@@ -2424,11 +2485,13 @@ export function CashierPosView({
                   const singleEffStock = singleVariant
                     ? (singleVariant.available_servings ?? singleVariant.stock_qty)
                     : null;
+                  const isUnavailable = product.is_available === false;
                   const outOfStock =
                     enforceStockLimits &&
                     product.track_inventory &&
                     singleEffStock !== null &&
                     singleEffStock <= 0;
+                  const isBlocked = isUnavailable || outOfStock;
 
                   const toneStyle = {
                     '--tone': tone.color,
@@ -2440,14 +2503,14 @@ export function CashierPosView({
                     <article
                       key={product.id}
                       role="button"
-                      tabIndex={outOfStock ? -1 : 0}
-                      className={`pos-product is-clickable ${qtyInCart > 0 ? 'is-incart' : ''} ${outOfStock ? 'is-out' : ''}`}
+                      tabIndex={isBlocked ? -1 : 0}
+                      className={`pos-product is-clickable ${qtyInCart > 0 ? 'is-incart' : ''} ${isBlocked ? 'is-out' : ''} ${isUnavailable ? 'is-unavailable' : ''}`}
                       style={toneStyle}
                       onClick={() => {
-                        if (!outOfStock) handleProductCardClick(product);
+                        if (!isBlocked) handleProductCardClick(product);
                       }}
                       onKeyDown={(e) => {
-                        if (!outOfStock && (e.key === 'Enter' || e.key === ' ')) {
+                        if (!isBlocked && (e.key === 'Enter' || e.key === ' ')) {
                           e.preventDefault();
                           handleProductCardClick(product);
                         }
@@ -2457,7 +2520,9 @@ export function CashierPosView({
                         <span className="pos-product-icon">
                           <Icon name={tone.icon} size={20} />
                         </span>
-                        {qtyInCart > 0 ? (
+                        {isUnavailable ? (
+                          <Badge tone="bad">{t('غير متاح', 'Unavailable')}</Badge>
+                        ) : qtyInCart > 0 ? (
                           <span className="pos-product-stock ids-num">
                             {formatQty(qtyInCart)} {t('في الطلب', 'in cart')}
                           </span>
@@ -2488,7 +2553,7 @@ export function CashierPosView({
                                 key={variant.id}
                                 type="button"
                                 className="pos-variant-btn"
-                                disabled={!variant.is_available || empty}
+                                disabled={isUnavailable || !variant.is_available || empty}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   addVariantToCart(product, variant);
@@ -2509,7 +2574,7 @@ export function CashierPosView({
                           <button
                             type="button"
                             className="pos-add-btn"
-                            disabled={outOfStock}
+                            disabled={isBlocked}
                             aria-label={t(`إضافة ${product.name}`, `Add ${product.name}`)}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -2599,30 +2664,69 @@ export function CashierPosView({
               <div className="pos-cart-context">
                 {orderType === 'dine_in' && (
                   <div className="ids-field">
-                    <label className="ids-label" htmlFor="pos-table-select">
-                      <span>{t('الطاولة', 'Table')}</span>
-                    </label>
-                    <select
-                      id="pos-table-select"
-                      className="ids-select-el"
-                      value={selectedTableId ?? ''}
-                      onChange={(e) =>
-                        setSelectedTableId(e.target.value ? Number(e.target.value) : null)
-                      }
-                    >
-                      <option value="">{t('بدون طاولة محددة', 'No specific table')}</option>
-                      {catalog?.tables.map((tb) => (
-                        <option key={tb.id} value={tb.id}>
-                          {t(`طاولة ${tb.number}`, `Table ${tb.number}`)} ({tb.capacity}{' '}
-                          {t('مقاعد', 'seats')}) —{' '}
-                          {tb.status === 'available'
-                            ? t('متاحة', 'Available')
-                            : tb.status === 'occupied'
-                              ? t('مشغولة', 'Occupied')
-                              : t('محجوزة', 'Reserved')}
-                        </option>
-                      ))}
-                    </select>
+                    <span className="ids-label">{t('الطاولة', 'Table')}</span>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'stretch' }}>
+                      <button
+                        type="button"
+                        className="pos-table-picker-btn"
+                        style={{ flex: 1 }}
+                        onClick={() => setTablePickerOpen(true)}
+                      >
+                        <div style={{ display: 'grid', gap: 2, minWidth: 0 }}>
+                          {selectedTable ? (
+                            <>
+                              <strong className="ids-num" style={{ fontSize: 13 }}>
+                                {t(`طاولة #${selectedTable.number}`, `Table #${selectedTable.number}`)}
+                              </strong>
+                              <span className="ids-muted" style={{ fontSize: 11.5 }}>
+                                {selectedTable.capacity} {t('مقاعد', 'seats')}
+                                {selectedTable.location ? ` · ${selectedTable.location}` : ''}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <strong style={{ fontSize: 13 }}>
+                                {t('اختر طاولة...', 'Select a table...')}
+                              </strong>
+                              <span className="ids-muted" style={{ fontSize: 11.5 }}>
+                                {t('بحث واختيار بصري', 'Search & visual picker')}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        {selectedTable ? (
+                          <Badge
+                            tone={
+                              selectedTable.status === 'available'
+                                ? 'good'
+                                : selectedTable.status === 'occupied'
+                                  ? 'warn'
+                                  : 'info'
+                            }
+                          >
+                            {selectedTable.status === 'available'
+                              ? t('متاحة', 'Available')
+                              : selectedTable.status === 'occupied'
+                                ? t('مشغولة', 'Occupied')
+                                : t('محجوزة', 'Reserved')}
+                          </Badge>
+                        ) : (
+                          <Icon name="search" size={16} />
+                        )}
+                      </button>
+                      {selectedTable && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="compact"
+                          icon="close"
+                          aria-label={t('إلغاء تحديد الطاولة', 'Clear selected table')}
+                          onClick={() => setSelectedTableId(null)}
+                        >
+                          {''}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -3139,6 +3243,7 @@ export function CashierPosView({
             </div>
           </aside>
         </div>
+        </>
       )}
 
       {tab === 'orders' && (
@@ -3261,7 +3366,7 @@ export function CashierPosView({
                   icon="download"
                   onClick={exportFilteredInvoicesCsv}
                 >
-                  {t('تصدير CSV', 'Export CSV')}
+                  {t('تصدير جدول البيانات', 'Export CSV')}
                 </Button>
               </div>
             }
@@ -3424,7 +3529,7 @@ export function CashierPosView({
                 icon="orders"
               />
               <StatCard
-                label={t('تحصيل COD لدى الطيارين', 'Unpaid COD Balance')}
+                label={t('تحصيل الدفع عند الاستلام لدى الطيارين', 'Unpaid COD Balance')}
                 value={
                   <span className="ids-num">
                     {moneyFmt(unpaidCodTotal)} {currencySymbol}
@@ -4645,7 +4750,7 @@ export function CashierPosView({
                     setShiftReportPrinterId(null);
                   }}
                 >
-                  {t('طابعة الكاشير الصغيرة (Auto / يدوي)', 'Cashier Thermal (Auto/Manual)')}
+                  {t('طابعة الكاشير الصغيرة (تلقائي / يدوي)', 'Cashier Thermal (Auto/Manual)')}
                 </Button>
                 <Button
                   size="compact"
@@ -4659,8 +4764,8 @@ export function CashierPosView({
                 </Button>
                 <Badge tone={shiftReportEngine === 'webview2-driver-pdf' && shiftReportPdfUrl ? 'good' : 'neutral'}>
                   {shiftReportEngine === 'webview2-driver-pdf' && shiftReportPdfUrl
-                    ? t('معاينة WYSIWYG مطابقة 100%', '100% Exact WYSIWYG PDF')
-                    : t('معاينة HTML', 'HTML Preview')}
+                    ? t('معاينة مطابقة للطباعة 100%', '100% Exact WYSIWYG PDF')
+                    : t('معاينة الصفحة', 'HTML Preview')}
                 </Badge>
               </div>
 
@@ -4750,6 +4855,143 @@ export function CashierPosView({
             value={openingNotesInput}
             onChange={(e) => setOpeningNotesInput(e.target.value)}
           />
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={tablePickerOpen}
+        onClose={() => setTablePickerOpen(false)}
+        size="lg"
+        title={t('اختيار الطاولة', 'Select Table')}
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <Input
+            label={t('بحث عن طاولة', 'Search table')}
+            leadingIcon="search"
+            value={tablePickerSearch}
+            onChange={(e) => setTablePickerSearch(e.target.value)}
+            placeholder={t('ابحث برقم الطاولة أو المنطقة...', 'Search by table number or area...')}
+          />
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {(
+              [
+                ['all', t('الكل', 'All')],
+                ['available', t('متاحة', 'Available')],
+                ['occupied', t('مشغولة', 'Occupied')],
+                ['reserved', t('محجوزة', 'Reserved')],
+              ] as const
+            ).map(([statusKey, label]) => (
+              <Button
+                key={statusKey}
+                type="button"
+                size="compact"
+                variant={tablePickerStatus === statusKey ? 'primary' : 'secondary'}
+                onClick={() => setTablePickerStatus(statusKey)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+
+          {tableLocations.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <Button
+                type="button"
+                size="compact"
+                variant={tablePickerLocation === 'all' ? 'primary' : 'secondary'}
+                onClick={() => setTablePickerLocation('all')}
+              >
+                {t('جميع المناطق', 'All Areas')}
+              </Button>
+              {tableLocations.map((loc) => (
+                <Button
+                  key={loc}
+                  type="button"
+                  size="compact"
+                  variant={tablePickerLocation === loc ? 'primary' : 'secondary'}
+                  onClick={() => setTablePickerLocation(loc)}
+                >
+                  {loc}
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <Button
+              type="button"
+              size="compact"
+              variant={selectedTableId === null ? 'primary' : 'secondary'}
+              onClick={() => {
+                setSelectedTableId(null);
+                setTablePickerOpen(false);
+              }}
+            >
+              {t('بدون طاولة محددة', 'No specific table')}
+            </Button>
+            <span className="ids-muted" style={{ fontSize: 12 }}>
+              {t(
+                `${filteredPickerTables.length} طاولة مطابقة`,
+                `${filteredPickerTables.length} matching table(s)`,
+              )}
+            </span>
+          </div>
+
+          {filteredPickerTables.length === 0 ? (
+            <Alert tone="info">
+              {t('لا توجد طاولات مطابقة للبحث أو التصفية.', 'No tables match the current filter.')}
+            </Alert>
+          ) : (
+            <div className="pos-table-picker-grid">
+              {filteredPickerTables.map((tb) => {
+                const isSelected = tb.id === selectedTableId;
+                return (
+                  <button
+                    key={tb.id}
+                    type="button"
+                    className={`pos-table-picker-card ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      setSelectedTableId(tb.id);
+                      setTablePickerOpen(false);
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <strong className="ids-num" style={{ fontSize: 14 }}>
+                        {t(`طاولة #${tb.number}`, `Table #${tb.number}`)}
+                      </strong>
+                      <Badge
+                        tone={
+                          tb.status === 'available'
+                            ? 'good'
+                            : tb.status === 'occupied'
+                              ? 'warn'
+                              : 'info'
+                        }
+                      >
+                        {tb.status === 'available'
+                          ? t('متاحة', 'Available')
+                          : tb.status === 'occupied'
+                            ? t('مشغولة', 'Occupied')
+                            : t('محجوزة', 'Reserved')}
+                      </Badge>
+                    </div>
+                    <div className="ids-muted" style={{ fontSize: 12 }}>
+                      <span className="ids-num">{tb.capacity}</span> {t('مقاعد', 'seats')}
+                      {tb.location ? ` · ${tb.location}` : ''}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </Dialog>
 

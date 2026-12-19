@@ -85,7 +85,7 @@ export function ActivationPage() {
 
             <div className="ids-hw-grid">
               <div className="ids-hw-box">
-                <span className="ids-eyebrow">{t('معرف المعالج (Processor ID)', 'Processor ID')}</span>
+                <span className="ids-eyebrow">{t('معرف المعالج', 'Processor ID')}</span>
                 <div className="ids-hw-val">
                   <span className="ids-mono">{activation?.processor_id ?? '—'}</span>
                   {activation?.processor_id && (
@@ -102,7 +102,7 @@ export function ActivationPage() {
               </div>
 
               <div className="ids-hw-box">
-                <span className="ids-eyebrow">{t('معرف القرص الصلب (HDD ID)', 'HDD ID')}</span>
+                <span className="ids-eyebrow">{t('معرف القرص الصلب', 'HDD ID')}</span>
                 <div className="ids-hw-val">
                   <span className="ids-mono">{activation?.hdd_id ?? '—'}</span>
                   {activation?.hdd_id && (
@@ -126,7 +126,7 @@ export function ActivationPage() {
             )}
 
             <Input
-              label={t('مفتاح التفعيل (Serial Key)', 'Activation Serial Key')}
+              label={t('مفتاح التفعيل', 'Activation Serial Key')}
               value={serialKey}
               onChange={(e) => setSerialKey(e.target.value.toUpperCase())}
               leadingIcon="key"
@@ -160,7 +160,7 @@ export function ActivationPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية وترخيص جهاز العمل', 'Hardware License Verification')}</span>
-            <span className="ids-num">v0.2.0-beta.24</span>
+            <span className="ids-num">v0.2.0-beta.25</span>
           </footer>
         </section>
       </main>

@@ -63,11 +63,32 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [now, setNow] = useState(() => new Date());
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
+
+  const handleSelectNavItem = (id: string) => {
+    onSelectNav(id);
+    setMobileNavOpen(false);
+  };
+
+  const bottomNavPrimary = navItems.length > 4 ? navItems.slice(0, 4) : navItems;
+  const hasMoreDrawer = navItems.length > 4;
+  const moreLabel = lang === 'ar' ? 'المزيد' : 'More';
+  const menuLabel = lang === 'ar' ? 'القائمة' : 'Menu';
+  const closeLabel = lang === 'ar' ? 'إغلاق' : 'Close';
 
   const initials = userName
     .split(/\s+/)
@@ -110,7 +131,7 @@ export function AppShell({
                 type="button"
                 className="ids-rail-btn"
                 aria-current={current ? 'page' : undefined}
-                onClick={() => onSelectNav(item.id)}
+                onClick={() => handleSelectNavItem(item.id)}
               >
                 <Icon name={item.icon} size={19} />
                 <span>{item.label}</span>
@@ -139,11 +160,20 @@ export function AppShell({
       <div className="ids-main">
         <header className="ids-topbar">
           <div className="ids-brand">
-            <div>
+            <button
+              type="button"
+              className="ids-mobile-menu-btn"
+              aria-label={menuLabel}
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Icon name="menu" size={20} />
+            </button>
+            <div className="ids-brand-text">
               <div className="ids-wordmark">
                 injezly<b>.</b> cafe
               </div>
-              <div className="ids-eyebrow">{wordmarkSub}</div>
+              <div className="ids-eyebrow ids-wordmark-sub">{wordmarkSub}</div>
             </div>
           </div>
 
@@ -200,7 +230,13 @@ export function AppShell({
               <span>{dateText}</span>
             </div>
 
-            <Button variant="secondary" size="compact" icon="globe" onClick={onToggleLang}>
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="globe"
+              className="ids-topbar-desktop-only"
+              onClick={onToggleLang}
+            >
               {lang === 'ar' ? 'EN' : 'AR'}
             </Button>
 
@@ -208,6 +244,7 @@ export function AppShell({
               variant="ghost"
               size="compact"
               icon="logout"
+              className="ids-topbar-desktop-only"
               loading={logoutLoading}
               onClick={onLogout}
             >
@@ -218,6 +255,98 @@ export function AppShell({
 
         <main className="ids-content">{children}</main>
       </div>
+
+      {/* Mobile bottom navigation bar */}
+      <nav className="ids-mobile-bottom-nav" aria-label={navAriaLabel}>
+        {bottomNavPrimary.map((item) => {
+          const current = item.id === activeNav;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="ids-mobile-tab-btn"
+              aria-current={current ? 'page' : undefined}
+              onClick={() => handleSelectNavItem(item.id)}
+            >
+              <Icon name={item.icon} size={19} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        {hasMoreDrawer && (
+          <button
+            type="button"
+            className="ids-mobile-tab-btn"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen(true)}
+          >
+            <Icon name="menu" size={19} />
+            <span>{moreLabel}</span>
+          </button>
+        )}
+      </nav>
+
+      {/* Mobile slide-over drawer */}
+      {mobileNavOpen && (
+        <div
+          className="ids-mobile-drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={navAriaLabel}
+          onClick={() => setMobileNavOpen(false)}
+        >
+          <aside className="ids-mobile-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="ids-mobile-drawer-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <div className="ids-avatar">{initials}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {userName}
+                  </div>
+                  <div className="ids-muted" style={{ fontSize: 12 }}>
+                    {userRoleLabel}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="ids-mobile-close-btn"
+                aria-label={closeLabel}
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+
+            <div className="ids-mobile-drawer-nav">
+              {navItems.map((item) => {
+                const current = item.id === activeNav;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="ids-mobile-drawer-item"
+                    aria-current={current ? 'page' : undefined}
+                    onClick={() => handleSelectNavItem(item.id)}
+                  >
+                    <Icon name={item.icon} size={18} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="ids-mobile-drawer-foot">
+              <Button variant="secondary" fullWidth icon="globe" onClick={() => { onToggleLang(); setMobileNavOpen(false); }}>
+                {lang === 'ar' ? 'English' : 'العربية'}
+              </Button>
+              <Button variant="danger" fullWidth icon="logout" loading={logoutLoading} onClick={onLogout}>
+                {logoutLabel}
+              </Button>
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

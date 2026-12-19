@@ -1449,28 +1449,16 @@ export function CatalogManagerPanel({
                   </div>
 
                   {prodStockMode === 'none' && (
-                    <Alert tone="info">
+                    <div className="ids-muted" style={{ fontSize: 12 }}>
                       {t(
-                        'لا يتم خصم أي رصيد من المخزون عند بيع هذا الصنف (مناسب للإضافات الخدمية أو الأصناف المفتوحة).',
+                        'لا يتم خصم أي رصيد من المخزون عند بيع هذا الصنف.',
                         'No inventory is tracked or deducted when selling this item.',
                       )}
-                    </Alert>
+                    </div>
                   )}
 
                   {prodStockMode === 'direct' && (
                     <div style={{ display: 'grid', gap: 10, marginTop: 4 }}>
-                      <p className="ids-muted" style={{ margin: 0, fontSize: 12 }}>
-                        {t(
-                          'مناسب للمنتجات الجاهزة (علبة/قطعة) أو البيع بالوزن أو بُن يُخزَّن بالكيلو ويُخصم بالجرام.',
-                          'For ready items (pack/bottle), weight sales (kg), or shared bulk stock deducted per size.',
-                        )}
-                      </p>
-                      <Alert tone="info">
-                        {t(
-                          'إذا كان هناك مستلزم يشترك فيه أكثر من صنف (مثل الكوب الورقي)، لا تكتب رصيده هنا لكل صنف؛ أضفه مرة واحدة كمادة خام من «المخزون ← المواد الخام» ثم اربطه بالأصناف، أو اختر «مكونات خام (وصفة)» وأضفه كمكوّن بكمية 1 قطعة.',
-                          'If multiple items share one consumable (such as a paper cup), do not enter its stock here for every product; create it once under Inventory -> Raw Materials and link it to items, or switch to Ingredients (Recipe) and add 1 piece.',
-                        )}
-                      </Alert>
                       <Select
                         label={t('وحدة تخزين الصنف في المخزون', 'Inventory Storage Unit')}
                         value={prodStockUnit}
