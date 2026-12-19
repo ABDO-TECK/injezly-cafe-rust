@@ -13,7 +13,12 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 async fn body_bytes(resp: axum::response::Response) -> Vec<u8> {
-    resp.into_body().collect().await.unwrap().to_bytes().to_vec()
+    resp.into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec()
 }
 
 async fn body_json(resp: axum::response::Response) -> Value {
@@ -175,10 +180,9 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
     let waiter_token = login(&state, "stage21_waiter", "passWord#21").await;
 
     // 1. Owner & Branch Manager KDS layout and workflow inheritance
-    let base_owner_settings = body_json(
-        api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await,
-    )
-    .await;
+    let base_owner_settings =
+        body_json(api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await)
+            .await;
     let original_cafe_name = base_owner_settings["cafe_name"]
         .as_str()
         .unwrap_or("Injezly Cafe")
@@ -329,7 +333,10 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
         .unwrap()
         .iter()
         .any(|p| p["id"].as_i64() == Some(prod_id));
-    assert!(!found_hidden, "disabled product should be hidden when flag is false");
+    assert!(
+        !found_hidden,
+        "disabled product should be hidden when flag is false"
+    );
 
     // Shown with is_available = false when show_unavailable_products_in_pos = true
     mgr_settings["show_unavailable_products_in_pos"] = json!(true);
@@ -454,10 +461,9 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
     let backup_id = created_bk["id"].as_i64().unwrap();
     let backup_filename = created_bk["filename"].as_str().unwrap().to_string();
 
-    let mut mutated_owner = body_json(
-        api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await,
-    )
-    .await;
+    let mut mutated_owner =
+        body_json(api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await)
+            .await;
     mutated_owner["cafe_name"] = json!("Mutated Temp Cafe");
     mutated_owner["barista_grid_columns"] = json!(6);
     let resp = api_call(
@@ -492,10 +498,9 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
     let me_resp = api_call(&state, "GET", "/api/v1/auth/me", &owner_token, None).await;
     assert_eq!(me_resp.status(), StatusCode::OK);
 
-    let restored_owner = body_json(
-        api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await,
-    )
-    .await;
+    let restored_owner =
+        body_json(api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await)
+            .await;
     assert_eq!(restored_owner["cafe_name"], json!(original_cafe_name));
     assert_eq!(restored_owner["barista_grid_columns"], json!(4));
 
@@ -539,10 +544,9 @@ async fn stage21_kds_layout_pos_unavailable_waiter_guards_and_full_backup_restor
         .unwrap()
         .to_string();
 
-    let restored_again = body_json(
-        api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await,
-    )
-    .await;
+    let restored_again =
+        body_json(api_call(&state, "GET", "/api/v1/owner/settings", &owner_token, None).await)
+            .await;
     assert_eq!(restored_again["cafe_name"], json!(original_cafe_name));
     let me_again = api_call(&state, "GET", "/api/v1/auth/me", &owner_token, None).await;
     assert_eq!(me_again.status(), StatusCode::OK);

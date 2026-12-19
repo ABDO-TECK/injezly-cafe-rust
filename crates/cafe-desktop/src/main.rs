@@ -985,13 +985,8 @@ fn main() {
                 true,
                 None::<&str>,
             )?;
-            let tray_browser = MenuItem::with_id(
-                app,
-                "tray_browser",
-                "فتح في المتصفح",
-                true,
-                None::<&str>,
-            )?;
+            let tray_browser =
+                MenuItem::with_id(app, "tray_browser", "فتح في المتصفح", true, None::<&str>)?;
             let tray_hide = MenuItem::with_id(
                 app,
                 "tray_hide",

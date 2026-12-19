@@ -4052,10 +4052,7 @@ async fn reset_table_id_sequence(conn: &mut PgConnection, table: &str) -> Result
             "SELECT setval($1, GREATEST(COALESCE((SELECT MAX(id) FROM {table}), 1), 1), \
              (SELECT COUNT(*) > 0 FROM {table}))"
         );
-        let _ = sqlx::query(&sql)
-            .bind(seq_name)
-            .execute(&mut *conn)
-            .await?;
+        let _ = sqlx::query(&sql).bind(seq_name).execute(&mut *conn).await?;
     }
     Ok(())
 }

@@ -967,9 +967,8 @@ async fn apply_backup_restore(
                 "تعذر فك تشفير النسخة الاحتياطية. تأكد من سلامة الملف ومفتاح التشفير.".to_string(),
             )
         })?;
-    let snapshot: serde_json::Value = serde_json::from_slice(&plaintext).map_err(|_| {
-        ApiError::Unprocessable("محتوى ملف النسخة الاحتياطية غير صالح".to_string())
-    })?;
+    let snapshot: serde_json::Value = serde_json::from_slice(&plaintext)
+        .map_err(|_| ApiError::Unprocessable("محتوى ملف النسخة الاحتياطية غير صالح".to_string()))?;
 
     // Capture an automatic safety snapshot before replacing data.
     let safety_rec = create_backup_internal(state, auth.0.id, "injezly-safety-pre-restore").await?;
