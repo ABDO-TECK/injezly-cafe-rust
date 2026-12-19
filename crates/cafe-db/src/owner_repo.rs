@@ -4042,7 +4042,10 @@ struct SavedSessionRow {
     expires_at: DateTime<Utc>,
 }
 
-async fn get_table_columns(conn: &mut PgConnection, table: &str) -> Result<Vec<String>, PosRepoError> {
+async fn get_table_columns(
+    conn: &mut PgConnection,
+    table: &str,
+) -> Result<Vec<String>, PosRepoError> {
     let cols: Vec<String> = sqlx::query_scalar(
         "SELECT column_name
          FROM information_schema.columns

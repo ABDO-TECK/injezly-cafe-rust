@@ -388,7 +388,10 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     let b_pending = t_items
         .iter()
         .any(|i| i["product_id"].as_i64() == Some(prod_b_id) && i["status"] == "pending");
-    assert!(a_ready, "existing qty of product A must remain marked ready");
+    assert!(
+        a_ready,
+        "existing qty of product A must remain marked ready"
+    );
     assert!(a_pending, "added qty of product A must be marked pending");
     assert!(b_pending, "newly added product B must be marked pending");
 
@@ -432,7 +435,11 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     let receipt = body_json(checkout_resp).await;
     let inv_id = receipt["id"].as_i64().unwrap();
     let takeaway_order_id = receipt["order_id"].as_i64().unwrap();
-    let old_total = receipt["final_amount"].as_str().unwrap().parse::<f64>().unwrap();
+    let old_total = receipt["final_amount"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
 
     let edit_takeaway = api_call(
         &state,
@@ -469,7 +476,10 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     .await
     .unwrap();
     let new_total = new_inv_total_str.parse::<f64>().unwrap();
-    assert!(new_total > old_total, "paid takeaway invoice total must update");
+    assert!(
+        new_total > old_total,
+        "paid takeaway invoice total must update"
+    );
     assert_eq!(inv_items_count, 2, "paid takeaway invoice items must sync");
 
     // 4. Hardened backup & restore (v2 WITH product_modifier_groups + legacy v1 snapshot)
@@ -525,7 +535,10 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(mod_link_still_exists, "product_modifier_groups must restore cleanly");
+    assert!(
+        mod_link_still_exists,
+        "product_modifier_groups must restore cleanly"
+    );
 
     // Synthetic legacy v1 snapshot with dangling shift_id & missing users/cashier_shifts
     let secret = format!("injezly-dev|{}", state.activation_salt);
@@ -572,8 +585,7 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
             }]
         }
     });
-    let v1_encrypted =
-        encrypt_backup_payload(v1_snapshot.to_string().as_bytes(), &secret).unwrap();
+    let v1_encrypted = encrypt_backup_payload(v1_snapshot.to_string().as_bytes(), &secret).unwrap();
     let restore_v1 = api_call_raw(
         &state,
         "POST",
@@ -652,8 +664,14 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
     assert_eq!(resolve_resp.status(), StatusCode::OK);
     assert_eq!(body_json(resolve_resp).await["is_resolved"], json!(true));
 
-    let bundle_resp =
-        api_call(&state, "GET", "/api/v1/diagnostics/bundle", &owner_token, None).await;
+    let bundle_resp = api_call(
+        &state,
+        "GET",
+        "/api/v1/diagnostics/bundle",
+        &owner_token,
+        None,
+    )
+    .await;
     assert_eq!(bundle_resp.status(), StatusCode::OK);
     let bundle_json = body_json(bundle_resp).await;
     assert_eq!(bundle_json["app_version"], json!("0.2.0-beta.26"));

@@ -2287,13 +2287,12 @@ pub async fn add_items_to_order(
     .bind(locked.id)
     .fetch_one(&mut *tx)
     .await?;
-    let next_status = if added_requires_barista
-        && matches!(locked.status.as_str(), "ready" | "delivered")
-    {
-        OrderStatus::Pending.as_str()
-    } else {
-        locked.status.as_str()
-    };
+    let next_status =
+        if added_requires_barista && matches!(locked.status.as_str(), "ready" | "delivered") {
+            OrderStatus::Pending.as_str()
+        } else {
+            locked.status.as_str()
+        };
     let next_attention = added_requires_barista && had_done_or_dismissed;
     sqlx::query(
         "UPDATE orders
@@ -2439,17 +2438,19 @@ pub async fn edit_existing_order(
     let mut prepared_qty_by_sig: HashMap<OrderLineSig, Decimal> = HashMap::new();
     let mut had_prepared_items = locked.barista_dismissed_at.is_some();
     for old_it in &old_rows {
-        if matches!(
-            old_it.status.as_str(),
-            "ready" | "delivered" | "completed"
-        ) {
+        if matches!(old_it.status.as_str(), "ready" | "delivered" | "completed") {
             had_prepared_items = true;
             let mod_ids = old_mods_by_item
                 .get(&old_it.id)
                 .cloned()
                 .unwrap_or_default();
             let note_key = old_it.notes.as_deref().unwrap_or("").trim().to_string();
-            let sig: OrderLineSig = (old_it.product_id, old_it.product_variant_id, note_key, mod_ids);
+            let sig: OrderLineSig = (
+                old_it.product_id,
+                old_it.product_variant_id,
+                note_key,
+                mod_ids,
+            );
             *prepared_qty_by_sig.entry(sig).or_insert(Decimal::ZERO) += old_it.quantity;
         }
     }
@@ -2600,8 +2601,7 @@ pub async fn edit_existing_order(
                 } else {
                     "ready"
                 };
-                insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, new_status)
-                    .await?;
+                insert_order_item_with_modifiers_conn(&mut tx, locked.id, line, new_status).await?;
             }
         } else {
             let status_str = if !line.requires_barista {
@@ -2654,13 +2654,12 @@ pub async fn edit_existing_order(
     let next_customer_phone = resolve_opt_str(input.customer_phone, locked.customer_phone);
     let next_customer_address = resolve_opt_str(input.customer_address, locked.customer_address);
     let next_driver_name = resolve_opt_str(input.driver_name, locked.driver_name);
-    let next_order_status = if has_new_barista_work
-        && matches!(locked.status.as_str(), "ready" | "delivered")
-    {
-        OrderStatus::Pending.as_str().to_string()
-    } else {
-        locked.status.clone()
-    };
+    let next_order_status =
+        if has_new_barista_work && matches!(locked.status.as_str(), "ready" | "delivered") {
+            OrderStatus::Pending.as_str().to_string()
+        } else {
+            locked.status.clone()
+        };
 
     sqlx::query(
         "UPDATE orders
@@ -2726,7 +2725,9 @@ pub async fn edit_existing_order(
                 .unwrap_or(calc.final_amount)
                 .max(calc.final_amount)
                 .round_dp(2);
-            let change_val = (paid_val - calc.final_amount).max(Decimal::ZERO).round_dp(2);
+            let change_val = (paid_val - calc.final_amount)
+                .max(Decimal::ZERO)
+                .round_dp(2);
             sqlx::query(
                 "UPDATE invoices
                  SET amount = $1,

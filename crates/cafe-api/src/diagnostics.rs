@@ -178,18 +178,14 @@ pub async fn capture_server_errors_middleware(
 
     let detail_ext = resp.extensions().get::<TechnicalErrorDetail>().cloned();
     let module = infer_module_from_path(&path);
-    let source = detail_ext
-        .as_ref()
-        .map(|d| d.source)
-        .unwrap_or(if status == StatusCode::SERVICE_UNAVAILABLE {
+    let source = detail_ext.as_ref().map(|d| d.source).unwrap_or(
+        if status == StatusCode::SERVICE_UNAVAILABLE {
             "database"
         } else {
             "backend"
-        });
-    let error_code = detail_ext
-        .as_ref()
-        .map(|d| d.code)
-        .unwrap_or("http_5xx");
+        },
+    );
+    let error_code = detail_ext.as_ref().map(|d| d.code).unwrap_or("http_5xx");
     let technical_details = detail_ext.map(|d| d.detail);
     let severity = if status == StatusCode::SERVICE_UNAVAILABLE {
         "critical"
@@ -271,9 +267,7 @@ pub async fn post_create_error_report(
     let input = CreateErrorReportInput {
         error_code: payload.error_code,
         severity: payload.severity,
-        source: payload
-            .source
-            .or_else(|| Some("user_report".to_string())),
+        source: payload.source.or_else(|| Some("user_report".to_string())),
         module: payload.module,
         title: payload.title,
         message: payload.message,
@@ -310,9 +304,14 @@ pub async fn post_resolve_error_report(
     ensure_diag_reader(&auth)?;
     let branch_scope = resolve_diag_branch_scope(&auth, payload.branch_id)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let row =
-        set_error_report_resolved(pool, report_id, payload.is_resolved, auth.0.id, branch_scope)
-            .await?;
+    let row = set_error_report_resolved(
+        pool,
+        report_id,
+        payload.is_resolved,
+        auth.0.id,
+        branch_scope,
+    )
+    .await?;
     Ok(Json(row))
 }
 
@@ -379,7 +378,10 @@ pub async fn get_diagnostics_bundle(
 
     let body = serde_json::to_vec_pretty(&bundle)
         .map_err(|e| ApiError::Internal(format!("تعذر تجهيز تقرير التشخيص: {e}")))?;
-    let filename = format!("injezly-diagnostics-{}.json", Utc::now().format("%Y%m%d-%H%M%S"));
+    let filename = format!(
+        "injezly-diagnostics-{}.json",
+        Utc::now().format("%Y%m%d-%H%M%S")
+    );
 
     Ok((
         StatusCode::OK,

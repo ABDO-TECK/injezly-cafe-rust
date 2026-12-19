@@ -733,7 +733,10 @@ pub fn api_routes() -> Router<AppState> {
             "/diagnostics/reports/{id}/resolve",
             post(diagnostics::post_resolve_error_report),
         )
-        .route("/diagnostics/bundle", get(diagnostics::get_diagnostics_bundle))
+        .route(
+            "/diagnostics/bundle",
+            get(diagnostics::get_diagnostics_bundle),
+        )
 }
 
 pub fn build_api_router(state: AppState) -> Router {
