@@ -3984,7 +3984,17 @@ pub async fn cancel_order(
     let current = parse_order_status(&order.status)
         .ok_or_else(|| PosRepoError::InvalidTransition("حالة الطلب غير معروفة".to_string()))?;
 
-    if !current.can_transition_to(OrderStatus::Cancelled) {
+    if current == OrderStatus::Cancelled {
+        return Err(PosRepoError::InvalidTransition(
+            "الطلب ملغى بالفعل".to_string(),
+        ));
+    }
+    if current == OrderStatus::Completed && !allow_paid_cancel {
+        return Err(PosRepoError::Forbidden(
+            "إلغاء طلب مكتمل يتطلب اعتماد مدير الفرع أو المالك".to_string(),
+        ));
+    }
+    if current != OrderStatus::Completed && !current.can_transition_to(OrderStatus::Cancelled) {
         return Err(PosRepoError::InvalidTransition(format!(
             "لا يمكن إلغاء طلب في حالة '{}'",
             order.status
