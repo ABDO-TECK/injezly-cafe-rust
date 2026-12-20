@@ -340,6 +340,7 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
 
     // 7) Hardware mismatch locks system (CPU or partition change).
     std::env::set_var("INJEZLY_HW_CPU", "STAGE25-CPU-CHANGED");
+    *state.hw_cache.write().await = None;
     let hw_cpu_resp = public_call(&state, "GET", "/api/v1/system/activation", None).await;
     let hw_cpu = body_json(hw_cpu_resp).await;
     assert_eq!(hw_cpu["activated"], false);
@@ -371,6 +372,7 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     assert!(lt["expires_at"].is_null());
 
     std::env::set_var("INJEZLY_HW_HDD", "STAGE25-INST-MOVED|STAGE25-DATA-VOL");
+    *state.hw_cache.write().await = None;
     let hw_vol_resp = public_call(&state, "GET", "/api/v1/system/activation", None).await;
     assert_eq!(
         body_json(hw_vol_resp).await["license_mode"],
