@@ -64,8 +64,22 @@ export interface DesktopDiagnosticsPayload {
 
 export interface ActivationStatusPayload {
   activated: boolean;
+  license_mode: string;
+  plan_code: string;
+  plan_label_ar: string;
+  plan_label_en: string;
+  machine_code: string;
   processor_id: string;
   hdd_id: string;
+  install_volume_id: string;
+  data_volume_id: string;
+  expires_at: string | null;
+  days_remaining: number | null;
+  trial_used: boolean;
+  lock_reason: string | null;
+  clock_status: string;
+  clock_message: string | null;
+  clock_diff_secs: number;
 }
 
 export interface LoginPayload {
@@ -1906,6 +1920,17 @@ export const apiClient = {
   getActivationStatus: () => apiFetch<ActivationStatusPayload>('/api/v1/system/activation'),
   postActivate: (serialKey: string) =>
     apiFetch<ActivationStatusPayload>('/api/v1/system/activation', {
+      method: 'POST',
+      body: JSON.stringify({ serial_key: serialKey }),
+    }),
+  recheckSystemClock: (unlockCode?: string) =>
+    apiFetch<ActivationStatusPayload>('/api/v1/system/clock/recheck', {
+      method: 'POST',
+      body: JSON.stringify({ unlock_code: unlockCode?.trim() || undefined }),
+    }),
+  getOwnerLicense: () => apiFetch<ActivationStatusPayload>('/api/v1/owner/license'),
+  renewOwnerLicense: (serialKey: string) =>
+    apiFetch<ActivationStatusPayload>('/api/v1/owner/license/renew', {
       method: 'POST',
       body: JSON.stringify({ serial_key: serialKey }),
     }),

@@ -16,18 +16,29 @@ use cafe_db::auth_repo::{
     UserProfilePayload,
 };
 use cafe_db::system_repo::{
-    activate_system, is_system_activated, validate_and_update_monotonic_clock, ClockStatus,
+    activate_system, apply_clock_unlock_key, apply_signed_license, check_and_update_clock_v2,
+    evaluate_or_provision_license, LicenseApplyError, LicenseEvaluation,
 };
 use cafe_domain::UserRole;
 use cafe_security::activation::{
-    generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
+    generate_serial, read_hardware_fingerprint_for_paths, verify_serial_constant_time,
+};
+use cafe_security::anchors::{
+    read_merged_external_anchors, reset_external_anchors_clock, write_external_anchors,
+};
+use cafe_security::clock::ClockVerdict;
+use cafe_security::hardware::HardwareFingerprint;
+use cafe_security::license::{
+    extract_serial_from_input, is_v2_serial_prefix, unix_to_utc, verify_signed_license,
 };
 use cafe_security::password::{hash_password, verify_password};
 use cafe_security::tokens::{generate_session_token, hash_session_token};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
+use std::time::{Duration as StdDuration, Instant};
 
 pub const SESSION_COOKIE_NAME: &str = "injezly_session";
 
@@ -106,6 +117,250 @@ impl AuthenticatedUser {
     }
 }
 
+pub async fn get_cached_hardware_fingerprint(
+    state: &AppState,
+    force_refresh: bool,
+) -> HardwareFingerprint {
+    let use_cache = !force_refresh && !cfg!(test);
+    if use_cache {
+        let guard = state.hw_cache.read().await;
+        if let Some((captured_at, ref fp)) = *guard {
+            if captured_at.elapsed() < StdDuration::from_secs(60) {
+                return fp.clone();
+            }
+        }
+    }
+    let install_dir = state.install_dir.clone();
+    let data_dir = state.data_dir.clone();
+    let fp = read_hardware_fingerprint_for_paths(&install_dir, &data_dir);
+    if !cfg!(test) {
+        let mut guard = state.hw_cache.write().await;
+        *guard = Some((Instant::now(), fp.clone()));
+    }
+    fp
+}
+
+pub async fn probe_network_utc() -> Option<i64> {
+    let client = reqwest::Client::builder()
+        .timeout(StdDuration::from_secs(4))
+        .build()
+        .ok()?;
+    for url in ["https://www.cloudflare.com", "https://www.google.com"] {
+        if let Ok(resp) = client.head(url).send().await {
+            if let Some(date_hdr) = resp.headers().get(reqwest::header::DATE) {
+                if let Ok(s) = date_hdr.to_str() {
+                    if let Ok(dt) = DateTime::parse_from_rfc2822(s.trim()) {
+                        return Some(dt.with_timezone(&Utc).timestamp());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn current_now_and_drift(state: &AppState) -> (i64, i64, Option<i64>, i64) {
+    let guard = state.clock_runtime.read().await;
+    let now_unix = guard
+        .test_now_unix_override
+        .unwrap_or_else(|| Utc::now().timestamp());
+    let live_drift = guard.test_live_drift_override.unwrap_or_else(|| {
+        let wall_elapsed = now_unix.saturating_sub(guard.boot_wall_unix);
+        let mono_elapsed = guard.boot_mono.elapsed().as_secs() as i64;
+        wall_elapsed.saturating_sub(mono_elapsed)
+    });
+    let cached_ntp = guard.last_ntp_utc.and_then(|(at, ts)| {
+        if at.elapsed() < StdDuration::from_secs(1800) {
+            Some(ts.saturating_add(at.elapsed().as_secs() as i64))
+        } else {
+            None
+        }
+    });
+    (now_unix, live_drift, cached_ntp, guard.forward_limit_secs)
+}
+
+pub async fn enforce_license_and_clock(
+    state: &AppState,
+    pool: &PgPool,
+) -> Result<LicenseEvaluation, ApiError> {
+    let fp = get_cached_hardware_fingerprint(state, false).await;
+    let legacy_expected = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+    let anchor = if state.use_external_anchors {
+        read_merged_external_anchors(&state.data_dir, &fp)
+    } else {
+        None
+    };
+
+    let (now_unix, live_drift, cached_ntp, forward_limit) = current_now_and_drift(state).await;
+    let now_utc = unix_to_utc(now_unix);
+
+    let eval = evaluate_or_provision_license(
+        pool,
+        &fp,
+        &legacy_expected,
+        state.is_production,
+        anchor.as_ref(),
+        now_utc,
+        verify_serial_constant_time,
+    )
+    .await?;
+
+    if !eval.activated {
+        if let Some(reason) = eval.lock_reason {
+            return Err(ApiError::LicenseLocked(reason));
+        }
+        return Err(ApiError::NotActivated);
+    }
+
+    let anchor_max = anchor.as_ref().map(|a| a.max_seen_utc).unwrap_or(0);
+    let verdict = check_and_update_clock_v2(
+        pool,
+        now_unix,
+        anchor_max,
+        live_drift,
+        cached_ntp,
+        forward_limit,
+    )
+    .await?;
+    {
+        let mut guard = state.clock_runtime.write().await;
+        guard.last_verdict = verdict.clone();
+    }
+
+    if !verdict.is_valid() {
+        return Err(ApiError::ClockTamperedDetail(verdict.message_ar()));
+    }
+
+    if state.use_external_anchors {
+        write_external_anchors(&state.data_dir, &fp, &eval.to_anchor(now_unix));
+    }
+
+    Ok(eval)
+}
+
+pub async fn bootstrap_license_and_watchdog(state: AppState) {
+    if let Some(pool) = state.db.as_ref() {
+        let fp = get_cached_hardware_fingerprint(&state, true).await;
+        let legacy_expected = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+        let anchor = if state.use_external_anchors {
+            read_merged_external_anchors(&state.data_dir, &fp)
+        } else {
+            None
+        };
+        let (now_unix, _, _, _) = current_now_and_drift(&state).await;
+        if let Ok(eval) = evaluate_or_provision_license(
+            pool,
+            &fp,
+            &legacy_expected,
+            state.is_production,
+            anchor.as_ref(),
+            unix_to_utc(now_unix),
+            verify_serial_constant_time,
+        )
+        .await
+        {
+            if state.use_external_anchors {
+                write_external_anchors(&state.data_dir, &fp, &eval.to_anchor(now_unix));
+            }
+        }
+    }
+    spawn_security_watchdog(state);
+}
+
+pub fn spawn_security_watchdog(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick: u64 = 0;
+        let mut last_locked_reason: Option<String> = None;
+        loop {
+            tokio::time::sleep(StdDuration::from_secs(30)).await;
+            tick = tick.wrapping_add(1);
+            let Some(pool) = state.db.as_ref() else {
+                continue;
+            };
+
+            // Refresh network UTC every ~15 minutes (30 * 30s) or on first tick
+            if tick == 1 || tick.is_multiple_of(30) {
+                if let Some(net_utc) = probe_network_utc().await {
+                    let mut guard = state.clock_runtime.write().await;
+                    guard.last_ntp_utc = Some((Instant::now(), net_utc));
+                }
+            }
+
+            let force_hw = tick.is_multiple_of(2);
+            let fp = get_cached_hardware_fingerprint(&state, force_hw).await;
+            let legacy_expected =
+                generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+            let anchor = if state.use_external_anchors {
+                read_merged_external_anchors(&state.data_dir, &fp)
+            } else {
+                None
+            };
+            let (now_unix, live_drift, cached_ntp, forward_limit) =
+                current_now_and_drift(&state).await;
+
+            let lock_reason = match evaluate_or_provision_license(
+                pool,
+                &fp,
+                &legacy_expected,
+                state.is_production,
+                anchor.as_ref(),
+                unix_to_utc(now_unix),
+                verify_serial_constant_time,
+            )
+            .await
+            {
+                Ok(eval) if !eval.activated => Some(eval.license_mode),
+                Ok(eval) => {
+                    let anchor_max = anchor.as_ref().map(|a| a.max_seen_utc).unwrap_or(0);
+                    match check_and_update_clock_v2(
+                        pool,
+                        now_unix,
+                        anchor_max,
+                        live_drift,
+                        cached_ntp,
+                        forward_limit,
+                    )
+                    .await
+                    {
+                        Ok(verdict) => {
+                            {
+                                let mut guard = state.clock_runtime.write().await;
+                                guard.last_verdict = verdict.clone();
+                            }
+                            if !verdict.is_valid() {
+                                Some(format!("clock:{}", verdict.code()))
+                            } else {
+                                if state.use_external_anchors {
+                                    write_external_anchors(
+                                        &state.data_dir,
+                                        &fp,
+                                        &eval.to_anchor(now_unix),
+                                    );
+                                }
+                                None
+                            }
+                        }
+                        Err(_) => None,
+                    }
+                }
+                Err(_) => None,
+            };
+
+            if let Some(reason) = lock_reason {
+                if last_locked_reason.as_deref() != Some(reason.as_str()) {
+                    state
+                        .realtime
+                        .publish_global("security_locked", 0, Some(&reason))
+                        .await;
+                    last_locked_reason = Some(reason);
+                }
+            } else {
+                last_locked_reason = None;
+            }
+        }
+    });
+}
+
 impl FromRequestParts<AppState> for AuthenticatedUser {
     type Rejection = ApiError;
 
@@ -115,24 +370,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
     ) -> Result<Self, Self::Rejection> {
         let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
 
-        let fp = read_hardware_fingerprint();
-        let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
-        let activated = is_system_activated(
-            pool,
-            &expected_serial,
-            &fp.processor_id,
-            &fp.hdd_id,
-            verify_serial_constant_time,
-        )
-        .await?;
-        if !activated {
-            return Err(ApiError::NotActivated);
-        }
-
-        let clock = validate_and_update_monotonic_clock(pool, Utc::now().timestamp()).await?;
-        if matches!(clock, ClockStatus::RolledBack { .. }) {
-            return Err(ApiError::ClockTampered);
-        }
+        let _ = enforce_license_and_clock(state, pool).await?;
 
         let raw_token = extract_token_from_headers(&parts.headers)
             .ok_or_else(|| ApiError::Unauthorized("يجب تسجيل الدخول أولاً".to_string()))?;
@@ -383,30 +621,93 @@ pub async fn me(
 #[derive(Serialize)]
 pub struct ActivationStatusResponse {
     pub activated: bool,
+    pub license_mode: String,
+    pub plan_code: String,
+    pub plan_label_ar: String,
+    pub plan_label_en: String,
+    pub machine_code: String,
     pub processor_id: String,
     pub hdd_id: String,
+    pub install_volume_id: String,
+    pub data_volume_id: String,
+    pub expires_at: Option<String>,
+    pub days_remaining: Option<i64>,
+    pub trial_used: bool,
+    pub lock_reason: Option<String>,
+    pub clock_status: String,
+    pub clock_message: Option<String>,
+    pub clock_diff_secs: i64,
+}
+
+fn build_activation_response(
+    eval: LicenseEvaluation,
+    verdict: &ClockVerdict,
+) -> ActivationStatusResponse {
+    ActivationStatusResponse {
+        activated: eval.activated,
+        license_mode: eval.license_mode,
+        plan_code: eval.plan_code,
+        plan_label_ar: eval.plan_label_ar,
+        plan_label_en: eval.plan_label_en,
+        machine_code: eval.machine_code,
+        processor_id: eval.processor_id,
+        hdd_id: eval.hdd_id,
+        install_volume_id: eval.install_volume_id,
+        data_volume_id: eval.data_volume_id,
+        expires_at: eval.expires_at.map(|d| d.to_rfc3339()),
+        days_remaining: eval.days_remaining,
+        trial_used: eval.trial_used,
+        lock_reason: eval.lock_reason,
+        clock_status: verdict.code().to_string(),
+        clock_message: if verdict.is_valid() {
+            None
+        } else {
+            Some(verdict.message_ar())
+        },
+        clock_diff_secs: verdict.diff_secs(),
+    }
 }
 
 pub async fn get_activation_status(
     State(state): State<AppState>,
 ) -> Result<Json<ActivationStatusResponse>, ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let fp = read_hardware_fingerprint();
-    let expected = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
-    let activated = is_system_activated(
+    let fp = get_cached_hardware_fingerprint(&state, false).await;
+    let legacy_expected = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+    let anchor = if state.use_external_anchors {
+        read_merged_external_anchors(&state.data_dir, &fp)
+    } else {
+        None
+    };
+    let (now_unix, live_drift, cached_ntp, forward_limit) = current_now_and_drift(&state).await;
+
+    let eval = evaluate_or_provision_license(
         pool,
-        &expected,
-        &fp.processor_id,
-        &fp.hdd_id,
+        &fp,
+        &legacy_expected,
+        state.is_production,
+        anchor.as_ref(),
+        unix_to_utc(now_unix),
         verify_serial_constant_time,
     )
     .await?;
 
-    Ok(Json(ActivationStatusResponse {
-        activated,
-        processor_id: fp.processor_id,
-        hdd_id: fp.hdd_id,
-    }))
+    let anchor_max = anchor.as_ref().map(|a| a.max_seen_utc).unwrap_or(0);
+    let verdict = check_and_update_clock_v2(
+        pool,
+        now_unix,
+        anchor_max,
+        live_drift,
+        cached_ntp,
+        forward_limit,
+    )
+    .await?;
+
+    if state.use_external_anchors && verdict.is_valid() {
+        write_external_anchors(&state.data_dir, &fp, &eval.to_anchor(now_unix));
+    }
+
+    Ok(Json(build_activation_response(eval, &verdict)))
 }
 
 #[derive(Deserialize)]
@@ -414,26 +715,181 @@ pub struct ActivateRequest {
     pub serial_key: String,
 }
 
+fn map_apply_err(err: LicenseApplyError) -> ApiError {
+    match err {
+        LicenseApplyError::KeyAlreadyUsed => ApiError::Conflict(err.to_string()),
+        LicenseApplyError::WrongKeyKind
+        | LicenseApplyError::ExpiredClockUnlockKey
+        | LicenseApplyError::MachineMismatch => ApiError::Unprocessable(err.to_string()),
+        LicenseApplyError::Database(e) => ApiError::from(e),
+    }
+}
+
+async fn apply_serial_for_machine(
+    state: &AppState,
+    pool: &PgPool,
+    raw_input: &str,
+) -> Result<ActivationStatusResponse, ApiError> {
+    let fp = get_cached_hardware_fingerprint(state, true).await;
+    let anchor = if state.use_external_anchors {
+        read_merged_external_anchors(&state.data_dir, &fp)
+    } else {
+        None
+    };
+    let (now_unix, live_drift, cached_ntp, forward_limit) = current_now_and_drift(state).await;
+    let now_utc = unix_to_utc(now_unix);
+
+    let extracted = extract_serial_from_input(raw_input);
+    if is_v2_serial_prefix(&extracted) {
+        let verified = verify_signed_license(&extracted, &fp.machine_code, &state.license_public_key)
+            .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
+        let eval = apply_signed_license(
+            pool,
+            &fp,
+            &verified,
+            &extracted,
+            anchor.as_ref(),
+            now_utc,
+        )
+        .await
+        .map_err(map_apply_err)?;
+        if state.use_external_anchors {
+            write_external_anchors(&state.data_dir, &fp, &eval.to_anchor(now_unix));
+        }
+        let anchor_max = anchor.as_ref().map(|a| a.max_seen_utc).unwrap_or(0);
+        let verdict = check_and_update_clock_v2(
+            pool,
+            now_unix,
+            anchor_max,
+            live_drift,
+            cached_ntp,
+            forward_limit,
+        )
+        .await?;
+        state
+            .realtime
+            .publish_global("license_updated", 0, Some(&eval.plan_code))
+            .await;
+        return Ok(build_activation_response(eval, &verdict));
+    }
+
+    if state.is_production {
+        return Err(ApiError::Unprocessable(
+            "مفتاح التفعيل غير صالح. يرجى إدخال مفتاح تفعيل رسمي يبدأ بـ INJ2- أو استيراد ملف .injzlic."
+                .to_string(),
+        ));
+    }
+
+    // Legacy HMAC compatibility strictly for non-production tests (stage1..stage24)
+    let expected = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+    if !verify_serial_constant_time(&extracted, &expected) {
+        return Err(ApiError::Unprocessable(
+            "مفتاح التفعيل غير صحيح".to_string(),
+        ));
+    }
+    activate_system(pool, &expected, &fp.processor_id, &fp.hdd_id).await?;
+    let eval = evaluate_or_provision_license(
+        pool,
+        &fp,
+        &expected,
+        false,
+        None,
+        now_utc,
+        verify_serial_constant_time,
+    )
+    .await?;
+    Ok(build_activation_response(eval, &ClockVerdict::Valid))
+}
+
 pub async fn post_activate(
     State(state): State<AppState>,
     Json(payload): Json<ActivateRequest>,
 ) -> Result<Json<ActivationStatusResponse>, ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let fp = read_hardware_fingerprint();
-    let expected = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
+    let resp = apply_serial_for_machine(&state, pool, &payload.serial_key).await?;
+    Ok(Json(resp))
+}
 
-    if !verify_serial_constant_time(&payload.serial_key, &expected) {
-        return Err(ApiError::Unprocessable(
-            "مفتاح التفعيل غير صحيح".to_string(),
-        ));
+#[derive(Deserialize)]
+pub struct ClockRecheckRequest {
+    #[serde(default)]
+    pub unlock_code: Option<String>,
+}
+
+pub async fn post_clock_recheck(
+    State(state): State<AppState>,
+    body: Option<Json<ClockRecheckRequest>>,
+) -> Result<Json<ActivationStatusResponse>, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let fp = get_cached_hardware_fingerprint(&state, true).await;
+    let now_unix = {
+        let g = state.clock_runtime.read().await;
+        g.test_now_unix_override
+            .unwrap_or_else(|| Utc::now().timestamp())
+    };
+
+    if let Some(code) = body
+        .and_then(|Json(b)| b.unlock_code)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        let verified = verify_signed_license(&code, &fp.machine_code, &state.license_public_key)
+            .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
+        apply_clock_unlock_key(pool, &fp, &verified, now_unix)
+            .await
+            .map_err(map_apply_err)?;
+        if state.use_external_anchors {
+            reset_external_anchors_clock(&state.data_dir, &fp, now_unix, verified.key_id);
+        }
+        {
+            let mut guard = state.clock_runtime.write().await;
+            guard.boot_wall_unix = now_unix;
+            guard.boot_mono = Instant::now();
+            guard.last_verdict = ClockVerdict::Valid;
+        }
+        return get_activation_status(State(state)).await;
     }
 
-    activate_system(pool, &expected, &fp.processor_id, &fp.hdd_id).await?;
-    Ok(Json(ActivationStatusResponse {
-        activated: true,
-        processor_id: fp.processor_id,
-        hdd_id: fp.hdd_id,
-    }))
+    if let Some(net_utc) = probe_network_utc().await {
+        let mut guard = state.clock_runtime.write().await;
+        guard.last_ntp_utc = Some((Instant::now(), net_utc));
+        if now_unix.saturating_sub(net_utc).abs()
+            <= cafe_security::clock::NTP_DRIFT_TOLERANCE_SECS
+        {
+            guard.boot_wall_unix = now_unix;
+            guard.boot_mono = Instant::now();
+            guard.last_verdict = ClockVerdict::Valid;
+        }
+    }
+
+    get_activation_status(State(state)).await
+}
+
+pub async fn get_owner_license(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<ActivationStatusResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    get_activation_status(State(state)).await
+}
+
+pub async fn post_owner_license_renew(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<ActivateRequest>,
+) -> Result<Json<ActivationStatusResponse>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let resp = apply_serial_for_machine(&state, pool, &payload.serial_key).await?;
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تجديد أو ترقية ترخيص النظام",
+        Some(&format!("الباقة: {} ({})", resp.plan_label_ar, resp.plan_code)),
+        None,
+    )
+    .await;
+    Ok(Json(resp))
 }
 
 #[derive(Serialize)]

@@ -1,0 +1,25 @@
+ALTER TABLE system_activations
+    ADD COLUMN IF NOT EXISTS license_mode VARCHAR(24) NOT NULL DEFAULT 'paid',
+    ADD COLUMN IF NOT EXISTS plan_code VARCHAR(32) NOT NULL DEFAULT 'legacy',
+    ADD COLUMN IF NOT EXISTS machine_code VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS install_volume_id VARCHAR(128),
+    ADD COLUMN IF NOT EXISTS data_volume_id VARCHAR(128),
+    ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS key_id BIGINT;
+
+CREATE TABLE IF NOT EXISTS used_license_keys (
+    id BIGSERIAL PRIMARY KEY,
+    key_id BIGINT NOT NULL UNIQUE,
+    plan_code VARCHAR(32) NOT NULL,
+    machine_code VARCHAR(64) NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS license_trial_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    machine_code VARCHAR(64) NOT NULL,
+    trial_started_at TIMESTAMPTZ NOT NULL,
+    trial_expires_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

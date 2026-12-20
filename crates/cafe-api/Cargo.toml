@@ -16,6 +16,7 @@ chrono.workspace = true
 hex.workspace = true
 http-body-util = "0.1"
 qrcode.workspace = true
+reqwest.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true

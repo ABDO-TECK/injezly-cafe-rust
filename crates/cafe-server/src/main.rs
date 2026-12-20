@@ -143,23 +143,27 @@ async fn main() {
         .parse()
         .expect("valid APP_HOST:APP_PORT socket address");
 
-    let app = cafe_api::build_router(
-        AppState::new(
-            db,
-            env!("CARGO_PKG_VERSION"),
-            activation_salt,
-            is_production,
-        )
-        .with_db_error(db_error)
-        .with_db_diagnostic(
-            db_error_code,
-            Some("lan-server-env".to_string()),
-            db_fix_ar,
-            db_fix_en,
-        )
-        .with_node_meta("lan-server", host.clone(), port),
-        Some(static_dir),
-    );
+    let server_state = AppState::new(
+        db,
+        env!("CARGO_PKG_VERSION"),
+        activation_salt,
+        is_production,
+    )
+    .with_db_error(db_error)
+    .with_db_diagnostic(
+        db_error_code,
+        Some("lan-server-env".to_string()),
+        db_fix_ar,
+        db_fix_en,
+    )
+    .with_external_anchors(is_production)
+    .with_node_meta("lan-server", host.clone(), port);
+
+    if is_production {
+        cafe_api::auth::bootstrap_license_and_watchdog(server_state.clone()).await;
+    }
+
+    let app = cafe_api::build_router(server_state, Some(static_dir));
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

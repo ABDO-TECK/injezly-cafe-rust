@@ -16,6 +16,8 @@ pub struct TechnicalErrorDetail {
 pub enum ApiError {
     #[error("system clock rollback detected")]
     ClockTampered,
+    #[error("{0}")]
+    ClockTamperedDetail(String),
     #[error("invalid credentials")]
     Unauthorized(String),
     #[error("forbidden: {0}")]
@@ -26,6 +28,8 @@ pub enum ApiError {
     Conflict(String),
     #[error("system is not activated")]
     NotActivated,
+    #[error("{0}")]
+    LicenseLocked(String),
     #[error("validation error: {0}")]
     Unprocessable(String),
     #[error("too many login attempts")]
@@ -56,6 +60,7 @@ impl IntoResponse for ApiError {
                 "clock_tampered",
                 "تم رصد تلاعب في ساعة النظام. يرجى ضبط الوقت الصحيح للمتابعة.".to_string(),
             ),
+            Self::ClockTamperedDetail(msg) => (StatusCode::BAD_REQUEST, "clock_tampered", msg),
             Self::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, "unauthorized", msg),
             Self::Forbidden(msg) => (StatusCode::FORBIDDEN, "forbidden", msg),
             Self::NotFound(msg) => (StatusCode::NOT_FOUND, "not_found", msg),
@@ -65,6 +70,7 @@ impl IntoResponse for ApiError {
                 "system_not_activated",
                 "النظام غير مفعّل. يرجى إدخال مفتاح التفعيل الصحيح.".to_string(),
             ),
+            Self::LicenseLocked(msg) => (StatusCode::FORBIDDEN, "system_not_activated", msg),
             Self::Unprocessable(msg) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error", msg),
             Self::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", msg),
             Self::DatabaseUnavailable => {

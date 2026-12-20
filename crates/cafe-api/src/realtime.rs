@@ -1,4 +1,4 @@
-use crate::auth::extract_token_from_headers;
+use crate::auth::{enforce_license_and_clock, extract_token_from_headers};
 use crate::error::ApiError;
 use crate::pos::resolve_branch_scope_user;
 use crate::remote_access::{
@@ -14,11 +14,7 @@ use axum::http::{Method, Request};
 use axum::response::Response;
 use axum::Router;
 use cafe_db::auth_repo::{find_session_user, AuthUser};
-use cafe_db::system_repo::{is_system_activated, validate_and_update_monotonic_clock, ClockStatus};
 use cafe_domain::UserRole;
-use cafe_security::activation::{
-    generate_serial, read_hardware_fingerprint, verify_serial_constant_time,
-};
 use cafe_security::tokens::hash_session_token;
 use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
@@ -140,24 +136,7 @@ async fn authenticate_ws_parts(
 ) -> Result<(WsBranchQuery, String, AuthUser, IpAddr), ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
 
-    let fp = read_hardware_fingerprint();
-    let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, &state.activation_salt);
-    let activated = is_system_activated(
-        pool,
-        &expected_serial,
-        &fp.processor_id,
-        &fp.hdd_id,
-        verify_serial_constant_time,
-    )
-    .await?;
-    if !activated {
-        return Err(ApiError::NotActivated);
-    }
-
-    let clock = validate_and_update_monotonic_clock(pool, Utc::now().timestamp()).await?;
-    if matches!(clock, ClockStatus::RolledBack { .. }) {
-        return Err(ApiError::ClockTampered);
-    }
+    let _ = enforce_license_and_clock(state, pool).await?;
 
     let Query(query) = Query::<WsBranchQuery>::from_request_parts(parts, state)
         .await

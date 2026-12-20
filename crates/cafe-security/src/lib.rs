@@ -1,5 +1,9 @@
 pub mod activation;
+pub mod anchors;
 pub mod backup;
+pub mod clock;
+pub mod hardware;
+pub mod license;
 pub mod password;
 pub mod production;
 pub mod tokens;

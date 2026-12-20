@@ -583,10 +583,16 @@ fn spawn_embedded_server(ctx: EmbeddedServerContext) {
             .with_db_error(db_error.clone())
             .with_backup_dir(runtime.backup_dir.clone())
             .with_update_paths(install_dir, runtime.data_dir.join("updates"))
+            .with_data_dir(runtime.data_dir.clone())
+            .with_external_anchors(is_production)
             .with_restart_trigger(restart_tx_slot)
             .with_html_printer(html_printer)
             .with_node_meta("desktop-master", runtime.bind_host.clone(), active_port)
             .with_preferred_port(runtime.preferred_port);
+
+            if is_production {
+                cafe_api::auth::bootstrap_license_and_watchdog(app_state.clone()).await;
+            }
 
             if db_error.is_some() {
                 let code = db_error_code

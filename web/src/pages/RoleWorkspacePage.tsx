@@ -78,6 +78,7 @@ export function RoleWorkspacePage() {
   const {
     user,
     health,
+    activation,
     branches,
     selectedBranchId,
     setSelectedBranchId,
@@ -234,6 +235,58 @@ export function RoleWorkspacePage() {
         </div>
       )}
 
+      {activation?.activated &&
+        (activation.license_mode === 'trial' ||
+          (activation.days_remaining !== null && activation.days_remaining <= 5)) && (
+          <div style={{ marginBottom: 12 }}>
+            <Alert
+              tone={
+                activation.days_remaining !== null && activation.days_remaining <= 3
+                  ? 'warn'
+                  : 'info'
+              }
+              title={
+                activation.license_mode === 'trial'
+                  ? t(
+                      `فترة تجربة مجانية — متبقي ${activation.days_remaining ?? 0} يوم`,
+                      `Free Trial — ${activation.days_remaining ?? 0} days remaining`,
+                    )
+                  : t(
+                      `تنبيه قرب انتهاء الاشتراك — متبقي ${activation.days_remaining ?? 0} يوم`,
+                      `License Expiring Soon — ${activation.days_remaining ?? 0} days remaining`,
+                    )
+              }
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>
+                  {user.role === 'owner'
+                    ? t(
+                        'يمكنك تجديد أو ترقية الاشتراك في أي وقت من الإعدادات ← الترخيص والاشتراك.',
+                        'You can renew or upgrade anytime from Settings → License & Plan.',
+                      )
+                    : t(
+                        'يرجى إبلاغ مالك النظام لتجديد الاشتراك قبل انتهاء المدة لتفادي توقف العمل.',
+                        'Please notify the system owner to renew before expiry to avoid interruption.',
+                      )}
+                </span>
+                {user.role === 'owner' && (
+                  <Button size="compact" variant="secondary" icon="key" onClick={() => setActiveNav('settings')}>
+                    {t('إدارة الترخيص', 'Manage License')}
+                  </Button>
+                )}
+              </div>
+            </Alert>
+          </div>
+        )}
+
       {nodeInfo &&
         nodeInfo.preferred_port &&
         nodeInfo.bind_port !== nodeInfo.preferred_port &&
@@ -278,7 +331,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.28'}
+              {health?.version ?? 'v0.2.0-beta.29'}
             </Badge>
           </div>
         </div>

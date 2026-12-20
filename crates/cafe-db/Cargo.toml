@@ -7,6 +7,7 @@ authors.workspace = true
 
 [dependencies]
 cafe-domain.workspace = true
+cafe-security.workspace = true
 chrono.workspace = true
 qrcode.workspace = true
 rust_decimal.workspace = true

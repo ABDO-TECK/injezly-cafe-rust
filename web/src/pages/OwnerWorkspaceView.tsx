@@ -22,6 +22,7 @@ import { FinancialReportView } from '../components/FinancialReportView';
 import {
   apiClient,
   ApiError,
+  type ActivationStatusPayload,
   type ActiveShiftOverviewRow,
   type ActivityLogRecord,
   type BackupRecord,
@@ -212,8 +213,13 @@ export function OwnerWorkspaceView({
   const [submitting, setSubmitting] = useState(false);
   const [backupBusyId, setBackupBusyId] = useState<number | null>(null);
   const [settingsSubTab, setSettingsSubTab] = useState<
-    'general' | 'operations' | 'remote' | 'backups' | 'diagnostics'
+    'general' | 'operations' | 'license' | 'remote' | 'backups' | 'diagnostics'
   >('general');
+  const [licenseInfo, setLicenseInfo] = useState<ActivationStatusPayload | null>(null);
+  const [renewSerial, setRenewSerial] = useState('');
+  const [renewBusy, setRenewBusy] = useState(false);
+  const [renewErr, setRenewErr] = useState<string | null>(null);
+  const renewFileRef = useRef<HTMLInputElement | null>(null);
   const [resetDbOpen, setResetDbOpen] = useState(false);
   const [resetDbPassword, setResetDbPassword] = useState('');
   const [resetDbConfirmText, setResetDbConfirmText] = useState('');
@@ -307,16 +313,18 @@ export function OwnerWorkspaceView({
         setUsers(us);
         setBranches(br);
       } else if (tab === 'settings') {
-        const [cfg, cur, bks, logs] = await Promise.all([
+        const [cfg, cur, bks, logs, lic] = await Promise.all([
           apiClient.getOwnerSettings(),
           apiClient.getOwnerCurrencies(),
           apiClient.getOwnerBackups(),
           apiClient.getOwnerActivityLog(40),
+          apiClient.getOwnerLicense().catch(() => null),
         ]);
         setSettings(cfg);
         setCurrencies(cur);
         setBackups(bks);
         setActivityLogs(logs);
+        if (lic) setLicenseInfo(lic);
       }
     } catch (err) {
       setError(
@@ -1513,6 +1521,7 @@ export function OwnerWorkspaceView({
               [
                 ['general', 'settings', t('عام وضرائب وعملات', 'General & Currency')],
                 ['operations', 'kitchen', t('التشغيل والباريستا', 'Operations & Barista')],
+                ['license', 'key', t('الترخيص والاشتراك', 'License & Plan')],
                 ['remote', 'globe', t('الوصول عن بُعد', 'Remote Access')],
                 ['backups', 'shield', t('النسخ وإعادة التهيئة', 'Backups & Reset')],
                 ['diagnostics', 'alert', t('التشخيص والسجل', 'Diagnostics & Log')],
@@ -1636,6 +1645,232 @@ export function OwnerWorkspaceView({
                 />
               </form>
             </Surface>
+          )}
+
+          {settingsSubTab === 'license' && (
+            <div style={{ display: 'grid', gap: 16 }}>
+              <Surface
+                title={t('حالة الترخيص والاشتراك', 'License & Subscription Status')}
+                subtitle={t(
+                  'مربوط بالمعالج وبارتشن التثبيت وبارتشن البيانات بتوقيع Ed25519 غير متماثل',
+                  'Bound to CPU, install partition, and data partition via asymmetric Ed25519 signature',
+                )}
+                action={
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="secondary"
+                    icon="refresh"
+                    onClick={() => {
+                      void apiClient
+                        .getOwnerLicense()
+                        .then((info) => setLicenseInfo(info))
+                        .catch((err) =>
+                          pushToast(
+                            err instanceof ApiError
+                              ? err.message
+                              : t('تعذر تحديث حالة الترخيص', 'Failed to refresh license status'),
+                            'bad',
+                          ),
+                        );
+                    }}
+                  >
+                    {t('تحديث الحالة', 'Refresh')}
+                  </Button>
+                }
+              >
+                {!licenseInfo ? (
+                  <Alert tone="info">
+                    {t('جاري تحميل بيانات الترخيص...', 'Loading license details...')}
+                  </Alert>
+                ) : (
+                  <div style={{ display: 'grid', gap: 14 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <Badge
+                          tone={
+                            !licenseInfo.activated || licenseInfo.license_mode === 'expired'
+                              ? 'bad'
+                              : licenseInfo.license_mode === 'trial'
+                                ? 'warn'
+                                : 'good'
+                          }
+                        >
+                          {licenseInfo.plan_label_ar && t(licenseInfo.plan_label_ar, licenseInfo.plan_label_en)}
+                        </Badge>
+                        {licenseInfo.days_remaining !== null && (
+                          <Badge
+                            tone={
+                              licenseInfo.days_remaining <= 3
+                                ? 'bad'
+                                : licenseInfo.days_remaining <= 7
+                                  ? 'warn'
+                                  : 'info'
+                            }
+                            mono
+                          >
+                            {t(
+                              `متبقي ${licenseInfo.days_remaining} يوم`,
+                              `${licenseInfo.days_remaining} days left`,
+                            )}
+                          </Badge>
+                        )}
+                      </div>
+                      <span className="ids-muted" style={{ fontSize: 12 }}>
+                        {licenseInfo.expires_at
+                          ? t(
+                              `تاريخ الانتهاء: ${new Date(licenseInfo.expires_at).toLocaleDateString('ar-EG')}`,
+                              `Expires: ${new Date(licenseInfo.expires_at).toLocaleDateString('en-US')}`,
+                            )
+                          : t('صلاحية دائمة (مدى الحياة)', 'Lifetime validity (no expiry)')}
+                      </span>
+                    </div>
+
+                    <div className="ids-kv-list">
+                      <div className="ids-kv-row">
+                        <span className="ids-muted">{t('كود الجهاز (Machine Code)', 'Machine Code')}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span className="ids-mono" dir="ltr" style={{ fontWeight: 700 }}>
+                            {licenseInfo.machine_code || '—'}
+                          </span>
+                          {licenseInfo.machine_code && (
+                            <Button
+                              type="button"
+                              size="compact"
+                              variant="secondary"
+                              icon="copy"
+                              onClick={() => {
+                                void navigator.clipboard
+                                  .writeText(licenseInfo.machine_code)
+                                  .then(() => pushToast(t('تم نسخ كود الجهاز', 'Machine Code copied'), 'good'))
+                                  .catch(() => pushToast(t('تعذر النسخ التلقائي', 'Clipboard unavailable'), 'warn'));
+                              }}
+                            >
+                              {t('نسخ', 'Copy')}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="ids-kv-row">
+                        <span className="ids-muted">{t('معرّف المعالج (CPU ID)', 'Processor ID')}</span>
+                        <span className="ids-mono" dir="ltr">{licenseInfo.processor_id || '—'}</span>
+                      </div>
+                      <div className="ids-kv-row">
+                        <span className="ids-muted">{t('بارتشن التثبيت (Install Vol)', 'Install Volume')}</span>
+                        <span className="ids-mono" dir="ltr">{licenseInfo.install_volume_id || '—'}</span>
+                      </div>
+                      <div className="ids-kv-row">
+                        <span className="ids-muted">{t('بارتشن البيانات (Data Vol)', 'Data Volume')}</span>
+                        <span className="ids-mono" dir="ltr">{licenseInfo.data_volume_id || '—'}</span>
+                      </div>
+                      <div className="ids-kv-row">
+                        <span className="ids-muted">{t('حالة الساعة', 'Clock Integrity')}</span>
+                        <Badge tone={licenseInfo.clock_status === 'valid' ? 'good' : 'bad'}>
+                          {licenseInfo.clock_status === 'valid'
+                            ? t('سليمة ومتحقق منها', 'Verified')
+                            : licenseInfo.clock_message || licenseInfo.clock_status}
+                        </Badge>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </Surface>
+
+              <Surface
+                title={t('تجديد أو ترقية الاشتراك', 'Renew or Upgrade License')}
+                subtitle={t(
+                  'عند التجديد قبل انتهاء الفترة الحالية تُضاف الأيام الجديدة تلقائياً فوق المدة المتبقية.',
+                  'Renewing early automatically stacks the new period onto your remaining days.',
+                )}
+              >
+                <form
+                  className="own-form-grid"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setRenewErr(null);
+                    if (!renewSerial.trim()) {
+                      setRenewErr(
+                        t('يرجى إدخال سريال التفعيل أو استيراد ملف .injzlic', 'Enter a serial key or import a .injzlic file'),
+                      );
+                      return;
+                    }
+                    setRenewBusy(true);
+                    void apiClient
+                      .renewOwnerLicense(renewSerial.trim())
+                      .then((updated) => {
+                        setLicenseInfo(updated);
+                        setRenewSerial('');
+                        pushToast(t('تم تجديد / ترقية الترخيص بنجاح', 'License renewed successfully'), 'good');
+                        onBranchesUpdated?.();
+                      })
+                      .catch((err) => {
+                        setRenewErr(
+                          err instanceof ApiError
+                            ? err.message
+                            : t('تعذر تطبيق مفتاح الترخيص', 'Failed to apply license key'),
+                        );
+                      })
+                      .finally(() => setRenewBusy(false));
+                  }}
+                >
+                  {renewErr && <Alert tone="bad">{renewErr}</Alert>}
+                  <input
+                    ref={renewFileRef}
+                    type="file"
+                    accept=".injzlic,.json,.txt"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      void file
+                        .text()
+                        .then((content) => {
+                          setRenewSerial(content.trim());
+                          setRenewErr(null);
+                          pushToast(
+                            t('تم استيراد ملف الترخيص — اضغط «تطبيق المفتاح»', 'License file loaded — click Apply'),
+                            'info',
+                          );
+                        })
+                        .catch(() =>
+                          setRenewErr(t('تعذر قراءة ملف الترخيص', 'Failed to read license file')),
+                        );
+                    }}
+                  />
+                  <Input
+                    label={t('مفتاح التفعيل الجديد (INJ2-...)', 'New License Serial (INJ2-...)')}
+                    mono
+                    dir="ltr"
+                    placeholder="INJ2-XXXX-XXXX-..."
+                    value={renewSerial}
+                    onChange={(e) => setRenewSerial(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <Button type="submit" variant="primary" icon="key" loading={renewBusy}>
+                      {t('تطبيق المفتاح', 'Apply License Key')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      icon="upload"
+                      disabled={renewBusy}
+                      onClick={() => renewFileRef.current?.click()}
+                    >
+                      {t('استيراد ملف .injzlic', 'Import .injzlic File')}
+                    </Button>
+                  </div>
+                </form>
+              </Surface>
+            </div>
           )}
 
           {settingsSubTab === 'remote' && <RemoteAccessSettingsSection />}

@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Injezly License Studio — لوحة توليد التراخيص</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #171a21;
+      --raised: #1e222b;
+      --border: #2a303c;
+      --text: #eef1f6;
+      --muted: #98a2b3;
+      --accent: #f97316;
+      --accent-hover: #ea580c;
+      --good: #22c55e;
+      --bad: #ef4444;
+      --info: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', Tahoma, system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      padding: 16px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+    .container { max-width: 1120px; margin: 24px auto; padding: 0 20px; display: grid; gap: 20px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      display: grid;
+      gap: 14px;
+    }
+    h1 { margin: 0; font-size: 18px; }
+    h2 { margin: 0; font-size: 15px; }
+    .muted { color: var(--muted); font-size: 12.5px; }
+    label { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); }
+    input, select, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--raised);
+      color: var(--text);
+      font-size: 13.5px;
+      font-family: inherit;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; direction: ltr; text-align: left; }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: var(--raised); color: var(--text); border: 1px solid var(--border); }
+    .btn-sm { padding: 6px 10px; font-size: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .badge {
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--raised);
+    }
+    .badge-good { color: var(--good); border-color: rgba(34,197,94,0.4); }
+    .badge-bad { color: var(--bad); border-color: rgba(239,68,68,0.4); }
+    .badge-info { color: var(--info); border-color: rgba(56,189,248,0.4); }
+    .output-box {
+      padding: 12px;
+      border-radius: 8px;
+      background: #0b0d11;
+      border: 1px dashed var(--accent);
+      word-break: break-all;
+      font-size: 12.5px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: right; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .alert { padding: 10px 12px; border-radius: 8px; font-size: 12.5px; background: rgba(249,115,22,0.12); border: 1px solid rgba(249,115,22,0.35); }
+    .table-wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <div>
+        <h1>Injezly License Studio</h1>
+        <div class="muted">أداة المشغّل المحلية الخاصة بك فقط — لا تُرسل لجهاز العميل نهائياً</div>
+      </div>
+    </div>
+    <div class="row">
+      <span id="key-badge" class="badge">جاري الفحص...</span>
+      <button class="btn btn-secondary btn-sm" onclick="refreshAll()">تحديث</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <h2>حالة مفاتيح التوقيع (Ed25519)</h2>
+          <div class="muted">المفتاح الخاص يبقى على جهازك فقط. انسخ المفتاح العام إلى GitHub Secret باسم <span class="mono">INJEZLY_LICENSE_PUBLIC_KEY_HEX</span></div>
+        </div>
+        <button id="init-keys-btn" class="btn btn-primary btn-sm" onclick="initKeys()" style="display:none;">توليد زوج مفاتيح جديد</button>
+      </div>
+      <div id="pubkey-wrap" style="display:none;">
+        <div class="muted" style="margin-bottom:4px;">المفتاح العام (Public Key Hex — 32 بايت):</div>
+        <div class="row">
+          <div id="pubkey-val" class="output-box mono" style="flex:1;"></div>
+          <button class="btn btn-secondary btn-sm" onclick="copyText('pubkey-val')">نسخ المفتاح العام</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>إصدار مفتاح تفعيل جديد للعميل</h2>
+        <label>
+          كود الجهاز (Machine Code)
+          <input id="lic-machine" class="mono" placeholder="MC-XXXX-XXXX-XXXX-XXXX" />
+        </label>
+        <div class="grid-2" style="gap:10px;">
+          <label>
+            الباقة
+            <select id="lic-plan" onchange="onPlanChange()">
+              <option value="1m">شهر واحد (30 يوماً)</option>
+              <option value="3m">3 أشهر (90 يوماً)</option>
+              <option value="6m">6 أشهر (180 يوماً)</option>
+              <option value="1y" selected>سنة كاملة (365 يوماً)</option>
+              <option value="2y">سنتان (730 يوماً)</option>
+              <option value="custom">مدة مخصصة بالأيام</option>
+              <option value="lifetime">مدى الحياة</option>
+            </select>
+          </label>
+          <label id="custom-days-wrap" style="display:none;">
+            عدد الأيام
+            <input id="lic-days" type="number" min="1" max="3650" value="45" />
+          </label>
+        </div>
+        <div class="grid-2" style="gap:10px;">
+          <label>
+            اسم الكافيه / العميل
+            <input id="lic-customer" placeholder="كافيه النيل" />
+          </label>
+          <label>
+            رقم الهاتف (اختياري)
+            <input id="lic-phone" class="mono" placeholder="010..." />
+          </label>
+        </div>
+        <label>
+          ملاحظة داخلية
+          <input id="lic-notes" placeholder="تم التحويل عبر فودافون كاش..." />
+        </label>
+        <button class="btn btn-primary" onclick="issueLicense()">إصدار السريال + ملف .injzlic</button>
+        <div id="lic-result" style="display:none; gap:10px;">
+          <div class="muted">السريال جاهز للإرسال للعميل:</div>
+          <div id="lic-serial" class="output-box mono"></div>
+          <div class="row">
+            <button class="btn btn-secondary btn-sm" onclick="copyText('lic-serial')">نسخ السريال</button>
+            <button class="btn btn-secondary btn-sm" onclick="downloadLicenseFile()">تحميل ملف .injzlic</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>إصدار كود فك قفل الوقت لمرة واحدة (CLK2)</h2>
+        <div class="alert">
+          يُستخدم فقط عندما تكون ساعة جهاز عميل قد تعطلت أو قفزت للأمام بدون إنترنت ويريد الدعم الفني إعادة ضبط الحارس لمرة واحدة (صالح ±3 أيام من الإصدار).
+        </div>
+        <label>
+          كود الجهاز (Machine Code)
+          <input id="clk-machine" class="mono" placeholder="MC-XXXX-XXXX-XXXX-XXXX" />
+        </label>
+        <label>
+          اسم العميل / السبب
+          <input id="clk-customer" placeholder="إعادة ضبط بطارية BIOS" />
+        </label>
+        <button class="btn btn-secondary" onclick="issueClockUnlock()">إصدار كود فك قفل الوقت</button>
+        <div id="clk-result" style="display:none; gap:10px;">
+          <div id="clk-serial" class="output-box mono"></div>
+          <button class="btn btn-secondary btn-sm" onclick="copyText('clk-serial')">نسخ الكود</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="row" style="justify-content: space-between;">
+        <h2>سجل التراخيص المصدرة محلياً</h2>
+        <input id="ledger-search" placeholder="بحث باسم العميل أو كود الجهاز..." style="max-width:260px;" oninput="renderLedger()" />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>العميل</th>
+              <th>كود الجهاز</th>
+              <th>الباقة</th>
+              <th>الأيام</th>
+              <th>تاريخ الإصدار</th>
+              <th>إجراء</th>
+            </tr>
+          </thead>
+          <tbody id="ledger-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let lastEnvelope = null;
+    let ledgerEntries = [];
+
+    function onPlanChange() {
+      const p = document.getElementById('lic-plan').value;
+      document.getElementById('custom-days-wrap').style.display = p === 'custom' ? 'grid' : 'none';
+    }
+
+    async function copyText(id) {
+      const text = document.getElementById(id).textContent.trim();
+      await navigator.clipboard.writeText(text);
+      alert('تم النسخ بنجاح');
+    }
+
+    function downloadLicenseFile() {
+      if (!lastEnvelope) return;
+      const blob = new Blob([JSON.stringify(lastEnvelope, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `injezly-${lastEnvelope.machine_code}-${lastEnvelope.plan_code}.injzlic`;
+      a.click();
+    }
+
+    async function refreshAll() {
+      const st = await (await fetch('/api/status')).json();
+      const badge = document.getElementById('key-badge');
+      if (st.has_key) {
+        badge.className = 'badge badge-good';
+        badge.textContent = 'المفتاح الخاص جاهز';
+        document.getElementById('init-keys-btn').style.display = 'none';
+        document.getElementById('pubkey-wrap').style.display = 'block';
+        document.getElementById('pubkey-val').textContent = st.public_key_hex;
+      } else {
+        badge.className = 'badge badge-bad';
+        badge.textContent = 'لا يوجد مفتاح خاص بعد';
+        document.getElementById('init-keys-btn').style.display = 'inline-flex';
+        document.getElementById('pubkey-wrap').style.display = 'none';
+      }
+      ledgerEntries = await (await fetch('/api/ledger')).json();
+      renderLedger();
+    }
+
+    function renderLedger() {
+      const q = document.getElementById('ledger-search').value.trim().toLowerCase();
+      const body = document.getElementById('ledger-body');
+      const rows = ledgerEntries.filter(e =>
+        !q ||
+        (e.customer_name || '').toLowerCase().includes(q) ||
+        (e.machine_code || '').toLowerCase().includes(q) ||
+        (e.plan_code || '').toLowerCase().includes(q)
+      );
+      if (rows.length === 0) {
+        body.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;">لا توجد تراخيص مصدرة بعد</td></tr>';
+        return;
+      }
+      body.innerHTML = rows.slice().reverse().map(e => `
+        <tr>
+          <td class="mono">${e.key_id}</td>
+          <td>${e.customer_name || '—'}<div class="muted">${e.phone || ''}</div></td>
+          <td class="mono">${e.machine_code}</td>
+          <td><span class="badge badge-info">${e.plan_label_ar}</span></td>
+          <td class="mono">${e.duration_days === 0 ? '∞' : e.duration_days}</td>
+          <td class="mono">${e.issued_at.slice(0, 16).replace('T', ' ')}</td>
+          <td><button class="btn btn-secondary btn-sm" onclick="copyRaw('${e.serial_key}')">نسخ السريال</button></td>
+        </tr>
+      `).join('');
+    }
+
+    async function copyRaw(val) {
+      await navigator.clipboard.writeText(val);
+      alert('تم نسخ السريال');
+    }
+
+    async function initKeys() {
+      const res = await fetch('/api/init-keys', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) { alert(data.error || 'فشل توليد المفاتيح'); return; }
+      alert('تم توليد زوج المفاتيح بنجاح! احتفظ بنسخة احتياطية من ملف injezly-private.key في مكان آمن.');
+      await refreshAll();
+    }
+
+    async function issueLicense() {
+      const payload = {
+        machine_code: document.getElementById('lic-machine').value.trim(),
+        plan: document.getElementById('lic-plan').value,
+        custom_days: Number(document.getElementById('lic-days').value) || 30,
+        customer_name: document.getElementById('lic-customer').value.trim(),
+        phone: document.getElementById('lic-phone').value.trim(),
+        notes: document.getElementById('lic-notes').value.trim(),
+      };
+      const res = await fetch('/api/issue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.error || 'تعذر إصدار السريال'); return; }
+      lastEnvelope = data.envelope;
+      document.getElementById('lic-serial').textContent = data.envelope.serial_key;
+      document.getElementById('lic-result').style.display = 'grid';
+      await refreshAll();
+    }
+
+    async function issueClockUnlock() {
+      const payload = {
+        machine_code: document.getElementById('clk-machine').value.trim(),
+        customer_name: document.getElementById('clk-customer').value.trim(),
+      };
+      const res = await fetch('/api/clock-unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.error || 'تعذر إصدار الكود'); return; }
+      document.getElementById('clk-serial').textContent = data.serial_key;
+      document.getElementById('clk-result').style.display = 'grid';
+      await refreshAll();
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>

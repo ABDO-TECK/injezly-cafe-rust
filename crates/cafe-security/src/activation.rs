@@ -1,38 +1,13 @@
+pub use crate::hardware::{
+    build_hardware_fingerprint, default_data_dir, default_install_dir, read_cpu_id,
+    read_hardware_fingerprint, read_hardware_fingerprint_for_paths, read_volume_identity,
+    HardwareFingerprint,
+};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HardwareFingerprint {
-    pub processor_id: String,
-    pub hdd_id: String,
-}
-
-pub fn read_hardware_fingerprint() -> HardwareFingerprint {
-    let env_cpu = std::env::var("INJEZLY_HW_CPU")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let env_hdd = std::env::var("INJEZLY_HW_HDD")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-
-    let host = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "injezly-host".to_string());
-
-    let processor_id =
-        env_cpu.unwrap_or_else(|| format!("{}-{}-CPU", std::env::consts::ARCH, host));
-    let hdd_id = env_hdd.unwrap_or_else(|| format!("{}-{}-DISK", std::env::consts::OS, host));
-
-    HardwareFingerprint {
-        processor_id,
-        hdd_id,
-    }
-}
 
 pub fn generate_serial(cpu: &str, hdd: &str, salt: &str) -> String {
     let mut mac =

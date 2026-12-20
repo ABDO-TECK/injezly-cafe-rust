@@ -37,6 +37,31 @@ use tower_http::{
     trace::TraceLayer,
 };
 
+#[derive(Debug, Clone)]
+pub struct ClockRuntimeState {
+    pub boot_wall_unix: i64,
+    pub boot_mono: std::time::Instant,
+    pub last_ntp_utc: Option<(std::time::Instant, i64)>,
+    pub last_verdict: cafe_security::clock::ClockVerdict,
+    pub forward_limit_secs: i64,
+    pub test_now_unix_override: Option<i64>,
+    pub test_live_drift_override: Option<i64>,
+}
+
+impl Default for ClockRuntimeState {
+    fn default() -> Self {
+        Self {
+            boot_wall_unix: chrono::Utc::now().timestamp(),
+            boot_mono: std::time::Instant::now(),
+            last_ntp_utc: None,
+            last_verdict: cafe_security::clock::ClockVerdict::Valid,
+            forward_limit_secs: cafe_security::clock::OFFLINE_FORWARD_JUMP_MAX_SECS,
+            test_now_unix_override: None,
+            test_live_drift_override: None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Option<PgPool>,
@@ -52,7 +77,13 @@ pub struct AppState {
     pub realtime: Arc<RealtimeHub>,
     pub backup_dir: PathBuf,
     pub install_dir: PathBuf,
+    pub data_dir: PathBuf,
     pub updates_dir: PathBuf,
+    pub license_public_key: [u8; 32],
+    pub use_external_anchors: bool,
+    pub clock_runtime: Arc<RwLock<ClockRuntimeState>>,
+    pub hw_cache:
+        Arc<RwLock<Option<(std::time::Instant, cafe_security::hardware::HardwareFingerprint)>>>,
     pub restart_tx: Option<Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>>,
     pub html_printer: Option<Arc<dyn cafe_printer::HtmlPrintBackend>>,
     pub node_mode: &'static str,
@@ -77,10 +108,8 @@ impl AppState {
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join("injezly_cafe_backups"));
-        let install_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(PathBuf::from))
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let install_dir = cafe_security::hardware::default_install_dir();
+        let data_dir = cafe_security::hardware::default_data_dir();
         let updates_dir = std::env::temp_dir().join("injezly_cafe_updates");
         Self {
             db,
@@ -96,7 +125,12 @@ impl AppState {
             realtime: Arc::new(RealtimeHub::default()),
             backup_dir,
             install_dir,
+            data_dir,
             updates_dir,
+            license_public_key: cafe_security::license::default_public_key_bytes(),
+            use_external_anchors: is_production,
+            clock_runtime: Arc::new(RwLock::new(ClockRuntimeState::default())),
+            hw_cache: Arc::new(RwLock::new(None)),
             restart_tx: None,
             html_printer: None,
             node_mode: "lan-server",
@@ -171,6 +205,21 @@ impl AppState {
 
     pub fn with_preferred_port(mut self, preferred_port: u16) -> Self {
         self.preferred_port = preferred_port;
+        self
+    }
+
+    pub fn with_data_dir(mut self, dir: PathBuf) -> Self {
+        self.data_dir = dir;
+        self
+    }
+
+    pub fn with_license_public_key(mut self, pk: [u8; 32]) -> Self {
+        self.license_public_key = pk;
+        self
+    }
+
+    pub fn with_external_anchors(mut self, enabled: bool) -> Self {
+        self.use_external_anchors = enabled;
         self
     }
 }
@@ -296,6 +345,9 @@ pub fn api_routes() -> Router<AppState> {
             "/system/activation",
             get(auth::get_activation_status).post(auth::post_activate),
         )
+        .route("/system/clock/recheck", post(auth::post_clock_recheck))
+        .route("/owner/license", get(auth::get_owner_license))
+        .route("/owner/license/renew", post(auth::post_owner_license_renew))
         .route("/owner/ping", get(auth::owner_ping))
         .route("/branch/scope-check", get(auth::branch_scope_check))
         .route("/branches", get(auth::list_branches))
@@ -840,7 +892,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.28",
+                "0.2.0-beta.29",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -875,7 +927,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.28",
+            "0.2.0-beta.29",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -962,7 +1014,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.28",
+                "0.2.0-beta.29",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -992,7 +1044,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.28",
+                "0.2.0-beta.29",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1030,7 +1082,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.28",
+                "0.2.0-beta.29",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1059,7 +1111,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.28",
+                "0.2.0-beta.29",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1099,7 +1151,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.28",
+                "0.2.0-beta.29",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

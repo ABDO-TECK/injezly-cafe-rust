@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Alert, Badge, BrandMark, Button, Input, useToast } from '../components/iids';
 import { ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -8,10 +8,25 @@ export function ActivationPage() {
   const { activation, activate, refreshBootstrap } = useAuth();
   const { lang, toggleLang, t } = useI18n();
   const { pushToast } = useToast();
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const [serialKey, setSerialKey] = useState('');
+  const [showRawHw, setShowRawHw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const machineCode = activation?.machine_code || activation?.processor_id || '—';
+
+  function statusBadge(): { label: string; tone: 'bad' | 'warn' } {
+    switch (activation?.license_mode) {
+      case 'expired':
+        return { label: t('منتهي الصلاحية', 'Expired'), tone: 'bad' };
+      case 'hardware_mismatch':
+        return { label: t('تغيّر العتاد أو البارتشن', 'Hardware Changed'), tone: 'bad' };
+      default:
+        return { label: t('غير مفعّل', 'Not Activated'), tone: 'warn' };
+    }
+  }
 
   async function copyValue(label: string, value: string) {
     try {
@@ -19,6 +34,23 @@ export function ActivationPage() {
       pushToast(t(`تم نسخ ${label}`, `Copied ${label}`), 'good');
     } catch {
       pushToast(t('تعذر النسخ التلقائي، انسخ القيمة يدوياً', 'Clipboard unavailable'), 'warn');
+    }
+  }
+
+  async function handleFileImport(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setSerialKey(content.trim());
+      setError(null);
+      pushToast(
+        t('تم استيراد ملف الترخيص — اضغط «تفعيل النظام الآن»', 'License file loaded — click Activate'),
+        'info',
+      );
+    } catch {
+      setError(t('تعذر قراءة ملف الترخيص المحدد.', 'Failed reading license file.'));
     }
   }
 
@@ -45,6 +77,8 @@ export function ActivationPage() {
     }
   }
 
+  const badge = statusBadge();
+
   return (
     <div className="ids-auth-stage">
       <header className="ids-auth-topbar">
@@ -59,7 +93,7 @@ export function ActivationPage() {
               )}
             </div>
             <div className="ids-eyebrow">
-              {t('ترخيص العتاد والحماية', 'HARDWARE LICENSE ACTIVATION')}
+              {t('ترخيص العتاد والاشتراك الزمني', 'HARDWARE & TIME LICENSE GATE')}
             </div>
           </div>
         </div>
@@ -76,52 +110,73 @@ export function ActivationPage() {
               <div className="ids-eyebrow">{t('بوابة التفعيل', 'LICENSE GATE')}</div>
               <h1>{t('تفعيل الجهاز الرئيسي', 'Activate Master Terminal')}</h1>
             </div>
-            <Badge tone="warn">{t('غير مفعّل', 'Not Activated')}</Badge>
+            <Badge tone={badge.tone}>{badge.label}</Badge>
           </header>
 
           <form className="ids-auth-body" onSubmit={(e) => void handleSubmit(e)}>
-            <Alert tone="info">
-              {t(
-                'ارسل بصمة الجهاز التالية للدعم الفني للحصول على مفتاح التفعيل المخصص لهذا الجهاز.',
-                'Provide the hardware fingerprint below to receive the activation key for this machine.',
-              )}
+            <Alert tone={activation?.lock_reason ? 'bad' : 'info'}>
+              {activation?.lock_reason ??
+                t(
+                  'أرسل كود الجهاز التالي للدعم الفني للحصول على مفتاح تفعيل أو ملف ترخيص (.injzlic) مخصص لهذا الجهاز والبارتشن.',
+                  'Send the Machine Code below to support to receive a signed key or .injzlic file bound to this machine and partitions.',
+                )}
             </Alert>
 
-            <div className="ids-hw-grid">
-              <div className="ids-hw-box">
-                <span className="ids-eyebrow">{t('معرف المعالج', 'Processor ID')}</span>
-                <div className="ids-hw-val">
-                  <span className="ids-mono">{activation?.processor_id ?? '—'}</span>
-                  {activation?.processor_id && (
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      icon="copy"
-                      onClick={() => void copyValue('Processor ID', activation.processor_id)}
-                    >
-                      {t('نسخ', 'Copy')}
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <div className="ids-hw-box">
-                <span className="ids-eyebrow">{t('معرف القرص الصلب', 'HDD ID')}</span>
-                <div className="ids-hw-val">
-                  <span className="ids-mono">{activation?.hdd_id ?? '—'}</span>
-                  {activation?.hdd_id && (
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      icon="copy"
-                      onClick={() => void copyValue('HDD ID', activation.hdd_id)}
-                    >
-                      {t('نسخ', 'Copy')}
-                    </Button>
-                  )}
-                </div>
+            <div className="ids-hw-box">
+              <span className="ids-eyebrow">{t('كود الجهاز الفريد (Machine Code)', 'Machine Code')}</span>
+              <div className="ids-hw-val" style={{ marginTop: 4 }}>
+                <span className="ids-mono" style={{ fontSize: 16, fontWeight: 700 }}>
+                  {machineCode}
+                </span>
+                {machineCode !== '—' && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="compact"
+                    icon="copy"
+                    onClick={() => void copyValue(t('كود الجهاز', 'Machine Code'), machineCode)}
+                  >
+                    {t('نسخ كود الجهاز', 'Copy Code')}
+                  </Button>
+                )}
               </div>
             </div>
+
+            <div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={() => setShowRawHw((v) => !v)}
+              >
+                {showRawHw
+                  ? t('إخفاء تفاصيل المعالج والبارتشن', 'Hide Hardware Details')
+                  : t('عرض تفاصيل المعالج والبارتشن', 'Show CPU & Partition Details')}
+              </Button>
+            </div>
+
+            {showRawHw && (
+              <div className="ids-hw-grid">
+                <div className="ids-hw-box">
+                  <span className="ids-eyebrow">{t('معرف المعالج (CPUID)', 'Processor ID')}</span>
+                  <div className="ids-hw-val">
+                    <span className="ids-mono">{activation?.processor_id ?? '—'}</span>
+                  </div>
+                </div>
+                <div className="ids-hw-box">
+                  <span className="ids-eyebrow">{t('بارتشن التثبيت', 'Install Partition')}</span>
+                  <div className="ids-hw-val">
+                    <span className="ids-mono">{activation?.install_volume_id ?? '—'}</span>
+                  </div>
+                </div>
+                <div className="ids-hw-box">
+                  <span className="ids-eyebrow">{t('بارتشن قاعدة البيانات', 'Data Partition')}</span>
+                  <div className="ids-hw-val">
+                    <span className="ids-mono">{activation?.data_volume_id ?? '—'}</span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {error && (
               <Alert tone="bad" title={t('فشل التفعيل', 'Activation Failed')}>
@@ -129,17 +184,37 @@ export function ActivationPage() {
               </Alert>
             )}
 
-            <Input
-              label={t('مفتاح التفعيل', 'Activation Serial Key')}
-              value={serialKey}
-              onChange={(e) => setSerialKey(e.target.value.toUpperCase())}
-              leadingIcon="key"
-              dir="ltr"
-              mono
-              autoComplete="off"
-              placeholder="INJ-XXXX-XXXX-XXXX"
-              error={error}
-            />
+            <div style={{ display: 'grid', gap: 8 }}>
+              <Input
+                label={t('مفتاح التفعيل أو محتوى ملف الترخيص (INJ2-...)', 'Activation Serial Key (INJ2-...)')}
+                value={serialKey}
+                onChange={(e) => setSerialKey(e.target.value)}
+                leadingIcon="key"
+                dir="ltr"
+                mono
+                autoComplete="off"
+                placeholder="INJ2-XXXX-XXXX-XXXX-..."
+                error={error}
+              />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".injzlic,.json,.txt"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handleFileImport(e)}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="compact"
+                  icon="upload"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {t('استيراد ملف ترخيص (.injzlic)', 'Import .injzlic File')}
+                </Button>
+              </div>
+            </div>
 
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <Button
@@ -153,6 +228,7 @@ export function ActivationPage() {
                 {t('تفعيل النظام الآن', 'Activate System')}
               </Button>
               <Button
+                type="button"
                 variant="secondary"
                 icon="refresh"
                 onClick={() => void refreshBootstrap()}
@@ -163,8 +239,8 @@ export function ActivationPage() {
           </form>
 
           <footer className="ids-auth-footer">
-            <span>{t('حماية وترخيص جهاز العمل', 'Hardware License Verification')}</span>
-            <span className="ids-num">v0.2.0-beta.28</span>
+            <span>{t('حماية وترخيص جهاز العمل (Ed25519)', 'Hardware License Verification (Ed25519)')}</span>
+            <span className="ids-num">v0.2.0-beta.29</span>
           </footer>
         </section>
       </main>

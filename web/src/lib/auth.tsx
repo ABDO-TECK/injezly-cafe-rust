@@ -210,8 +210,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const act = await apiClient.getActivationStatus();
       setActivation(act);
+      if (act.clock_status && act.clock_status !== 'valid') {
+        setUser(null);
+        setLastError(act.clock_message ?? null);
+        setPhase('clock_tampered');
+        syncHistoryPath('/clock-lock');
+        return;
+      }
       if (!act.activated) {
         setUser(null);
+        setLastError(act.lock_reason ?? null);
         setPhase('needs_activation');
         syncHistoryPath('/activate');
         return;
@@ -284,7 +292,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (phase !== 'authenticated' || !user) return;
     let timer: number | null = null;
     const unsub = appRealtime.subscribeEvents((ev) => {
-      if (ev.event === 'branch_updated') {
+      if (ev.event === 'security_locked') {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          void refreshBootstrap();
+        }, 80);
+      } else if (ev.event === 'license_updated') {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          void apiClient
+            .getActivationStatus()
+            .then((act) => setActivation(act))
+            .catch(() => undefined);
+        }, 120);
+      } else if (ev.event === 'branch_updated') {
         if (timer !== null) window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           void loadBranchesForUser(user);
@@ -319,7 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsub();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [phase, user, loadBranchesForUser]);
+  }, [phase, user, loadBranchesForUser, refreshBootstrap]);
 
   const activate = useCallback(
     async (serialKey: string) => {

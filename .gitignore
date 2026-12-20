@@ -25,3 +25,10 @@ Thumbs.db
 /installer/output/
 /cafe-server.exe
 /cafe-desktop.exe
+
+# Licensing private keys & operator ledger (NEVER commit!)
+injezly-private.key
+*.private.key
+keygen-ledger.json
+*.injzlic
+/secrets/
