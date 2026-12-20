@@ -469,10 +469,16 @@ mod tests {
             Err(LicenseError::MachineMismatch)
         ));
 
-        // Tampered character rejected
+        // Tampered character rejected (mutate a non-padding character)
+        let idx = serial
+            .char_indices()
+            .filter(|&(_, c)| c != '-')
+            .nth_back(1)
+            .unwrap()
+            .0;
         let mut tampered = serial.clone();
-        let last = tampered.pop().unwrap();
-        tampered.push(if last == 'A' { 'B' } else { 'A' });
+        let orig = tampered.as_bytes()[idx] as char;
+        tampered.replace_range(idx..=idx, if orig == 'A' { "B" } else { "A" });
         assert!(verify_signed_license(&tampered, mc, &pk).is_err());
 
         // Clock unlock key prefix check
