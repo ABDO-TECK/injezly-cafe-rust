@@ -5718,7 +5718,9 @@ pub async fn reset_database_full(
     .bind(actor_user_id)
     .fetch_optional(pool)
     .await?
-    .ok_or_else(|| PosRepoError::Forbidden("إعادة تهيئة قاعدة البيانات متاحة للمالك فقط".to_string()))?;
+    .ok_or_else(|| {
+        PosRepoError::Forbidden("إعادة تهيئة قاعدة البيانات متاحة للمالك فقط".to_string())
+    })?;
 
     let saved_session: Option<SavedSessionRow> = if preserve_token_hash.is_empty() {
         None
@@ -5822,13 +5824,41 @@ pub async fn reset_database_full(
         ("time_format", "12", "تنسيق الوقت (12/24)"),
         ("show_kitchen_buttons", "1", "إظهار أزرار المطبخ"),
         ("show_financial_details", "1", "إظهار التفاصيل المالية"),
-        ("barista_workflow_mode", "ticket_only", "طريقة تشغيل البار والمطبخ"),
-        ("auto_print_customer_receipt", "true", "طباعة فاتورة العميل تلقائياً"),
-        ("auto_print_kitchen_ticket", "true", "طباعة بون المطبخ تلقائياً"),
-        ("inventory_enabled", "true", "تفعيل نظام المخزون والخصم التلقائي"),
-        ("allow_negative_stock", "false", "السماح بالبيع بالسالب عند نفاد المخزون"),
-        ("require_open_shift_for_sales", "true", "منع الكاشير من البيع بدون وردية مفتوحة"),
-        ("reset_order_counter_on_shift", "true", "إعادة ترقيم الطلبات من 1 عند فتح كل وردية جديدة"),
+        (
+            "barista_workflow_mode",
+            "ticket_only",
+            "طريقة تشغيل البار والمطبخ",
+        ),
+        (
+            "auto_print_customer_receipt",
+            "true",
+            "طباعة فاتورة العميل تلقائياً",
+        ),
+        (
+            "auto_print_kitchen_ticket",
+            "true",
+            "طباعة بون المطبخ تلقائياً",
+        ),
+        (
+            "inventory_enabled",
+            "true",
+            "تفعيل نظام المخزون والخصم التلقائي",
+        ),
+        (
+            "allow_negative_stock",
+            "false",
+            "السماح بالبيع بالسالب عند نفاد المخزون",
+        ),
+        (
+            "require_open_shift_for_sales",
+            "true",
+            "منع الكاشير من البيع بدون وردية مفتوحة",
+        ),
+        (
+            "reset_order_counter_on_shift",
+            "true",
+            "إعادة ترقيم الطلبات من 1 عند فتح كل وردية جديدة",
+        ),
     ];
     for (key, val, desc) in default_settings {
         sqlx::query(
@@ -5864,13 +5894,12 @@ pub async fn reset_database_full(
         .await?;
     }
 
-    let main_branch_id: i64 = sqlx::query_scalar(
-        "INSERT INTO branches (name, address) VALUES ($1, $2) RETURNING id",
-    )
-    .bind("الفرع الرئيسي")
-    .bind("العنوان الرئيسي")
-    .fetch_one(&mut *tx)
-    .await?;
+    let main_branch_id: i64 =
+        sqlx::query_scalar("INSERT INTO branches (name, address) VALUES ($1, $2) RETURNING id")
+            .bind("الفرع الرئيسي")
+            .bind("العنوان الرئيسي")
+            .fetch_one(&mut *tx)
+            .await?;
 
     let new_owner_id: i64 = sqlx::query_scalar(
         "INSERT INTO users (username, password, role, branch_id, name, email, phone)

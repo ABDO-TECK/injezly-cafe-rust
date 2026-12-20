@@ -797,9 +797,8 @@ impl PrintTemplateSettings {
             kitchen_table: sanitize_table_style(&self.tables.kitchen_table),
         };
 
-        let cap_text = |s: &str, max_chars: usize| -> String {
-            s.trim().chars().take(max_chars).collect()
-        };
+        let cap_text =
+            |s: &str, max_chars: usize| -> String { s.trim().chars().take(max_chars).collect() };
 
         Self {
             show_logo: self.show_logo,

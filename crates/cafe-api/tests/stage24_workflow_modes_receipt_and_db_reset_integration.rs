@@ -338,13 +338,12 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
     let inv_id = inv_json["id"].as_i64().unwrap();
     let order_id = inv_json["order_id"].as_i64().unwrap();
 
-    let ord_row: (String, bool) = sqlx::query_as(
-        "SELECT status, barista_dismissed_at IS NOT NULL FROM orders WHERE id = $1",
-    )
-    .bind(order_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let ord_row: (String, bool) =
+        sqlx::query_as("SELECT status, barista_dismissed_at IS NOT NULL FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(ord_row.0, "completed");
     assert!(ord_row.1, "barista_dismissed_at must be set in ticket_only");
 

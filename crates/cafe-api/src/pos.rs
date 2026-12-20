@@ -653,7 +653,8 @@ pub async fn cancel_order(
     .await?;
 
     if cancelled_invoice {
-        let log_details = format!("إلغاء الطلب المدفوع #{order_id} مع إلغاء فاتورته{approver_note}");
+        let log_details =
+            format!("إلغاء الطلب المدفوع #{order_id} مع إلغاء فاتورته{approver_note}");
         let _ = log_activity(pool, auth.0.id, "إلغاء طلب مدفوع", Some(&log_details), None).await;
         state
             .realtime

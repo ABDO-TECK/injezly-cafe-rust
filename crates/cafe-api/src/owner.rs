@@ -42,16 +42,16 @@ use cafe_db::owner_repo::{
     get_owner_settings, insert_backup_record, list_activity_logs, list_backup_records,
     list_currencies, list_owner_branches, list_owner_catalog, list_owner_users,
     reset_database_full, reset_owner_user_password as db_reset_owner_user_password,
-    restore_logical_snapshot_json,
-    set_default_currency as db_set_default_currency, update_branch as db_update_branch,
-    update_category as db_update_category, update_owner_settings,
-    update_owner_user as db_update_owner_user, update_product as db_update_product,
-    update_remote_access_settings, upsert_currency as db_upsert_currency, ActivityLogRow,
-    BackupRecordRow, BranchUpsertInput, CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput,
-    FinancialReport, OwnerBranchDetails, OwnerBranchRow, OwnerCatalog, OwnerCategoryRow,
-    OwnerOverview, OwnerProductRow, OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput,
-    ProductUpsertInput, ProductVariantInput, RemoteAccessSettingsPayload, ResetDatabaseSummary,
-    RestoreBackupSummary, SystemSettingsPayload,
+    restore_logical_snapshot_json, set_default_currency as db_set_default_currency,
+    update_branch as db_update_branch, update_category as db_update_category,
+    update_owner_settings, update_owner_user as db_update_owner_user,
+    update_product as db_update_product, update_remote_access_settings,
+    upsert_currency as db_upsert_currency, ActivityLogRow, BackupRecordRow, BranchUpsertInput,
+    CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput, FinancialReport, OwnerBranchDetails,
+    OwnerBranchRow, OwnerCatalog, OwnerCategoryRow, OwnerOverview, OwnerProductRow,
+    OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput, ProductUpsertInput,
+    ProductVariantInput, RemoteAccessSettingsPayload, ResetDatabaseSummary, RestoreBackupSummary,
+    SystemSettingsPayload,
 };
 use cafe_domain::UserRole;
 use cafe_printer::detect_lan_ipv4_addresses;
@@ -1273,13 +1273,8 @@ pub async fn post_reset_database(
     let safety_rec = create_backup_internal(&state, auth.0.id, "injezly-safety-pre-reset").await?;
 
     let preserve_hash = current_token_hash(&headers);
-    let mut summary = reset_database_full(
-        pool,
-        auth.0.id,
-        &preserve_hash,
-        payload.seed_sample_menu,
-    )
-    .await?;
+    let mut summary =
+        reset_database_full(pool, auth.0.id, &preserve_hash, payload.seed_sample_menu).await?;
     summary.safety_backup_filename = safety_rec.filename.clone();
 
     invalidate_remote_policy_cache(&state).await;
