@@ -867,9 +867,14 @@ fn main() {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    let is_production = std::env::var("APP_ENV")
-        .map(|v| v.eq_ignore_ascii_case("production"))
-        .unwrap_or(false);
+    let force_production = !cfg!(debug_assertions);
+    if force_production {
+        embedded_pg::ensure_desktop_production_env(&data_dir);
+    }
+    let is_production = force_production
+        || std::env::var("APP_ENV")
+            .map(|v| v.eq_ignore_ascii_case("production"))
+            .unwrap_or(false);
     let secret_key = std::env::var("CAFE_SECRET_KEY").unwrap_or_default();
     let admin_default_password = std::env::var("ADMIN_DEFAULT_PASSWORD").ok();
     let activation_salt =

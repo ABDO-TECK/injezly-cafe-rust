@@ -320,79 +320,88 @@ pub async fn evaluate_or_provision_license(
     .await?;
 
     if let Some(row) = active {
-        let hw_ok = if let Some(ref stored_mc) = row.machine_code {
-            stored_mc == &fp.machine_code
-                && row.processor_id.as_deref() == Some(fp.processor_id.as_str())
-                && row.install_volume_id.as_deref() == Some(fp.install_volume_id.as_str())
-                && row.data_volume_id.as_deref() == Some(fp.data_volume_id.as_str())
-        } else if !is_production {
-            constant_time_cmp(&row.serial_key, legacy_expected_serial)
-                && row.processor_id.as_deref() == Some(fp.processor_id.as_str())
-                && row.hdd_id.as_deref() == Some(fp.hdd_id.as_str())
-        } else {
-            false
-        };
-
-        if !hw_ok {
+        if is_production && row.machine_code.is_none() && row.plan_code == "legacy" {
+            // Legacy dev-activation row left behind by pre-beta.30 desktop installs:
+            // deactivate cleanly and fall through to 14-day trial / anchor provisioning.
             sqlx::query("UPDATE system_activations SET is_activated = FALSE WHERE id = $1")
                 .bind(row.id)
                 .execute(pool)
                 .await?;
-            eval.activated = false;
-            eval.license_mode = "hardware_mismatch".to_string();
+        } else {
+            let hw_ok = if let Some(ref stored_mc) = row.machine_code {
+                stored_mc == &fp.machine_code
+                    && row.processor_id.as_deref() == Some(fp.processor_id.as_str())
+                    && row.install_volume_id.as_deref() == Some(fp.install_volume_id.as_str())
+                    && row.data_volume_id.as_deref() == Some(fp.data_volume_id.as_str())
+            } else if !is_production {
+                constant_time_cmp(&row.serial_key, legacy_expected_serial)
+                    && row.processor_id.as_deref() == Some(fp.processor_id.as_str())
+                    && row.hdd_id.as_deref() == Some(fp.hdd_id.as_str())
+            } else {
+                false
+            };
+
+            if !hw_ok {
+                sqlx::query("UPDATE system_activations SET is_activated = FALSE WHERE id = $1")
+                    .bind(row.id)
+                    .execute(pool)
+                    .await?;
+                eval.activated = false;
+                eval.license_mode = "hardware_mismatch".to_string();
+                eval.plan_code = row.plan_code;
+                let (ar, en) = plan_labels_from_code(&eval.plan_code);
+                eval.plan_label_ar = ar.to_string();
+                eval.plan_label_en = en.to_string();
+                eval.lock_reason = Some(
+                    "تم رصد تغيير في المعالج أو نقل النظام/قاعدة البيانات إلى بارتشن مختلف. يرجى طلب مفتاح تفعيل جديد لهذا الجهاز."
+                        .to_string(),
+                );
+                return Ok(eval);
+            }
+
+            // For trial rows, always enforce the earliest trial start across DB + external anchors
+            let effective_expires = if row.license_mode == "trial" {
+                if let Some(ts) = earliest_trial_start {
+                    let anchored_exp = ts + Duration::days(TRIAL_DURATION_DAYS);
+                    Some(match row.expires_at {
+                        Some(exp) => exp.min(anchored_exp),
+                        None => anchored_exp,
+                    })
+                } else {
+                    row.expires_at
+                }
+            } else {
+                row.expires_at
+            };
+
+            eval.started_at = Some(row.started_at);
+            eval.expires_at = effective_expires;
             eval.plan_code = row.plan_code;
             let (ar, en) = plan_labels_from_code(&eval.plan_code);
             eval.plan_label_ar = ar.to_string();
             eval.plan_label_en = en.to_string();
-            eval.lock_reason = Some(
-                "تم رصد تغيير في المعالج أو نقل النظام/قاعدة البيانات إلى بارتشن مختلف. يرجى طلب مفتاح تفعيل جديد لهذا الجهاز."
-                    .to_string(),
-            );
+
+            if let Some(exp) = effective_expires {
+                if now_utc > exp {
+                    eval.activated = false;
+                    eval.license_mode = "expired".to_string();
+                    eval.days_remaining = Some(0);
+                    eval.lock_reason = Some(if row.license_mode == "trial" {
+                        "انتهت الفترة التجريبية المجانية (14 يوماً). يرجى إدخال مفتاح تفعيل مدفوع للمتابعة."
+                            .to_string()
+                    } else {
+                        "انتهت صلاحية اشتراك النظام. يرجى إدخال مفتاح تجديد للاستمرار في العمل."
+                            .to_string()
+                    });
+                    return Ok(eval);
+                }
+            }
+
+            eval.activated = true;
+            eval.license_mode = row.license_mode;
+            eval.days_remaining = calc_days_remaining(effective_expires, now_utc);
             return Ok(eval);
         }
-
-        // For trial rows, always enforce the earliest trial start across DB + external anchors
-        let effective_expires = if row.license_mode == "trial" {
-            if let Some(ts) = earliest_trial_start {
-                let anchored_exp = ts + Duration::days(TRIAL_DURATION_DAYS);
-                Some(match row.expires_at {
-                    Some(exp) => exp.min(anchored_exp),
-                    None => anchored_exp,
-                })
-            } else {
-                row.expires_at
-            }
-        } else {
-            row.expires_at
-        };
-
-        eval.started_at = Some(row.started_at);
-        eval.expires_at = effective_expires;
-        eval.plan_code = row.plan_code;
-        let (ar, en) = plan_labels_from_code(&eval.plan_code);
-        eval.plan_label_ar = ar.to_string();
-        eval.plan_label_en = en.to_string();
-
-        if let Some(exp) = effective_expires {
-            if now_utc > exp {
-                eval.activated = false;
-                eval.license_mode = "expired".to_string();
-                eval.days_remaining = Some(0);
-                eval.lock_reason = Some(if row.license_mode == "trial" {
-                    "انتهت الفترة التجريبية المجانية (14 يوماً). يرجى إدخال مفتاح تفعيل مدفوع للمتابعة."
-                        .to_string()
-                } else {
-                    "انتهت صلاحية اشتراك النظام. يرجى إدخال مفتاح تجديد للاستمرار في العمل."
-                        .to_string()
-                });
-                return Ok(eval);
-            }
-        }
-
-        eval.activated = true;
-        eval.license_mode = row.license_mode;
-        eval.days_remaining = calc_days_remaining(effective_expires, now_utc);
-        return Ok(eval);
     }
 
     // No active row found in DB — check prior trial state / auto-provision 14-day trial in production

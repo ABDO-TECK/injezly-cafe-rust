@@ -168,7 +168,7 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     let (sk, pk) = generate_ed25519_keypair();
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.29",
+        "0.2.0-beta.30",
         "INJEZLY_CAFE_2024".to_string(),
         true,
     )
@@ -181,6 +181,12 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     let base_now = Utc::now().timestamp() + 120;
     set_clock(&state, base_now, None).await;
 
+    // 0) Simulate a legacy pre-beta.30 dev-activation row ('legacy', machine_code IS NULL).
+    // Production mode must deactivate it smoothly and fall through to 14-day trial.
+    system_repo::activate_system(&pool, "LEGACY-DEV-KEY", "OLD-CPU", "OLD-HDD")
+        .await
+        .unwrap();
+
     // 1) Auto-provision 14-day free trial on first production status check.
     let act_resp = public_call(&state, "GET", "/api/v1/system/activation", None).await;
     assert_eq!(act_resp.status(), StatusCode::OK);
@@ -190,6 +196,13 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     assert_eq!(act["plan_code"], "trial_14d");
     assert_eq!(act["days_remaining"], 14);
     assert_eq!(act["clock_status"], "valid");
+    let legacy_still_active: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM system_activations WHERE serial_key = 'LEGACY-DEV-KEY' AND is_activated = TRUE",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(legacy_still_active, 0);
     let machine_code = act["machine_code"].as_str().unwrap().to_string();
     assert!(machine_code.starts_with("MC-"));
     assert!(

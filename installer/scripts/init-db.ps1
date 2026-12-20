@@ -46,15 +46,40 @@ function Find-BindablePort([int]$Preferred) {
     return $Preferred
 }
 
+function New-RandomSecretHex {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+    } finally {
+        $rng.Dispose()
+    }
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
 function Update-EnvDatabaseUrl([string]$EnvPath, [int]$ActivePort) {
     $dbUrl = "postgres://postgres:injezly_local@127.0.0.1:$ActivePort/injezly_cafe"
     if (Test-Path $EnvPath) {
         $lines = Get-Content $EnvPath
         $replaced = $false
+        $hasEnv = $false
+        $hasSecret = $false
         $updated = foreach ($line in $lines) {
             if ($line -match '^\s*DATABASE_URL=') {
                 $replaced = $true
                 "DATABASE_URL=$dbUrl"
+            } elseif ($line -match '^\s*APP_ENV=') {
+                $hasEnv = $true
+                "APP_ENV=production"
+            } elseif ($line -match '^\s*CAFE_SECRET_KEY=(.*)$') {
+                $val = $Matches[1].Trim()
+                if ($val.Length -ge 32) {
+                    $hasSecret = $true
+                    $line
+                } else {
+                    $hasSecret = $true
+                    "CAFE_SECRET_KEY=$(New-RandomSecretHex)"
+                }
             } else {
                 $line
             }
@@ -62,11 +87,19 @@ function Update-EnvDatabaseUrl([string]$EnvPath, [int]$ActivePort) {
         if (-not $replaced) {
             $updated = @("DATABASE_URL=$dbUrl") + $updated
         }
+        if (-not $hasEnv) {
+            $updated = @($updated) + @("APP_ENV=production")
+        }
+        if (-not $hasSecret) {
+            $updated = @($updated) + @("CAFE_SECRET_KEY=$(New-RandomSecretHex)")
+        }
         Set-Content -Path $EnvPath -Value $updated -Encoding UTF8
     } else {
+        $secret = New-RandomSecretHex
         @"
 DATABASE_URL=$dbUrl
-APP_ENV=development
+APP_ENV=production
+CAFE_SECRET_KEY=$secret
 APP_HOST=0.0.0.0
 APP_PORT=8080
 "@ | Set-Content -Path $EnvPath -Encoding UTF8

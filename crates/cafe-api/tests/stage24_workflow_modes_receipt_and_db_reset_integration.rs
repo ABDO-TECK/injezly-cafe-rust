@@ -164,7 +164,7 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.29",
+        "0.2.0-beta.30",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

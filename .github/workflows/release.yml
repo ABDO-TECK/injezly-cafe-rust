@@ -53,6 +53,16 @@ jobs:
             Add-Content -Path $env:GITHUB_OUTPUT -Value "channel=stable"
           }
 
+      - name: Verify production Ed25519 license public key
+        shell: pwsh
+        run: |
+          $pk = "$env:INJEZLY_LICENSE_PUBLIC_KEY_HEX".Trim()
+          if ($pk.Length -eq 64) {
+            Write-Host "Custom Ed25519 license public key configured (64 hex chars)."
+          } else {
+            Write-Warning "INJEZLY_LICENSE_PUBLIC_KEY_HEX not configured (len=$($pk.Length)); falling back to default beta key."
+          }
+
       - name: Build standalone LAN server binary
         run: cargo build --release -p cafe-server
 

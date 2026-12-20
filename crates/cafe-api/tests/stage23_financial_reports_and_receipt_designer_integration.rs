@@ -151,7 +151,7 @@ async fn stage23_financial_reports_and_receipt_designer() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.29",
+        "0.2.0-beta.30",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

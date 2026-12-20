@@ -195,15 +195,126 @@ fn is_pg_ready(bin_dir: &Path, port: u16) -> bool {
         .unwrap_or(false)
 }
 
+fn generate_secret_key() -> String {
+    cafe_security::tokens::generate_session_token()
+}
+
+fn is_weak_secret(val: &str) -> bool {
+    let trimmed = val.trim();
+    trimmed.len() < 32
+        || trimmed.eq_ignore_ascii_case("CHANGE_ME_TO_LONG_RANDOM")
+        || trimmed.eq_ignore_ascii_case("replace-with-64-char-random-secret-in-production")
+}
+
+/// Ensures customer desktop builds run with `APP_ENV=production` and a random
+/// 64-char `CAFE_SECRET_KEY` persisted in `<app_data_dir>/.env`, upgrading legacy
+/// `APP_ENV=development` files automatically without wiping `DATABASE_URL`.
+pub fn ensure_desktop_production_env(app_data_dir: &Path) {
+    let env_path = app_data_dir.join(".env");
+    let mut updated_lines: Vec<String> = Vec::new();
+    let mut has_app_env = false;
+    let mut secret_key: Option<String> = None;
+    let mut modified = false;
+
+    if let Ok(existing) = fs::read_to_string(&env_path) {
+        for line in existing.lines() {
+            let trimmed = line.trim_start();
+            if let Some(val) = trimmed.strip_prefix("APP_ENV=") {
+                has_app_env = true;
+                if !val.trim().eq_ignore_ascii_case("production") {
+                    updated_lines.push("APP_ENV=production".to_string());
+                    modified = true;
+                } else {
+                    updated_lines.push(line.to_string());
+                }
+            } else if let Some(val) = trimmed.strip_prefix("CAFE_SECRET_KEY=") {
+                let v = val.trim().to_string();
+                if is_weak_secret(&v) {
+                    let fresh = generate_secret_key();
+                    updated_lines.push(format!("CAFE_SECRET_KEY={fresh}"));
+                    secret_key = Some(fresh);
+                    modified = true;
+                } else {
+                    secret_key = Some(v);
+                    updated_lines.push(line.to_string());
+                }
+            } else if let Some(val) = trimmed.strip_prefix("ADMIN_DEFAULT_PASSWORD=") {
+                let v = val.trim();
+                if v == "admin123" || v == "change-me-before-production" {
+                    modified = true;
+                    continue;
+                }
+                updated_lines.push(line.to_string());
+            } else {
+                updated_lines.push(line.to_string());
+            }
+        }
+        if !has_app_env {
+            updated_lines.push("APP_ENV=production".to_string());
+            modified = true;
+        }
+        if secret_key.is_none() {
+            let fresh = generate_secret_key();
+            updated_lines.push(format!("CAFE_SECRET_KEY={fresh}"));
+            secret_key = Some(fresh);
+            modified = true;
+        }
+    } else {
+        let fresh = generate_secret_key();
+        updated_lines.push("APP_ENV=production".to_string());
+        updated_lines.push(format!("CAFE_SECRET_KEY={fresh}"));
+        updated_lines.push("APP_HOST=0.0.0.0".to_string());
+        updated_lines.push("APP_PORT=8080".to_string());
+        secret_key = Some(fresh);
+        modified = true;
+    }
+
+    if modified {
+        let _ = fs::create_dir_all(app_data_dir);
+        let mut out = updated_lines.join("\n");
+        out.push('\n');
+        let _ = fs::write(&env_path, out);
+    }
+
+    let final_secret = secret_key.unwrap_or_else(generate_secret_key);
+    std::env::set_var("APP_ENV", "production");
+    std::env::set_var("CAFE_SECRET_KEY", final_secret);
+    if let Ok(pwd) = std::env::var("ADMIN_DEFAULT_PASSWORD") {
+        let p = pwd.trim();
+        if p == "admin123" || p == "change-me-before-production" {
+            std::env::remove_var("ADMIN_DEFAULT_PASSWORD");
+        }
+    }
+}
+
 fn write_managed_env_file(app_data_dir: &Path, db_url: &str) {
     let env_path = app_data_dir.join(".env");
     if let Ok(existing) = fs::read_to_string(&env_path) {
         let mut updated_lines: Vec<String> = Vec::new();
         let mut replaced = false;
+        let mut has_app_env = false;
+        let mut has_valid_secret = false;
         for line in existing.lines() {
-            if line.trim_start().starts_with("DATABASE_URL=") {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("DATABASE_URL=") {
                 updated_lines.push(format!("DATABASE_URL={db_url}"));
                 replaced = true;
+            } else if trimmed.starts_with("APP_ENV=") {
+                has_app_env = true;
+                if !cfg!(debug_assertions) {
+                    updated_lines.push("APP_ENV=production".to_string());
+                } else {
+                    updated_lines.push(line.to_string());
+                }
+            } else if let Some(val) = trimmed.strip_prefix("CAFE_SECRET_KEY=") {
+                if !is_weak_secret(val) {
+                    has_valid_secret = true;
+                    updated_lines.push(line.to_string());
+                } else {
+                    let fresh = generate_secret_key();
+                    updated_lines.push(format!("CAFE_SECRET_KEY={fresh}"));
+                    has_valid_secret = true;
+                }
             } else {
                 updated_lines.push(line.to_string());
             }
@@ -211,12 +322,28 @@ fn write_managed_env_file(app_data_dir: &Path, db_url: &str) {
         if !replaced {
             updated_lines.insert(0, format!("DATABASE_URL={db_url}"));
         }
+        if !has_app_env {
+            updated_lines.push(if cfg!(debug_assertions) {
+                "APP_ENV=development".to_string()
+            } else {
+                "APP_ENV=production".to_string()
+            });
+        }
+        if !has_valid_secret && !cfg!(debug_assertions) {
+            updated_lines.push(format!("CAFE_SECRET_KEY={}", generate_secret_key()));
+        }
         let mut out = updated_lines.join("\n");
         out.push('\n');
         let _ = fs::write(&env_path, out);
-    } else {
+    } else if cfg!(debug_assertions) {
         let content = format!(
             "DATABASE_URL={db_url}\nAPP_ENV=development\nAPP_HOST=0.0.0.0\nAPP_PORT=8080\n"
+        );
+        let _ = fs::write(&env_path, content);
+    } else {
+        let secret = generate_secret_key();
+        let content = format!(
+            "DATABASE_URL={db_url}\nAPP_ENV=production\nCAFE_SECRET_KEY={secret}\nAPP_HOST=0.0.0.0\nAPP_PORT=8080\n"
         );
         let _ = fs::write(&env_path, content);
     }
