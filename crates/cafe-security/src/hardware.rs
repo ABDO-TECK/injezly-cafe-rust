@@ -74,14 +74,14 @@ pub fn read_cpu_id() -> String {
     #[cfg(target_arch = "x86_64")]
     {
         use core::arch::x86_64::__cpuid;
-        let leaf1 = unsafe { __cpuid(0x0000_0001) };
+        let leaf1 = __cpuid(0x0000_0001);
         let base_id = format!("{:08X}{:08X}", leaf1.edx, leaf1.eax);
 
-        let max_ext = unsafe { __cpuid(0x8000_0000) }.eax;
+        let max_ext = __cpuid(0x8000_0000).eax;
         let mut brand_bytes = Vec::with_capacity(48);
         if max_ext >= 0x8000_0004 {
             for leaf in 0x8000_0002..=0x8000_0004 {
-                let r = unsafe { __cpuid(leaf) };
+                let r = __cpuid(leaf);
                 brand_bytes.extend_from_slice(&r.eax.to_le_bytes());
                 brand_bytes.extend_from_slice(&r.ebx.to_le_bytes());
                 brand_bytes.extend_from_slice(&r.ecx.to_le_bytes());
@@ -107,7 +107,7 @@ pub fn read_cpu_id() -> String {
     #[cfg(target_arch = "x86")]
     {
         use core::arch::x86::__cpuid;
-        let leaf1 = unsafe { __cpuid(0x0000_0001) };
+        let leaf1 = __cpuid(0x0000_0001);
         format!("{:08X}{:08X}", leaf1.edx, leaf1.eax)
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
