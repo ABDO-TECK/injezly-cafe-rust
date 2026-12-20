@@ -175,40 +175,107 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
     let waiter_token = login_as(&state, "stage24_waiter", "passWord#24", "10.0.24.4").await;
     let barista_token = login_as(&state, "stage24_barista", "passWord#24", "10.0.24.5").await;
 
-    // Seed two barista products with tracked stock
-    let prod_a_id: i64 = sqlx::query_scalar(
-        "INSERT INTO products (name, base_price, category, track_inventory, requires_barista)
-         VALUES ('S24 Espresso', 50.00, 'Coffee', TRUE, TRUE)
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value)
+         VALUES ('inventory_enabled', 'true'), ('allow_negative_stock', 'false')
+         ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Seed category & two barista products with tracked stock
+    let cat_id: i64 = sqlx::query_scalar(
+        "INSERT INTO product_categories (name, name_ar, name_en)
+         VALUES ('S24 Coffee', 'قهوة S24', 'S24 Coffee')
          RETURNING id",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO category_branches (category_id, branch_id) VALUES ($1, $2)
+         ON CONFLICT (category_id, branch_id) DO NOTHING",
+    )
+    .bind(cat_id)
+    .bind(branch_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let prod_a_id: i64 = sqlx::query_scalar(
+        "INSERT INTO products (name, price, category, category_id, use_variants, availability, track_inventory, requires_barista)
+         VALUES ('S24 Espresso', 50.00, 'S24 Coffee', $1, TRUE, TRUE, TRUE, TRUE)
+         RETURNING id",
+    )
+    .bind(cat_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO product_branches (product_id, branch_id) VALUES ($1, $2)
+         ON CONFLICT (product_id, branch_id) DO NOTHING",
+    )
+    .bind(prod_a_id)
+    .bind(branch_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     let var_a_id: i64 = sqlx::query_scalar(
-        "INSERT INTO product_variants (product_id, size, price, stock_qty, is_available)
-         VALUES ($1, 'Standard', 50.00, 20, TRUE)
+        "INSERT INTO product_variants (product_id, size, price)
+         VALUES ($1, 'Standard', 50.00)
          RETURNING id",
     )
     .bind(prod_a_id)
     .fetch_one(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO inventory (branch_id, product_variant_id, quantity)
+         VALUES ($1, $2, 20)
+         ON CONFLICT (branch_id, product_variant_id) DO UPDATE SET quantity = EXCLUDED.quantity",
+    )
+    .bind(branch_id)
+    .bind(var_a_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let prod_b_id: i64 = sqlx::query_scalar(
-        "INSERT INTO products (name, base_price, category, track_inventory, requires_barista)
-         VALUES ('S24 Latte', 70.00, 'Coffee', TRUE, TRUE)
+        "INSERT INTO products (name, price, category, category_id, use_variants, availability, track_inventory, requires_barista)
+         VALUES ('S24 Latte', 70.00, 'S24 Coffee', $1, TRUE, TRUE, TRUE, TRUE)
          RETURNING id",
     )
+    .bind(cat_id)
     .fetch_one(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO product_branches (product_id, branch_id) VALUES ($1, $2)
+         ON CONFLICT (product_id, branch_id) DO NOTHING",
+    )
+    .bind(prod_b_id)
+    .bind(branch_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     let var_b_id: i64 = sqlx::query_scalar(
-        "INSERT INTO product_variants (product_id, size, price, stock_qty, is_available)
-         VALUES ($1, 'Standard', 70.00, 20, TRUE)
+        "INSERT INTO product_variants (product_id, size, price)
+         VALUES ($1, 'Standard', 70.00)
          RETURNING id",
     )
     .bind(prod_b_id)
     .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO inventory (branch_id, product_variant_id, quantity)
+         VALUES ($1, $2, 20)
+         ON CONFLICT (branch_id, product_variant_id) DO UPDATE SET quantity = EXCLUDED.quantity",
+    )
+    .bind(branch_id)
+    .bind(var_b_id)
+    .execute(&pool)
     .await
     .unwrap();
 
@@ -383,18 +450,22 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
         .unwrap();
     assert_eq!(inv_status, "cancelled");
 
-    let stock_a: Decimal =
-        sqlx::query_scalar("SELECT stock_qty FROM product_variants WHERE id = $1")
-            .bind(var_a_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let stock_b: Decimal =
-        sqlx::query_scalar("SELECT stock_qty FROM product_variants WHERE id = $1")
-            .bind(var_b_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let stock_a: Decimal = sqlx::query_scalar(
+        "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
+    )
+    .bind(branch_id)
+    .bind(var_a_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let stock_b: Decimal = sqlx::query_scalar(
+        "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
+    )
+    .bind(branch_id)
+    .bind(var_b_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(stock_a, Decimal::from(20));
     assert_eq!(stock_b, Decimal::from(20));
 
@@ -438,12 +509,14 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
         .await
         .unwrap();
     assert_eq!(ord2_status, "cancelled");
-    let stock_a_after_void: Decimal =
-        sqlx::query_scalar("SELECT stock_qty FROM product_variants WHERE id = $1")
-            .bind(var_a_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let stock_a_after_void: Decimal = sqlx::query_scalar(
+        "SELECT quantity FROM inventory WHERE branch_id = $1 AND product_variant_id = $2",
+    )
+    .bind(branch_id)
+    .bind(var_a_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(stock_a_after_void, Decimal::from(20));
 
     // 4. Role matrix: Waiter forbidden on takeaway/delivery; Cashier can release table
