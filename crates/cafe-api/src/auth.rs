@@ -741,18 +741,12 @@ async fn apply_serial_for_machine(
 
     let extracted = extract_serial_from_input(raw_input);
     if is_v2_serial_prefix(&extracted) {
-        let verified = verify_signed_license(&extracted, &fp.machine_code, &state.license_public_key)
-            .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
-        let eval = apply_signed_license(
-            pool,
-            &fp,
-            &verified,
-            &extracted,
-            anchor.as_ref(),
-            now_utc,
-        )
-        .await
-        .map_err(map_apply_err)?;
+        let verified =
+            verify_signed_license(&extracted, &fp.machine_code, &state.license_public_key)
+                .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
+        let eval = apply_signed_license(pool, &fp, &verified, &extracted, anchor.as_ref(), now_utc)
+            .await
+            .map_err(map_apply_err)?;
         if state.use_external_anchors {
             write_external_anchors(&state.data_dir, &fp, &eval.to_anchor(now_unix));
         }
@@ -853,8 +847,7 @@ pub async fn post_clock_recheck(
     if let Some(net_utc) = probe_network_utc().await {
         let mut guard = state.clock_runtime.write().await;
         guard.last_ntp_utc = Some((Instant::now(), net_utc));
-        if now_unix.saturating_sub(net_utc).abs()
-            <= cafe_security::clock::NTP_DRIFT_TOLERANCE_SECS
+        if now_unix.saturating_sub(net_utc).abs() <= cafe_security::clock::NTP_DRIFT_TOLERANCE_SECS
         {
             guard.boot_wall_unix = now_unix;
             guard.boot_mono = Instant::now();
@@ -885,7 +878,10 @@ pub async fn post_owner_license_renew(
         pool,
         auth.0.id,
         "تجديد أو ترقية ترخيص النظام",
-        Some(&format!("الباقة: {} ({})", resp.plan_label_ar, resp.plan_code)),
+        Some(&format!(
+            "الباقة: {} ({})",
+            resp.plan_label_ar, resp.plan_code
+        )),
         None,
     )
     .await;

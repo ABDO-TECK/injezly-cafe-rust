@@ -44,7 +44,8 @@ struct KeygenState {
 }
 
 fn load_private_key(path: &Path) -> Result<[u8; 32], String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("تعذر قراءة المفتاح الخاص: {e}"))?;
+    let raw =
+        std::fs::read_to_string(path).map_err(|e| format!("تعذر قراءة المفتاح الخاص: {e}"))?;
     parse_key_hex(&raw).map_err(|e| format!("المفتاح الخاص غير صالح: {e}"))
 }
 
@@ -80,7 +81,9 @@ fn random_key_id() -> u32 {
 
 fn init_keys_to_disk(key_path: &Path, pub_path: &Path) -> Result<String, String> {
     if key_path.exists() {
-        return Err("ملف المفتاح الخاص موجود بالفعل — لن يتم استبداله لحماية تراخيص عملائك.".to_string());
+        return Err(
+            "ملف المفتاح الخاص موجود بالفعل — لن يتم استبداله لحماية تراخيص عملائك.".to_string(),
+        );
     }
     if let Some(parent) = key_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -96,7 +99,9 @@ fn init_keys_to_disk(key_path: &Path, pub_path: &Path) -> Result<String, String>
 fn resolve_plan(plan_str: &str, custom_days: Option<u16>) -> Result<(LicensePlan, u16), String> {
     let plan = LicensePlan::from_code(plan_str)
         .filter(|p| *p != LicensePlan::Trial14d && *p != LicensePlan::ClockUnlockOnce)
-        .ok_or_else(|| "الباقة غير صالحة (1m | 3m | 6m | 1y | 2y | custom | lifetime)".to_string())?;
+        .ok_or_else(|| {
+            "الباقة غير صالحة (1m | 3m | 6m | 1y | 2y | custom | lifetime)".to_string()
+        })?;
     let days = if plan == LicensePlan::CustomDays {
         custom_days.unwrap_or(30).clamp(1, 3650)
     } else {

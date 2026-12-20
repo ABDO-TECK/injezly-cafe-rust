@@ -182,7 +182,8 @@ mod win_dpapi {
         let subkey = to_wide_null(SUBKEY);
         let value = to_wide_null(VALUE_NAME);
         let mut hkey: HKEY = ptr::null_mut();
-        let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+        let rc =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
         if rc != 0 || hkey.is_null() {
             return None;
         }
@@ -341,12 +342,11 @@ pub fn reset_external_anchors_clock(
     new_max_seen_utc: i64,
     unlock_key_id: u32,
 ) {
-    let mut updated = read_merged_external_anchors(data_dir, fp).unwrap_or_else(|| {
-        LocalLicenseAnchor {
+    let mut updated =
+        read_merged_external_anchors(data_dir, fp).unwrap_or_else(|| LocalLicenseAnchor {
             machine_code: fp.machine_code.clone(),
             ..Default::default()
-        }
-    });
+        });
     updated.machine_code = fp.machine_code.clone();
     updated.max_seen_utc = new_max_seen_utc;
     if !updated.used_key_ids.contains(&unlock_key_id) {

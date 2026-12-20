@@ -269,14 +269,8 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     assert_eq!(wrong_mc_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     // Apply valid 1-month INJ2 serial.
-    let m1_serial = sign_license_payload(
-        &sk,
-        &machine_code,
-        LicensePlan::Month1,
-        30,
-        day_t15,
-        20_001,
-    );
+    let m1_serial =
+        sign_license_payload(&sk, &machine_code, LicensePlan::Month1, 30, day_t15, 20_001);
     let m1_resp = public_call(
         &state,
         "POST",
@@ -302,14 +296,8 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     assert_eq!(replay_resp.status(), StatusCode::CONFLICT);
 
     // 6) Early renewal via .injzlic JSON envelope stacks days (30 + 90 = 120).
-    let m3_serial = sign_license_payload(
-        &sk,
-        &machine_code,
-        LicensePlan::Month3,
-        90,
-        day_t15,
-        20_002,
-    );
+    let m3_serial =
+        sign_license_payload(&sk, &machine_code, LicensePlan::Month3, 90, day_t15, 20_002);
     let envelope = LicenseFileEnvelope {
         format: "injezly-license".to_string(),
         version: 2,
@@ -416,11 +404,12 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     set_clock(&state, t35, None).await;
     let fj_resp = public_call(&state, "GET", "/api/v1/system/activation", None).await;
     assert_eq!(body_json(fj_resp).await["clock_status"], "forward_jumped");
-    let saved_last: String =
-        sqlx::query_scalar("SELECT setting_value FROM system_settings WHERE setting_key = 'last_valid_time'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let saved_last: String = sqlx::query_scalar(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'last_valid_time'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(
         saved_last,
         t15.to_string(),
@@ -463,11 +452,12 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    let before_last_valid: String =
-        sqlx::query_scalar("SELECT setting_value FROM system_settings WHERE setting_key = 'last_valid_time'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let before_last_valid: String = sqlx::query_scalar(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'last_valid_time'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
 
     let reset_resp = auth_call(
         &state,
@@ -491,11 +481,12 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    let after_last_valid: String =
-        sqlx::query_scalar("SELECT setting_value FROM system_settings WHERE setting_key = 'last_valid_time'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let after_last_valid: String = sqlx::query_scalar(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'last_valid_time'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let after_act_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM system_activations WHERE is_activated = TRUE")
             .fetch_one(&pool)
@@ -531,13 +522,15 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
         .unwrap();
 
     let real_fp = read_hardware_fingerprint();
-    let expected_legacy = generate_serial(
+    let expected_legacy =
+        generate_serial(&real_fp.processor_id, &real_fp.hdd_id, "INJEZLY_CAFE_2024");
+    system_repo::activate_system(
+        &pool,
+        &expected_legacy,
         &real_fp.processor_id,
         &real_fp.hdd_id,
-        "INJEZLY_CAFE_2024",
-    );
-    system_repo::activate_system(&pool, &expected_legacy, &real_fp.processor_id, &real_fp.hdd_id)
-        .await
-        .unwrap();
+    )
+    .await
+    .unwrap();
     seed_defaults(&pool, &admin_hash).await.unwrap();
 }

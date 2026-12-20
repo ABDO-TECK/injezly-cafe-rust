@@ -82,8 +82,14 @@ pub struct AppState {
     pub license_public_key: [u8; 32],
     pub use_external_anchors: bool,
     pub clock_runtime: Arc<RwLock<ClockRuntimeState>>,
-    pub hw_cache:
-        Arc<RwLock<Option<(std::time::Instant, cafe_security::hardware::HardwareFingerprint)>>>,
+    pub hw_cache: Arc<
+        RwLock<
+            Option<(
+                std::time::Instant,
+                cafe_security::hardware::HardwareFingerprint,
+            )>,
+        >,
+    >,
     pub restart_tx: Option<Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>>,
     pub html_printer: Option<Arc<dyn cafe_printer::HtmlPrintBackend>>,
     pub node_mode: &'static str,
