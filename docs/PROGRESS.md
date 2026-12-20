@@ -1,15 +1,38 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.29` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50650416051`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.30` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50656257592` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 31 (`v0.2.0-beta.29` — Issue `#23`) مكتملة ومنشورة — نظام ترخيص غير متماثل `Ed25519` مربوط بالمعالج + بارتشن التثبيت + بارتشن البيانات (`MC-XXXX-XXXX-XXXX-XXXX`)، تجربة مجانية تلقائية لمدة 14 يوماً محمية بـ 3 مراسي مستقلة (`PostgreSQL` + `Windows DPAPI Registry` + ملف مخفي مشفر `AES-256-GCM`)، اشتراكات زمنية متراكمة مع منع إعادة الاستخدام (`1m`/`3m`/`6m`/`1y`/`2y`/`custom`/`lifetime` بصيغة `INJ2-...` وملف `.injzlic`)، حراسة ساعة من 3 طبقات مع حد قفز دون إنترنت 14 يوماً وأكواد فك قفل لمرة واحدة (`CLK2-...`)، أداة مشغّل مستقلة `injezly-keygen` (`crates/cafe-keygen`) غير مشحونة مع العميل، وتحديث شاشات التفعيل وقفل الساعة وتبويب **الترخيص والاشتراك** للمالك وشريط التنبيه التجريبي
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.29` ميدانياً (التجربة التلقائية 14 يوماً، التفعيل بـ `INJ2-...` و`.injzlic`، التجديد المتراكم، ربط العتاد والبارتشن، حراسة الوقت وأكواد `CLK2-...`)، وتوليد مفتاح `Ed25519` الإنتاجي الخاص عبر `injezly-keygen` وحفظ `INJEZLY_LICENSE_PUBLIC_KEY_HEX` في `GitHub Secrets` قبل الإصدار المستقر `v1.0.0` (انظر [LICENSING.md](./LICENSING.md))
+- **المرحلة الحالية:** المرحلة 32 (`v0.2.0-beta.30` — Issue `#24`) مكتملة ومنشورة — فرض وضع الإنتاج التلقائي وتوليد `CAFE_SECRET_KEY` عشوائي (64 حرفاً) في نسخ الإصدار من `InjezlyCafe.exe` وترقية ملفات `.env` القديمة، ترحيل أي سجل تفعيل تطويري قديم (`plan_code = 'legacy'` و`machine_code IS NULL`) تلقائياً إلى **التجربة المجانية 14 يوماً** مع تفعيل المراسي الثلاث والـ Watchdog، تضمين المفتاح العام الحقيقي **`INJEZLY_LICENSE_PUBLIC_KEY_HEX`** داخل البناء، وتوفير أداة المشغّل المستقلة `injezly-keygen.exe` عبر [build-keygen.yml](../.github/workflows/build-keygen.yml) (غير مشحونة للعملاء)
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.30` ميدانياً بالكامل (ترقية جهاز قديم ← تجربة 14 يوماً، حذف وإعادة تثبيت ← بقاء نفس الأيام المتبقية عبر مرساة `DPAPI`، إصدار مفتاح حقيقي من `injezly-keygen.exe` وتفعيله بصيغة `INJ2-...` وملف `.injzlic`، وتجربة كود فك قفل الوقت `CLK2-...`)
 
 ---
 
 ## سجل المراحل
+
+### فرض وضع الإنتاج والترخيص في سطح المكتب، ترحيل سجلات `legacy` للتجربة 14 يوماً، وتضمين المفتاح العام الحقيقي (`v0.2.0-beta.30` · Issue `#24`) ✅
+- **ما تم تنفيذه:**
+  - **فرض وضع الإنتاج التلقائي في نسخ الإصدار من `InjezlyCafe.exe` (`crates/cafe-desktop/src/embedded_pg.rs`, `src/main.rs`, `installer/scripts/init-db.ps1`):**
+    - إضافة `ensure_desktop_production_env` لترقية ملفات `.env` القديمة من `APP_ENV=development` إلى `APP_ENV=production` وتوليد `CAFE_SECRET_KEY` عشوائي (64 محرف Hex) تلقائياً وإزالة `ADMIN_DEFAULT_PASSWORD=admin123` غير الآمنة عند وجودها دون المساس بـ `DATABASE_URL`.
+    - تحديث `write_managed_env_file` و`init-db.ps1` لكتابة `APP_ENV=production` مع مفتاح عشوائي منذ أول تثبيت، وإجبار `force_production = !cfg!(debug_assertions)` في `main.rs` لضمان عدم تشغيل `ensure_dev_activation` إطلاقاً في نسخ العملاء وتفعيل المراسي الثلاث والـ Watchdog دائماً.
+  - **ترحيل الأجهزة القديمة المحدَّثة تلقائياً (`crates/cafe-db/src/system_repo.rs`):**
+    - أي سجل قديم من التفعيل التطويري (`machine_code IS NULL` و`plan_code = 'legacy'`) يُعطَّل بسلاسة في وضع الإنتاج ويتحول الجهاز إلى **التجربة المجانية 14 يوماً** بدلاً من عرض «مدى الحياة» أو `hardware_mismatch`.
+  - **أداة المشغّل المستقلة `injezly-keygen.exe` والمفتاح العام الإنتاجي (`build-keygen.yml`, `release.yml`, `GitHub Secrets`):**
+    - إضافة [build-keygen.yml](../.github/workflows/build-keygen.yml) (يدوي `workflow_dispatch` فقط — لا يُرفع إلى Releases العامة)، وتحسين [cafe-keygen/src/main.rs](../crates/cafe-keygen/src/main.rs) لفتح المتصفح تلقائياً وحفظ المفاتيح في `secrets/` بجوار التنفيذي.
+    - حفظ المفتاح العام الحقيقي في `GitHub Secrets` باسم `INJEZLY_LICENSE_PUBLIC_KEY_HEX` مع إضافة خطوة تحقق في `release.yml` تؤكد تضمينه (`Custom Ed25519 license public key configured (64 hex chars).`).
+  - **الاختبارات (`stage25_hardware_trial_timed_license_and_clock_guard_integration.rs`):**
+    - إضافة خطوة تمهيدية تحاكي وجود سجل `LEGACY-DEV-KEY` قديم والتحقق من تعطيله وتفعيل التجربة المجانية 14 يوماً تلقائياً.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `Build Operator Keygen (Windows x64)` Run `50654422517`: نجح (`2m8s`) وتم تنزيل `secrets/injezly-keygen.exe` (`1,735,680` بايت) محلياً.
+  - `CI` Run `50655787171` (على Commit `f55f78c`): نجحت جميع الوظائف الثلاث من أول محاولة (`Frontend (React + TypeScript)` في `16s`، `Tauri v2 Desktop Check (Windows)` في `1m54s`، `Rust Workspace + PostgreSQL Tests` في `3m45s` شاملة `clippy -- -D warnings` و`stage1`–`stage25` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `50656257592` للوسم `v0.2.0-beta.30`: نجح (`17m6s`) مع تأكيد تضمين المفتاح العام المخصص (`64 hex chars`) ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.30`:
+    - `Injezly-Cafe-delta-0.2.0-beta.29-to-0.2.0-beta.30.injzpatch` (`3,858,021` بايت)
+    - `Injezly-Cafe-0.2.0-beta.30-app-files.zip` (`18,351,816` بايت)
+    - `Injezly-Cafe-0.2.0-beta.30-Windows-x64-Setup.exe` (`52,205,960` بايت)
+    - `update-manifest.json` (`3,681` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#24` مغلقة بالإصدار `v0.2.0-beta.30`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### نظام الترخيص غير المتماثل `Ed25519`، ربط العتاد والبارتشن، التجربة المجانية (14 يوماً)، حراسة الساعة، واستوديو المفاتيح المستقل (`v0.2.0-beta.29` · Issue `#23`) ✅
 - **ما تم تنفيذه:**
