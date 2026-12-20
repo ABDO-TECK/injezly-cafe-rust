@@ -115,6 +115,10 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
         .execute(&pool)
         .await
         .expect("reset clock");
+    sqlx::query("DELETE FROM branch_settings WHERE setting_key = 'barista_workflow_mode'")
+        .execute(&pool)
+        .await
+        .expect("clear branch workflow override for stage22");
     sqlx::query(
         "INSERT INTO system_settings (setting_key, setting_value)
          VALUES ('barista_workflow_mode', 'screen_and_ticket')

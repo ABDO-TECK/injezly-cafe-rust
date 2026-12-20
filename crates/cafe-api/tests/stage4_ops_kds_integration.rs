@@ -67,6 +67,10 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
         .execute(&pool)
         .await
         .expect("reset clock");
+    sqlx::query("DELETE FROM branch_settings WHERE setting_key = 'barista_workflow_mode'")
+        .execute(&pool)
+        .await
+        .expect("clear branch workflow override for stage4");
     sqlx::query(
         "INSERT INTO system_settings (setting_key, setting_value)
          VALUES ('barista_workflow_mode', 'screen_and_ticket')

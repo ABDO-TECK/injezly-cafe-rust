@@ -105,6 +105,10 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query("DELETE FROM branch_settings WHERE setting_key = 'barista_workflow_mode'")
+        .execute(&pool)
+        .await
+        .expect("clear branch workflow override for stage24");
     sqlx::query(
         "INSERT INTO system_settings (setting_key, setting_value)
          VALUES ('barista_workflow_mode', 'ticket_only')
@@ -562,7 +566,7 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
 
     sqlx::query(
         "INSERT INTO system_settings (setting_key, setting_value)
-         VALUES ('last_valid_time', '2026-12-20T00:00:00Z')
+         VALUES ('last_valid_time', '2020-01-01T00:00:00Z')
          ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
     )
     .execute(&pool)
@@ -683,4 +687,12 @@ async fn stage24_workflow_modes_receipt_and_db_reset() {
     assert!(backups_left >= 1);
     assert_eq!(err_rep_still_exists, 1);
     assert!(last_valid_time.is_some());
+
+    sqlx::query("DELETE FROM system_settings WHERE setting_key = 'last_valid_time'")
+        .execute(&pool)
+        .await
+        .expect("reset clock after stage24");
+    seed_defaults(&pool, &admin_hash)
+        .await
+        .expect("reseed defaults after stage24");
 }

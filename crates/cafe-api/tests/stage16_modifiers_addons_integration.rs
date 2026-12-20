@@ -85,6 +85,10 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
     system_repo::activate_system(&pool, &expected_serial, &fp.processor_id, &fp.hdd_id)
         .await
         .expect("activate system");
+    sqlx::query("DELETE FROM branch_settings WHERE setting_key = 'barista_workflow_mode'")
+        .execute(&pool)
+        .await
+        .expect("clear branch workflow override for stage16");
     sqlx::query(
         "INSERT INTO system_settings (setting_key, setting_value)
          VALUES ('barista_workflow_mode', 'screen_and_ticket')

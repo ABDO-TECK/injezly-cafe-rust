@@ -382,7 +382,7 @@ async fn stage11_full_system_websocket_rpc_and_realtime_sync() {
     // 5. Waiter/Cashier POS flow via WebSocket RPC -> all-branches firehose receives live events
     let create_ord = execute_ws_rpc(
         api_router.clone(),
-        &waiter_token,
+        &cashier_token,
         WsRpcRequest {
             id: "ws-ord-1".to_string(),
             method: "POST".to_string(),
