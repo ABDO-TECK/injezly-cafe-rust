@@ -511,7 +511,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &state,
         "POST",
         "/api/v1/pos/orders",
-        &waiter_token,
+        &cashier_token,
         Some(json!({
             "order_type": "delivery",
             "customer_name": "Stage10 Delivery Customer",
@@ -538,7 +538,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &state,
         "POST",
         &format!("/api/v1/pos/orders/{order_id}/items/{item_id}/update"),
-        &waiter_token,
+        &cashier_token,
         Some(json!({ "quantity": 3, "notes": "Extra ice" })),
     )
     .await;
@@ -546,7 +546,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
     let item_upd_json = body_json(item_upd_resp).await;
     assert_eq!(item_upd_json["items"][0]["quantity"], 3);
 
-    // Barista (employee) cannot mutate item status (403); Waiter/Manager can
+    // Barista (employee) cannot mutate item status (403); Cashier/Waiter/Manager can
     let kds_forbidden = api_call(
         &state,
         "POST",
@@ -561,7 +561,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &state,
         "POST",
         &format!("/api/v1/orders/{order_id}/items/{item_id}/status"),
-        &waiter_token,
+        &cashier_token,
         Some(json!({ "status": "ready" })),
     )
     .await;
@@ -576,7 +576,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &state,
         "POST",
         &format!("/api/v1/pos/orders/{order_id}/cancel"),
-        &waiter_token,
+        &cashier_token,
         Some(json!({ "reason": "Wrong entry test" })),
     )
     .await;
@@ -587,7 +587,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &state,
         "POST",
         &format!("/api/v1/pos/orders/{order_id}/restore"),
-        &waiter_token,
+        &cashier_token,
         Some(json!({})),
     )
     .await;
@@ -667,7 +667,7 @@ async fn stage10_parity_permissions_profile_pos_waiter_kds_manager_and_owner_flo
         &state,
         "POST",
         &format!("/api/v1/orders/{order_id}/status"),
-        &waiter_token,
+        &cashier_token,
         Some(json!({ "status": "ready" })),
     )
     .await;
