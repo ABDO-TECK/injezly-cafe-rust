@@ -273,24 +273,41 @@ fn find_flag(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
+fn default_secrets_dir() -> PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let is_secrets = exe_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("secrets"));
+    if is_secrets {
+        exe_dir
+    } else {
+        exe_dir.join("secrets")
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("serve");
+    let default_dir = default_secrets_dir();
 
     let key_path = find_flag(&args, "--key")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("secrets/injezly-private.key"));
+        .unwrap_or_else(|| default_dir.join("injezly-private.key"));
     let pub_path = key_path.with_file_name("injezly-public.key");
     let ledger_path = find_flag(&args, "--ledger")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("secrets/keygen-ledger.json"));
+        .unwrap_or_else(|| default_dir.join("keygen-ledger.json"));
 
     match cmd {
         "init-keys" => {
             let out_dir = find_flag(&args, "--out-dir")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("secrets"));
+                .unwrap_or(default_dir);
             let kp = out_dir.join("injezly-private.key");
             let pp = out_dir.join("injezly-public.key");
             match init_keys_to_disk(&kp, &pp) {
@@ -401,10 +418,21 @@ async fn main() {
                 .route("/api/clock-unlock", post(api_clock_unlock))
                 .with_state(st);
             let addr = SocketAddr::from(([127, 0, 0, 1], port));
-            println!("Injezly License Studio running on http://{addr}");
             let listener = tokio::net::TcpListener::bind(addr)
                 .await
                 .expect("bind keygen localhost port");
+            let url = format!("http://{addr}");
+            println!("Injezly License Studio running on {url}");
+            println!("Keys directory: {}", default_dir.display());
+            let open_browser = !args.iter().any(|a| a == "--no-open");
+            if open_browser {
+                #[cfg(windows)]
+                {
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", "", &url])
+                        .spawn();
+                }
+            }
             axum::serve(listener, app).await.expect("run keygen server");
         }
     }

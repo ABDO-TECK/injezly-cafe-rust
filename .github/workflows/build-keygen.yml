@@ -1,0 +1,32 @@
+name: Build Operator Keygen (Windows x64)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-keygen-windows:
+    name: Build standalone injezly-keygen.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary (cafe-keygen)
+        run: cargo build --release -p cafe-keygen
+
+      - name: Upload injezly-keygen.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: injezly-keygen-windows-x64
+          path: target/release/injezly-keygen.exe
+          retention-days: 14
+          if-no-files-found: error
