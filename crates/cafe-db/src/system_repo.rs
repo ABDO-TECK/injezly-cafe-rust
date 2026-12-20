@@ -208,7 +208,6 @@ struct ActivationRow {
 #[derive(Debug, FromRow)]
 struct TrialStateRow {
     trial_started_at: DateTime<Utc>,
-    trial_expires_at: DateTime<Utc>,
 }
 
 async fn load_used_key_ids(pool: &PgPool) -> Result<Vec<u32>, sqlx::Error> {
@@ -287,7 +286,7 @@ pub async fn evaluate_or_provision_license(
     }
 
     let db_trial = sqlx::query_as::<_, TrialStateRow>(
-        "SELECT trial_started_at, trial_expires_at
+        "SELECT trial_started_at
          FROM license_trial_state
          WHERE id = 1
          LIMIT 1",
