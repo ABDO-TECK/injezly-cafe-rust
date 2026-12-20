@@ -1,15 +1,42 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.28` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50572579126`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.29` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50650416051`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 30 (`v0.2.0-beta.28` — Issue `#22`) مكتملة ومنشورة — ضبط تدفق العمل والصلاحيات بين الكاشير والنادل والباريستا (وضع `ticket_only` يُفرغ شاشة الباريستا ويُغلق التيك أواي فور الدفع مع الطباعة التلقائية، فصل النادل لطلبات الصالة فقط، إتاحة تحرير الطاولة للكاشير، تعديل الطلب المكتمل خلال 30 دقيقة باعتماد المدير مع طباعة البون الكامل وتمييز الجديد `[+ جديد]`، وتوحيد إلغاء الطلب المدفوع والفاتورة باعتماد المدير)، إصلاح مصمم الفاتورة (تفعيل إخفاء تذييل الشكر دون بديل ثابت، التحكم بالعنوان والهاتف ورقم الـ QR وملاحظة المطبخ، العلامة المائية `Powered by injezly.com`، والترتيب الافتراضي الجديد مطابقاً للصورة)، منع فتح نسخة مكررة عند وجود التطبيق في الـ Tray، إضافة إعادة تهيئة قاعدة البيانات بالكامل للمالك فقط مع نسخة أمان تلقائية، وإعادة تنظيم إعدادات المالك في 5 تبويبات فرعية
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.28` ميدانياً (وضع `ticket_only` vs `screen_and_ticket`، تعديل/إلغاء الطلب المكتمل باعتماد المدير، مصمم الفاتورة الجديد والعلامة المائية `Powered by injezly.com`، استدعاء التطبيق من الـ Tray دون تكرار، وإعادة تهيئة قاعدة البيانات وتبويبات إعدادات المالك)، ثم تأمين `INJEZLY_ACTIVATION_SALT` داخل `GitHub Secrets` قبل الإصدار المستقر
+- **المرحلة الحالية:** المرحلة 31 (`v0.2.0-beta.29` — Issue `#23`) مكتملة ومنشورة — نظام ترخيص غير متماثل `Ed25519` مربوط بالمعالج + بارتشن التثبيت + بارتشن البيانات (`MC-XXXX-XXXX-XXXX-XXXX`)، تجربة مجانية تلقائية لمدة 14 يوماً محمية بـ 3 مراسي مستقلة (`PostgreSQL` + `Windows DPAPI Registry` + ملف مخفي مشفر `AES-256-GCM`)، اشتراكات زمنية متراكمة مع منع إعادة الاستخدام (`1m`/`3m`/`6m`/`1y`/`2y`/`custom`/`lifetime` بصيغة `INJ2-...` وملف `.injzlic`)، حراسة ساعة من 3 طبقات مع حد قفز دون إنترنت 14 يوماً وأكواد فك قفل لمرة واحدة (`CLK2-...`)، أداة مشغّل مستقلة `injezly-keygen` (`crates/cafe-keygen`) غير مشحونة مع العميل، وتحديث شاشات التفعيل وقفل الساعة وتبويب **الترخيص والاشتراك** للمالك وشريط التنبيه التجريبي
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.29` ميدانياً (التجربة التلقائية 14 يوماً، التفعيل بـ `INJ2-...` و`.injzlic`، التجديد المتراكم، ربط العتاد والبارتشن، حراسة الوقت وأكواد `CLK2-...`)، وتوليد مفتاح `Ed25519` الإنتاجي الخاص عبر `injezly-keygen` وحفظ `INJEZLY_LICENSE_PUBLIC_KEY_HEX` في `GitHub Secrets` قبل الإصدار المستقر `v1.0.0` (انظر [LICENSING.md](./LICENSING.md))
 
 ---
 
 ## سجل المراحل
+
+### نظام الترخيص غير المتماثل `Ed25519`، ربط العتاد والبارتشن، التجربة المجانية (14 يوماً)، حراسة الساعة، واستوديو المفاتيح المستقل (`v0.2.0-beta.29` · Issue `#23`) ✅
+- **ما تم تنفيذه:**
+  - **بصمة العتاد والبارتشن، التوقيع الرقمي `Ed25519`، المراسي وحراسة الوقت (`crates/cafe-security/{hardware,license,anchors,clock,activation,lib}.rs`):**
+    - قراءة معرّف المعالج الحقيقي (`CPUID` leaf `0x0000_0001` + تجزئة اسم المعالج على `x86_64`) وهوية كل من بارتشن التثبيت وبارتشن البيانات (`GetVolumeInformationW` + `GetVolumeNameForVolumeMountPointW` على Windows، و`MetadataExt::dev()` فقط على Unix لمطابقة دلالة البارتشن) وبناء `MC-XXXX-XXXX-XXXX-XXXX`.
+    - اعتماد توقيع غير متماثل `Ed25519` (`verify_strict`) بدون أي مفتاح سري لتوليد التراخيص داخل برنامج العميل، ودعم `INJ2-...` وملفات `.injzlic` وأكواد فك قفل الوقت `CLK2-...` مع تمرير اختياري لـ `INJEZLY_LICENSE_PUBLIC_KEY_HEX` في `.github/workflows/release.yml`.
+    - 3 مراسي مستقلة لمنع تصفير الفترة التجريبية أو إعادة استخدام المفاتيح: `PostgreSQL` + `Windows DPAPI Registry` (`HKCU\Software\InjezlyCafe\AnchorV2`) + ملف مخفي مشفّر `AES-256-GCM` (`<data_dir>/.lic_anchor`)، مع دالة `reset_external_anchors_clock` لتحديث المرساة عند تطبيق كود `CLK2-...` صالح.
+    - حراسة ساعة من 3 طبقات (`5m` سماح رجوع للخلف، `±5m` انجراف حي مقابل `Instant`، `±15m` فحص شبكي `Cloudflare`/`Google`، و`14` يوماً حد أقصى للقفز للأمام دون إنترنت) دون تسميم `last_valid_time` عند رصد تلاعب.
+  - **قاعدة البيانات والـ API وحارس الخلفية (`0011_time_licensing_and_anchors.sql`, `system_repo.rs`, `cafe-api/src/{error,lib,auth,realtime}.rs`, `cafe-desktop`, `cafe-server`):**
+    - إضافة حقول الترخيص الزمني وربط العتاد وجدولي `used_license_keys` و`license_trial_state` (محفوظان عند `reset_database_full` واستعادة النسخ).
+    - إضافة المسارات `POST /api/v1/system/clock/recheck` و`GET /api/v1/owner/license` و`POST /api/v1/owner/license/renew` وتحديث `GET/POST /api/v1/system/activation` مع إبقاء التوافق الخلفي لغير الإنتاج (`stage1`–`stage24`).
+    - تشغيل `spawn_security_watchdog` كل 30 ثانية لمراقبة الانجراف الحي والعتاد والوقت الشبكي وبث `security_locked` / `license_updated` لحظياً عبر WebSocket.
+  - **أداة المشغّل المستقلة (`crates/cafe-keygen` — `injezly-keygen`):**
+    - واجهة ويب عربية محلية (`127.0.0.1:9090`) وأوامر CLI (`init-keys`, `issue`, `clock-unlock`, `serve`) مع سجل إصدار محلي؛ **غير مشحونة إطلاقاً** في مُثبّت العميل أو حزمة التحديثات، وكافة ملفات المفاتيح الخاصة مستبعدة في `.gitignore`.
+  - **الواجهات الأمامية (`api.ts`, `auth.tsx`, `ActivationPage.tsx`, `ClockTamperedPage.tsx`, `OwnerWorkspaceView.tsx`, `RoleWorkspacePage.tsx`) والتوثيق (`docs/LICENSING.md`):**
+    - عرض كود الجهاز مع زر النسخ وتفاصيل المعالج/البارتشنين وحالة الترخيص، واستيراد `.injzlic`، وشاشة قفل الوقت مع إعادة الفحص وكود `CLK2-...`، وتبويب **الترخيص والاشتراك** للمالك، وشريط تنبيه التجربة المجانية / قرب الانتهاء (`≤ 5` أيام).
+  - **الاختبارات (`stage25_hardware_trial_timed_license_and_clock_guard_integration.rs`):**
+    - التحقق الشامل من التجربة التلقائية 14 يوماً، مقاومة حذف `system_activations`، انتهاء الصلاحية، رفض HMAC القديم والمفاتيح المخصصة لجهاز آخر، منع إعادة الاستخدام (`409`)، التراكم عند التجديد المبكر بـ `.injzlic`، قفل تغيّر المعالج/البارتشن، طبقات حراسة الوقت الثلاث وفك القفل بـ `CLK2-...` لمرة واحدة، والحفاظ على التراخيص عند إعادة تهيئة القاعدة.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `50649977394` (على Commit `37138b4`): نجحت جميع الوظائف الثلاث (`Frontend (React + TypeScript)` في `14s`، `Tauri v2 Desktop Check (Windows)` في `1m33s`، `Rust Workspace + PostgreSQL Tests` في `3m27s` شاملة `clippy -- -D warnings` وجميع اختبارات الوحدة والتكامل `stage1`–`stage25` و`cafe-security` و`cafe-db` و`cafe-keygen` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `50650416051` للوسم `v0.2.0-beta.29`: نجح (`17m43s`) مع توليد ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.29` (تم التحقق من عدم تضمين `cafe-keygen`):
+    - `Injezly-Cafe-delta-0.2.0-beta.28-to-0.2.0-beta.29.injzpatch` (`6,428,693` بايت)
+    - `Injezly-Cafe-0.2.0-beta.29-app-files.zip` (`18,367,686` بايت)
+    - `Injezly-Cafe-0.2.0-beta.29-Windows-x64-Setup.exe` (`52,211,116` بايت)
+    - `update-manifest.json` (`3,656` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#23` مغلقة بالإصدار `v0.2.0-beta.29`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### ضبط أدوار الكاشير والنادل والباريستا، وضع الطباعة فقط، إصلاح مصمم الفاتورة، النسخة الوحيدة من الـ Tray، إعادة تهيئة القاعدة، وتبويبات المالك (`v0.2.0-beta.28` · Issue `#22`) ✅
 - **ما تم تنفيذه:**
