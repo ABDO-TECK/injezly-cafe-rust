@@ -932,7 +932,7 @@ fn main() {
     let html_printer: Arc<dyn HtmlPrintBackend> = Arc::new(silent_printer_backend);
 
     let setup_app_handle_slot = app_handle_slot.clone();
-    spawn_embedded_server(EmbeddedServerContext {
+    let mut server_ctx_slot = Some(EmbeddedServerContext {
         is_production,
         activation_salt,
         admin_pwd: admin_default_password,
@@ -957,12 +957,18 @@ fn main() {
     let mut print_rx_slot = Some(silent_print_rx);
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_and_focus_main_window(app);
+        }))
         .manage(runtime)
         .manage(diagnostics_store)
         .manage(router_bridge)
         .setup(move |app| {
             if let Ok(mut guard) = setup_app_handle_slot.lock() {
                 *guard = Some(app.handle().clone());
+            }
+            if let Some(ctx) = server_ctx_slot.take() {
+                spawn_embedded_server(ctx);
             }
             if let Some(rx) = print_rx_slot.take() {
                 start_silent_print_worker(app.handle().clone(), rx);

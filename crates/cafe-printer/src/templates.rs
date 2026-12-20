@@ -14,6 +14,14 @@ fn default_true_bool() -> bool {
     true
 }
 
+fn default_false_bool() -> bool {
+    false
+}
+
+fn default_qr_label() -> String {
+    "امسح الـ QR Code".to_string()
+}
+
 fn default_align_center() -> String {
     "center".to_string()
 }
@@ -197,6 +205,12 @@ fn default_detail_blocks() -> Vec<ReceiptDetailSlot> {
             key: "customer_name".to_string(),
             visible: true,
             align: "right".to_string(),
+            zone: "right".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "driver_name".to_string(),
+            visible: true,
+            align: "right".to_string(),
             zone: "left".to_string(),
         },
         ReceiptDetailSlot {
@@ -208,14 +222,8 @@ fn default_detail_blocks() -> Vec<ReceiptDetailSlot> {
         ReceiptDetailSlot {
             key: "customer_address".to_string(),
             visible: true,
-            align: "right".to_string(),
-            zone: "left".to_string(),
-        },
-        ReceiptDetailSlot {
-            key: "driver_name".to_string(),
-            visible: true,
-            align: "right".to_string(),
-            zone: "left".to_string(),
+            align: "center".to_string(),
+            zone: "full".to_string(),
         },
     ]
 }
@@ -575,6 +583,22 @@ pub struct PrintTemplateSettings {
     pub typography: ReceiptTypographyConfig,
     #[serde(default)]
     pub tables: ReceiptTablesConfig,
+    #[serde(default = "default_true_bool")]
+    pub show_footer_branch_address: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_footer_branch_phone: bool,
+    #[serde(default = "default_true_bool")]
+    pub show_footer_message: bool,
+    #[serde(default)]
+    pub custom_branch_address: String,
+    #[serde(default)]
+    pub custom_branch_phone: String,
+    #[serde(default = "default_qr_label")]
+    pub qr_label: String,
+    #[serde(default = "default_false_bool")]
+    pub show_kitchen_footer_note: bool,
+    #[serde(default)]
+    pub kitchen_footer_note: String,
 }
 
 impl Default for PrintTemplateSettings {
@@ -590,6 +614,14 @@ impl Default for PrintTemplateSettings {
             custom_fonts: Vec::new(),
             typography: ReceiptTypographyConfig::default(),
             tables: ReceiptTablesConfig::default(),
+            show_footer_branch_address: true,
+            show_footer_branch_phone: true,
+            show_footer_message: true,
+            custom_branch_address: String::new(),
+            custom_branch_phone: String::new(),
+            qr_label: default_qr_label(),
+            show_kitchen_footer_note: false,
+            kitchen_footer_note: String::new(),
         }
     }
 }
@@ -765,6 +797,10 @@ impl PrintTemplateSettings {
             kitchen_table: sanitize_table_style(&self.tables.kitchen_table),
         };
 
+        let cap_text = |s: &str, max_chars: usize| -> String {
+            s.trim().chars().take(max_chars).collect()
+        };
+
         Self {
             show_logo: self.show_logo,
             show_qr: self.show_qr,
@@ -776,6 +812,14 @@ impl PrintTemplateSettings {
             custom_fonts,
             typography,
             tables,
+            show_footer_branch_address: self.show_footer_branch_address,
+            show_footer_branch_phone: self.show_footer_branch_phone,
+            show_footer_message: self.show_footer_message,
+            custom_branch_address: cap_text(&self.custom_branch_address, 240),
+            custom_branch_phone: cap_text(&self.custom_branch_phone, 80),
+            qr_label: cap_text(&self.qr_label, 120),
+            show_kitchen_footer_note: self.show_kitchen_footer_note,
+            kitchen_footer_note: cap_text(&self.kitchen_footer_note, 240),
         }
     }
 }
@@ -870,6 +914,8 @@ pub struct KitchenTicketLineItem {
     pub quantity: Decimal,
     pub notes: Option<String>,
     pub modifiers: Vec<String>,
+    pub is_new: bool,
+    pub is_already_done: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -888,6 +934,7 @@ pub struct KitchenTicketDocument {
     pub created_at_display: String,
     pub created_date_display: String,
     pub created_time_display: String,
+    pub is_modified: bool,
     pub items: Vec<KitchenTicketLineItem>,
     pub template: PrintTemplateSettings,
 }
@@ -1152,6 +1199,12 @@ pub fn build_kitchen_ticket_escpos(
     };
     b.left_right(&context, &doc.created_at_display, cols);
 
+    if doc.is_modified {
+        b.bold(true)
+            .line("*** MODIFIED ORDER — NEW ITEMS ***")
+            .bold(false);
+    }
+
     if let Some(cust) = doc
         .customer_name
         .as_deref()
@@ -1178,10 +1231,17 @@ pub fn build_kitchen_ticket_escpos(
                 .filter(|s| !s.trim().is_empty() && *s != "قياسي")
                 .map(|s| format!(" ({s})"))
                 .unwrap_or_default();
+            let marker = if item.is_new {
+                "[NEW] "
+            } else if item.is_already_done {
+                "(DONE) "
+            } else {
+                ""
+            };
             b.size(TextSize::DoubleHeight)
                 .bold(true)
                 .line(&format!(
-                    "{}x {}{}",
+                    "{marker}{}x {}{}",
                     fmt_qty_clean(item.quantity),
                     item.product_name,
                     variant

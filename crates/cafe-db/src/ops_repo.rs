@@ -230,6 +230,9 @@ pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTick
     let workflow = get_workflow_settings(pool, Some(branch_id))
         .await
         .unwrap_or_default();
+    if workflow.barista_workflow_mode == "ticket_only" {
+        return Ok(Vec::new());
+    }
     let auto_clear_mins = workflow.barista_auto_clear_minutes.max(0);
     let mut conn = pool.acquire().await?;
 
@@ -246,6 +249,10 @@ pub async fn list_kds_queue(pool: &PgPool, branch_id: i64) -> Result<Vec<KdsTick
            AND COALESCE(o.requires_barista, TRUE) = TRUE
            AND o.barista_dismissed_at IS NULL
            AND o.status IN ('pending', 'preparing')
+           AND NOT (
+             o.order_type = 'takeaway'
+             AND COALESCE(o.payment_status, 'unpaid') <> 'paid'
+           )
            AND NOT (
              o.order_type = 'takeaway'
              AND COALESCE(o.payment_status, 'unpaid') = 'paid'
@@ -269,6 +276,9 @@ pub async fn list_recent_dismissed_kds(
     let workflow = get_workflow_settings(pool, Some(branch_id))
         .await
         .unwrap_or_default();
+    if workflow.barista_workflow_mode == "ticket_only" {
+        return Ok(Vec::new());
+    }
     let auto_clear_mins = workflow.barista_auto_clear_minutes.max(0);
     let mut conn = pool.acquire().await?;
 
@@ -420,6 +430,7 @@ pub async fn transition_order_status(
             "UPDATE orders
              SET status = $1,
                  delivered_at = NOW(),
+                 barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
                  needs_kitchen_attention = FALSE,
                  cashier_id = COALESCE($2, cashier_id),
                  updated_at = NOW()
@@ -462,6 +473,11 @@ pub async fn transition_order_status(
         sqlx::query(
             "UPDATE orders
              SET status = $1,
+                 barista_dismissed_at = CASE
+                     WHEN $1 IN ('ready', 'delivered', 'completed', 'cancelled')
+                         THEN COALESCE(barista_dismissed_at, NOW())
+                     ELSE barista_dismissed_at
+                 END,
                  needs_kitchen_attention = CASE
                      WHEN $1 IN ('ready', 'delivered', 'completed', 'cancelled') THEN FALSE
                      ELSE needs_kitchen_attention
@@ -692,7 +708,7 @@ async fn ensure_table_reservable_conn(
          FROM orders
          WHERE table_id = $1
            AND deleted_at IS NULL
-           AND status IN ('pending', 'preparing', 'ready', 'delivered')",
+           AND status IN ('pending', 'preparing', 'ready')",
     )
     .bind(table.id)
     .fetch_one(&mut *tx)

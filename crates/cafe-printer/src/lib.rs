@@ -124,8 +124,8 @@ mod tests {
         assert!(html80.contains("injezly-paper-mm\" content=\"80\""));
         assert!(html80.contains("width: 72mm !important;"));
         assert!(html80.contains("1.00pt solid #000000"));
-        assert!(html80.contains("powered by injezly"));
-        assert!(html80.contains("injezly.com"));
+        assert!(html80.contains("Powered by injezly.com"));
+        assert!(!html80.contains("powered by injezly<br"));
         assert!(!html80.contains("01096352154"));
         assert!(html80.contains("items-table"));
         assert!(html80.contains("totals-table"));
@@ -181,6 +181,7 @@ mod tests {
             created_at_display: "12:35".to_string(),
             created_date_display: "2026-12-10".to_string(),
             created_time_display: "12:35 PM".to_string(),
+            is_modified: false,
             items: vec![
                 KitchenTicketLineItem {
                     category_name: "Coffee".to_string(),
@@ -189,6 +190,8 @@ mod tests {
                     quantity: dec!(2),
                     notes: Some("Extra hot".to_string()),
                     modifiers: vec!["Clove".to_string(), "Mint".to_string()],
+                    is_new: false,
+                    is_already_done: false,
                 },
                 KitchenTicketLineItem {
                     category_name: "Food".to_string(),
@@ -197,6 +200,8 @@ mod tests {
                     quantity: dec!(1),
                     notes: None,
                     modifiers: Vec::new(),
+                    is_new: false,
+                    is_already_done: false,
                 },
             ],
             template: PrintTemplateSettings::default(),
@@ -488,7 +493,7 @@ mod tests {
         assert!(html.contains("width: 94% !important;"));
         assert!(html.contains("dashed #000000"));
         assert!(html.contains("width: 66.00%;"));
-        assert!(html.contains("injezly.com"));
+        assert!(html.contains("Powered by injezly.com"));
         assert!(!html.contains("01096352154"));
     }
 }

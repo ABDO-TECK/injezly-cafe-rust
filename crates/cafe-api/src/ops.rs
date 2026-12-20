@@ -1,6 +1,6 @@
 use crate::auth::AuthenticatedUser;
 use crate::error::ApiError;
-use crate::pos::{resolve_branch_scope, BranchQuery};
+use crate::pos::{ensure_waiter_dine_in_order, resolve_branch_scope, BranchQuery};
 use crate::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -41,6 +41,15 @@ fn ensure_floor_writer(auth: &AuthenticatedUser) -> Result<(), ApiError> {
         UserRole::Waiter => Ok(()),
         _ => Err(ApiError::Forbidden(
             "إدارة الطاولات مخصصة لحساب النادل فقط (يمكن للمدير المشاهدة فقط)".to_string(),
+        )),
+    }
+}
+
+fn ensure_table_status_writer(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    match auth.0.role {
+        UserRole::Waiter | UserRole::Cashier => Ok(()),
+        _ => Err(ApiError::Forbidden(
+            "تغيير حالة الطاولة متاح للنادل والكاشير فقط".to_string(),
         )),
     }
 }
@@ -210,6 +219,7 @@ pub async fn post_order_status(
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
     let release_table = payload.release_table.unwrap_or(false);
     let updated = transition_order_status(
         pool,
@@ -278,6 +288,7 @@ pub async fn post_order_item_status(
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
     let ticket =
         db_update_order_item_status(pool, branch_id, order_id, item_id, payload.status).await?;
 
@@ -375,7 +386,7 @@ pub async fn post_table_status(
     Path(table_id): Path<i64>,
     Json(payload): Json<UpdateTableStatusRequest>,
 ) -> Result<Json<PosTable>, ApiError> {
-    ensure_floor_writer(&auth)?;
+    ensure_table_status_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let updated = db_update_table_status(pool, branch_id, table_id, payload.status).await?;

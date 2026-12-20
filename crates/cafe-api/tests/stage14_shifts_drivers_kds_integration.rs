@@ -84,6 +84,14 @@ async fn stage14_shifts_delivery_drivers_and_barista_delivery_bump() {
     system_repo::activate_system(&pool, &expected_serial, &fp.processor_id, &fp.hdd_id)
         .await
         .expect("activate system");
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value)
+         VALUES ('barista_workflow_mode', 'screen_and_ticket')
+         ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+    )
+    .execute(&pool)
+    .await
+    .expect("enable KDS screen mode for stage14");
 
     let staff_defs = [
         (

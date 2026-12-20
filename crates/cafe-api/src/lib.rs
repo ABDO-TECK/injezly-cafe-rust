@@ -651,6 +651,7 @@ pub fn api_routes() -> Router<AppState> {
             "/owner/backups/restore-upload",
             post(owner::post_restore_backup_upload).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
+        .route("/owner/database/reset", post(owner::post_reset_database))
         .route(
             "/owner/backups/{id}/verify",
             post(owner::post_verify_backup),
@@ -839,7 +840,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.26",
+                "0.2.0-beta.28",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -874,7 +875,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.26",
+            "0.2.0-beta.28",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -961,7 +962,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.26",
+                "0.2.0-beta.28",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -991,7 +992,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.26",
+                "0.2.0-beta.28",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1029,7 +1030,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.26",
+                "0.2.0-beta.28",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1058,7 +1059,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.26",
+                "0.2.0-beta.28",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1098,7 +1099,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.26",
+                "0.2.0-beta.28",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

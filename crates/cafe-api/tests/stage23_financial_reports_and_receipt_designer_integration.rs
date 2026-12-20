@@ -151,7 +151,7 @@ async fn stage23_financial_reports_and_receipt_designer() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.27",
+        "0.2.0-beta.28",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -554,8 +554,7 @@ async fn stage23_financial_reports_and_receipt_designer() {
     assert!(preview_html.contains("items-table"));
     assert!(preview_html.contains("totals-table"));
     assert!(preview_html.contains("<colgroup>"));
-    assert!(preview_html.contains("powered by injezly"));
-    assert!(preview_html.contains("injezly.com"));
+    assert!(preview_html.contains("Powered by injezly.com"));
     assert!(!preview_html.contains("01096352154"));
 
     // 3. Strict cleanup in FK order

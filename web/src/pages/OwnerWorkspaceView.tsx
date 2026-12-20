@@ -211,6 +211,46 @@ export function OwnerWorkspaceView({
 
   const [submitting, setSubmitting] = useState(false);
   const [backupBusyId, setBackupBusyId] = useState<number | null>(null);
+  const [settingsSubTab, setSettingsSubTab] = useState<
+    'general' | 'operations' | 'remote' | 'backups' | 'diagnostics'
+  >('general');
+  const [resetDbOpen, setResetDbOpen] = useState(false);
+  const [resetDbPassword, setResetDbPassword] = useState('');
+  const [resetDbConfirmText, setResetDbConfirmText] = useState('');
+  const [resetDbSeedSample, setResetDbSeedSample] = useState(false);
+  const [resetDbBusy, setResetDbBusy] = useState(false);
+
+  async function handleResetDatabase(e: React.FormEvent) {
+    e.preventDefault();
+    setResetDbBusy(true);
+    try {
+      const summary = await apiClient.resetOwnerDatabase({
+        password: resetDbPassword,
+        confirmation_text: resetDbConfirmText.trim(),
+        seed_sample_menu: resetDbSeedSample,
+      });
+      pushToast(
+        t(
+          `تمت إعادة تهيئة قاعدة البيانات (${summary.tables_cleared} جدول). نسخة الأمان: ${summary.safety_backup_filename}`,
+          `Database reset complete (${summary.tables_cleared} tables cleared). Safety backup: ${summary.safety_backup_filename}`,
+        ),
+        'good',
+      );
+      setResetDbOpen(false);
+      setResetDbPassword('');
+      setResetDbConfirmText('');
+      setResetDbSeedSample(false);
+      await loadData();
+      onBranchesUpdated?.();
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError ? err.message : t('تعذر إعادة تهيئة قاعدة البيانات', 'Database reset failed'),
+        'bad',
+      );
+    } finally {
+      setResetDbBusy(false);
+    }
+  }
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -1467,71 +1507,129 @@ export function OwnerWorkspaceView({
       )}
 
       {tab === 'settings' && (
-        <>
-          {settings && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div className="ids-tabs" role="tablist" aria-label={t('أقسام إعدادات النظام', 'System settings tabs')}>
+            {(
+              [
+                ['general', 'settings', t('عام وضرائب وعملات', 'General & Currency')],
+                ['operations', 'kitchen', t('التشغيل والباريستا', 'Operations & Barista')],
+                ['remote', 'globe', t('الوصول عن بُعد', 'Remote Access')],
+                ['backups', 'shield', t('النسخ وإعادة التهيئة', 'Backups & Reset')],
+                ['diagnostics', 'alert', t('التشخيص والسجل', 'Diagnostics & Log')],
+              ] as const
+            ).map(([key, iconName, label]) => (
+              <Button
+                key={key}
+                type="button"
+                size="compact"
+                variant={settingsSubTab === key ? 'primary' : 'secondary'}
+                icon={iconName}
+                onClick={() => setSettingsSubTab(key)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+
+          {settingsSubTab === 'general' && (
+            <>
+              {settings && (
+                <Surface
+                  title={t('الإعدادات العامة والضرائب', 'General Settings & Taxes')}
+                  subtitle={t('تؤثر مباشرة على حسابات نقطة البيع والإيصالات', 'Applied directly to POS calculations and receipts')}
+                  action={
+                    <Button type="submit" form="owner-settings-form" variant="primary" loading={submitting}>
+                      {t('حفظ الإعدادات', 'Save Settings')}
+                    </Button>
+                  }
+                >
+                  <form id="owner-settings-form" className="own-form-grid" onSubmit={(e) => void handleSaveSettings(e)}>
+                    <div className="own-form-2">
+                      <Input
+                        label={t('اسم المقهى التجاري', 'Cafe Name')}
+                        required
+                        value={settings.cafe_name}
+                        onChange={(e) => setSettings({ ...settings, cafe_name: e.target.value })}
+                      />
+                      <Input
+                        label={t('المنطقة الزمنية', 'Timezone')}
+                        mono
+                        value={settings.timezone}
+                        onChange={(e) => setSettings({ ...settings, timezone: e.target.value })}
+                      />
+                    </div>
+                    <div className="own-form-2">
+                      <Input
+                        label={t('نسبة الضريبة (%)', 'Tax Rate (%)')}
+                        mono
+                        required
+                        value={settings.tax_rate}
+                        onChange={(e) => setSettings({ ...settings, tax_rate: e.target.value })}
+                      />
+                      <Input
+                        label={t('نسبة رسوم الخدمة (%)', 'Service Charge (%)')}
+                        mono
+                        required
+                        value={settings.service_fee_rate}
+                        onChange={(e) => setSettings({ ...settings, service_fee_rate: e.target.value })}
+                      />
+                    </div>
+                    <div className="own-form-2">
+                      <Select
+                        label={t('تنسيق الوقت', 'Time Format')}
+                        options={[
+                          { value: '12', label: t('نظام 12 ساعة', '12-hour') },
+                          { value: '24', label: t('نظام 24 ساعة', '24-hour') },
+                        ]}
+                        value={settings.time_format}
+                        onChange={(e) => setSettings({ ...settings, time_format: e.target.value })}
+                      />
+                      <div style={{ display: 'grid', gap: 10, alignContent: 'center' }}>
+                        <Switch
+                          checked={settings.show_financial_details}
+                          label={t('إظهار التفاصيل المالية في التقارير', 'Show Detailed Financials')}
+                          onChange={(v) => setSettings({ ...settings, show_financial_details: v })}
+                        />
+                      </div>
+                    </div>
+                  </form>
+                </Surface>
+              )}
+
+              <Surface
+                title={t('العملات وأسعار الصرف', 'Currencies & Exchange Rates')}
+                action={
+                  <Button size="compact" variant="secondary" icon="plus" onClick={() => openCurrencyModal(null)}>
+                    {t('عملة جديدة', 'Add Currency')}
+                  </Button>
+                }
+                noPadding
+              >
+                <DataTable
+                  columns={currencyCols}
+                  rows={currencies}
+                  rowKey={(c) => String(c.id)}
+                  loading={loading}
+                  emptyTitle={t('لا توجد عملات', 'No currencies')}
+                />
+              </Surface>
+            </>
+          )}
+
+          {settingsSubTab === 'operations' && settings && (
             <Surface
-              title={t('الإعدادات العامة والضرائب', 'General Settings & Taxes')}
-              subtitle={t('تؤثر مباشرة على حسابات نقطة البيع والإيصالات', 'Applied directly to POS calculations and receipts')}
+              title={t('إعدادات التشغيل والباريستا والطباعة والمخزون', 'Operations, Barista, Printing & Inventory')}
+              subtitle={t(
+                'إدارة وضع تشغيل شاشة الباريستا، قواعد الورديات، المخزون، وصلاحيات النادل',
+                'Configure barista display/ticket mode, shift rules, inventory behavior, and waiter permissions',
+              )}
               action={
-                <Button type="submit" form="owner-settings-form" variant="primary" loading={submitting}>
-                  {t('حفظ الإعدادات', 'Save Settings')}
+                <Button type="submit" form="owner-ops-settings-form" variant="primary" loading={submitting}>
+                  {t('حفظ إعدادات التشغيل', 'Save Operational Settings')}
                 </Button>
               }
             >
-              <form id="owner-settings-form" className="own-form-grid" onSubmit={(e) => void handleSaveSettings(e)}>
-                <div className="own-form-2">
-                  <Input
-                    label={t('اسم المقهى التجاري', 'Cafe Name')}
-                    required
-                    value={settings.cafe_name}
-                    onChange={(e) => setSettings({ ...settings, cafe_name: e.target.value })}
-                  />
-                  <Input
-                    label={t('المنطقة الزمنية', 'Timezone')}
-                    mono
-                    value={settings.timezone}
-                    onChange={(e) => setSettings({ ...settings, timezone: e.target.value })}
-                  />
-                </div>
-                <div className="own-form-2">
-                  <Input
-                    label={t('نسبة الضريبة (%)', 'Tax Rate (%)')}
-                    mono
-                    required
-                    value={settings.tax_rate}
-                    onChange={(e) => setSettings({ ...settings, tax_rate: e.target.value })}
-                  />
-                  <Input
-                    label={t('نسبة رسوم الخدمة (%)', 'Service Charge (%)')}
-                    mono
-                    required
-                    value={settings.service_fee_rate}
-                    onChange={(e) => setSettings({ ...settings, service_fee_rate: e.target.value })}
-                  />
-                </div>
-                <div className="own-form-2">
-                  <Select
-                    label={t('تنسيق الوقت', 'Time Format')}
-                    options={[
-                      { value: '12', label: t('نظام 12 ساعة', '12-hour') },
-                      { value: '24', label: t('نظام 24 ساعة', '24-hour') },
-                    ]}
-                    value={settings.time_format}
-                    onChange={(e) => setSettings({ ...settings, time_format: e.target.value })}
-                  />
-                  <div style={{ display: 'grid', gap: 10, alignContent: 'center' }}>
-                    <Switch
-                      checked={settings.show_kitchen_buttons}
-                      label={t('إظهار أزرار المطبخ السريعة', 'Show Kitchen Quick Buttons')}
-                      onChange={(v) => setSettings({ ...settings, show_kitchen_buttons: v })}
-                    />
-                    <Switch
-                      checked={settings.show_financial_details}
-                      label={t('إظهار التفاصيل المالية في التقارير', 'Show Detailed Financials')}
-                      onChange={(v) => setSettings({ ...settings, show_financial_details: v })}
-                    />
-                  </div>
-                </div>
+              <form id="owner-ops-settings-form" className="own-form-grid" onSubmit={(e) => void handleSaveSettings(e)}>
                 <OperationalSettingsSections
                   values={settings}
                   onChange={(patch) => setSettings({ ...settings, ...patch })}
@@ -1540,96 +1638,175 @@ export function OwnerWorkspaceView({
             </Surface>
           )}
 
-          <RemoteAccessSettingsSection />
+          {settingsSubTab === 'remote' && <RemoteAccessSettingsSection />}
 
-          <ErrorReportsSettingsSection mode="owner" />
-
-          <Surface
-            title={t('العملات وأسعار الصرف', 'Currencies & Exchange Rates')}
-            action={
-              <Button size="compact" variant="secondary" icon="plus" onClick={() => openCurrencyModal(null)}>
-                {t('عملة جديدة', 'Add Currency')}
-              </Button>
-            }
-            noPadding
-          >
-            <DataTable
-              columns={currencyCols}
-              rows={currencies}
-              rowKey={(c) => String(c.id)}
-              loading={loading}
-              emptyTitle={t('لا توجد عملات', 'No currencies')}
-            />
-          </Surface>
-
-          <Surface
-            title={t('مركز النسخ الاحتياطي والاستعادة الشاملة', 'Full Encrypted Backup & Restore Center')}
-            subtitle={t(
-              'يحفظ نسخة مشفرة من كافة البيانات والإعدادات والمستخدمين والفواتير والمخزون، مع أخذ نسخة أمان تلقائية قبل أي استعادة',
-              'Saves encrypted snapshots of all data, settings, users, invoices & inventory with automatic pre-restore safety backup',
-            )}
-            action={
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <input
-                  ref={restoreFileInputRef}
-                  type="file"
-                  accept=".injzbk"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0] ?? null;
-                    e.target.value = '';
-                    if (file) {
-                      setRestoreTarget(null);
-                      setRestoreUploadFile(file);
-                    }
-                  }}
+          {settingsSubTab === 'backups' && (
+            <>
+              <Surface
+                title={t('مركز النسخ الاحتياطي والاستعادة الشاملة', 'Full Encrypted Backup & Restore Center')}
+                subtitle={t(
+                  'يحفظ نسخة مشفرة من كافة البيانات والإعدادات والمستخدمين والفواتير والمخزون، مع أخذ نسخة أمان تلقائية قبل أي استعادة',
+                  'Saves encrypted snapshots of all data, settings, users, invoices & inventory with automatic pre-restore safety backup',
+                )}
+                action={
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      ref={restoreFileInputRef}
+                      type="file"
+                      accept=".injzbk"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        e.target.value = '';
+                        if (file) {
+                          setRestoreTarget(null);
+                          setRestoreUploadFile(file);
+                        }
+                      }}
+                    />
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      icon="upload"
+                      loading={restoring}
+                      onClick={() => restoreFileInputRef.current?.click()}
+                    >
+                      {t('استعادة من ملف', 'Restore from File')}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant="primary"
+                      icon="shield"
+                      loading={submitting}
+                      onClick={() => void handleCreateBackup()}
+                    >
+                      {t('إنشاء نسخة الآن', 'Create Backup Now')}
+                    </Button>
+                  </div>
+                }
+                noPadding
+              >
+                <DataTable
+                  columns={backupCols}
+                  rows={backups}
+                  rowKey={(b) => String(b.id)}
+                  loading={loading}
+                  emptyTitle={t('لا توجد نسخ احتياطية منشأة بعد — اضغط «إنشاء نسخة الآن» لأخذ أول نسخة.', 'No backups yet — click "Create Backup Now" to create your first snapshot.')}
                 />
-                <Button
-                  size="compact"
-                  variant="secondary"
-                  icon="upload"
-                  loading={restoring}
-                  onClick={() => restoreFileInputRef.current?.click()}
-                >
-                  {t('استعادة من ملف', 'Restore from File')}
-                </Button>
-                <Button
-                  size="compact"
-                  variant="primary"
-                  icon="shield"
-                  loading={submitting}
-                  onClick={() => void handleCreateBackup()}
-                >
-                  {t('إنشاء نسخة الآن', 'Create Backup Now')}
-                </Button>
-              </div>
-            }
-            noPadding
-          >
-            <DataTable
-              columns={backupCols}
-              rows={backups}
-              rowKey={(b) => String(b.id)}
-              loading={loading}
-              emptyTitle={t('لا توجد نسخ احتياطية منشأة بعد — اضغط «إنشاء نسخة الآن» لأخذ أول نسخة.', 'No backups yet — click "Create Backup Now" to create your first snapshot.')}
-            />
-          </Surface>
+              </Surface>
 
-          <Surface
-            title={t('سجل الرقابة والنشاط', 'System Audit Activity Log')}
-            subtitle={t('آخر 40 إجراء مسجل في النظام', 'Latest 40 recorded operations')}
-            noPadding
-          >
-            <DataTable
-              columns={logCols}
-              rows={activityLogs}
-              rowKey={(l) => String(l.id)}
-              loading={loading}
-              emptyTitle={t('لا توجد سجلات نشاط', 'No activity logs')}
-            />
-          </Surface>
-        </>
+              <Surface
+                title={t('منطقة الخطر: إعادة تهيئة قاعدة البيانات بالكامل', 'Danger Zone: Full Database Reset')}
+                subtitle={t(
+                  'يحذف كافة الفروع الإضافية، الموظفين، الأصناف، الطلبات، الفواتير، الورديات، المخزون، وسجلات الأنشطة. يحتفظ بتفعيل الترخيص، النسخ الاحتياطية، تقارير الأخطاء، وحساب المالك الحالي.',
+                  'Deletes all extra branches, staff, products, orders, invoices, shifts, inventory, and logs. Preserves license activation, backups, error reports, and the active Owner account.',
+                )}
+              >
+                <div style={{ display: 'grid', gap: 12 }}>
+                  <Alert tone="bad" title={t('إجراء حساس لا يمكن التراجع عنه تلقائياً', 'Irreversible Operation')}>
+                    {t(
+                      'سيقوم النظام بأخذ نسخة احتياطية مشفرة تلقائياً قبل التنفيذ لحماية بياناتك. يرجى التأكد قبل المتابعة.',
+                      'An encrypted safety backup will be taken automatically before wiping data.',
+                    )}
+                  </Alert>
+                  <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      icon="trash"
+                      onClick={() => {
+                        setResetDbPassword('');
+                        setResetDbConfirmText('');
+                        setResetDbSeedSample(false);
+                        setResetDbOpen(true);
+                      }}
+                    >
+                      {t('إعادة تهيئة قاعدة البيانات بالكامل', 'Reset Full Database')}
+                    </Button>
+                  </div>
+                </div>
+              </Surface>
+            </>
+          )}
+
+          {settingsSubTab === 'diagnostics' && (
+            <>
+              <ErrorReportsSettingsSection mode="owner" />
+
+              <Surface
+                title={t('سجل الرقابة والنشاط', 'System Audit Activity Log')}
+                subtitle={t('آخر 40 إجراء مسجل في النظام', 'Latest 40 recorded operations')}
+                noPadding
+              >
+                <DataTable
+                  columns={logCols}
+                  rows={activityLogs}
+                  rowKey={(l) => String(l.id)}
+                  loading={loading}
+                  emptyTitle={t('لا توجد سجلات نشاط', 'No activity logs')}
+                />
+              </Surface>
+            </>
+          )}
+        </div>
       )}
+
+      {/* Full Database Reset Dialog (Owner Only) */}
+      <Dialog
+        open={resetDbOpen}
+        onClose={() => !resetDbBusy && setResetDbOpen(false)}
+        title={t('تأكيد إعادة تهيئة قاعدة البيانات بالكامل', 'Confirm Full Database Reset')}
+        footer={
+          <>
+            <Button variant="secondary" disabled={resetDbBusy} onClick={() => setResetDbOpen(false)}>
+              {t('إلغاء', 'Cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="owner-reset-db-form"
+              variant="danger"
+              icon="trash"
+              loading={resetDbBusy}
+              disabled={
+                resetDbBusy ||
+                !resetDbPassword ||
+                (resetDbConfirmText.trim().toUpperCase() !== 'RESET' &&
+                  resetDbConfirmText.trim() !== 'إعادة تهيئة')
+              }
+            >
+              {t('تنفيذ إعادة التهيئة النهائية', 'Execute Full Reset')}
+            </Button>
+          </>
+        }
+      >
+        <form id="owner-reset-db-form" className="own-form-grid" onSubmit={(e) => void handleResetDatabase(e)}>
+          <Alert tone="bad">
+            {t(
+              'سيتم مسح جميع الطلبات والفواتير والأصناف والمخزون والموظفين وإعادة النظام لحالة نظيفة مع الاحتفاظ بجلستك الحالية وتفعيل النظام والنسخ الاحتياطية وتقارير الأخطاء.',
+              'All orders, invoices, catalog items, inventory, and other users will be wiped. Your active Owner session, license activation, backups, and error reports will be preserved.',
+            )}
+          </Alert>
+          <Input
+            label={t('كلمة مرور حساب المالك الحالي', 'Current Owner Password')}
+            type="password"
+            required
+            value={resetDbPassword}
+            onChange={(e) => setResetDbPassword(e.target.value)}
+          />
+          <Input
+            label={t('اكتب RESET أو إعادة تهيئة للتأكيد', 'Type RESET or إعادة تهيئة to confirm')}
+            required
+            value={resetDbConfirmText}
+            onChange={(e) => setResetDbConfirmText(e.target.value)}
+            placeholder="RESET"
+          />
+          <Switch
+            checked={resetDbSeedSample}
+            label={t('إضافة قائمة أصناف وطاولات تجريبية افتراضية', 'Seed default sample menu & tables')}
+            onChange={setResetDbSeedSample}
+          />
+        </form>
+      </Dialog>
 
       {/* Branch Dialog */}
       <Dialog

@@ -12,7 +12,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::{
-    delete_session_by_id, delete_sessions_by_ids, list_active_sessions, log_activity,
+    delete_session_by_id, delete_sessions_by_ids, find_active_user_by_username,
+    list_active_sessions, log_activity,
 };
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
@@ -40,7 +41,8 @@ use cafe_db::owner_repo::{
     get_backup_record, get_financial_report, get_owner_branch_details, get_owner_overview,
     get_owner_settings, insert_backup_record, list_activity_logs, list_backup_records,
     list_currencies, list_owner_branches, list_owner_catalog, list_owner_users,
-    reset_owner_user_password as db_reset_owner_user_password, restore_logical_snapshot_json,
+    reset_database_full, reset_owner_user_password as db_reset_owner_user_password,
+    restore_logical_snapshot_json,
     set_default_currency as db_set_default_currency, update_branch as db_update_branch,
     update_category as db_update_category, update_owner_settings,
     update_owner_user as db_update_owner_user, update_product as db_update_product,
@@ -48,15 +50,15 @@ use cafe_db::owner_repo::{
     BackupRecordRow, BranchUpsertInput, CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput,
     FinancialReport, OwnerBranchDetails, OwnerBranchRow, OwnerCatalog, OwnerCategoryRow,
     OwnerOverview, OwnerProductRow, OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput,
-    ProductUpsertInput, ProductVariantInput, RemoteAccessSettingsPayload, RestoreBackupSummary,
-    SystemSettingsPayload,
+    ProductUpsertInput, ProductVariantInput, RemoteAccessSettingsPayload, ResetDatabaseSummary,
+    RestoreBackupSummary, SystemSettingsPayload,
 };
 use cafe_domain::UserRole;
 use cafe_printer::detect_lan_ipv4_addresses;
 use cafe_security::backup::{
     decrypt_backup_payload, encrypt_backup_payload, sha256_hex, verify_sha256_constant_time,
 };
-use cafe_security::password::hash_password;
+use cafe_security::password::{hash_password, verify_password};
 use cafe_security::tokens::hash_session_token;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -1224,6 +1226,94 @@ pub async fn post_restore_backup_upload(
         ));
     }
     let summary = apply_backup_restore(&state, &auth, &headers, &body, "ملف مرفوع").await?;
+    Ok(Json(summary))
+}
+
+#[derive(Deserialize)]
+pub struct ResetDatabaseRequest {
+    pub password: String,
+    pub confirmation_text: String,
+    #[serde(default)]
+    pub seed_sample_menu: bool,
+}
+
+pub async fn post_reset_database(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    headers: HeaderMap,
+    Json(payload): Json<ResetDatabaseRequest>,
+) -> Result<Json<ResetDatabaseSummary>, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+
+    let phrase = payload.confirmation_text.trim();
+    if !phrase.eq_ignore_ascii_case("RESET") && phrase != "إعادة تهيئة" {
+        return Err(ApiError::Unprocessable(
+            "يرجى كتابة كلمة التأكيد (RESET أو إعادة تهيئة) للمتابعة".to_string(),
+        ));
+    }
+    if payload.password.is_empty() {
+        return Err(ApiError::Unprocessable(
+            "يرجى إدخال كلمة مرور حساب المالك لتأكيد إعادة التهيئة".to_string(),
+        ));
+    }
+
+    let owner_rec = find_active_user_by_username(pool, &auth.0.username)
+        .await?
+        .ok_or_else(|| ApiError::Unauthorized("تعذر التحقق من حساب المالك".to_string()))?;
+    let valid_pw = verify_password(&payload.password, &owner_rec.password)
+        .map(|o| o.valid)
+        .unwrap_or(false);
+    if !valid_pw {
+        return Err(ApiError::Unauthorized(
+            "كلمة مرور المالك غير صحيحة".to_string(),
+        ));
+    }
+
+    let safety_rec = create_backup_internal(&state, auth.0.id, "injezly-safety-pre-reset").await?;
+
+    let preserve_hash = current_token_hash(&headers);
+    let mut summary = reset_database_full(
+        pool,
+        auth.0.id,
+        &preserve_hash,
+        payload.seed_sample_menu,
+    )
+    .await?;
+    summary.safety_backup_filename = safety_rec.filename.clone();
+
+    invalidate_remote_policy_cache(&state).await;
+
+    let details = format!(
+        "إعادة تهيئة كاملة ({} جدول، عينات القائمة: {}) · نسخة أمان: {}",
+        summary.tables_cleared, summary.seeded_sample_menu, safety_rec.filename
+    );
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "إعادة تهيئة قاعدة البيانات بالكامل",
+        Some(&details),
+        None,
+    )
+    .await;
+
+    state
+        .realtime
+        .publish_global("backup_updated", safety_rec.id, Some("reset"))
+        .await;
+    state
+        .realtime
+        .publish_global("settings_updated", 0, Some("reset"))
+        .await;
+    state
+        .realtime
+        .publish_global("catalog_updated", 0, Some("reset"))
+        .await;
+    state
+        .realtime
+        .publish_global("branch_updated", 0, Some("reset"))
+        .await;
+
     Ok(Json(summary))
 }
 

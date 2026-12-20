@@ -137,7 +137,7 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         const nextMap = new Map<number, string>();
         queueData.forEach((tk) => nextMap.set(tk.id, fingerprintOf(tk)));
         seenTicketFingerprintsRef.current = nextMap;
-        if (hasNewOrModified && soundEnabled) {
+        if (hasNewOrModified && soundEnabled && wfData.barista_workflow_mode !== 'ticket_only') {
           void playBaristaNotificationSound({
             preset: wfData.barista_sound_preset,
             customSound: wfData.barista_custom_sound,
@@ -669,7 +669,25 @@ export function KitchenDisplayView({ branchId, userRole }: KitchenDisplayViewPro
         </Alert>
       )}
 
-      {displayedTickets.length === 0 ? (
+      {workflow.barista_workflow_mode === 'ticket_only' ? (
+        <Surface>
+          <div className="ids-table-state" style={{ paddingBlock: 42, display: 'grid', gap: 10, justifyItems: 'center' }}>
+            <Icon name="printer" size={34} />
+            <strong style={{ fontSize: 16 }}>
+              {t('شاشة الباريستا متوقفة — وضع ورقة المطبخ فقط', 'Barista Display Disabled — Ticket Only Mode')}
+            </strong>
+            <div className="ids-muted" style={{ fontSize: 13, maxWidth: 520, textAlign: 'center', lineHeight: 1.6 }}>
+              {t(
+                'تم ضبط هذا الفرع على العمل بطباعة بون المطبخ فقط بدون شاشة باريستا. تُطبع التذاكر تلقائياً عند إرسال أو تعديل الطلبات، ويمكن تفعيل الشاشة من إعدادات المالك أو مدير الفرع.',
+                'This branch is configured to operate with printed kitchen tickets only. Tickets auto-print on order submit/edit. Enable the screen in Owner or Branch Manager settings.',
+              )}
+            </div>
+            <Button variant="secondary" size="compact" icon="refresh" loading={loading} onClick={() => void loadQueue()}>
+              {t('فحص الإعدادات مجدداً', 'Recheck Mode')}
+            </Button>
+          </div>
+        </Surface>
+      ) : displayedTickets.length === 0 ? (
         <Surface>
           <div className="ids-table-state">
             <div style={{ fontSize: 15 }}>

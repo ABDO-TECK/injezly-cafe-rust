@@ -8,8 +8,8 @@ use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::ops_repo::get_kds_ticket_by_order_id;
 use cafe_db::owner_repo::{
-    get_owner_settings, get_print_settings, get_workflow_settings, update_print_settings,
-    CashierPrintSettingsPayload,
+    get_owner_settings, get_print_settings, get_print_settings_for_branch, get_workflow_settings,
+    update_print_settings_for_branch, CashierPrintSettingsPayload,
 };
 use cafe_db::pos_repo::{get_invoice_receipt, get_pos_config, get_shift_full_report};
 use cafe_db::printer_repo::{
@@ -857,26 +857,38 @@ async fn load_print_template_from_db(pool: &sqlx::PgPool) -> PrintTemplateSettin
 pub async fn get_cashier_print_settings(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
 ) -> Result<Json<PrintSettingsApiPayload>, ApiError> {
     require_receipt_read_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let data = get_print_settings(pool).await?;
+    let effective_branch_id = match auth.0.role {
+        UserRole::Owner => query.branch_id,
+        _ => auth.0.branch_id.or(query.branch_id),
+    };
+    let data = get_print_settings_for_branch(pool, effective_branch_id).await?;
     Ok(Json(data.into()))
 }
 
 pub async fn post_cashier_print_settings(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
     Json(payload): Json<PrintSettingsApiPayload>,
 ) -> Result<Json<PrintSettingsApiPayload>, ApiError> {
     require_printer_admin(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let effective_branch_id = match auth.0.role {
+        UserRole::Owner => query.branch_id,
+        _ => auth.0.branch_id.or(query.branch_id),
+    };
     let template_sanitized = payload.template.sanitized();
     let template_json = serde_json::to_string(&template_sanitized)
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    let updated = update_print_settings(
+    let updated = update_print_settings_for_branch(
         pool,
+        effective_branch_id,
+        auth.0.id,
         CashierPrintSettingsPayload {
             cafe_name: payload.cafe_name,
             receipt_footer: payload.receipt_footer,
@@ -1042,6 +1054,15 @@ async fn build_kitchen_document_from_db(
 
     let (created_date_display, created_time_display) =
         format_time_for_receipt(ticket.order.created_at, time_format);
+    let has_done = ticket
+        .items
+        .iter()
+        .any(|it| matches!(it.status.as_str(), "ready" | "delivered" | "completed"));
+    let has_pending = ticket
+        .items
+        .iter()
+        .any(|it| matches!(it.status.as_str(), "pending" | "preparing"));
+    let is_modified = ticket.order.needs_kitchen_attention || (has_done && has_pending);
 
     Ok(KitchenTicketDocument {
         order_id: ticket.order.id,
@@ -1063,20 +1084,28 @@ async fn build_kitchen_document_from_db(
             .to_string(),
         created_date_display,
         created_time_display,
+        is_modified,
         items: ticket
             .items
             .into_iter()
-            .map(|item| KitchenTicketLineItem {
-                category_name: item.category_name,
-                product_name: item.product_name,
-                variant_size: item.variant_size,
-                quantity: item.quantity,
-                notes: item.notes,
-                modifiers: item
-                    .modifiers
-                    .into_iter()
-                    .map(|m| m.modifier_name)
-                    .collect(),
+            .map(|item| {
+                let is_already_done = is_modified
+                    && matches!(item.status.as_str(), "ready" | "delivered" | "completed");
+                let is_new = is_modified && matches!(item.status.as_str(), "pending" | "preparing");
+                KitchenTicketLineItem {
+                    category_name: item.category_name,
+                    product_name: item.product_name,
+                    variant_size: item.variant_size,
+                    quantity: item.quantity,
+                    notes: item.notes,
+                    modifiers: item
+                        .modifiers
+                        .into_iter()
+                        .map(|m| m.modifier_name)
+                        .collect(),
+                    is_new,
+                    is_already_done,
+                }
             })
             .collect(),
         template,

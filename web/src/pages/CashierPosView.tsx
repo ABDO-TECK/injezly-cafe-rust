@@ -264,7 +264,7 @@ export function CashierPosView({
   const [cancelInvReason, setCancelInvReason] = useState('');
 
   const [mgrAuthOpen, setMgrAuthOpen] = useState(false);
-  const [mgrAuthAction, setMgrAuthAction] = useState<'discount' | 'cancel_invoice'>('discount');
+  const [mgrAuthAction, setMgrAuthAction] = useState<'discount' | 'cancel_invoice' | 'edit_completed_order'>('discount');
   const [mgrUsername, setMgrUsername] = useState('');
   const [mgrPassword, setMgrPassword] = useState('');
   const [mgrAuthBusy, setMgrAuthBusy] = useState(false);
@@ -1034,8 +1034,8 @@ export function CashierPosView({
       const latestEditing = orders.find((o) => o.id === editingOrder.id);
       if (
         latestEditing &&
-        (latestEditing.status === 'completed' ||
-          latestEditing.status === 'cancelled' ||
+        (latestEditing.status === 'cancelled' ||
+          (editingOrder.status !== 'completed' && latestEditing.status === 'completed') ||
           (editingOrder.payment_status !== 'paid' && latestEditing.payment_status === 'paid'))
       ) {
         resetCartState();
@@ -1265,10 +1265,15 @@ export function CashierPosView({
       setLastIssuedReceipt(issued);
       pushToast(
         orderType === 'takeaway' && totals.hasBaristaItems
-          ? t(
-              `تم التحصيل (#${issued.id}) وإرسال الطلب للباريستا`,
-              `Paid (#${issued.id}) & sent to Barista`,
-            )
+          ? catalog?.config.barista_workflow_mode === 'ticket_only'
+            ? t(
+                `تم التحصيل وإغلاق الطلب (#${issued.id}) وطباعة بون المطبخ`,
+                `Paid, closed (#${issued.id}) & printed kitchen slip`,
+              )
+            : t(
+                `تم التحصيل (#${issued.id}) وإرسال الطلب للباريستا`,
+                `Paid (#${issued.id}) & sent to Barista`,
+              )
           : orderType === 'delivery'
             ? t(
                 `تم إصدار فاتورة التوصيل المدفوعة مقدماً (#${issued.id}) وإرسالها للباريستا`,
@@ -1549,6 +1554,40 @@ export function CashierPosView({
     }
   }
 
+  async function handleCompletePaidTakeaway(order: OrderDetail) {
+    if (!branchId || readOnly) return;
+    setSubmitting(true);
+    try {
+      const updated = await apiClient.dismissBaristaTakeaway(order.id, branchId);
+      pushToast(
+        t(
+          `تم تأكيد تسليم وإغلاق طلب التيك أواي #${updated.daily_order_number ?? updated.id}`,
+          `Completed takeaway #${updated.daily_order_number ?? updated.id}`,
+        ),
+        'good',
+      );
+      await loadOrdersAndInvoices();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر إغلاق طلب التيك أواي', 'Complete failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleQuickFreeTable(tableId: number) {
+    if (!branchId || readOnly) return;
+    setSubmitting(true);
+    try {
+      await apiClient.updateTableStatus(tableId, 'available', branchId);
+      pushToast(t('تم تحرير الطاولة وأصبحت متاحة الآن', 'Table released and marked available'), 'good');
+      await loadCatalog();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تحرير الطاولة', 'Release table failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleSendToKitchen() {
     if (!branchId || cart.length === 0) return;
     if (shiftRequiredAndMissing) {
@@ -1591,8 +1630,15 @@ export function CashierPosView({
     }
   }
 
-  async function handleSaveEditedOrder() {
+  async function handleSaveEditedOrder(mgrOverride?: { username: string; password: string }) {
     if (!branchId || !editingOrder || cart.length === 0) return;
+    if (editingOrder.status === 'completed' && userRole === 'cashier' && !mgrOverride) {
+      setMgrUsername('');
+      setMgrPassword('');
+      setMgrAuthAction('edit_completed_order');
+      setMgrAuthOpen(true);
+      return;
+    }
     setSubmitting(true);
     try {
       const updated = await apiClient.editPosOrder(editingOrder.id, {
@@ -1603,6 +1649,8 @@ export function CashierPosView({
         customer_phone: orderType !== 'dine_in' ? customerPhone.trim() : undefined,
         customer_address: orderType === 'delivery' ? customerAddress.trim() : undefined,
         driver_name: orderType === 'delivery' ? driverName.trim() : undefined,
+        manager_username: mgrOverride?.username,
+        manager_password: mgrOverride?.password,
         items: cart.map((entry) => ({
           product_id: entry.productId,
           variant_id: entry.variantId,
@@ -1631,6 +1679,9 @@ export function CashierPosView({
         ),
         'good',
       );
+      setMgrAuthOpen(false);
+      setMgrUsername('');
+      setMgrPassword('');
       resetCartState();
       await Promise.all([loadCatalog(), loadOrdersAndInvoices()]);
     } catch (err) {
@@ -1664,10 +1715,29 @@ export function CashierPosView({
     if (!cancelTarget || !branchId) return;
     setSubmitting(true);
     try {
-      await apiClient.cancelPosOrder(cancelTarget.id, branchId, t('إلغاء من الكاشير', 'Cancelled at POS'));
-      pushToast(t('تم إلغاء الطلب واسترجاع المخزون', 'Order cancelled and stock restored'), 'good');
+      const mgrAuth =
+        userRole === 'cashier' && cancelTarget.payment_status === 'paid'
+          ? {
+              manager_username: mgrUsername.trim(),
+              manager_password: mgrPassword,
+            }
+          : undefined;
+      await apiClient.cancelPosOrder(
+        cancelTarget.id,
+        branchId,
+        t('إلغاء من الكاشير', 'Cancelled at POS'),
+        mgrAuth,
+      );
+      pushToast(
+        cancelTarget.payment_status === 'paid'
+          ? t('تم إلغاء الطلب والفاتورة المرتبطة واسترجاع المخزون', 'Paid order & linked invoice cancelled, stock restored')
+          : t('تم إلغاء الطلب واسترجاع المخزون', 'Order cancelled and stock restored'),
+        'good',
+      );
       setCancelTarget(null);
-      await loadOrdersAndInvoices();
+      setMgrUsername('');
+      setMgrPassword('');
+      await Promise.all([loadOrdersAndInvoices(), loadCatalog()]);
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر إلغاء الطلب', 'Cancel failed'), 'bad');
     } finally {
@@ -1920,6 +1990,31 @@ export function CashierPosView({
           >
             {t('عرض', 'View')}
           </Button>
+          {!readOnly && row.status === 'completed' && row.order_id && Date.now() - Date.parse(row.created_at) <= 30 * 60_000 && (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="edit"
+              disabled={submitting}
+              onClick={async () => {
+                if (!branchId || !row.order_id) return;
+                setSubmitting(true);
+                try {
+                  const ord = await apiClient.getPosOrder(row.order_id, branchId);
+                  startEditingOrderInCart(ord);
+                } catch (err) {
+                  pushToast(
+                    err instanceof ApiError ? err.message : t('تعذر تحميل الطلب للتعديل', 'Failed to load order'),
+                    'bad',
+                  );
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+            >
+              {t('تعديل الطلب', 'Edit Order')}
+            </Button>
+          )}
           {!readOnly && row.status !== 'cancelled' && (
             <Button
               variant="danger"
@@ -2050,7 +2145,17 @@ export function CashierPosView({
                 <Button variant="primary" size="compact" icon="cash" onClick={() => openPayOrderDialog(row)}>
                   {row.order_type === 'delivery' ? t('استلام الحساب', 'Settle COD') : t('تحصيل', 'Pay')}
                 </Button>
-              ) : (
+              ) : row.order_type === 'takeaway' ? (
+                <Button
+                  variant="primary"
+                  size="compact"
+                  icon="check"
+                  disabled={submitting}
+                  onClick={() => void handleCompletePaidTakeaway(row)}
+                >
+                  {t('تأكيد التسليم وإغلاق', 'Complete Takeaway')}
+                </Button>
+              ) : row.order_type === 'delivery' ? (
                 <Button
                   variant="primary"
                   size="compact"
@@ -2060,8 +2165,17 @@ export function CashierPosView({
                 >
                   {t('تأكيد التسليم وإغلاق', 'Complete Delivery')}
                 </Button>
-              )}
-              <Button variant="danger" size="compact" icon="trash" onClick={() => setCancelTarget(row)}>
+              ) : null}
+              <Button
+                variant="danger"
+                size="compact"
+                icon="trash"
+                onClick={() => {
+                  setMgrUsername('');
+                  setMgrPassword('');
+                  setCancelTarget(row);
+                }}
+              >
                 {t('إلغاء', 'Cancel')}
               </Button>
             </>
@@ -2294,7 +2408,7 @@ export function CashierPosView({
                               {t('استلام من الباريستا', 'Pickup from Barista')}
                             </Button>
                           )}
-                          {ord.payment_status !== 'paid' && (
+                          {ord.payment_status !== 'paid' ? (
                             <Button
                               variant="primary"
                               size="compact"
@@ -2303,7 +2417,17 @@ export function CashierPosView({
                             >
                               {t('تحصيل الفاتورة', 'Pay Bill')}
                             </Button>
-                          )}
+                          ) : !readOnly && ord.order_type === 'takeaway' ? (
+                            <Button
+                              variant="primary"
+                              size="compact"
+                              icon="check"
+                              disabled={submitting}
+                              onClick={() => void handleCompletePaidTakeaway(ord)}
+                            >
+                              {t('تأكيد التسليم وإغلاق', 'Complete Takeaway')}
+                            </Button>
+                          ) : null}
                         </div>
                       </div>
                     );
@@ -2375,6 +2499,24 @@ export function CashierPosView({
                           </strong>
                           {!readOnly && (
                             <>
+                              <Button
+                                variant="secondary"
+                                size="compact"
+                                icon="edit"
+                                disabled={submitting}
+                                onClick={() => startEditingOrderInCart(ord)}
+                              >
+                                {t('تعديل', 'Edit')}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="compact"
+                                icon="printer"
+                                disabled={kitchenPrintBusy}
+                                onClick={() => void handlePrintKitchenOrder(ord.id)}
+                              >
+                                {t('بون المطبخ', 'Kitchen Slip')}
+                              </Button>
                               <input
                                 className="ids-input"
                                 list="injezly-drivers-list"
@@ -3240,7 +3382,9 @@ export function CashierPosView({
                   onClick={() => void handleOneScreenDirectCheckout()}
                 >
                   {totals.hasBaristaItems
-                    ? t('تحصيل وإرسال للباريستا', 'Collect & Send to Barista')
+                    ? catalog?.config.barista_workflow_mode === 'ticket_only'
+                      ? t('تحصيل وطباعة بون المطبخ', 'Collect & Print Slip')
+                      : t('تحصيل وإرسال للباريستا', 'Collect & Send to Barista')
                     : t('تحصيل فوري وإغلاق', 'Instant Pay & Close')}{' '}
                   · {moneyFmt(totals.finalTotal)}
                 </Button>
@@ -4144,12 +4288,34 @@ export function CashierPosView({
           </>
         }
       >
-        <p className="ids-muted">
-          {t(
-            'سيتم إلغاء الطلب وإرجاع كميات الأصناف المخصومة إلى مخزون الفرع وتحرير الطاولة المرتبطة.',
-            'This will cancel the order, restore deducted inventory back to branch stock, and free any occupied table.',
+        <div style={{ display: 'grid', gap: 10 }}>
+          <p className="ids-muted">
+            {cancelTarget?.payment_status === 'paid'
+              ? t(
+                  'تحذير: هذا الطلب مدفوع ومرتبط بفاتورة. سيتم إلغاء الطلب والفاتورة المرتبطة معاً واسترجاع المخزون وتحرير الطاولة.',
+                  'Warning: This order is paid. Cancelling it will also void its linked invoice, restore stock, and free the table.',
+                )
+              : t(
+                  'سيتم إلغاء الطلب وإرجاع كميات الأصناف المخصومة إلى مخزون الفرع وتحرير الطاولة المرتبطة.',
+                  'This will cancel the order, restore deducted inventory back to branch stock, and free any occupied table.',
+                )}
+          </p>
+          {cancelTarget?.payment_status === 'paid' && userRole === 'cashier' && (
+            <>
+              <Input
+                label={t('اسم مستخدم المدير للاعتماد', 'Manager Username')}
+                value={mgrUsername}
+                onChange={(e) => setMgrUsername(e.target.value)}
+              />
+              <Input
+                label={t('كلمة مرور المدير', 'Manager Password')}
+                type="password"
+                value={mgrPassword}
+                onChange={(e) => setMgrPassword(e.target.value)}
+              />
+            </>
           )}
-        </p>
+        </div>
       </Dialog>
 
       {/* Receipt Preview & Print Dialog */}
@@ -4498,28 +4664,49 @@ export function CashierPosView({
         )}
       </Dialog>
 
-      {/* Manager Authorization Dialog for Discount */}
+      {/* Manager Authorization Dialog for Discount / Completed Order Edit */}
       <Dialog
         open={mgrAuthOpen}
-        onClose={() => !mgrAuthBusy && setMgrAuthOpen(false)}
-        title={t('تفويض مدير الفرع / المالك للخصم', 'Manager Authorization for Discount')}
+        onClose={() => !(mgrAuthBusy || submitting) && setMgrAuthOpen(false)}
+        title={
+          mgrAuthAction === 'edit_completed_order'
+            ? t('اعتماد مدير الفرع / المالك لتعديل طلب مكتمل', 'Manager Authorization to Edit Completed Order')
+            : t('تفويض مدير الفرع / المالك للخصم', 'Manager Authorization for Discount')
+        }
         footer={
           <>
-            <Button variant="secondary" disabled={mgrAuthBusy} onClick={() => setMgrAuthOpen(false)}>
+            <Button variant="secondary" disabled={mgrAuthBusy || submitting} onClick={() => setMgrAuthOpen(false)}>
               {t('إلغاء', 'Cancel')}
             </Button>
-            <Button variant="primary" loading={mgrAuthBusy} onClick={() => void submitManagerAuth()}>
-              {t('اعتماد الخصم', 'Authorize Discount')}
+            <Button
+              variant="primary"
+              loading={mgrAuthAction === 'edit_completed_order' ? submitting : mgrAuthBusy}
+              onClick={() => {
+                if (mgrAuthAction === 'edit_completed_order') {
+                  void handleSaveEditedOrder({ username: mgrUsername.trim(), password: mgrPassword });
+                } else {
+                  void submitManagerAuth();
+                }
+              }}
+            >
+              {mgrAuthAction === 'edit_completed_order'
+                ? t('اعتماد وحفظ التعديلات', 'Authorize & Save Changes')
+                : t('اعتماد الخصم', 'Authorize Discount')}
             </Button>
           </>
         }
       >
         <div style={{ display: 'grid', gap: 10 }}>
           <Alert tone="warn">
-            {t(
-              'إدخال خصم من الكاشير يتطلب اسم مستخدم وكلمة مرور مدير الفرع أو المالك.',
-              'Applying a discount requires Manager or Owner credentials.',
-            )}
+            {mgrAuthAction === 'edit_completed_order'
+              ? t(
+                  'تعديل طلب مكتمل ومدفوع (خلال 30 دقيقة) يتطلب اسم مستخدم وكلمة مرور مدير الفرع أو المالك.',
+                  'Editing a completed order (within 30 minutes) requires Manager or Owner credentials.',
+                )
+              : t(
+                  'إدخال خصم من الكاشير يتطلب اسم مستخدم وكلمة مرور مدير الفرع أو المالك.',
+                  'Applying a discount requires Manager or Owner credentials.',
+                )}
           </Alert>
           <Input
             label={t('اسم مستخدم المدير', 'Manager Username')}
@@ -5003,14 +5190,25 @@ export function CashierPosView({
             <div className="pos-table-picker-grid">
               {filteredPickerTables.map((tb) => {
                 const isSelected = tb.id === selectedTableId;
+                const hasActiveOrder = orders.some(
+                  (o) => o.table_id === tb.id && o.status !== 'completed' && o.status !== 'cancelled',
+                );
                 return (
-                  <button
+                  <div
                     key={tb.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     className={`pos-table-picker-card ${isSelected ? 'is-selected' : ''}`}
                     onClick={() => {
                       setSelectedTableId(tb.id);
                       setTablePickerOpen(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedTableId(tb.id);
+                        setTablePickerOpen(false);
+                      }
                     }}
                   >
                     <div
@@ -5044,7 +5242,24 @@ export function CashierPosView({
                       <span className="ids-num">{tb.capacity}</span> {t('مقاعد', 'seats')}
                       {tb.location ? ` · ${tb.location}` : ''}
                     </div>
-                  </button>
+                    {!readOnly && tb.status === 'occupied' && !hasActiveOrder && (
+                      <div style={{ marginTop: 6 }}>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="compact"
+                          icon="check"
+                          disabled={submitting}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleQuickFreeTable(tb.id);
+                          }}
+                        >
+                          {t('تحرير الطاولة', 'Free Table')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

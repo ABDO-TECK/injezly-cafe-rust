@@ -67,6 +67,14 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
         .execute(&pool)
         .await
         .expect("reset clock");
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value)
+         VALUES ('barista_workflow_mode', 'screen_and_ticket')
+         ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+    )
+    .execute(&pool)
+    .await
+    .expect("enable KDS screen mode for stage4");
 
     let waiter_hash = hash_password("waiterPass#4").unwrap();
     sqlx::query(
@@ -109,7 +117,7 @@ async fn stage4_waiter_floor_reservations_requests_kds_and_realtime_hub() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.26",
+        "0.2.0-beta.28",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

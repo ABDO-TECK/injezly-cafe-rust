@@ -115,6 +115,14 @@ async fn stage22_reservations_kds_diff_takeaway_backup_diagnostics() {
         .execute(&pool)
         .await
         .expect("reset clock");
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value)
+         VALUES ('barista_workflow_mode', 'screen_and_ticket')
+         ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+    )
+    .execute(&pool)
+    .await
+    .expect("enable KDS screen mode for stage22");
 
     let admin_hash = hash_password("admin123").expect("hash admin password");
     let seed = seed_defaults(&pool, &admin_hash)

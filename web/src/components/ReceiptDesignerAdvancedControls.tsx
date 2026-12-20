@@ -98,6 +98,14 @@ export function normalizePrintTemplate(
         ...(raw.tables?.column_widths ?? {}),
       },
     },
+    show_footer_branch_address: raw.show_footer_branch_address ?? fallback.show_footer_branch_address ?? true,
+    show_footer_branch_phone: raw.show_footer_branch_phone ?? fallback.show_footer_branch_phone ?? true,
+    show_footer_message: raw.show_footer_message ?? fallback.show_footer_message ?? true,
+    custom_branch_address: raw.custom_branch_address ?? fallback.custom_branch_address ?? '',
+    custom_branch_phone: raw.custom_branch_phone ?? fallback.custom_branch_phone ?? '',
+    qr_label: raw.qr_label ?? fallback.qr_label ?? 'امسح الـ QR Code',
+    show_kitchen_footer_note: raw.show_kitchen_footer_note ?? fallback.show_kitchen_footer_note ?? false,
+    kitchen_footer_note: raw.kitchen_footer_note ?? fallback.kitchen_footer_note ?? '',
   };
 }
 

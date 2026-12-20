@@ -188,6 +188,7 @@ pub struct EditOrderInput {
     pub customer_address: Option<String>,
     pub driver_name: Option<String>,
     pub items: Vec<OrderItemInput>,
+    pub allow_completed_edit: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -651,9 +652,7 @@ async fn load_pos_config_for_branch_conn(
                 }
             }
             "receipt_footer" => {
-                if let Some(v) = val.filter(|s| !s.trim().is_empty()) {
-                    receipt_footer = v;
-                }
+                receipt_footer = val.unwrap_or_default();
             }
             "cafe_logo" => {
                 cafe_logo = val.unwrap_or_default();
@@ -2157,7 +2156,8 @@ pub async fn create_pos_order(
     )
     .await?;
     let order_requires_barista = lines.iter().any(|l| l.requires_barista);
-    let dismissed_now = if order_requires_barista {
+    let screen_active = config.barista_workflow_mode != "ticket_only";
+    let dismissed_now = if order_requires_barista && screen_active {
         None
     } else {
         Some(Utc::now())
@@ -2346,6 +2346,8 @@ struct EditOrderLockedRow {
     customer_phone: Option<String>,
     customer_address: Option<String>,
     driver_name: Option<String>,
+    completed_at: Option<DateTime<Utc>>,
+    updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, FromRow)]
@@ -2373,14 +2375,15 @@ type OrderLineSig = (i64, Option<i64>, String, Vec<i64>);
 pub async fn edit_existing_order(
     pool: &PgPool,
     input: EditOrderInput,
-) -> Result<(OrderDetail, Option<i64>), PosRepoError> {
+) -> Result<(OrderDetail, Option<i64>, bool), PosRepoError> {
     let mut tx = pool.begin().await?;
 
     let locked = sqlx::query_as::<_, EditOrderLockedRow>(
         "SELECT id, table_id, status, COALESCE(payment_status, 'unpaid') AS payment_status,
                 order_type, barista_dismissed_at,
                 COALESCE(needs_kitchen_attention, FALSE) AS needs_kitchen_attention,
-                customer_name, customer_phone, customer_address, driver_name
+                customer_name, customer_phone, customer_address, driver_name,
+                completed_at, updated_at
          FROM orders
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
@@ -2391,15 +2394,28 @@ pub async fn edit_existing_order(
     .await?
     .ok_or_else(|| PosRepoError::NotFound("الطلب غير موجود في هذا الفرع".to_string()))?;
 
-    if locked.status == OrderStatus::Completed.as_str()
-        || locked.status == OrderStatus::Cancelled.as_str()
-    {
+    if locked.status == OrderStatus::Cancelled.as_str() {
         return Err(PosRepoError::InvalidTransition(
-            "لا يمكن تعديل طلب مكتمل أو ملغي".to_string(),
+            "لا يمكن تعديل طلب ملغي".to_string(),
         ));
     }
 
+    if locked.status == OrderStatus::Completed.as_str() {
+        if !input.allow_completed_edit {
+            return Err(PosRepoError::Forbidden(
+                "تعديل الطلب المكتمل يتطلب اعتماد مدير الفرع أو المالك".to_string(),
+            ));
+        }
+        let ref_ts = locked.completed_at.unwrap_or(locked.updated_at);
+        if (Utc::now() - ref_ts).num_minutes() > 30 {
+            return Err(PosRepoError::Conflict(
+                "انتهت مهلة تعديل الطلب المكتمل (الحد الأقصى 30 دقيقة بعد الإغلاق)".to_string(),
+            ));
+        }
+    }
+
     let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
+    let screen_active = config.barista_workflow_mode != "ticket_only";
     let (resolved, subtotal) =
         resolve_order_items_conn(&mut tx, input.branch_id, &input.items).await?;
 
@@ -2618,16 +2634,19 @@ pub async fn edit_existing_order(
     }
 
     let edited_requires_barista = resolved.iter().any(|l| l.requires_barista);
+    let was_completed = locked.status == OrderStatus::Completed.as_str();
+    let reopen_completed_for_kds =
+        was_completed && screen_active && has_new_barista_work && locked.order_type == "takeaway";
     let next_needs_attention = if !edited_requires_barista {
         false
-    } else if had_prepared_items && has_new_barista_work {
+    } else if (had_prepared_items || was_completed || !screen_active) && has_new_barista_work {
         true
     } else {
         locked.needs_kitchen_attention
     };
-    let edited_dismissed_now = if !edited_requires_barista {
+    let edited_dismissed_now = if !edited_requires_barista || !screen_active {
         Some(Utc::now())
-    } else if has_new_barista_work {
+    } else if has_new_barista_work && (!was_completed || reopen_completed_for_kds) {
         None
     } else {
         locked.barista_dismissed_at
@@ -2654,12 +2673,20 @@ pub async fn edit_existing_order(
     let next_customer_phone = resolve_opt_str(input.customer_phone, locked.customer_phone);
     let next_customer_address = resolve_opt_str(input.customer_address, locked.customer_address);
     let next_driver_name = resolve_opt_str(input.driver_name, locked.driver_name);
-    let next_order_status =
-        if has_new_barista_work && matches!(locked.status.as_str(), "ready" | "delivered") {
-            OrderStatus::Pending.as_str().to_string()
-        } else {
-            locked.status.clone()
-        };
+    let next_order_status = if reopen_completed_for_kds
+        || (screen_active
+            && has_new_barista_work
+            && matches!(locked.status.as_str(), "ready" | "delivered"))
+    {
+        OrderStatus::Pending.as_str().to_string()
+    } else {
+        locked.status.clone()
+    };
+    let next_completed_at = if reopen_completed_for_kds {
+        None
+    } else {
+        locked.completed_at
+    };
 
     sqlx::query(
         "UPDATE orders
@@ -2674,6 +2701,7 @@ pub async fn edit_existing_order(
              customer_phone = $9,
              customer_address = $10,
              driver_name = $11,
+             completed_at = $13,
              updated_at = NOW()
          WHERE id = $4",
     )
@@ -2689,6 +2717,7 @@ pub async fn edit_existing_order(
     .bind(next_customer_address.as_deref())
     .bind(next_driver_name.as_deref())
     .bind(next_needs_attention)
+    .bind(next_completed_at)
     .execute(&mut *tx)
     .await?;
 
@@ -2786,9 +2815,10 @@ pub async fn edit_existing_order(
     .execute(&mut *tx)
     .await?;
 
+    let should_print_kitchen = edited_requires_barista && (has_new_barista_work || !screen_active);
     let detail = load_order_detail_conn(&mut tx, locked.id).await?;
     tx.commit().await?;
-    Ok((detail, prev_table_to_notify))
+    Ok((detail, prev_table_to_notify, should_print_kitchen))
 }
 
 pub async fn remove_item_from_order(
@@ -2944,14 +2974,18 @@ pub async fn update_order_item(
     };
 
     let diff = (target_qty - old_qty).round_dp(3);
+    let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
+    let mut item_requires_barista = false;
     if diff != Decimal::ZERO {
-        let config = load_pos_config_for_branch_conn(&mut tx, Some(input.branch_id)).await?;
         if let Some(vid) = variant_opt {
-            let prod_name: String = sqlx::query_scalar("SELECT name FROM products WHERE id = $1")
-                .bind(product_id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .unwrap_or_else(|| "الصنف".to_string());
+            let (prod_name, req_bar): (String, bool) = sqlx::query_as(
+                "SELECT name, COALESCE(requires_barista, TRUE) FROM products WHERE id = $1",
+            )
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or_else(|| ("الصنف".to_string(), true));
+            item_requires_barista = req_bar;
             apply_variant_stock_delta_conn(
                 &mut tx,
                 input.branch_id,
@@ -2963,6 +2997,14 @@ pub async fn update_order_item(
                 &config,
             )
             .await?;
+        } else {
+            item_requires_barista = sqlx::query_scalar::<_, bool>(
+                "SELECT COALESCE(requires_barista, TRUE) FROM products WHERE id = $1",
+            )
+            .bind(product_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or(true);
         }
         apply_saved_item_modifiers_stock_conn(
             &mut tx,
@@ -2994,13 +3036,21 @@ pub async fn update_order_item(
     .execute(&mut *tx)
     .await?;
 
+    let screen_active = config.barista_workflow_mode != "ticket_only";
+    let flag_attention = diff > Decimal::ZERO && item_requires_barista;
+    let clear_dismissed = flag_attention && screen_active;
+
     sqlx::query(
         "UPDATE orders
          SET amount = COALESCE((SELECT SUM(price * quantity) FROM order_items WHERE order_id = $1), 0),
+             needs_kitchen_attention = CASE WHEN $2 THEN TRUE ELSE needs_kitchen_attention END,
+             barista_dismissed_at = CASE WHEN $3 THEN NULL ELSE barista_dismissed_at END,
              updated_at = NOW()
          WHERE id = $1",
     )
     .bind(locked.id)
+    .bind(flag_attention)
+    .bind(clear_dismissed)
     .execute(&mut *tx)
     .await?;
 
@@ -3165,12 +3215,13 @@ pub async fn cancel_invoice(
     pool: &PgPool,
     branch_id: i64,
     invoice_id: i64,
+    user_id: i64,
     reason: Option<&str>,
-) -> Result<InvoiceReceipt, PosRepoError> {
+) -> Result<(InvoiceReceipt, Option<i64>, Option<i64>), PosRepoError> {
     let mut tx = pool.begin().await?;
 
-    let status: Option<String> = sqlx::query_scalar(
-        "SELECT status FROM invoices
+    let inv_row: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT status, order_id FROM invoices
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
          FOR UPDATE",
     )
@@ -3179,7 +3230,7 @@ pub async fn cancel_invoice(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(curr_status) = status else {
+    let Some((curr_status, linked_order_id)) = inv_row else {
         return Err(PosRepoError::NotFound(
             "الفاتورة غير موجودة في هذا الفرع".to_string(),
         ));
@@ -3212,9 +3263,95 @@ pub async fn cancel_invoice(
     .execute(&mut *tx)
     .await?;
 
+    let mut cancelled_order_id: Option<i64> = None;
+    let mut released_table_id: Option<i64> = None;
+
+    if let Some(oid) = linked_order_id {
+        let ord_row: Option<(i64, Option<i64>, String)> = sqlx::query_as(
+            "SELECT id, table_id, status FROM orders
+             WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+             FOR UPDATE",
+        )
+        .bind(oid)
+        .bind(branch_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((locked_oid, table_id_opt, ord_status)) = ord_row {
+            if ord_status != OrderStatus::Cancelled.as_str() {
+                let order_items: Vec<(i64, Option<i64>, Decimal)> = sqlx::query_as(
+                    "SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1",
+                )
+                .bind(locked_oid)
+                .fetch_all(&mut *tx)
+                .await?;
+
+                let config = load_pos_config_for_branch_conn(&mut tx, Some(branch_id)).await?;
+                for (oi_id, variant_opt, qty) in order_items {
+                    if let Some(vid) = variant_opt {
+                        apply_variant_stock_delta_conn(
+                            &mut tx,
+                            branch_id,
+                            user_id,
+                            vid,
+                            -qty,
+                            "صنف",
+                            &format!("استرجاع مخزون لإلغاء الفاتورة #{invoice_id}"),
+                            &config,
+                        )
+                        .await?;
+                    }
+                    apply_saved_item_modifiers_stock_conn(
+                        &mut tx,
+                        branch_id,
+                        user_id,
+                        oi_id,
+                        -qty,
+                        &format!("استرجاع مخزون إضافات لإلغاء الفاتورة #{invoice_id}"),
+                        &config,
+                    )
+                    .await?;
+                }
+
+                sqlx::query(
+                    "UPDATE orders
+                     SET status = 'cancelled',
+                         barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
+                         needs_kitchen_attention = FALSE,
+                         updated_at = NOW()
+                     WHERE id = $1",
+                )
+                .bind(locked_oid)
+                .execute(&mut *tx)
+                .await?;
+
+                sqlx::query("UPDATE order_items SET status = 'cancelled' WHERE order_id = $1")
+                    .bind(locked_oid)
+                    .execute(&mut *tx)
+                    .await?;
+
+                sqlx::query(
+                    "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
+                     VALUES ($1, $2, $3, 'cancelled', 'إلغاء الطلب تلقائياً مع إلغاء الفاتورة')",
+                )
+                .bind(locked_oid)
+                .bind(user_id)
+                .bind(&ord_status)
+                .execute(&mut *tx)
+                .await?;
+
+                if let Some(tid) = table_id_opt {
+                    refresh_table_status_if_free(&mut tx, tid, locked_oid).await?;
+                    released_table_id = Some(tid);
+                }
+                cancelled_order_id = Some(locked_oid);
+            }
+        }
+    }
+
     let receipt = load_invoice_receipt_conn(&mut tx, branch_id, invoice_id).await?;
     tx.commit().await?;
-    Ok(receipt)
+    Ok((receipt, cancelled_order_id, released_table_id))
 }
 
 pub async fn search_delivery_customers(
@@ -3304,17 +3441,28 @@ pub async fn direct_checkout(
     )
     .await?;
     let order_requires_barista = lines.iter().any(|l| l.requires_barista);
-    let keeps_barista_queue = order_requires_barista
-        && matches!(input.order_type, OrderType::Takeaway | OrderType::Delivery);
-    let initial_status = if keeps_barista_queue {
-        OrderStatus::Pending.as_str()
-    } else {
-        OrderStatus::Completed.as_str()
-    };
-    let closed_now = if keeps_barista_queue {
-        None
-    } else {
-        Some(Utc::now())
+    let screen_active = config.barista_workflow_mode != "ticket_only";
+    let (initial_status, dismissed_now, closed_now) = match input.order_type {
+        OrderType::Takeaway => {
+            if screen_active && order_requires_barista {
+                (OrderStatus::Pending.as_str(), None, None)
+            } else {
+                let now = Utc::now();
+                (OrderStatus::Completed.as_str(), Some(now), Some(now))
+            }
+        }
+        OrderType::Delivery => {
+            let dismissed = if screen_active && order_requires_barista {
+                None
+            } else {
+                Some(Utc::now())
+            };
+            (OrderStatus::Pending.as_str(), dismissed, None)
+        }
+        OrderType::DineIn => {
+            let now = Utc::now();
+            (OrderStatus::Completed.as_str(), Some(now), Some(now))
+        }
     };
     let clean_driver = input
         .driver_name
@@ -3326,7 +3474,7 @@ pub async fn direct_checkout(
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
          (daily_order_number, order_date, table_id, waiter_id, cashier_id, branch_id, status, payment_status, requires_barista, barista_dismissed_at, amount, notes, order_type, customer_name, customer_phone, customer_address, driver_name, shift_id, completed_at)
-         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, $5, 'paid', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $7)
+         VALUES ($1, CURRENT_DATE, $2, $3, $3, $4, $5, 'paid', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          RETURNING id",
     )
     .bind(daily_num)
@@ -3335,7 +3483,7 @@ pub async fn direct_checkout(
     .bind(input.branch_id)
     .bind(initial_status)
     .bind(order_requires_barista)
-    .bind(closed_now)
+    .bind(dismissed_now)
     .bind(calc.subtotal)
     .bind(input.notes.as_deref())
     .bind(input.order_type.as_str())
@@ -3344,6 +3492,7 @@ pub async fn direct_checkout(
     .bind(input.customer_address.as_deref())
     .bind(clean_driver.as_deref())
     .bind(active_shift_id)
+    .bind(closed_now)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -3409,10 +3558,11 @@ pub async fn direct_checkout(
 
     sqlx::query(
         "INSERT INTO order_status_logs (order_id, user_id, old_status, new_status, notes)
-         VALUES ($1, $2, NULL, 'completed', 'دفع فوري من نقطة البيع')",
+         VALUES ($1, $2, NULL, $3, 'دفع فوري من نقطة البيع')",
     )
     .bind(order_id)
     .bind(input.cashier_id)
+    .bind(initial_status)
     .execute(&mut *tx)
     .await?;
 
@@ -3690,11 +3840,21 @@ pub async fn dispatch_delivery_order(
              driver_name = COALESCE($1, driver_name),
              cashier_id = $2,
              barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
+             needs_kitchen_attention = FALSE,
              updated_at = NOW()
          WHERE id = $3",
     )
     .bind(clean_driver.as_deref())
     .bind(cashier_id)
+    .bind(oid)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE order_items
+         SET status = 'ready'
+         WHERE order_id = $1 AND status IN ('pending', 'preparing')",
+    )
     .bind(oid)
     .execute(&mut *tx)
     .await?;
@@ -3805,7 +3965,8 @@ pub async fn cancel_order(
     order_id: i64,
     user_id: i64,
     reason: Option<&str>,
-) -> Result<OrderDetail, PosRepoError> {
+    allow_paid_cancel: bool,
+) -> Result<(OrderDetail, bool), PosRepoError> {
     let mut tx = pool.begin().await?;
 
     let order = sqlx::query_as::<_, LockedOrderRow>(
@@ -3828,6 +3989,36 @@ pub async fn cancel_order(
             "لا يمكن إلغاء طلب في حالة '{}'",
             order.status
         )));
+    }
+
+    let mut cancelled_invoice = false;
+    if order.payment_status == "paid" {
+        if !allow_paid_cancel {
+            return Err(PosRepoError::Forbidden(
+                "إلغاء طلب مدفوع يتطلب اعتماد مدير الفرع أو المالك".to_string(),
+            ));
+        }
+        let inv_note = reason
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|r| format!("[إلغاء طلب مدفوع: {r}]"))
+            .unwrap_or_else(|| "[إلغاء طلب مدفوع]".to_string());
+        let inv_res = sqlx::query(
+            "UPDATE invoices
+             SET status = 'cancelled',
+                 notes = CASE
+                     WHEN notes IS NULL OR BTRIM(notes) = '' THEN $1
+                     ELSE notes || E'\n' || $1
+                 END,
+                 updated_at = NOW()
+             WHERE order_id = $2 AND branch_id = $3 AND status <> 'cancelled' AND deleted_at IS NULL",
+        )
+        .bind(&inv_note)
+        .bind(order.id)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
+        cancelled_invoice = inv_res.rows_affected() > 0;
     }
 
     let order_items: Vec<(i64, Option<i64>, Decimal)> = sqlx::query_as(
@@ -3864,10 +4055,17 @@ pub async fn cancel_order(
         .await?;
     }
 
-    sqlx::query("UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1")
-        .bind(order.id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE orders
+         SET status = 'cancelled',
+             barista_dismissed_at = COALESCE(barista_dismissed_at, NOW()),
+             needs_kitchen_attention = FALSE,
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(order.id)
+    .execute(&mut *tx)
+    .await?;
 
     sqlx::query("UPDATE order_items SET status = 'cancelled' WHERE order_id = $1")
         .bind(order.id)
@@ -3891,7 +4089,7 @@ pub async fn cancel_order(
 
     let detail = load_order_detail_conn(&mut tx, order.id).await?;
     tx.commit().await?;
-    Ok(detail)
+    Ok((detail, cancelled_invoice))
 }
 
 pub async fn list_branch_orders(

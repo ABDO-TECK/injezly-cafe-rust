@@ -178,7 +178,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
       setTables(tbls);
       setReservations(resList);
       setRequests(reqList);
-      setBranchOrders(ordList);
+      setBranchOrders(ordList.filter((o) => o.order_type === 'dine_in'));
       setCashiers(cashierList);
       setCatalog(cat);
       setCurrencySymbol(cat.config.currency_symbol);
@@ -238,6 +238,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
     return tables.filter((tb) => tb.location === areaFilter);
   }, [tables, areaFilter]);
 
+  const isTicketOnly = catalog?.config.barista_workflow_mode === 'ticket_only';
   const canApproveRequests = userRole === 'owner' || userRole === 'branch_manager';
   const canCreateTableRequest =
     !isReadOnly && (userRole !== 'waiter' || catalog?.config.allow_waiter_table_requests !== false);
@@ -728,28 +729,45 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
               {t('تعديل الطلب', 'Edit')}
             </Button>
           )}
-          {!isReadOnly && (r.status === 'pending' || r.status === 'preparing') && (
-            <Button
-              variant="primary"
-              size="compact"
-              icon="check"
-              disabled={busy}
-              onClick={() => void handleMarkReady(r.id)}
-            >
-              {t('استلام من الباريستا', 'Pickup')}
-            </Button>
-          )}
-          {!isReadOnly && r.status === 'ready' && (
-            <Button
-              variant="primary"
-              size="compact"
-              icon="send"
-              disabled={busy}
-              onClick={() => openDeliverDialog(r)}
-            >
-              {t('تم التسليم للعميل · للكاشير', 'Delivered · To Cashier')}
-            </Button>
-          )}
+          {!isReadOnly &&
+            (isTicketOnly
+              ? (r.status === 'pending' || r.status === 'preparing' || r.status === 'ready') && (
+                  <Button
+                    variant="primary"
+                    size="compact"
+                    icon="send"
+                    disabled={busy}
+                    onClick={() => openDeliverDialog(r)}
+                  >
+                    {t('تم التسليم · للكاشير', 'Delivered · To Cashier')}
+                  </Button>
+                )
+              : (
+                <>
+                  {(r.status === 'pending' || r.status === 'preparing') && (
+                    <Button
+                      variant="primary"
+                      size="compact"
+                      icon="check"
+                      disabled={busy}
+                      onClick={() => void handleMarkReady(r.id)}
+                    >
+                      {t('استلام من الباريستا', 'Pickup')}
+                    </Button>
+                  )}
+                  {r.status === 'ready' && (
+                    <Button
+                      variant="primary"
+                      size="compact"
+                      icon="send"
+                      disabled={busy}
+                      onClick={() => openDeliverDialog(r)}
+                    >
+                      {t('تم التسليم للعميل · للكاشير', 'Delivered · To Cashier')}
+                    </Button>
+                  )}
+                </>
+              ))}
           {!isReadOnly && r.status === 'cancelled' && (
             <Button
               variant="secondary"
@@ -1223,29 +1241,48 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
                           </Button>
                         )}
 
-                        {!isReadOnly && (tb.active_order_status === 'pending' || tb.active_order_status === 'preparing') && (
-                          <Button
-                            variant="primary"
-                            size="compact"
-                            icon="check"
-                            disabled={busy}
-                            onClick={() => void handleMarkReady(tb.active_order_id!)}
-                          >
-                            {t('استلام من الباريستا', 'Pickup')}
-                          </Button>
-                        )}
+                        {!isReadOnly &&
+                          (isTicketOnly
+                            ? (tb.active_order_status === 'pending' ||
+                                tb.active_order_status === 'preparing' ||
+                                tb.active_order_status === 'ready') && (
+                                <Button
+                                  variant="primary"
+                                  size="compact"
+                                  icon="send"
+                                  disabled={busy}
+                                  onClick={() => void openDeliverById(tb.active_order_id!, activeOrder)}
+                                >
+                                  {t('تم التسليم · للكاشير', 'Delivered · To Cashier')}
+                                </Button>
+                              )
+                            : (
+                              <>
+                                {(tb.active_order_status === 'pending' || tb.active_order_status === 'preparing') && (
+                                  <Button
+                                    variant="primary"
+                                    size="compact"
+                                    icon="check"
+                                    disabled={busy}
+                                    onClick={() => void handleMarkReady(tb.active_order_id!)}
+                                  >
+                                    {t('استلام من الباريستا', 'Pickup')}
+                                  </Button>
+                                )}
 
-                        {!isReadOnly && tb.active_order_status === 'ready' && (
-                          <Button
-                            variant="primary"
-                            size="compact"
-                            icon="send"
-                            disabled={busy}
-                            onClick={() => void openDeliverById(tb.active_order_id!, activeOrder)}
-                          >
-                            {t('تم التسليم · للكاشير', 'Deliver · Cashier')}
-                          </Button>
-                        )}
+                                {tb.active_order_status === 'ready' && (
+                                  <Button
+                                    variant="primary"
+                                    size="compact"
+                                    icon="send"
+                                    disabled={busy}
+                                    onClick={() => void openDeliverById(tb.active_order_id!, activeOrder)}
+                                  >
+                                    {t('تم التسليم · للكاشير', 'Deliver · Cashier')}
+                                  </Button>
+                                )}
+                              </>
+                            ))}
 
                         {!isReadOnly && tb.active_order_status === 'delivered' && (
                           <Button
@@ -1449,26 +1486,44 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
                   {t('تعديل الطلب', 'Edit Order')}
                 </Button>
               )}
-              {!isReadOnly && (inspectedOrder.status === 'pending' || inspectedOrder.status === 'preparing') && (
-                <Button
-                  variant="primary"
-                  icon="check"
-                  disabled={busy}
-                  onClick={() => void handleMarkReady(inspectedOrder.id)}
-                >
-                  {t('استلام من الباريستا', 'Pickup from Barista')}
-                </Button>
-              )}
-              {!isReadOnly && inspectedOrder.status === 'ready' && (
-                <Button
-                  variant="primary"
-                  icon="send"
-                  disabled={busy}
-                  onClick={() => openDeliverDialog(inspectedOrder)}
-                >
-                  {t('تم التسليم للعميل · للكاشير', 'Delivered · Send to Cashier')}
-                </Button>
-              )}
+              {!isReadOnly &&
+                (isTicketOnly
+                  ? (inspectedOrder.status === 'pending' ||
+                      inspectedOrder.status === 'preparing' ||
+                      inspectedOrder.status === 'ready') && (
+                      <Button
+                        variant="primary"
+                        icon="send"
+                        disabled={busy}
+                        onClick={() => openDeliverDialog(inspectedOrder)}
+                      >
+                        {t('تم التسليم · للكاشير', 'Delivered · To Cashier')}
+                      </Button>
+                    )
+                  : (
+                    <>
+                      {(inspectedOrder.status === 'pending' || inspectedOrder.status === 'preparing') && (
+                        <Button
+                          variant="primary"
+                          icon="check"
+                          disabled={busy}
+                          onClick={() => void handleMarkReady(inspectedOrder.id)}
+                        >
+                          {t('استلام من الباريستا', 'Pickup from Barista')}
+                        </Button>
+                      )}
+                      {inspectedOrder.status === 'ready' && (
+                        <Button
+                          variant="primary"
+                          icon="send"
+                          disabled={busy}
+                          onClick={() => openDeliverDialog(inspectedOrder)}
+                        >
+                          {t('تم التسليم للعميل · للكاشير', 'Delivered · Send to Cashier')}
+                        </Button>
+                      )}
+                    </>
+                  ))}
               {!isReadOnly &&
                 (inspectedOrder.status === 'pending' ||
                   inspectedOrder.status === 'preparing' ||

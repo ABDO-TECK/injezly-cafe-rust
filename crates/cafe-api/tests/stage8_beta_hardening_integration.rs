@@ -78,6 +78,14 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
         .execute(&pool)
         .await
         .expect("reset clock");
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value)
+         VALUES ('barista_workflow_mode', 'screen_and_ticket')
+         ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+    )
+    .execute(&pool)
+    .await
+    .expect("enable KDS screen mode for stage8");
 
     let branch2_id: i64 =
         match sqlx::query_scalar::<_, i64>("SELECT id FROM branches WHERE name = $1 LIMIT 1")
@@ -139,7 +147,7 @@ async fn stage8_beta_cors_concurrency_precision_isolation_and_revocation() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.26",
+        "0.2.0-beta.28",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

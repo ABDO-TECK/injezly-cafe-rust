@@ -85,6 +85,14 @@ async fn stage16_modifiers_addons_validation_stock_kds_and_printing() {
     system_repo::activate_system(&pool, &expected_serial, &fp.processor_id, &fp.hdd_id)
         .await
         .expect("activate system");
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value)
+         VALUES ('barista_workflow_mode', 'screen_and_ticket')
+         ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+    )
+    .execute(&pool)
+    .await
+    .expect("enable KDS screen mode for stage16");
 
     let mgr_hash = hash_password("mgrPass#16").unwrap();
     let cash_hash = hash_password("cashPass#16").unwrap();

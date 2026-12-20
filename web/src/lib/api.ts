@@ -1322,6 +1322,14 @@ export interface PrintTemplateSettings {
   custom_fonts: ReceiptCustomFont[];
   typography: ReceiptTypographyConfig;
   tables: ReceiptTablesConfig;
+  show_footer_branch_address?: boolean;
+  show_footer_branch_phone?: boolean;
+  show_footer_message?: boolean;
+  custom_branch_address?: string;
+  custom_branch_phone?: string;
+  qr_label?: string;
+  show_kitchen_footer_note?: boolean;
+  kitchen_footer_note?: string;
 }
 
 export interface CashierPrintSettingsPayload {
@@ -1453,6 +1461,13 @@ export interface RestoreBackupSummary {
   tables_restored: number;
   rows_restored: number;
   safety_backup_filename: string | null;
+}
+
+export interface ResetDatabaseSummary {
+  safety_backup_filename: string;
+  tables_cleared: number;
+  seeded_sample_menu: boolean;
+  main_branch_id: number;
 }
 
 export class ApiError extends Error {
@@ -1957,6 +1972,8 @@ export const apiClient = {
       customer_address?: string;
       driver_name?: string;
       items: OrderItemRequest[];
+      manager_username?: string;
+      manager_password?: string;
     },
   ) =>
     apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/edit`, {
@@ -2000,10 +2017,20 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  cancelPosOrder: (orderId: number, branchId?: number | null, reason?: string) =>
+  cancelPosOrder: (
+    orderId: number,
+    branchId?: number | null,
+    reason?: string,
+    managerAuth?: { manager_username?: string; manager_password?: string },
+  ) =>
     apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/cancel`, {
       method: 'POST',
-      body: JSON.stringify({ branch_id: branchId ?? null, reason }),
+      body: JSON.stringify({
+        branch_id: branchId ?? null,
+        reason,
+        manager_username: managerAuth?.manager_username,
+        manager_password: managerAuth?.manager_password,
+      }),
     }),
   restorePosOrder: (orderId: number, branchId?: number | null) =>
     apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/restore`, {
@@ -3093,6 +3120,15 @@ export const apiClient = {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: file,
+    }),
+  resetOwnerDatabase: (payload: {
+    password: string;
+    confirmation_text: string;
+    seed_sample_menu: boolean;
+  }) =>
+    apiFetch<ResetDatabaseSummary>('/api/v1/owner/database/reset', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   deleteOwnerBackup: (backupId: number) =>
     apiFetch<{ success: boolean; id: number }>(`/api/v1/owner/backups/${backupId}/delete`, {

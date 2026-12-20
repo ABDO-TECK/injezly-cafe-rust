@@ -577,6 +577,32 @@ html, body {{
     padding: 1.2mm 0 !important;
     background: #ffffff !important;
     letter-spacing: 0.2px !important;
+}}
+.modified-banner {{
+    margin: 1mm 0 !important;
+    padding: 1mm 1.5mm !important;
+    border: {border_rule} !important;
+    text-align: center !important;
+    font-weight: 800 !important;
+    font-size: {info_px} !important;
+    color: #000000 !important;
+}}
+.kds-new-badge {{
+    font-weight: 800 !important;
+    font-size: {brand_px} !important;
+    margin-inline-start: 1mm !important;
+}}
+.kds-done-badge {{
+    font-weight: 400 !important;
+    font-size: {brand_px} !important;
+    margin-inline-start: 1mm !important;
+}}
+tr.kds-row-done td {{
+    text-decoration: line-through !important;
+    opacity: 0.72 !important;
+}}
+tr.kds-row-new td {{
+    font-weight: 800 !important;
 }}"#
     )
 }
@@ -605,6 +631,20 @@ pub fn build_receipt_html_with_layout(
     let mut body = String::with_capacity(4096);
     body.push_str("<div class=\"invoice-container\">\n");
     body.push_str("  <div class=\"invoice-header\">\n");
+
+    let effective_address = if !tmpl.custom_branch_address.trim().is_empty() {
+        tmpl.custom_branch_address.trim()
+    } else {
+        doc.branch_address.trim()
+    };
+    let effective_phone = if !tmpl.custom_branch_phone.trim().is_empty() {
+        Some(tmpl.custom_branch_phone.trim())
+    } else {
+        doc.branch_phone
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+    };
 
     let mut phone_in_header = false;
     let mut address_in_header = false;
@@ -650,7 +690,7 @@ pub fn build_receipt_html_with_layout(
                 );
             }
             "branch_phone" => {
-                if let Some(phone) = doc.branch_phone.as_deref().filter(|p| !p.trim().is_empty()) {
+                if let Some(phone) = effective_phone {
                     phone_in_header = true;
                     let _ = writeln!(
                         body,
@@ -659,12 +699,12 @@ pub fn build_receipt_html_with_layout(
                     );
                 }
             }
-            "branch_address" if !doc.branch_address.trim().is_empty() => {
+            "branch_address" if !effective_address.is_empty() => {
                 address_in_header = true;
                 let _ = writeln!(
                     body,
                     "    <p class=\"{align_cls}\">{}</p>",
-                    escape_html(&doc.branch_address)
+                    escape_html(effective_address)
                 );
             }
             _ => {}
@@ -1020,17 +1060,17 @@ pub fn build_receipt_html_with_layout(
         if let Some(qr_svg) = render_qr_svg(&qr_payload) {
             body.push_str("    <div class=\"qr-code\">\n");
             let _ = writeln!(body, "      {qr_svg}");
-            body.push_str("      <p>امسح الـ QR Code</p>\n");
+            if !tmpl.qr_label.trim().is_empty() {
+                let _ = writeln!(body, "      <p>{}</p>", escape_html(tmpl.qr_label.trim()));
+            }
             body.push_str("    </div>\n");
         }
     }
 
-    let show_footer_addr = !address_in_header && !doc.branch_address.trim().is_empty();
-    let show_footer_phone = !phone_in_header
-        && doc
-            .branch_phone
-            .as_deref()
-            .is_some_and(|p| !p.trim().is_empty());
+    let show_footer_addr =
+        tmpl.show_footer_branch_address && !address_in_header && !effective_address.is_empty();
+    let show_footer_phone =
+        tmpl.show_footer_branch_phone && !phone_in_header && effective_phone.is_some();
 
     if show_footer_addr || show_footer_phone {
         body.push_str("    <div class=\"branch-info\">\n");
@@ -1038,11 +1078,11 @@ pub fn build_receipt_html_with_layout(
             let _ = writeln!(
                 body,
                 "      <p><strong>العنوان:</strong> {}</p>",
-                escape_html(&doc.branch_address)
+                escape_html(effective_address)
             );
         }
         if show_footer_phone {
-            if let Some(phone) = doc.branch_phone.as_deref().filter(|p| !p.trim().is_empty()) {
+            if let Some(phone) = effective_phone {
                 let _ = writeln!(
                     body,
                     "      <p><strong>الهاتف:</strong> {}</p>",
@@ -1053,15 +1093,16 @@ pub fn build_receipt_html_with_layout(
         body.push_str("    </div>\n");
     }
 
-    let footer_msg = if doc.receipt_footer.trim().is_empty() {
-        "شكراً لزيارتكم. نتمنى لكم تجربة ممتعة ونرحب بزيارتكم مرة أخرى."
-    } else {
-        doc.receipt_footer.trim()
-    };
-    let _ = writeln!(body, "    <p>{}</p>", escape_html_nl2br(footer_msg));
+    if tmpl.show_footer_message && !doc.receipt_footer.trim().is_empty() {
+        let _ = writeln!(
+            body,
+            "    <p>{}</p>",
+            escape_html_nl2br(doc.receipt_footer.trim())
+        );
+    }
     body.push_str("  </div>\n");
 
-    body.push_str("  <div class=\"footer-text\">powered by injezly<br />injezly.com</div>\n");
+    body.push_str("  <div class=\"footer-text\">Powered by injezly.com</div>\n");
     body.push_str("</div>\n");
 
     let clean = layout.sanitized();
@@ -1112,6 +1153,9 @@ pub fn build_kitchen_ticket_html_with_layout(
         body,
         "    <div class=\"invoice-title\">{heading_label}<br />رقم الطلب: {ticket_num}</div>"
     );
+    if doc.is_modified {
+        body.push_str("    <div class=\"modified-banner\">★ طلب معدّل — يوجد أصناف جديدة ★</div>\n");
+    }
     body.push_str("  </div>\n");
 
     // 2-column order metadata matching print_order_delivery.php / waiter/print_order.php
@@ -1227,7 +1271,12 @@ pub fn build_kitchen_ticket_html_with_layout(
     body.push_str("    </thead>\n");
     body.push_str("    <tbody>\n");
 
-    for (idx, item) in doc.items.iter().enumerate() {
+    let mut ordered_items: Vec<&KitchenTicketLineItem> = doc.items.iter().collect();
+    if doc.is_modified {
+        ordered_items.sort_by_key(|it| if it.is_new { 0 } else { 1 });
+    }
+
+    for (idx, item) in ordered_items.into_iter().enumerate() {
         let variant_suffix = item
             .variant_size
             .as_deref()
@@ -1241,8 +1290,22 @@ pub fn build_kitchen_ticket_html_with_layout(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("-");
+        let tr_cls = if item.is_new {
+            " class=\"kds-row-new\""
+        } else if item.is_already_done {
+            " class=\"kds-row-done\""
+        } else {
+            ""
+        };
+        let badge_html = if item.is_new {
+            " <span class=\"kds-new-badge\">[+ جديد]</span>"
+        } else if item.is_already_done {
+            " <span class=\"kds-done-badge\">(تم تحضيره)</span>"
+        } else {
+            ""
+        };
 
-        body.push_str("      <tr>");
+        body.push_str(&format!("      <tr{tr_cls}>"));
         if kc.show_index {
             let _ = write!(body, "<td>{}</td>", idx + 1);
         }
@@ -1260,7 +1323,11 @@ pub fn build_kitchen_ticket_html_with_layout(
                 })
                 .collect::<Vec<_>>()
                 .join("");
-            let _ = write!(body, "<td>{}{mods_sub}</td>", escape_html(&product_title));
+            let _ = write!(
+                body,
+                "<td>{}{badge_html}{mods_sub}</td>",
+                escape_html(&product_title)
+            );
         }
         if kc.show_quantity {
             let _ = write!(
@@ -1285,18 +1352,27 @@ pub fn build_kitchen_ticket_html_with_layout(
         body.push_str("  </div>\n");
     }
 
-    body.push_str("  <div class=\"invoice-footer\">\n");
-    body.push_str(
-        "    <p>ملاحظة: هذا ليس إيصالاً نهائياً. يرجى التوجه إلى الكاشير للحصول على الفاتورة.</p>\n",
-    );
-    if !doc.receipt_footer.trim().is_empty() {
-        let _ = writeln!(
-            body,
-            "    <p>{}</p>",
-            escape_html_nl2br(doc.receipt_footer.trim())
-        );
+    let has_kitchen_note =
+        tmpl.show_kitchen_footer_note && !tmpl.kitchen_footer_note.trim().is_empty();
+    let has_footer_msg = tmpl.show_footer_message && !doc.receipt_footer.trim().is_empty();
+    if has_kitchen_note || has_footer_msg {
+        body.push_str("  <div class=\"invoice-footer\">\n");
+        if has_kitchen_note {
+            let _ = writeln!(
+                body,
+                "    <p>{}</p>",
+                escape_html_nl2br(tmpl.kitchen_footer_note.trim())
+            );
+        }
+        if has_footer_msg {
+            let _ = writeln!(
+                body,
+                "    <p>{}</p>",
+                escape_html_nl2br(doc.receipt_footer.trim())
+            );
+        }
+        body.push_str("  </div>\n");
     }
-    body.push_str("  </div>\n");
     body.push_str("</div>\n");
 
     let clean = layout.sanitized();
@@ -1349,6 +1425,7 @@ pub fn build_sample_preview_html_with_settings(
             created_at_display: "09:42 PM".to_string(),
             created_date_display: "2026-12-12".to_string(),
             created_time_display: "09:42 PM".to_string(),
+            is_modified: false,
             items: vec![
                 KitchenTicketLineItem {
                     category_name: "قهوة مختصة".to_string(),
@@ -1357,6 +1434,8 @@ pub fn build_sample_preview_html_with_settings(
                     quantity: Decimal::from(2),
                     notes: Some("حليب قليل الدسم".to_string()),
                     modifiers: vec!["شوت إضافي".to_string()],
+                    is_new: false,
+                    is_already_done: false,
                 },
                 KitchenTicketLineItem {
                     category_name: "مخبوزات".to_string(),
@@ -1365,6 +1444,8 @@ pub fn build_sample_preview_html_with_settings(
                     quantity: Decimal::from(1),
                     notes: None,
                     modifiers: Vec::new(),
+                    is_new: false,
+                    is_already_done: false,
                 },
             ],
             template: tmpl,
@@ -1529,7 +1610,7 @@ pub fn build_test_slip_html(
   <div class="invoice-footer">
     <p>تمت المعايرة عبر محرك الطباعة المدمج في Injezly Cafe</p>
   </div>
-  <div class="footer-text">powered by injezly<br />injezly.com</div>
+  <div class="footer-text">Powered by injezly.com</div>
 </div>"#,
         cafe = escape_html(cafe_name),
         printer = escape_html(&profile.name),
@@ -1751,7 +1832,7 @@ fn render_shift_report_thermal_html(
         body.push_str("    </tbody>\n  </table>\n");
     }
 
-    body.push_str("  <div class=\"footer-text\">powered by injezly · injezly.com</div>\n</div>\n");
+    body.push_str("  <div class=\"footer-text\">Powered by injezly.com</div>\n</div>\n");
 
     format!(
         "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>تقرير الوردية #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
@@ -2116,7 +2197,7 @@ th {
     }
 
     body.push_str("  <div class=\"sigs\">\n    <div class=\"sig-line\">توقيع الكاشير المسؤول</div>\n    <div class=\"sig-line\">اعتماد مدير الفرع / المراجع</div>\n  </div>\n");
-    body.push_str("  <div style=\"text-align:center;margin-top:14px;font-size:10.5px;color:#4b5563;\">powered by injezly · injezly.com</div>\n");
+    body.push_str("  <div style=\"text-align:center;margin-top:14px;font-size:10.5px;color:#4b5563;\">Powered by injezly.com</div>\n");
     body.push_str("</div>\n");
 
     let clean = layout.sanitized();

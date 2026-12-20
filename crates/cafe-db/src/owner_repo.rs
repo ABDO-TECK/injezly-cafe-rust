@@ -4498,10 +4498,12 @@ pub async fn reset_branch_settings(
     get_branch_settings(pool, branch_id).await
 }
 
-pub async fn get_print_settings(
+pub async fn get_print_settings_for_branch(
     pool: &PgPool,
+    branch_id: Option<i64>,
 ) -> Result<CashierPrintSettingsPayload, PosRepoError> {
     let base = get_owner_settings(pool).await?;
+    let wf = get_workflow_settings(pool, branch_id).await?;
     let template_json: Option<Option<String>> = sqlx::query_scalar(
         "SELECT setting_value FROM system_settings WHERE setting_key = 'print_template_config' LIMIT 1",
     )
@@ -4514,18 +4516,26 @@ pub async fn get_print_settings(
         cafe_logo: base.cafe_logo,
         logo_size: base.logo_size,
         qr_code_url: base.qr_code_url,
-        barista_workflow_mode: base.barista_workflow_mode,
-        auto_print_customer_receipt: base.auto_print_customer_receipt,
-        auto_print_kitchen_ticket: base.auto_print_kitchen_ticket,
-        barista_enable_keyboard_bump: base.barista_enable_keyboard_bump,
-        barista_enable_double_tap_bump: base.barista_enable_double_tap_bump,
-        barista_auto_clear_minutes: base.barista_auto_clear_minutes,
+        barista_workflow_mode: wf.barista_workflow_mode,
+        auto_print_customer_receipt: wf.auto_print_customer_receipt,
+        auto_print_kitchen_ticket: wf.auto_print_kitchen_ticket,
+        barista_enable_keyboard_bump: wf.barista_enable_keyboard_bump,
+        barista_enable_double_tap_bump: wf.barista_enable_double_tap_bump,
+        barista_auto_clear_minutes: wf.barista_auto_clear_minutes,
         print_template_json: template_json.flatten().unwrap_or_default(),
     })
 }
 
-pub async fn update_print_settings(
+pub async fn get_print_settings(
     pool: &PgPool,
+) -> Result<CashierPrintSettingsPayload, PosRepoError> {
+    get_print_settings_for_branch(pool, None).await
+}
+
+pub async fn update_print_settings_for_branch(
+    pool: &PgPool,
+    branch_id: Option<i64>,
+    user_id: i64,
     payload: CashierPrintSettingsPayload,
 ) -> Result<CashierPrintSettingsPayload, PosRepoError> {
     let logo_size = match payload.logo_size.trim() {
@@ -4558,11 +4568,15 @@ pub async fn update_print_settings(
 
     let flag_str = |v: bool| -> String { if v { "true" } else { "false" }.to_string() };
 
-    let entries = [
+    let design_entries = [
         ("receipt_footer", payload.receipt_footer.trim().to_string()),
         ("cafe_logo", cafe_logo),
         ("logo_size", logo_size),
         ("qr_code_url", payload.qr_code_url.trim().to_string()),
+        ("print_template_config", template_json),
+    ];
+
+    let workflow_entries = [
         ("barista_workflow_mode", workflow_mode),
         (
             "auto_print_customer_receipt",
@@ -4581,11 +4595,10 @@ pub async fn update_print_settings(
             flag_str(payload.barista_enable_double_tap_bump),
         ),
         ("barista_auto_clear_minutes", auto_clear_mins.to_string()),
-        ("print_template_config", template_json),
     ];
 
     let mut tx = pool.begin().await?;
-    for (key, value) in entries {
+    for (key, value) in design_entries {
         sqlx::query(
             "INSERT INTO system_settings (setting_key, setting_value, updated_at)
              VALUES ($1, $2, NOW())
@@ -4597,9 +4610,48 @@ pub async fn update_print_settings(
         .execute(&mut *tx)
         .await?;
     }
+
+    if let Some(bid) = branch_id {
+        for (key, value) in workflow_entries {
+            sqlx::query(
+                "INSERT INTO branch_settings (branch_id, setting_key, setting_value, updated_by, updated_at)
+                 VALUES ($1, $2, $3, $4, NOW())
+                 ON CONFLICT (branch_id, setting_key)
+                 DO UPDATE SET setting_value = EXCLUDED.setting_value,
+                               updated_by = EXCLUDED.updated_by,
+                               updated_at = NOW()",
+            )
+            .bind(bid)
+            .bind(key)
+            .bind(value)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    } else {
+        for (key, value) in workflow_entries {
+            sqlx::query(
+                "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+                 VALUES ($1, $2, NOW())
+                 ON CONFLICT (setting_key)
+                 DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+            )
+            .bind(key)
+            .bind(value)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
     tx.commit().await?;
 
-    get_print_settings(pool).await
+    get_print_settings_for_branch(pool, branch_id).await
+}
+
+pub async fn update_print_settings(
+    pool: &PgPool,
+    payload: CashierPrintSettingsPayload,
+) -> Result<CashierPrintSettingsPayload, PosRepoError> {
+    update_print_settings_for_branch(pool, None, 0, payload).await
 }
 
 pub async fn get_owner_branch_details(
@@ -5632,4 +5684,242 @@ pub async fn update_remote_access_settings(
     tx.commit().await?;
 
     get_remote_access_settings(pool).await
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ResetDatabaseSummary {
+    pub safety_backup_filename: String,
+    pub tables_cleared: usize,
+    pub seeded_sample_menu: bool,
+    pub main_branch_id: i64,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct PreservedOwnerRow {
+    username: String,
+    password: String,
+    name: String,
+    email: String,
+    phone: Option<String>,
+}
+
+pub async fn reset_database_full(
+    pool: &PgPool,
+    actor_user_id: i64,
+    preserve_token_hash: &str,
+    seed_sample_menu: bool,
+) -> Result<ResetDatabaseSummary, PosRepoError> {
+    let owner: PreservedOwnerRow = sqlx::query_as(
+        "SELECT username, password, name, email, phone
+         FROM users
+         WHERE id = $1 AND role = 'owner' AND deleted_at IS NULL
+         LIMIT 1",
+    )
+    .bind(actor_user_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| PosRepoError::Forbidden("إعادة تهيئة قاعدة البيانات متاحة للمالك فقط".to_string()))?;
+
+    let saved_session: Option<SavedSessionRow> = if preserve_token_hash.is_empty() {
+        None
+    } else {
+        sqlx::query_as(
+            "SELECT user_id, token_hash, ip_address, user_agent, expires_at
+             FROM user_sessions
+             WHERE token_hash = $1
+             LIMIT 1",
+        )
+        .bind(preserve_token_hash)
+        .fetch_optional(pool)
+        .await?
+    };
+
+    let last_valid_time: Option<String> = sqlx::query_scalar(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'last_valid_time' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+
+    let mut tx = pool.begin().await?;
+
+    sqlx::query("DELETE FROM user_sessions")
+        .execute(&mut *tx)
+        .await?;
+
+    // Delete in strict FK-safe dependency order so system_activations, backup_records,
+    // system_error_reports, _sqlx_migrations, and last_valid_time remain untouched.
+    let delete_order = [
+        "print_jobs",
+        "printers",
+        "manual_invoice_costs",
+        "invoice_items",
+        "invoices",
+        "order_item_modifiers",
+        "order_status_logs",
+        "order_items",
+        "orders",
+        "cashier_shifts",
+        "delivery_drivers",
+        "table_reservations",
+        "table_requests",
+        "tables",
+        "material_stock_history",
+        "inventory_history",
+        "inventory",
+        "variant_stock_recipes",
+        "branch_material_stock",
+        "inventory_materials",
+        "product_modifier_groups",
+        "category_modifier_groups",
+        "modifier_options",
+        "modifier_groups",
+        "product_variant_branch_availability",
+        "product_branch_availability",
+        "category_branch_availability",
+        "product_branches",
+        "category_branches",
+        "product_variants",
+        "products",
+        "product_categories",
+        "currencies",
+        "branch_settings",
+        "activity_log",
+        "users",
+        "branches",
+    ];
+    for table in delete_order {
+        let sql = format!("DELETE FROM {table}");
+        sqlx::query(&sql)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| PosRepoError::Validation(format!("تعذر تفريغ جدول {table}: {e}")))?;
+        reset_table_id_sequence(&mut tx, table).await?;
+    }
+
+    sqlx::query("DELETE FROM system_settings WHERE setting_key <> 'last_valid_time'")
+        .execute(&mut *tx)
+        .await?;
+    if let Some(lvt) = last_valid_time {
+        sqlx::query(
+            "INSERT INTO system_settings (setting_key, setting_value, setting_description)
+             VALUES ('last_valid_time', $1, 'آخر وقت صالح للنظام')
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+        )
+        .bind(lvt)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let default_settings = [
+        ("tax_rate", "0", "نسبة الضريبة المضافة (%)"),
+        ("service_fee_rate", "0", "نسبة رسوم الخدمة (%)"),
+        ("cafe_name", "injezly cafe", "اسم المقهى"),
+        ("receipt_footer", "شكراً لزيارتكم", "تذييل الإيصال"),
+        ("cafe_logo", "", "مسار شعار المقهى"),
+        ("qr_code_url", "", "رابط رمز الاستجابة السريعة"),
+        ("timezone", "Africa/Cairo", "المنطقة الزمنية"),
+        ("time_format", "12", "تنسيق الوقت (12/24)"),
+        ("show_kitchen_buttons", "1", "إظهار أزرار المطبخ"),
+        ("show_financial_details", "1", "إظهار التفاصيل المالية"),
+        ("barista_workflow_mode", "ticket_only", "طريقة تشغيل البار والمطبخ"),
+        ("auto_print_customer_receipt", "true", "طباعة فاتورة العميل تلقائياً"),
+        ("auto_print_kitchen_ticket", "true", "طباعة بون المطبخ تلقائياً"),
+        ("inventory_enabled", "true", "تفعيل نظام المخزون والخصم التلقائي"),
+        ("allow_negative_stock", "false", "السماح بالبيع بالسالب عند نفاد المخزون"),
+        ("require_open_shift_for_sales", "true", "منع الكاشير من البيع بدون وردية مفتوحة"),
+        ("reset_order_counter_on_shift", "true", "إعادة ترقيم الطلبات من 1 عند فتح كل وردية جديدة"),
+    ];
+    for (key, val, desc) in default_settings {
+        sqlx::query(
+            "INSERT INTO system_settings (setting_key, setting_value, setting_description)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
+        )
+        .bind(key)
+        .bind(val)
+        .bind(desc)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let currencies = [
+        ("جنيه مصري", "EGP", "ج.م", "1.0000", true),
+        ("دولار أمريكي", "USD", "$", "0.0323", false),
+        ("يورو", "EUR", "€", "0.0296", false),
+        ("ريال سعودي", "SAR", "ر.س", "0.1211", false),
+    ];
+    for (name, code, symbol, rate, is_default) in currencies {
+        let rate_dec = Decimal::from_str(rate).unwrap_or(Decimal::ONE);
+        sqlx::query(
+            "INSERT INTO currencies (name, code, symbol, exchange_rate, is_default)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(name)
+        .bind(code)
+        .bind(symbol)
+        .bind(rate_dec)
+        .bind(is_default)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let main_branch_id: i64 = sqlx::query_scalar(
+        "INSERT INTO branches (name, address) VALUES ($1, $2) RETURNING id",
+    )
+    .bind("الفرع الرئيسي")
+    .bind("العنوان الرئيسي")
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let new_owner_id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, password, role, branch_id, name, email, phone)
+         VALUES ($1, $2, 'owner', $3, $4, $5, $6)
+         RETURNING id",
+    )
+    .bind(&owner.username)
+    .bind(&owner.password)
+    .bind(main_branch_id)
+    .bind(&owner.name)
+    .bind(&owner.email)
+    .bind(owner.phone.as_deref())
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE branches SET manager_id = $1 WHERE id = $2")
+        .bind(new_owner_id)
+        .bind(main_branch_id)
+        .execute(&mut *tx)
+        .await?;
+
+    if let Some(sess) = saved_session {
+        sqlx::query(
+            "INSERT INTO user_sessions (user_id, token_hash, ip_address, user_agent, expires_at)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(new_owner_id)
+        .bind(&sess.token_hash)
+        .bind(sess.ip_address.as_deref())
+        .bind(sess.user_agent.as_deref())
+        .bind(sess.expires_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    for table in ["branches", "users", "currencies"] {
+        reset_table_id_sequence(&mut tx, table).await?;
+    }
+
+    tx.commit().await?;
+
+    if seed_sample_menu {
+        crate::seed::seed_defaults(pool, &owner.password).await?;
+    }
+
+    Ok(ResetDatabaseSummary {
+        safety_backup_filename: String::new(),
+        tables_cleared: delete_order.len() + 1,
+        seeded_sample_menu: seed_sample_menu,
+        main_branch_id,
+    })
 }

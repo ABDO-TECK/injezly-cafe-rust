@@ -20,7 +20,7 @@ export interface OperationalSettingsValues {
   barista_sound_preset: string;
   barista_custom_sound: string;
   barista_custom_sound_name: string;
-  show_kitchen_buttons: boolean;
+  show_kitchen_buttons?: boolean;
   allow_waiter_table_requests: boolean;
   allow_waiter_reservations: boolean;
 }
@@ -102,6 +102,7 @@ export function OperationalSettingsSections({
         />
         <Switch
           checked={values.auto_print_kitchen_ticket}
+          disabled={values.barista_workflow_mode === 'ticket_only' || values.barista_workflow_mode === 'screen_only'}
           label={t(
             'طباعة تذكرة المطبخ والباريستا تلقائياً عند إرسال الطلب',
             'Auto-print Kitchen Ticket on Order Submit',
@@ -120,108 +121,120 @@ export function OperationalSettingsSections({
           <Select
             label={t('طريقة تشغيل الباريستا', 'Barista Workflow Mode')}
             value={values.barista_workflow_mode}
-            onChange={(e) =>
+            onChange={(e) => {
+              const mode = e.target.value as OperationalSettingsValues['barista_workflow_mode'];
               onChange({
-                barista_workflow_mode: e.target.value as OperationalSettingsValues['barista_workflow_mode'],
-              })
-            }
+                barista_workflow_mode: mode,
+                auto_print_kitchen_ticket: mode !== 'screen_only',
+              });
+            }}
             options={[
-              { value: 'ticket_only', label: t('ورقة مطبخ فقط', 'Ticket Printer Only') },
-              { value: 'screen_only', label: t('شاشة الباريستا فقط', 'Barista Screen Only') },
+              { value: 'ticket_only', label: t('ورقة مطبخ فقط (بدون شاشة)', 'Ticket Printer Only (No Screen)') },
+              { value: 'screen_only', label: t('شاشة الباريستا فقط (بدون طباعة تلقائية)', 'Barista Screen Only') },
               { value: 'screen_and_ticket', label: t('شاشة الباريستا وورقة المطبخ معاً', 'Screen & Ticket Together') },
             ]}
           />
-          <Select
-            label={t('عدد الأعمدة في الصف (حسب الشاشة)', 'Tickets Per Row (Columns)')}
-            value={String(values.barista_grid_columns)}
-            onChange={(e) => onChange({ barista_grid_columns: Number(e.target.value) })}
-            options={[
-              { value: '0', label: t('تلقائي حسب دقة الشاشة', 'Auto by Screen Resolution') },
-              { value: '2', label: t('عمودان (طلبان في الصف)', '2 Columns') },
-              { value: '3', label: t('3 أعمدة', '3 Columns') },
-              { value: '4', label: t('4 أعمدة', '4 Columns') },
-              { value: '5', label: t('5 أعمدة', '5 Columns') },
-              { value: '6', label: t('6 أعمدة (شاشات عريضة)', '6 Columns (Wide)') },
-            ]}
-          />
+          {values.barista_workflow_mode !== 'ticket_only' ? (
+            <Select
+              label={t('عدد الأعمدة في الصف (حسب الشاشة)', 'Tickets Per Row (Columns)')}
+              value={String(values.barista_grid_columns)}
+              onChange={(e) => onChange({ barista_grid_columns: Number(e.target.value) })}
+              options={[
+                { value: '0', label: t('تلقائي حسب دقة الشاشة', 'Auto by Screen Resolution') },
+                { value: '2', label: t('عمودان (طلبان في الصف)', '2 Columns') },
+                { value: '3', label: t('3 أعمدة', '3 Columns') },
+                { value: '4', label: t('4 أعمدة', '4 Columns') },
+                { value: '5', label: t('5 أعمدة', '5 Columns') },
+                { value: '6', label: t('6 أعمدة (شاشات عريضة)', '6 Columns (Wide)') },
+              ]}
+            />
+          ) : (
+            <div className="ids-muted" style={{ fontSize: 12.5, alignSelf: 'center', lineHeight: 1.5 }}>
+              {t(
+                'تم إيقاف شاشة الباريستا في هذا الوضع. تُطبع تذاكر المطبخ تلقائياً، وتُغلق طلبات التيك أواي المدفوعة مباشرةً لدى الكاشير.',
+                'Barista screen is disabled in this mode. Kitchen slips auto-print and paid takeaway orders close immediately at POS.',
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="own-form-2">
-          <Select
-            label={t('كثافة وحجم البطاقات', 'Ticket Card Density')}
-            value={values.barista_card_density}
-            onChange={(e) =>
-              onChange({
-                barista_card_density: e.target.value as OperationalSettingsValues['barista_card_density'],
-              })
-            }
-            options={[
-              { value: 'compact', label: t('مكثف (أكبر عدد طلبات)', 'Compact (Maximum Orders)') },
-              { value: 'balanced', label: t('متوازن', 'Balanced') },
-              { value: 'comfortable', label: t('مريح (خط أكبر)', 'Comfortable (Larger Font)') },
-            ]}
-          />
-          <Select
-            label={t('عدد الصفوف الظاهرة بدون تمرير', 'Visible Rows Without Scroll')}
-            value={String(values.barista_max_rows)}
-            onChange={(e) => onChange({ barista_max_rows: Number(e.target.value) })}
-            options={[
-              { value: '0', label: t('تلقائي (تمدد طبيعي)', 'Auto (Natural Height)') },
-              { value: '1', label: t('صف واحد يملأ الشاشة', '1 Row Fit Viewport') },
-              { value: '2', label: t('صفان بدون تمرير', '2 Rows Fit Viewport') },
-              { value: '3', label: t('3 صفوف بدون تمرير', '3 Rows Fit Viewport') },
-            ]}
-          />
-        </div>
+        {values.barista_workflow_mode !== 'ticket_only' && (
+          <>
+            <div className="own-form-2">
+              <Select
+                label={t('كثافة وحجم البطاقات', 'Ticket Card Density')}
+                value={values.barista_card_density}
+                onChange={(e) =>
+                  onChange({
+                    barista_card_density: e.target.value as OperationalSettingsValues['barista_card_density'],
+                  })
+                }
+                options={[
+                  { value: 'compact', label: t('مكثف (أكبر عدد طلبات)', 'Compact (Maximum Orders)') },
+                  { value: 'balanced', label: t('متوازن', 'Balanced') },
+                  { value: 'comfortable', label: t('مريح (خط أكبر)', 'Comfortable (Larger Font)') },
+                ]}
+              />
+              <Select
+                label={t('عدد الصفوف الظاهرة بدون تمرير', 'Visible Rows Without Scroll')}
+                value={String(values.barista_max_rows)}
+                onChange={(e) => onChange({ barista_max_rows: Number(e.target.value) })}
+                options={[
+                  { value: '0', label: t('تلقائي (تمدد طبيعي)', 'Auto (Natural Height)') },
+                  { value: '1', label: t('صف واحد يملأ الشاشة', '1 Row Fit Viewport') },
+                  { value: '2', label: t('صفان بدون تمرير', '2 Rows Fit Viewport') },
+                  { value: '3', label: t('3 صفوف بدون تمرير', '3 Rows Fit Viewport') },
+                ]}
+              />
+            </div>
 
-        <div className="own-form-2">
-          <Input
-            label={t('مدة الإخفاء التلقائي للطلبات المنتهية (دقيقة، 0 = بدون)', 'Auto-Clear Minutes (0 = off)')}
-            type="number"
-            min={0}
-            max={720}
-            value={String(values.barista_auto_clear_minutes)}
-            onChange={(e) => {
-              const parsed = Number(e.target.value);
-              onChange({
-                barista_auto_clear_minutes: Number.isFinite(parsed)
-                  ? Math.max(0, Math.min(720, Math.trunc(parsed)))
-                  : 0,
-              });
-            }}
-          />
-          <div style={{ display: 'grid', gap: 8, alignContent: 'center' }}>
-            <Switch
-              checked={values.barista_enable_keyboard_bump}
-              label={t('إنهاء الطلب برقم الطلب من لوحة المفاتيح', 'Allow Keyboard Number Bump')}
-              onChange={(v) => onChange({ barista_enable_keyboard_bump: v })}
-            />
-            <Switch
-              checked={values.barista_enable_double_tap_bump}
-              label={t('إنهاء الطلب بالنقر المزدوج على البطاقة', 'Allow Double-Tap Bump')}
-              onChange={(v) => onChange({ barista_enable_double_tap_bump: v })}
-            />
-          </div>
-        </div>
+            <div className="own-form-2">
+              <Input
+                label={t('مدة الإخفاء التلقائي للطلبات المنتهية (دقيقة، 0 = بدون)', 'Auto-Clear Minutes (0 = off)')}
+                type="number"
+                min={0}
+                max={720}
+                value={String(values.barista_auto_clear_minutes)}
+                onChange={(e) => {
+                  const parsed = Number(e.target.value);
+                  onChange({
+                    barista_auto_clear_minutes: Number.isFinite(parsed)
+                      ? Math.max(0, Math.min(720, Math.trunc(parsed)))
+                      : 0,
+                  });
+                }}
+              />
+              <div style={{ display: 'grid', gap: 8, alignContent: 'center' }}>
+                <Switch
+                  checked={values.barista_enable_keyboard_bump}
+                  label={t('إنهاء الطلب برقم الطلب من لوحة المفاتيح', 'Allow Keyboard Number Bump')}
+                  onChange={(v) => onChange({ barista_enable_keyboard_bump: v })}
+                />
+                <Switch
+                  checked={values.barista_enable_double_tap_bump}
+                  label={t('إنهاء الطلب بالنقر المزدوج على البطاقة', 'Allow Double-Tap Bump')}
+                  onChange={(v) => onChange({ barista_enable_double_tap_bump: v })}
+                />
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
-      <BaristaSoundSettingsSection
-        preset={values.barista_sound_preset}
-        customSound={values.barista_custom_sound}
-        customSoundName={values.barista_custom_sound_name}
-        onChange={(sound) => onChange(sound)}
-      />
+      {values.barista_workflow_mode !== 'ticket_only' && (
+        <BaristaSoundSettingsSection
+          preset={values.barista_sound_preset}
+          customSound={values.barista_custom_sound}
+          customSoundName={values.barista_custom_sound_name}
+          onChange={(sound) => onChange(sound)}
+        />
+      )}
 
       {/* Waiter & Floor Controls */}
       <div style={SECTION_BOX_STYLE}>
         <strong style={{ fontSize: 13 }}>
           {t('إعدادات النادل والصالة', 'Waiter & Floor Controls')}
         </strong>
-        <Switch
-          checked={values.show_kitchen_buttons}
-          label={t('إظهار أزرار المطبخ السريعة', 'Show Kitchen Quick Buttons')}
-          onChange={(v) => onChange({ show_kitchen_buttons: v })}
-        />
         <Switch
           checked={values.allow_waiter_table_requests}
           label={t(

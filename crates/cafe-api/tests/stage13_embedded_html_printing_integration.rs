@@ -354,7 +354,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         let receipt_job = captured
             .iter()
             .rev()
-            .find(|r| r.html.contains("powered by injezly") && r.html.contains("طريقة الدفع"))
+            .find(|r| r.html.contains("Powered by injezly.com") && r.html.contains("طريقة الدفع"))
             .expect("receipt HTML job captured");
         assert!(receipt_job.html.contains("dir=\"rtl\""));
         assert!(receipt_job
@@ -366,7 +366,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         assert!(receipt_job.html.contains("font-size: 12.65px !important;"));
         assert!(receipt_job.html.contains("font-size: 10.45px !important;"));
         assert!(receipt_job.html.contains("1.00pt solid #000000"));
-        assert!(receipt_job.html.contains("injezly.com"));
+        assert!(receipt_job.html.contains("Powered by injezly.com"));
         assert!(!receipt_job.html.contains("01096352154"));
         assert!(receipt_job.html.contains("<svg"));
         assert!(receipt_job.html.contains("تيكاواي"));
@@ -381,7 +381,7 @@ async fn stage13_embedded_html_silent_printing_and_legacy_templates_integration(
         assert!(kitchen_job.html.contains("<th>الملاحظات</th>"));
         assert!(kitchen_job.html.contains("رغوة زيادة"));
         assert!(kitchen_job.html.contains("بدون سكر"));
-        assert!(kitchen_job.html.contains("ملاحظة: هذا ليس إيصالاً نهائياً"));
+        assert!(!kitchen_job.html.contains("ملاحظة: هذا ليس إيصالاً نهائياً"));
     }
 
     // 6. HTML preview endpoints (80mm & 58mm) for Cashier and Waiter

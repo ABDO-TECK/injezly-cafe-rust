@@ -112,10 +112,10 @@ const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
     { key: 'branch', visible: true, align: 'right', zone: 'left' },
     { key: 'order_type', visible: true, align: 'right', zone: 'left' },
     { key: 'table_or_waiter', visible: true, align: 'right', zone: 'left' },
-    { key: 'customer_name', visible: true, align: 'right', zone: 'left' },
-    { key: 'customer_phone', visible: true, align: 'right', zone: 'left' },
-    { key: 'customer_address', visible: true, align: 'right', zone: 'left' },
+    { key: 'customer_name', visible: true, align: 'right', zone: 'right' },
     { key: 'driver_name', visible: true, align: 'right', zone: 'left' },
+    { key: 'customer_phone', visible: true, align: 'right', zone: 'left' },
+    { key: 'customer_address', visible: true, align: 'center', zone: 'full' },
   ],
   receipt_columns: {
     show_index: true,
@@ -140,6 +140,14 @@ const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
   custom_fonts: [],
   typography: DEFAULT_TYPOGRAPHY_CONFIG,
   tables: DEFAULT_TABLES_CONFIG,
+  show_footer_branch_address: true,
+  show_footer_branch_phone: true,
+  show_footer_message: true,
+  custom_branch_address: '',
+  custom_branch_phone: '',
+  qr_label: 'امسح الـ QR Code',
+  show_kitchen_footer_note: false,
+  kitchen_footer_note: '',
 };
 
 function fmtUptime(seconds: number): string {
@@ -1110,8 +1118,9 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 <div className="prn-form-grid">
                   <div className="prn-form-2">
                     <Input
-                      label={t('رسالة تذييل الفاتورة', 'Receipt Footer Message')}
+                      label={t('رسالة تذييل الفاتورة (اتركها فارغة لإخفائها)', 'Receipt Footer Message (leave blank to hide)')}
                       value={printSettings.receipt_footer}
+                      placeholder={t('بدون رسالة تذييل', 'No footer message')}
                       onChange={(e) =>
                         setPrintSettings({ ...printSettings, receipt_footer: e.target.value })
                       }
@@ -1124,6 +1133,46 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                       value={printSettings.qr_code_url}
                       onChange={(e) =>
                         setPrintSettings({ ...printSettings, qr_code_url: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="prn-form-2">
+                    <Input
+                      label={t('عنوان الفرع في الفاتورة (فارغ = عنوان الفرع الأصلي)', 'Footer Address Override (blank = branch default)')}
+                      value={tmpl.custom_branch_address ?? ''}
+                      placeholder={t('اتركه فارغاً لاستخدام عنوان الفرع', 'Leave blank to use branch address')}
+                      onChange={(e) =>
+                        updateTemplate((prev) => ({ ...prev, custom_branch_address: e.target.value }))
+                      }
+                    />
+                    <Input
+                      label={t('رقم هاتف الفرع في الفاتورة (فارغ = هاتف الفرع الأصلي)', 'Footer Phone Override (blank = branch default)')}
+                      dir="ltr"
+                      mono
+                      value={tmpl.custom_branch_phone ?? ''}
+                      placeholder={t('اتركه فارغاً لاستخدام هاتف الفرع', 'Leave blank to use branch phone')}
+                      onChange={(e) =>
+                        updateTemplate((prev) => ({ ...prev, custom_branch_phone: e.target.value }))
+                      }
+                    />
+                  </div>
+
+                  <div className="prn-form-2">
+                    <Input
+                      label={t('النص أسفل رمز QR (اتركه فارغاً لإخفائه)', 'QR Code Label (blank to hide)')}
+                      value={tmpl.qr_label ?? ''}
+                      placeholder={t('مثال: امسح الـ QR Code', 'e.g. Scan QR Code')}
+                      onChange={(e) =>
+                        updateTemplate((prev) => ({ ...prev, qr_label: e.target.value }))
+                      }
+                    />
+                    <Input
+                      label={t('ملاحظة تذييل بون المطبخ (اختياري)', 'Kitchen Slip Footer Note (Optional)')}
+                      value={tmpl.kitchen_footer_note ?? ''}
+                      placeholder={t('ملاحظة ثابتة أسفل بون المطبخ...', 'Optional note on kitchen slip...')}
+                      onChange={(e) =>
+                        updateTemplate((prev) => ({ ...prev, kitchen_footer_note: e.target.value }))
                       }
                     />
                   </div>
@@ -1183,6 +1232,26 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                       label={t('إظهار رمز الاستجابة السريعة في الفاتورة', 'Show QR Code on Receipt')}
                       onChange={(v) => updateTemplate((prev) => ({ ...prev, show_qr: v }))}
                     />
+                    <Switch
+                      checked={tmpl.show_footer_message ?? true}
+                      label={t('إظهار رسالة التذييل', 'Show Footer Message')}
+                      onChange={(v) => updateTemplate((prev) => ({ ...prev, show_footer_message: v }))}
+                    />
+                    <Switch
+                      checked={tmpl.show_footer_branch_address ?? true}
+                      label={t('إظهار العنوان في تذييل الفاتورة', 'Show Address in Footer')}
+                      onChange={(v) => updateTemplate((prev) => ({ ...prev, show_footer_branch_address: v }))}
+                    />
+                    <Switch
+                      checked={tmpl.show_footer_branch_phone ?? true}
+                      label={t('إظهار رقم الهاتف في تذييل الفاتورة', 'Show Phone in Footer')}
+                      onChange={(v) => updateTemplate((prev) => ({ ...prev, show_footer_branch_phone: v }))}
+                    />
+                    <Switch
+                      checked={tmpl.show_kitchen_footer_note ?? false}
+                      label={t('إظهار ملاحظة تذييل بون المطبخ', 'Show Kitchen Slip Footer Note')}
+                      onChange={(v) => updateTemplate((prev) => ({ ...prev, show_kitchen_footer_note: v }))}
+                    />
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: 10, borderRadius: 8, border: '1px solid var(--ids-border)' }}>
@@ -1239,7 +1308,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                       {t('العلامة المائية الثابتة أسفل الفاتورة (غير قابلة للتعديل)', 'Permanent Non-Editable Footer Watermark')}
                     </span>
                     <Badge tone="info" mono>
-                      powered by injezly · injezly.com
+                      Powered by injezly.com
                     </Badge>
                   </div>
                 </div>
@@ -1506,7 +1575,9 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                 </>
               )}
 
-              {designSubTab === 'workflow' && (
+              {designSubTab === 'workflow' && (() => {
+                const wfMode = printSettings.barista_workflow_mode ?? 'ticket_only';
+                return (
               <Surface
                 title={t('إعدادات الطباعة التلقائية وسير عمل الباريستا', 'Auto-Print & Barista Workflow Settings')}
               >
@@ -1514,33 +1585,37 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   <div className="prn-form-2">
                     <Select
                       label={t('وضع تشغيل الباريستا', 'Barista Workflow Mode')}
-                      value={printSettings.barista_workflow_mode ?? 'ticket_only'}
-                      onChange={(e) =>
+                      value={wfMode}
+                      onChange={(e) => {
+                        const mode = e.target.value as CashierPrintSettingsPayload['barista_workflow_mode'];
                         setPrintSettings({
                           ...printSettings,
-                          barista_workflow_mode: e.target.value as CashierPrintSettingsPayload['barista_workflow_mode'],
-                        })
-                      }
+                          barista_workflow_mode: mode,
+                          auto_print_kitchen_ticket: mode !== 'screen_only',
+                        });
+                      }}
                       options={[
                         { value: 'ticket_only', label: t('طباعة بون مطبخ تلقائياً', 'Ticket Only') },
                         { value: 'screen_only', label: t('شاشة الباريستا فقط بدون بون', 'Screen Only') },
                         { value: 'screen_and_ticket', label: t('شاشة الباريستا + بون معاً', 'Screen + Ticket') },
                       ]}
                     />
-                    <Input
-                      label={t('إخفاء تلقائي للتيك أواي المدفوع (دقائق)', 'Auto-Clear Paid Takeaway (min)')}
-                      type="number"
-                      min="0"
-                      max="720"
-                      mono
-                      value={String(printSettings.barista_auto_clear_minutes ?? 30)}
-                      onChange={(e) =>
-                        setPrintSettings({
-                          ...printSettings,
-                          barista_auto_clear_minutes: Math.max(0, Math.min(720, Number(e.target.value) || 0)),
-                        })
-                      }
-                    />
+                    {wfMode !== 'ticket_only' && (
+                      <Input
+                        label={t('إخفاء تلقائي للتيك أواي المدفوع (دقائق)', 'Auto-Clear Paid Takeaway (min)')}
+                        type="number"
+                        min="0"
+                        max="720"
+                        mono
+                        value={String(printSettings.barista_auto_clear_minutes ?? 30)}
+                        onChange={(e) =>
+                          setPrintSettings({
+                            ...printSettings,
+                            barista_auto_clear_minutes: Math.max(0, Math.min(720, Number(e.target.value) || 0)),
+                          })
+                        }
+                      />
+                    )}
                   </div>
                   <div className="prn-switch-grid">
                     <Switch
@@ -1552,29 +1627,35 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                     />
                     <Switch
                       checked={printSettings.auto_print_kitchen_ticket}
+                      disabled={wfMode === 'ticket_only' || wfMode === 'screen_only'}
                       label={t('طباعة بون المطبخ تلقائياً للطلبات', 'Auto-Print Kitchen Slip')}
                       onChange={(v) =>
                         setPrintSettings({ ...printSettings, auto_print_kitchen_ticket: v })
                       }
                     />
-                    <Switch
-                      checked={printSettings.barista_enable_keyboard_bump}
-                      label={t('تفعيل الإنهاء برقم الطلب ومفتاح الإدخال أو المسافة', 'Enable Keypad & Space Bump')}
-                      onChange={(v) =>
-                        setPrintSettings({ ...printSettings, barista_enable_keyboard_bump: v })
-                      }
-                    />
-                    <Switch
-                      checked={printSettings.barista_enable_double_tap_bump}
-                      label={t('تفعيل النقر المزدوج عند الباريستا', 'Enable Double-Tap Bump')}
-                      onChange={(v) =>
-                        setPrintSettings({ ...printSettings, barista_enable_double_tap_bump: v })
-                      }
-                    />
+                    {wfMode !== 'ticket_only' && (
+                      <>
+                        <Switch
+                          checked={printSettings.barista_enable_keyboard_bump}
+                          label={t('تفعيل الإنهاء برقم الطلب ومفتاح الإدخال أو المسافة', 'Enable Keypad & Space Bump')}
+                          onChange={(v) =>
+                            setPrintSettings({ ...printSettings, barista_enable_keyboard_bump: v })
+                          }
+                        />
+                        <Switch
+                          checked={printSettings.barista_enable_double_tap_bump}
+                          label={t('تفعيل النقر المزدوج عند الباريستا', 'Enable Double-Tap Bump')}
+                          onChange={(v) =>
+                            setPrintSettings({ ...printSettings, barista_enable_double_tap_bump: v })
+                          }
+                        />
+                      </>
+                    )}
                   </div>
                 </div>
               </Surface>
-              )}
+                );
+              })()}
             </div>
 
             <div className="prn-preview-pane">

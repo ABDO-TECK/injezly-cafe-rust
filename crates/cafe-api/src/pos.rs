@@ -88,6 +88,34 @@ fn require_pos_operator(auth: &AuthenticatedUser) -> Result<(), ApiError> {
     }
 }
 
+pub(crate) async fn ensure_waiter_dine_in_order(
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    order_id: i64,
+    auth: &AuthenticatedUser,
+) -> Result<(), ApiError> {
+    if auth.0.role != UserRole::Waiter {
+        return Ok(());
+    }
+    let ord_type: Option<String> = sqlx::query_scalar(
+        "SELECT order_type FROM orders WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(cafe_db::pos_repo::PosRepoError::Database)?;
+
+    if let Some(t) = ord_type {
+        if t != OrderType::DineIn.as_str() {
+            return Err(ApiError::Forbidden(
+                "صلاحية النادل مقتصرة على طلبات الصالة والطاولات فقط".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn require_cashier_only(auth: &AuthenticatedUser) -> Result<(), ApiError> {
     match auth.0.role {
         UserRole::Cashier => Ok(()),
@@ -213,6 +241,10 @@ pub struct DirectCheckoutRequest {
 pub struct CancelOrderRequest {
     pub branch_id: Option<i64>,
     pub reason: Option<String>,
+    #[serde(default)]
+    pub manager_username: Option<String>,
+    #[serde(default)]
+    pub manager_password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -241,6 +273,10 @@ pub struct EditOrderRequest {
     #[serde(default)]
     pub driver_name: Option<String>,
     pub items: Vec<OrderItemInput>,
+    #[serde(default)]
+    pub manager_username: Option<String>,
+    #[serde(default)]
+    pub manager_password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -384,6 +420,11 @@ pub async fn create_order(
     Json(payload): Json<CreateOrderRequest>,
 ) -> Result<(StatusCode, Json<OrderDetail>), ApiError> {
     require_floor_or_pos_writer(&auth)?;
+    if auth.0.role == UserRole::Waiter && payload.order_type != OrderType::DineIn {
+        return Err(ApiError::Forbidden(
+            "صلاحية النادل مقتصرة على إنشاء طلبات الصالة والطاولات فقط".to_string(),
+        ));
+    }
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
@@ -496,6 +537,7 @@ pub async fn add_order_items(
     require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
     let detail = add_items_to_order(
         pool,
         branch_id,
@@ -521,6 +563,10 @@ pub async fn add_order_items(
             .publish(branch_id, "table_updated", tid, None)
             .await;
     }
+    if detail.order.requires_barista {
+        crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, order_id)
+            .await;
+    }
 
     Ok(Json(detail))
 }
@@ -535,6 +581,7 @@ pub async fn remove_order_item(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let requested_branch = payload.and_then(|p| p.0.branch_id);
     let branch_id = resolve_branch_scope(&auth, requested_branch)?;
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
     let detail = remove_item_from_order(pool, branch_id, order_id, item_id, auth.0.id).await?;
 
     state
@@ -563,19 +610,64 @@ pub async fn cancel_order(
     require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
 
-    let detail = db_cancel_order(
+    let pay_status: Option<String> = sqlx::query_scalar(
+        "SELECT COALESCE(payment_status, 'unpaid') FROM orders WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(cafe_db::pos_repo::PosRepoError::Database)?;
+
+    let mut allow_paid_cancel = false;
+    let mut approver_note = String::new();
+    if pay_status.as_deref() == Some("paid") {
+        if auth.0.role == UserRole::Waiter {
+            return Err(ApiError::Forbidden(
+                "إلغاء طلب مدفوع مخصص للكاشير باعتماد المدير فقط".to_string(),
+            ));
+        }
+        let mgr_user = payload.manager_username.as_deref().unwrap_or("").trim();
+        let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
+        if mgr_user.is_empty() || mgr_pass.is_empty() {
+            return Err(ApiError::Forbidden(
+                "إلغاء طلب مدفوع يتطلب اعتماد مدير الفرع أو المالك".to_string(),
+            ));
+        }
+        let (_, mgr_name, _) =
+            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?;
+        allow_paid_cancel = true;
+        approver_note = format!(" | باعتماد: {mgr_name}");
+    }
+
+    let (detail, cancelled_invoice) = db_cancel_order(
         pool,
         branch_id,
         order_id,
         auth.0.id,
         payload.reason.as_deref(),
+        allow_paid_cancel,
     )
     .await?;
+
+    if cancelled_invoice {
+        let log_details = format!("إلغاء الطلب المدفوع #{order_id} مع إلغاء فاتورته{approver_note}");
+        let _ = log_activity(pool, auth.0.id, "إلغاء طلب مدفوع", Some(&log_details), None).await;
+        state
+            .realtime
+            .publish(branch_id, "invoice_cancelled", order_id, Some("cancelled"))
+            .await;
+    }
 
     state
         .realtime
         .publish(branch_id, "order_cancelled", order_id, Some("cancelled"))
+        .await;
+    state
+        .realtime
+        .publish(branch_id, "inventory_updated", order_id, None)
         .await;
     if let Some(tid) = detail.order.table_id {
         state
@@ -621,21 +713,29 @@ pub async fn direct_checkout(
     .await?;
 
     if let Some(oid) = receipt.invoice.order_id {
-        let ord_status: Option<String> =
-            sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
-                .bind(oid)
-                .fetch_optional(pool)
-                .await?;
-        let status_str = ord_status.as_deref().unwrap_or("completed");
+        let ord_meta: Option<(String, bool, Option<chrono::DateTime<chrono::Utc>>)> =
+            sqlx::query_as(
+                "SELECT status, COALESCE(requires_barista, TRUE), barista_dismissed_at
+                 FROM orders WHERE id = $1",
+            )
+            .bind(oid)
+            .fetch_optional(pool)
+            .await?;
+        let (status_str, req_barista, dismissed_at) = match ord_meta {
+            Some((s, rb, da)) => (s, rb, da),
+            None => ("completed".to_string(), false, None),
+        };
         state
             .realtime
-            .publish(branch_id, "order_paid", oid, Some(status_str))
+            .publish(branch_id, "order_paid", oid, Some(&status_str))
             .await;
-        if status_str == "pending" {
+        if status_str == "pending" && dismissed_at.is_none() {
             state
                 .realtime
                 .publish(branch_id, "order_created", oid, Some("pending"))
                 .await;
+        }
+        if req_barista {
             crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, oid).await;
         }
     }
@@ -694,7 +794,39 @@ pub async fn edit_order(
     require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let (detail, prev_table_opt) = edit_existing_order(
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
+
+    let ord_status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM orders WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(order_id)
+    .bind(branch_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(cafe_db::pos_repo::PosRepoError::Database)?;
+
+    let mut allow_completed_edit = false;
+    let mut approver_note = String::new();
+    if ord_status.as_deref() == Some("completed") {
+        if auth.0.role == UserRole::Waiter {
+            return Err(ApiError::Forbidden(
+                "تعديل الطلب المكتمل متاح للكاشير باعتماد المدير فقط".to_string(),
+            ));
+        }
+        let mgr_user = payload.manager_username.as_deref().unwrap_or("").trim();
+        let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
+        if mgr_user.is_empty() || mgr_pass.is_empty() {
+            return Err(ApiError::Forbidden(
+                "تعديل الطلب المكتمل يتطلب اعتماد مدير الفرع أو المالك".to_string(),
+            ));
+        }
+        let (_, mgr_name, _) =
+            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?;
+        allow_completed_edit = true;
+        approver_note = format!(" | باعتماد: {mgr_name}");
+    }
+
+    let (detail, prev_table_opt, should_print_kitchen) = edit_existing_order(
         pool,
         EditOrderInput {
             branch_id,
@@ -707,9 +839,15 @@ pub async fn edit_order(
             customer_address: payload.customer_address,
             driver_name: payload.driver_name,
             items: payload.items,
+            allow_completed_edit,
         },
     )
     .await?;
+
+    if allow_completed_edit {
+        let log_details = format!("تعديل الطلب المكتمل #{order_id}{approver_note}");
+        let _ = log_activity(pool, auth.0.id, "تعديل طلب مكتمل", Some(&log_details), None).await;
+    }
 
     state
         .realtime
@@ -736,6 +874,10 @@ pub async fn edit_order(
             .publish(branch_id, "table_updated", old_tid, None)
             .await;
     }
+    if should_print_kitchen {
+        crate::printing::try_auto_print_kitchen_ticket(&state, branch_id, auth.0.id, order_id)
+            .await;
+    }
 
     Ok(Json(detail))
 }
@@ -749,6 +891,7 @@ pub async fn update_order_item(
     require_floor_or_pos_writer(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
     let detail = db_update_order_item(
         pool,
         UpdateOrderItemInput {
@@ -789,6 +932,7 @@ pub async fn restore_order(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let requested_branch = payload.and_then(|p| p.0.branch_id);
     let branch_id = resolve_branch_scope(&auth, requested_branch)?;
+    ensure_waiter_dine_in_order(pool, branch_id, order_id, &auth).await?;
     let detail = db_restore_cancelled_order(pool, branch_id, order_id, auth.0.id).await?;
 
     state
@@ -860,7 +1004,14 @@ pub async fn cancel_invoice(
         approver_note = format!(" | باعتماد: {mgr_name}");
     }
 
-    let receipt = db_cancel_invoice(pool, branch_id, invoice_id, payload.reason.as_deref()).await?;
+    let (receipt, cancelled_order_id, released_table_id) = db_cancel_invoice(
+        pool,
+        branch_id,
+        invoice_id,
+        auth.0.id,
+        payload.reason.as_deref(),
+    )
+    .await?;
 
     let details = format!(
         "إلغاء الفاتورة #{invoice_id}{}{}",
@@ -883,6 +1034,22 @@ pub async fn cancel_invoice(
             Some("cancelled"),
         )
         .await;
+    if let Some(oid) = cancelled_order_id {
+        state
+            .realtime
+            .publish(branch_id, "order_cancelled", oid, Some("cancelled"))
+            .await;
+        state
+            .realtime
+            .publish(branch_id, "inventory_updated", oid, None)
+            .await;
+    }
+    if let Some(tid) = released_table_id {
+        state
+            .realtime
+            .publish(branch_id, "table_updated", tid, None)
+            .await;
+    }
 
     Ok(Json(receipt))
 }
