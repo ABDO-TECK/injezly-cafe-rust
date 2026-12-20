@@ -206,11 +206,9 @@ pub fn read_volume_identity(path: &Path) -> String {
         }
     }
     let dev = std::fs::metadata(&probe).map(|m| m.dev()).unwrap_or(0);
-    let canon = std::fs::canonicalize(&probe).unwrap_or(probe);
     let mut hasher = Sha256::new();
     hasher.update(b"INJEZLY-UNIX-VOL|");
     hasher.update(dev.to_be_bytes());
-    hasher.update(canon.to_string_lossy().as_bytes());
     let h = hasher.finalize();
     format!("{dev:016X}:UNIX-{}", hex::encode_upper(&h[..6]))
 }
