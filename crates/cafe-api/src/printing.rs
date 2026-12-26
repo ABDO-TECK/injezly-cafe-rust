@@ -1149,6 +1149,7 @@ async fn build_kitchen_document_from_db(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn dispatch_receipt_with_printer(
     state: &AppState,
     pool: &sqlx::PgPool,
