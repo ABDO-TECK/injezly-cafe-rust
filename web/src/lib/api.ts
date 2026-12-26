@@ -1272,6 +1272,8 @@ export interface ReceiptDetailSlot {
     | 'cashier'
     | 'branch'
     | 'order_type'
+    | 'table_number'
+    | 'waiter_name'
     | 'table_or_waiter'
     | 'customer_name'
     | 'customer_phone'
@@ -2042,6 +2044,7 @@ export const apiClient = {
       items: OrderItemRequest[];
       manager_username?: string;
       manager_password?: string;
+      approval_request_id?: number;
     },
   ) =>
     apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/edit`, {
@@ -2079,6 +2082,7 @@ export const apiClient = {
       discount_reason?: string;
       amount_paid?: string | number | null;
       notes?: string;
+      approval_request_id?: number;
     },
   ) =>
     apiFetch<InvoiceReceipt>(`/api/v1/pos/orders/${orderId}/pay`, {
@@ -2089,7 +2093,7 @@ export const apiClient = {
     orderId: number,
     branchId?: number | null,
     reason?: string,
-    managerAuth?: { manager_username?: string; manager_password?: string },
+    managerAuth?: { manager_username?: string; manager_password?: string; approval_request_id?: number },
   ) =>
     apiFetch<OrderDetail>(`/api/v1/pos/orders/${orderId}/cancel`, {
       method: 'POST',
@@ -2098,6 +2102,7 @@ export const apiClient = {
         reason,
         manager_username: managerAuth?.manager_username,
         manager_password: managerAuth?.manager_password,
+        approval_request_id: managerAuth?.approval_request_id,
       }),
     }),
   restorePosOrder: (orderId: number, branchId?: number | null) =>
@@ -2190,6 +2195,7 @@ export const apiClient = {
     amount_paid?: string | number | null;
     notes?: string;
     items: OrderItemRequest[];
+    approval_request_id?: number;
   }) =>
     apiFetch<InvoiceReceipt>('/api/v1/pos/checkout', {
       method: 'POST',
@@ -2211,6 +2217,7 @@ export const apiClient = {
       reason?: string;
       manager_username?: string;
       manager_password?: string;
+      approval_request_id?: number;
     },
   ) =>
     apiFetch<InvoiceReceipt>(`/api/v1/pos/invoices/${invoiceId}/cancel`, {
@@ -3307,10 +3314,11 @@ export const apiClient = {
     logo_size?: string;
     cafe_logo?: string;
     receipt_footer?: string;
+    lang?: 'ar' | 'en';
   }) =>
     apiFetch<PrintHtmlPreviewPayload>('/api/v1/printers/preview-layout', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, lang: payload.lang ?? getCurrentPrintLang() }),
     }),
   createPrinter: (payload: PrinterUpsertPayload) =>
     apiFetch<PrinterRecord>('/api/v1/printers', {
@@ -3341,12 +3349,13 @@ export const apiClient = {
   printInvoiceReceipt: (invoiceId: number, payload: PrintActionPayload = {}) =>
     apiFetch<PrintDispatchPayload>(`/api/v1/print/receipt/${invoiceId}`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, lang: payload.lang ?? getCurrentPrintLang() }),
     }),
   getReceiptPrintHtml: (invoiceId: number, branchId?: number | null, paperWidthMm?: number) => {
     const qs = new URLSearchParams();
     if (branchId) qs.set('branch_id', String(branchId));
     if (paperWidthMm) qs.set('paper_width_mm', String(paperWidthMm));
+    qs.set('lang', getCurrentPrintLang());
     const q = qs.toString();
     return apiFetch<PrintHtmlPreviewPayload>(
       `/api/v1/print/receipt/${invoiceId}/html${q ? `?${q}` : ''}`,
@@ -3355,12 +3364,13 @@ export const apiClient = {
   printKitchenTicket: (orderId: number, payload: PrintActionPayload = {}) =>
     apiFetch<PrintDispatchPayload>(`/api/v1/print/kitchen/${orderId}`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, lang: payload.lang ?? getCurrentPrintLang() }),
     }),
   getKitchenPrintHtml: (orderId: number, branchId?: number | null, paperWidthMm?: number) => {
     const qs = new URLSearchParams();
     if (branchId) qs.set('branch_id', String(branchId));
     if (paperWidthMm) qs.set('paper_width_mm', String(paperWidthMm));
+    qs.set('lang', getCurrentPrintLang());
     const q = qs.toString();
     return apiFetch<PrintHtmlPreviewPayload>(
       `/api/v1/print/kitchen/${orderId}/html${q ? `?${q}` : ''}`,
@@ -3368,11 +3378,16 @@ export const apiClient = {
   },
   printShiftReport: (
     shiftId: number,
-    payload: { branch_id?: number | null; printer_id?: number | null; format?: 'thermal' | 'a4' } = {},
+    payload: {
+      branch_id?: number | null;
+      printer_id?: number | null;
+      format?: 'thermal' | 'a4';
+      lang?: 'ar' | 'en';
+    } = {},
   ) =>
     apiFetch<PrintDispatchPayload>(`/api/v1/print/shift-report/${shiftId}`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, lang: payload.lang ?? getCurrentPrintLang() }),
     }),
   getShiftReportPrintHtml: (
     shiftId: number,
@@ -3382,11 +3397,52 @@ export const apiClient = {
     if (options.branchId) qs.set('branch_id', String(options.branchId));
     if (options.printerId) qs.set('printer_id', String(options.printerId));
     if (options.format) qs.set('format', options.format);
+    qs.set('lang', getCurrentPrintLang());
     const q = qs.toString();
     return apiFetch<PrintHtmlPreviewPayload>(
       `/api/v1/print/shift-report/${shiftId}/html${q ? `?${q}` : ''}`,
     );
   },
+  createApprovalRequest: (payload: {
+    branch_id?: number | null;
+    action_type: ApprovalActionType;
+    target_order_id?: number | null;
+    target_invoice_id?: number | null;
+    summary: string;
+    reason?: string;
+    payload?: Record<string, unknown>;
+  }) =>
+    apiFetch<ApprovalRequestRecord>('/api/v1/approvals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listApprovalRequests: (params: {
+    branchId?: number | null;
+    status?: 'pending' | 'history' | 'all';
+    limit?: number;
+  } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.branchId) qs.set('branch_id', String(params.branchId));
+    if (params.status) qs.set('status', params.status);
+    if (params.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return apiFetch<ListApprovalsResponse>(`/api/v1/approvals${q ? `?${q}` : ''}`);
+  },
+  getApprovalRequest: (id: number) => apiFetch<ApprovalRequestRecord>(`/api/v1/approvals/${id}`),
+  approveApprovalRequest: (id: number, note?: string) =>
+    apiFetch<ApprovalRequestRecord>(`/api/v1/approvals/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(note ? { note } : {}),
+    }),
+  rejectApprovalRequest: (id: number, note?: string) =>
+    apiFetch<ApprovalRequestRecord>(`/api/v1/approvals/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(note ? { note } : {}),
+    }),
+  cancelApprovalRequest: (id: number) =>
+    apiFetch<ApprovalRequestRecord>(`/api/v1/approvals/${id}/cancel`, {
+      method: 'POST',
+    }),
   openCashDrawer: (payload: PrintActionPayload = {}) =>
     apiFetch<PrintDispatchPayload>('/api/v1/print/cash-drawer', {
       method: 'POST',
@@ -3593,10 +3649,54 @@ export interface PrintHtmlPreviewPayload {
   applied_layout?: PrinterLayoutSettings | null;
 }
 
+function getCurrentPrintLang(): 'ar' | 'en' {
+  try {
+    return window.localStorage.getItem('injezly_lang') === 'en' ? 'en' : 'ar';
+  } catch {
+    return 'ar';
+  }
+}
+
+export type ApprovalActionType =
+  | 'discount'
+  | 'cancel_order'
+  | 'cancel_invoice'
+  | 'edit_completed_order'
+  | 'waiter_remove_item'
+  | 'waiter_cancel_order';
+
+export interface ApprovalRequestRecord {
+  id: number;
+  branch_id: number;
+  branch_name: string;
+  requester_id: number;
+  requester_name: string;
+  requester_role: UserRole;
+  action_type: ApprovalActionType;
+  target_order_id: number | null;
+  target_invoice_id: number | null;
+  summary: string;
+  reason: string | null;
+  payload_json: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'consumed';
+  reviewer_id: number | null;
+  reviewer_name: string | null;
+  reviewer_note: string | null;
+  created_at: string;
+  decided_at: string | null;
+  consumed_at: string | null;
+}
+
+export interface ListApprovalsResponse {
+  pending_count: number;
+  items: ApprovalRequestRecord[];
+}
+
 export interface PrintActionPayload {
   branch_id?: number | null;
   printer_id?: number | null;
   open_drawer?: boolean;
+  lang?: 'ar' | 'en';
 }
 
 export type UpdateChannel = 'stable' | 'beta';

@@ -112,7 +112,7 @@ async fn stage27_waiter_alerts_owner_override_receipt_modifiers_and_defaults() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.33",
+        "0.2.0-beta.34",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

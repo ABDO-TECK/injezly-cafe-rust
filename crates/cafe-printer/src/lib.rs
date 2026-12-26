@@ -105,6 +105,7 @@ mod tests {
                 modifiers: vec!["Caramel (+5.00)".to_string()],
             }],
             template: PrintTemplateSettings::default(),
+            lang: "ar".to_string(),
         };
 
         let profile80 = PrinterProfile {
@@ -206,6 +207,7 @@ mod tests {
                 },
             ],
             template: PrintTemplateSettings::default(),
+            lang: "ar".to_string(),
         };
         let profile = PrinterProfile {
             name: "Kitchen-80".to_string(),
@@ -335,6 +337,7 @@ mod tests {
                 driver_name: Some("محمود الطيّار".to_string()),
                 created_time_display: "14:20".to_string(),
             }],
+            lang: "ar".to_string(),
         };
 
         let thermal_profile = PrinterProfile::default_for_width("XP-80C", 80);
@@ -416,6 +419,7 @@ mod tests {
                 receipt_footer: "أهلاً بكم",
                 branch_address: "شارع 9",
                 branch_phone: Some("01011223344"),
+                lang: "ar",
             },
         );
         assert!(html.contains("width: 38mm !important;"));
@@ -440,6 +444,7 @@ mod tests {
                 receipt_footer: "",
                 branch_address: "",
                 branch_phone: None,
+                lang: "ar",
             },
         );
         assert!(!khtml.contains("<th>الملاحظات</th>"));
@@ -487,6 +492,7 @@ mod tests {
                 receipt_footer: "شكراً لكم",
                 branch_address: "شارع التحرير",
                 branch_phone: None,
+                lang: "ar",
             },
         );
         assert!(html.contains("@font-face"));
@@ -523,6 +529,7 @@ mod tests {
                     receipt_footer: "شكراً لزيارتكم",
                     branch_address: "شارع التحرير",
                     branch_phone: None,
+                    lang: "ar",
                 },
             )
         };
@@ -589,6 +596,7 @@ mod tests {
                 },
                 ..PrintTemplateSettings::default()
             },
+            lang: "ar".to_string(),
         };
         let escpos =
             build_receipt_escpos(&doc, &PrinterProfile::default_for_width("POS", 80), None);
@@ -634,6 +642,7 @@ mod tests {
             qr_code_url: String::new(),
             items: Vec::new(),
             template: PrintTemplateSettings::default(),
+            lang: "ar".to_string(),
         }
     }
 
@@ -656,6 +665,7 @@ mod tests {
             is_modified: false,
             items: Vec::new(),
             template: PrintTemplateSettings::default(),
+            lang: "ar".to_string(),
         }
     }
 
@@ -800,5 +810,75 @@ mod tests {
             build_receipt_escpos(&doc, &PrinterProfile::default_for_width("POS", 80), None);
         assert!(escpos.preview_text.contains("2x Tea"));
         assert!(escpos.preview_text.contains("30.00"));
+    }
+
+    #[test]
+    fn stage36_print_defaults_split_slots_and_english_receipt_html() {
+        let def = PrintTemplateSettings::default();
+        assert_eq!(def.qr_size_mm, 28);
+        assert_eq!(def.tables.totals_label_pct, 64);
+        assert_eq!(def.tables.totals_table.width_pct, 100);
+        assert_eq!(def.tables.totals_table.cell_pad_y_tenths_mm, 5);
+        assert_eq!(def.tables.totals_table.cell_pad_x_tenths_mm, 7);
+        assert_eq!(def.tables.totals_table.margin_y_tenths_mm, 8);
+        assert_eq!(def.tables.totals_table.border_style, "full");
+
+        let tbl_slot = def
+            .detail_blocks
+            .iter()
+            .find(|s| s.key == "table_number")
+            .unwrap();
+        let waiter_slot = def
+            .detail_blocks
+            .iter()
+            .find(|s| s.key == "waiter_name")
+            .unwrap();
+        assert_eq!(tbl_slot.zone, "left");
+        assert_eq!(tbl_slot.align, "right");
+        assert_eq!(waiter_slot.zone, "right");
+        assert_eq!(waiter_slot.align, "right");
+
+        let mut legacy = PrintTemplateSettings::default();
+        legacy.detail_blocks = vec![ReceiptDetailSlot {
+            key: "table_or_waiter".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "left".to_string(),
+        }];
+        let migrated = legacy.sanitized();
+        assert!(migrated
+            .detail_blocks
+            .iter()
+            .any(|s| s.key == "table_number"));
+        assert!(migrated
+            .detail_blocks
+            .iter()
+            .any(|s| s.key == "waiter_name"));
+
+        let mut en_doc = sample_receipt();
+        en_doc.lang = "en".to_string();
+        en_doc.items = vec![ReceiptLineItem {
+            product_name: "Latte".to_string(),
+            quantity: dec!(1),
+            unit_price: dec!(30.00),
+            line_total: dec!(30.00),
+            notes: Some("Oat milk".to_string()),
+            modifiers: Vec::new(),
+        }];
+        let en_html = build_receipt_html(&en_doc, 80);
+        assert!(en_html.contains("dir=\"ltr\" lang=\"en\""));
+        assert!(en_html.contains("<th>Item</th>"));
+        assert!(en_html.contains("Table:"));
+        assert!(en_html.contains("Waiter:"));
+        assert!(en_html.contains("↳ Oat milk"));
+        assert!(!en_html.contains("↲"));
+        assert!(!en_html.contains("المنتج"));
+
+        let mut en_kitchen = sample_kitchen_ticket();
+        en_kitchen.lang = "en".to_string();
+        let en_k_html = build_kitchen_ticket_html(&en_kitchen, 80);
+        assert!(en_k_html.contains("dir=\"ltr\" lang=\"en\""));
+        assert!(en_k_html.contains("Kitchen Prep Ticket"));
+        assert!(!en_k_html.contains("طلب مؤقت للمطبخ"));
     }
 }

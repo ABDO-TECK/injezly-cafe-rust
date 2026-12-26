@@ -11,6 +11,7 @@ import {
 import { apiClient, type NodeInfoPayload, type UserRole } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { useTheme } from '../lib/theme';
 import { useRealtimeState, useRealtimeReload, appRealtime } from '../lib/realtime';
 import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
@@ -21,8 +22,13 @@ import { PrintersWorkspaceView } from './PrintersWorkspaceView';
 import { ProfileWorkspaceView } from './ProfileWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
 import { WaiterReadyNotifier } from '../components/WaiterReadyNotifier';
+import { ManagerApprovalNotifier } from '../components/ManagerApprovalNotifier';
 
-function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
+function buildNavForRole(
+  role: UserRole,
+  t: (ar: string, en: string) => string,
+  pendingApprovalsCount = 0,
+): NavItem[] {
   switch (role) {
     case 'owner':
       return [
@@ -32,6 +38,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'catalog', label: t('القائمة والوحدات', 'Catalog & Units'), icon: 'coffee' },
         { id: 'inventory', label: t('المخزون والمواد', 'Inventory'), icon: 'layers' },
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
+        { id: 'approvals', label: t('طلبات الموافقة', 'Approvals'), icon: 'bell', badge: pendingApprovalsCount },
         { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
@@ -44,6 +51,7 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'inventory', label: t('المخزون', 'Inventory'), icon: 'layers' },
         { id: 'tables', label: t('الصالة والطاولات والحجوزات', 'Tables, Floor & Bookings'), icon: 'table' },
         { id: 'orders', label: t('الطلبات والفواتير', 'Orders & Invoices'), icon: 'orders' },
+        { id: 'approvals', label: t('طلبات الموافقة', 'Approvals'), icon: 'bell', badge: pendingApprovalsCount },
         { id: 'reports', label: t('التقارير المالية', 'Financial Reports'), icon: 'orders' },
         { id: 'settings', label: t('إعدادات الفرع', 'Branch Settings'), icon: 'settings' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
@@ -87,11 +95,13 @@ export function RoleWorkspacePage() {
     logout,
   } = useAuth();
   const { lang, toggleLang, setNumeralSystem, t, roleLabel } = useI18n();
+  const { theme, toggleTheme } = useTheme();
 
   const [activeNav, setActiveNav] = useState('overview');
   const [loggingOut, setLoggingOut] = useState(false);
   const [nodeInfo, setNodeInfo] = useState<NodeInfoPayload | null>(null);
   const [portBannerDismissed, setPortBannerDismissed] = useState(false);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const wsState = useRealtimeState();
 
   useEffect(() => {
@@ -147,8 +157,8 @@ export function RoleWorkspacePage() {
 
   const navItems = useMemo(() => {
     if (!user) return [];
-    return buildNavForRole(user.role, t);
-  }, [user, lang]);
+    return buildNavForRole(user.role, t, pendingApprovalsCount);
+  }, [user, lang, pendingApprovalsCount]);
 
   if (!user) return null;
 
@@ -160,6 +170,7 @@ export function RoleWorkspacePage() {
       activeNav === 'branches' ||
       activeNav === 'catalog' ||
       activeNav === 'inventory' ||
+      activeNav === 'approvals' ||
       activeNav === 'reports' ||
       activeNav === 'users' ||
       activeNav === 'settings');
@@ -170,6 +181,7 @@ export function RoleWorkspacePage() {
       activeNav === 'availability' ||
       activeNav === 'staff' ||
       activeNav === 'tables' ||
+      activeNav === 'approvals' ||
       activeNav === 'reports' ||
       activeNav === 'settings');
   const isCashierPosView =
@@ -183,6 +195,20 @@ export function RoleWorkspacePage() {
   const isKitchenView = user.role === 'employee' && activeNav !== 'profile';
   const isPrintersView = user.role === 'cashier' && activeNav === 'printers';
   const isProfileView = activeNav === 'profile';
+  const viewportFit = isCashierPosView && (activeNav === 'overview' || activeNav === 'pos');
+  const showRemoteBanner = accessMode === 'remote';
+  const showTrialBanner = Boolean(
+    activation?.activated &&
+      (activation.license_mode === 'trial' ||
+        (activation.days_remaining !== null && activation.days_remaining <= 5)),
+  );
+  const showPortBanner = Boolean(
+    nodeInfo &&
+      nodeInfo.preferred_port &&
+      nodeInfo.bind_port !== nodeInfo.preferred_port &&
+      !portBannerDismissed,
+  );
+  const hasTopBanners = showRemoteBanner || showTrialBanner || showPortBanner;
   const hideOuterHead =
     isOwnerWorkspaceView ||
     isBranchManagerView ||
@@ -238,37 +264,37 @@ export function RoleWorkspacePage() {
       reconnectTitle={t('انقر لتحديث الاتصال الفوري', 'Click to refresh connection')}
       lang={lang}
       onToggleLang={toggleLang}
+      theme={theme}
+      onToggleTheme={toggleTheme}
+      viewportFit={viewportFit}
       onLogout={() => void handleLogout()}
       logoutLabel={t('خروج', 'Logout')}
       logoutLoading={loggingOut}
     >
-      {accessMode === 'remote' && (
-        <div style={{ marginBottom: 12 }}>
-          <Alert
-            tone={remoteReadOnly ? 'warn' : 'info'}
-            title={
-              remoteReadOnly
-                ? t('وضع المتابعة عن بُعد — قراءة فقط', 'Remote Monitoring Mode — Read-Only (VPN)')
-                : t('متصل عن بُعد عبر الشبكة الخاصة المشفّرة', 'Connected Remotely via Private VPN')
-            }
-          >
-            {remoteReadOnly
-              ? t(
-                  'أنت تتصفح النظام الآن من خارج الشبكة المحلية في وضع المراقبة فقط (التعديل والحذف معطلان من الإعدادات).',
-                  'You are viewing from outside the local network in read-only monitoring mode (modifications are disabled by policy).',
-                )
-              : t(
-                  'أنت متصل الآن بأمان من خارج الشبكة المحلية للمكان.',
-                  'You are securely connected from outside the local venue network.',
-                )}
-          </Alert>
-        </div>
-      )}
+      {hasTopBanners && (
+        <div className="ids-shell-banners">
+          {showRemoteBanner && (
+            <Alert
+              tone={remoteReadOnly ? 'warn' : 'info'}
+              title={
+                remoteReadOnly
+                  ? t('وضع المتابعة عن بُعد — قراءة فقط', 'Remote Monitoring Mode — Read-Only (VPN)')
+                  : t('متصل عن بُعد عبر الشبكة الخاصة المشفّرة', 'Connected Remotely via Private VPN')
+              }
+            >
+              {remoteReadOnly
+                ? t(
+                    'أنت تتصفح النظام الآن من خارج الشبكة المحلية في وضع المراقبة فقط (التعديل والحذف معطلان من الإعدادات).',
+                    'You are viewing from outside the local network in read-only monitoring mode (modifications are disabled by policy).',
+                  )
+                : t(
+                    'أنت متصل الآن بأمان من خارج الشبكة المحلية للمكان.',
+                    'You are securely connected from outside the local venue network.',
+                  )}
+            </Alert>
+          )}
 
-      {activation?.activated &&
-        (activation.license_mode === 'trial' ||
-          (activation.days_remaining !== null && activation.days_remaining <= 5)) && (
-          <div style={{ marginBottom: 12 }}>
+          {showTrialBanner && activation && (
             <Alert
               tone={
                 activation.days_remaining !== null && activation.days_remaining <= 3
@@ -314,14 +340,9 @@ export function RoleWorkspacePage() {
                 )}
               </div>
             </Alert>
-          </div>
-        )}
+          )}
 
-      {nodeInfo &&
-        nodeInfo.preferred_port &&
-        nodeInfo.bind_port !== nodeInfo.preferred_port &&
-        !portBannerDismissed && (
-          <div style={{ marginBottom: 12 }}>
+          {showPortBanner && nodeInfo && (
             <Alert
               tone="warn"
               title={t(
@@ -342,8 +363,17 @@ export function RoleWorkspacePage() {
                 </Button>
               </div>
             </Alert>
-          </div>
-        )}
+          )}
+        </div>
+      )}
+
+      {(user.role === 'owner' || user.role === 'branch_manager') && activeNav !== 'approvals' && (
+        <ManagerApprovalNotifier
+          branchId={user.role === 'owner' ? selectedBranchId : posBranchId}
+          onPendingCountChange={setPendingApprovalsCount}
+          onOpenApprovals={() => setActiveNav('approvals')}
+        />
+      )}
 
       {!hideOuterHead && (
         <div className="ids-page-head">
@@ -361,7 +391,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.33'}
+              {health?.version ?? 'v0.2.0-beta.34'}
             </Badge>
           </div>
         </div>
@@ -373,6 +403,7 @@ export function RoleWorkspacePage() {
             activeNav === 'branches' ||
             activeNav === 'catalog' ||
             activeNav === 'inventory' ||
+            activeNav === 'approvals' ||
             activeNav === 'reports' ||
             activeNav === 'users' ||
             activeNav === 'settings'
@@ -391,6 +422,7 @@ export function RoleWorkspacePage() {
             activeNav === 'availability' ||
             activeNav === 'staff' ||
             activeNav === 'tables' ||
+            activeNav === 'approvals' ||
             activeNav === 'reports' ||
             activeNav === 'settings'
               ? activeNav

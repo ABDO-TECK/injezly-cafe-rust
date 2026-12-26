@@ -71,6 +71,22 @@ fn payment_method_ar(method: &str) -> &str {
         "credit_card" => "بطاقة ائتمان",
         "bank_transfer" => "تحويل بنكي",
         "wallet" => "محفظة إلكترونية",
+        "instapay" => "إنستاباي",
+        "vodafone_cash" => "فودافون كاش",
+        "other" => "أخرى",
+        other => other,
+    }
+}
+
+fn payment_method_en(method: &str) -> &str {
+    match method.trim() {
+        "cash" => "Cash",
+        "credit_card" => "Credit Card",
+        "bank_transfer" => "Bank Transfer",
+        "wallet" => "Digital Wallet",
+        "instapay" => "InstaPay",
+        "vodafone_cash" => "Vodafone Cash",
+        "other" => "Other",
         other => other,
     }
 }
@@ -84,6 +100,28 @@ fn order_status_ar(status: &str) -> &str {
         "delivered" => "تم التسليم",
         "completed" => "مكتمل",
         "cancelled" => "ملغي",
+        other => other,
+    }
+}
+
+fn order_status_en(status: &str) -> &str {
+    match status.trim() {
+        "pending" => "Pending",
+        "preparing" => "Preparing",
+        "ready" => "Ready",
+        "out_for_delivery" => "Out for Delivery",
+        "delivered" => "Delivered",
+        "completed" => "Completed",
+        "cancelled" => "Cancelled",
+        other => other,
+    }
+}
+
+fn order_type_en(order_type: &str) -> &str {
+    match order_type.trim() {
+        "dine_in" => "Dine-in",
+        "delivery" => "Delivery",
+        "takeaway" => "Takeaway",
         other => other,
     }
 }
@@ -623,10 +661,17 @@ pub fn build_receipt_html_with_layout(
     doc: &ReceiptDocument,
     layout: &PrinterLayoutSettings,
 ) -> String {
+    let is_en = doc.lang.trim().eq_ignore_ascii_case("en");
     let is_58 = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
     let tmpl = doc.template.sanitized();
     let logo_h = logo_height_mm(&doc.logo_size, is_58);
     let css = render_thermal_css(layout, logo_h, &tmpl);
+    let css = if is_en {
+        css.replace("direction: rtl", "direction: ltr")
+            .replace("text-align: right", "text-align: left")
+    } else {
+        css
+    };
 
     let mut body = String::with_capacity(4096);
     body.push_str("<div class=\"invoice-container\">\n");
@@ -657,9 +702,14 @@ pub fn build_receipt_html_with_layout(
         match block.key.as_str() {
             "logo" if tmpl.show_logo => {
                 if let Some(logo_src) = sanitize_logo_src(&doc.cafe_logo) {
+                    let alt = if is_en {
+                        "Cafe Logo"
+                    } else {
+                        "شعار المقهى"
+                    };
                     let _ = writeln!(
                         body,
-                        "    <div class=\"{align_cls}\"><img src=\"{}\" alt=\"شعار المقهى\" class=\"logo-image {align_cls}\" /></div>",
+                        "    <div class=\"{align_cls}\"><img src=\"{}\" alt=\"{alt}\" class=\"logo-image {align_cls}\" /></div>",
                         escape_html(logo_src)
                     );
                 }
@@ -674,9 +724,19 @@ pub fn build_receipt_html_with_layout(
             "invoice_title" => {
                 body.push_str(&format!("    <div class=\"invoice-title {align_cls}\">"));
                 if doc.is_manual_invoice {
-                    let _ = write!(body, "رقم الفاتورة: {}", doc.invoice_id);
+                    if is_en {
+                        let _ = write!(body, "Invoice #: {}", doc.invoice_id);
+                    } else {
+                        let _ = write!(body, "رقم الفاتورة: {}", doc.invoice_id);
+                    }
                 } else if let Some(daily_num) = doc.daily_order_number {
-                    let _ = write!(body, "رقم الطلب: #{daily_num}");
+                    if is_en {
+                        let _ = write!(body, "Order #: #{daily_num}");
+                    } else {
+                        let _ = write!(body, "رقم الطلب: #{daily_num}");
+                    }
+                } else if is_en {
+                    let _ = write!(body, "Invoice #: #{}", doc.invoice_id);
                 } else {
                     let _ = write!(body, "رقم الفاتورة: #{}", doc.invoice_id);
                 }
@@ -692,9 +752,10 @@ pub fn build_receipt_html_with_layout(
             "branch_phone" => {
                 if let Some(phone) = effective_phone {
                     phone_in_header = true;
+                    let lbl = if is_en { "Phone:" } else { "هاتف:" };
                     let _ = writeln!(
                         body,
-                        "    <p class=\"{align_cls}\">هاتف: {}</p>",
+                        "    <p class=\"{align_cls}\">{lbl} {}</p>",
                         escape_html(phone)
                     );
                 }
@@ -728,53 +789,99 @@ pub fn build_receipt_html_with_layout(
         };
         let row_html: Option<String> = match slot.key.as_str() {
             "date" => Some(format!(
-                "<div class=\"info-row {align_cls}{full_cls}\"><span>التاريخ :</span><span>{}</span></div>",
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                if is_en { "Date:" } else { "التاريخ :" },
                 escape_html(&doc.created_date_display)
             )),
             "time" => Some(format!(
-                "<div class=\"info-row {align_cls}{full_cls}\"><span>الوقت :</span><span style=\"direction: ltr; text-align: right;\">{}</span></div>",
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span style=\"direction: ltr;\">{}</span></div>",
+                if is_en { "Time:" } else { "الوقت :" },
                 escape_html(&doc.created_time_display)
             )),
             "cashier" => Some(format!(
-                "<div class=\"info-row {align_cls}{full_cls}\"><span>الكاشير:</span><span>{}</span></div>",
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                if is_en { "Cashier:" } else { "الكاشير:" },
                 escape_html(&doc.cashier_name)
             )),
             "branch" => Some(format!(
-                "<div class=\"info-row {align_cls}{full_cls}\"><span>الفرع:</span><span>{}</span></div>",
+                "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                if is_en { "Branch:" } else { "الفرع:" },
                 escape_html(&doc.branch_name)
             )),
             "order_type" => {
                 let kind_label = match doc.order_type.as_deref() {
-                    Some("delivery") => Some("دليفري"),
-                    Some("takeaway") => Some("تيكاواي"),
-                    Some("dine_in") => Some("صالة"),
+                    Some("delivery") => Some(if is_en { "Delivery" } else { "دليفري" }),
+                    Some("takeaway") => Some(if is_en { "Takeaway" } else { "تيكاواي" }),
+                    Some("dine_in") => Some(if is_en { "Dine-in" } else { "صالة" }),
                     _ => None,
                 };
                 kind_label.map(|lbl| {
                     format!(
-                        "<div class=\"info-row {align_cls}{full_cls}\"><span>نوع الطلب:</span><span>{lbl}</span></div>"
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{lbl}</span></div>",
+                        if is_en { "Order Type:" } else { "نوع الطلب:" }
                     )
                 })
             }
+            "table_number" => match doc.order_type.as_deref() {
+                Some("delivery") | Some("takeaway") => None,
+                _ => {
+                    let tbl_label = if doc.is_manual_invoice {
+                        if is_en {
+                            "Manual Invoice".to_string()
+                        } else {
+                            "فاتورة يدوية".to_string()
+                        }
+                    } else {
+                        doc.table_number
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| "-".to_string())
+                    };
+                    Some(format!(
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                        if is_en { "Table:" } else { "رقم الطاولة:" },
+                        escape_html(&tbl_label)
+                    ))
+                }
+            },
+            "waiter_name" => match doc.order_type.as_deref() {
+                Some("delivery") | Some("takeaway") => None,
+                _ => doc
+                    .waiter_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|wname| {
+                        format!(
+                            "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                            if is_en { "Waiter:" } else { "النادل:" },
+                            escape_html(wname)
+                        )
+                    }),
+            },
             "table_or_waiter" => match doc.order_type.as_deref() {
                 Some("delivery") | Some("takeaway") => None,
                 _ => {
                     let tbl_label = if doc.is_manual_invoice {
-                        "فاتورة يدوية".to_string()
+                        if is_en {
+                            "Manual Invoice".to_string()
+                        } else {
+                            "فاتورة يدوية".to_string()
+                        }
                     } else {
                         doc.table_number
                             .map(|n| n.to_string())
                             .unwrap_or_else(|| "-".to_string())
                     };
                     let mut buf = format!(
-                        "<div class=\"info-row {align_cls}{full_cls}\"><span>رقم الطاولة:</span><span>{}</span></div>",
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                        if is_en { "Table:" } else { "رقم الطاولة:" },
                         escape_html(&tbl_label)
                     );
                     if let Some(wname) = doc.waiter_name.as_deref().filter(|s| !s.trim().is_empty())
                     {
                         let _ = write!(
                             buf,
-                            "\n        <div class=\"info-row {align_cls}{full_cls}\"><span>النادل:</span><span>{}</span></div>",
+                            "\n        <div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                            if is_en { "Waiter:" } else { "النادل:" },
                             escape_html(wname)
                         );
                     }
@@ -787,7 +894,8 @@ pub fn build_receipt_html_with_layout(
                 .filter(|s| !s.trim().is_empty())
                 .map(|cname| {
                     format!(
-                        "<div class=\"info-row {align_cls}{full_cls}\"><span>اسم العميل:</span><span>{}</span></div>",
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                        if is_en { "Customer:" } else { "اسم العميل:" },
                         escape_html(cname)
                     )
                 }),
@@ -797,7 +905,8 @@ pub fn build_receipt_html_with_layout(
                 .filter(|s| !s.trim().is_empty())
                 .map(|cphone| {
                     format!(
-                        "<div class=\"info-row {align_cls}{full_cls}\"><span>رقم الهاتف:</span><span>{}</span></div>",
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span style=\"direction: ltr;\">{}</span></div>",
+                        if is_en { "Phone:" } else { "رقم الهاتف:" },
                         escape_html(cphone)
                     )
                 }),
@@ -807,7 +916,8 @@ pub fn build_receipt_html_with_layout(
                 .filter(|s| !s.trim().is_empty())
                 .map(|caddr| {
                     format!(
-                        "<div class=\"info-row {align_cls}{full_cls}\"><span>العنوان:</span><span>{}</span></div>",
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                        if is_en { "Address:" } else { "العنوان:" },
                         escape_html(caddr)
                     )
                 }),
@@ -817,7 +927,8 @@ pub fn build_receipt_html_with_layout(
                 .filter(|s| !s.trim().is_empty())
                 .map(|dname| {
                     format!(
-                        "<div class=\"info-row {align_cls}{full_cls}\"><span>الطيار:</span><span>{}</span></div>",
+                        "<div class=\"info-row {align_cls}{full_cls}\"><span>{}</span><span>{}</span></div>",
+                        if is_en { "Driver:" } else { "الطيار:" },
                         escape_html(dname)
                     )
                 }),
@@ -879,26 +990,48 @@ pub fn build_receipt_html_with_layout(
         body.push_str("        <th>#</th>\n");
     }
     if rc.show_product {
-        body.push_str("        <th>المنتج</th>\n");
+        let _ = writeln!(
+            body,
+            "        <th>{}</th>",
+            if is_en { "Item" } else { "المنتج" }
+        );
     }
     if rc.show_quantity {
-        body.push_str("        <th class=\"text-center\">الكمية</th>\n");
+        let _ = writeln!(
+            body,
+            "        <th class=\"text-center\">{}</th>",
+            if is_en { "Qty" } else { "الكمية" }
+        );
     }
     if rc.show_unit_price {
-        body.push_str("        <th class=\"text-start\">السعر</th>\n");
+        let _ = writeln!(
+            body,
+            "        <th class=\"text-start\">{}</th>",
+            if is_en { "Price" } else { "السعر" }
+        );
     }
     if rc.show_line_total {
-        body.push_str("        <th class=\"text-start\">الإجمالي</th>\n");
+        let _ = writeln!(
+            body,
+            "        <th class=\"text-start\">{}</th>",
+            if is_en { "Total" } else { "الإجمالي" }
+        );
     }
     body.push_str("      </tr>\n");
     body.push_str("    </thead>\n");
     body.push_str("    <tbody>\n");
 
+    let note_arrow = if is_en { "↳" } else { "↲" };
     let consolidated_items = consolidate_receipt_items(&doc.items, rc);
     if consolidated_items.is_empty() {
         let _ = writeln!(
             body,
-            "      <tr><td colspan=\"{visible_cols}\" class=\"text-center\">لا توجد منتجات في هذه الفاتورة</td></tr>"
+            "      <tr><td colspan=\"{visible_cols}\" class=\"text-center\">{}</td></tr>",
+            if is_en {
+                "No items in this invoice"
+            } else {
+                "لا توجد منتجات في هذه الفاتورة"
+            }
         );
     } else {
         for (idx, item) in consolidated_items.iter().enumerate() {
@@ -918,7 +1051,12 @@ pub fn build_receipt_html_with_layout(
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(|n| format!("<div class=\"item-note-sub\">↲ {}</div>", escape_html(n)))
+                        .map(|n| {
+                            format!(
+                                "<div class=\"item-note-sub\">{note_arrow} {}</div>",
+                                escape_html(n)
+                            )
+                        })
                         .unwrap_or_default()
                 } else {
                     String::new()
@@ -983,12 +1121,25 @@ pub fn build_receipt_html_with_layout(
     body.push_str(&render_colgroup_html(&[totals_label_pct, totals_val_pct]));
     body.push_str("    <tbody>\n");
     if show_subtotal {
-        write_total_row(&mut body, "المجموع الفرعي", &fmt_money(doc.subtotal), false);
+        write_total_row(
+            &mut body,
+            if is_en {
+                "Subtotal"
+            } else {
+                "المجموع الفرعي"
+            },
+            &fmt_money(doc.subtotal),
+            false,
+        );
     }
     if has_tax && rc.show_tax_row {
         write_total_row(
             &mut body,
-            &format!("ضريبة القيمة المضافة ({}%)", doc.tax_rate),
+            &if is_en {
+                format!("VAT ({}%)", doc.tax_rate)
+            } else {
+                format!("ضريبة القيمة المضافة ({}%)", doc.tax_rate)
+            },
             &fmt_money(doc.tax_amount),
             false,
         );
@@ -1001,7 +1152,11 @@ pub fn build_receipt_html_with_layout(
         };
         write_total_row(
             &mut body,
-            &format!("رسوم الخدمة{rate_suffix}"),
+            &if is_en {
+                format!("Service Charge{rate_suffix}")
+            } else {
+                format!("رسوم الخدمة{rate_suffix}")
+            },
             &fmt_money(doc.service_charge),
             false,
         );
@@ -1014,31 +1169,68 @@ pub fn build_receipt_html_with_layout(
         };
         write_total_row(
             &mut body,
-            &format!("الخصم ({pct:.2}%)"),
+            &if is_en {
+                format!("Discount ({pct:.2}%)")
+            } else {
+                format!("الخصم ({pct:.2}%)")
+            },
             &fmt_money(doc.discount),
             false,
         );
     }
 
     let final_label = if has_tax && rc.show_tax_row {
-        "المجموع مع الضريبة"
+        if is_en {
+            "Total incl. Tax"
+        } else {
+            "المجموع مع الضريبة"
+        }
+    } else if is_en {
+        "Grand Total"
     } else {
         "المجموع النهائي"
     };
     write_total_row(&mut body, final_label, &fmt_money(doc.final_amount), true);
     if rc.show_amount_paid {
         let paid_val = doc.amount_paid.unwrap_or(doc.final_amount);
-        write_total_row(&mut body, "المدفوع من العميل", &fmt_money(paid_val), false);
+        write_total_row(
+            &mut body,
+            if is_en {
+                "Amount Paid"
+            } else {
+                "المدفوع من العميل"
+            },
+            &fmt_money(paid_val),
+            false,
+        );
     }
     if rc.show_change_amount {
         let change_val = doc.change_amount.unwrap_or(Decimal::ZERO);
-        write_total_row(&mut body, "الباقي للعميل", &fmt_money(change_val), false);
-    }
-    if rc.show_payment_method {
         write_total_row(
             &mut body,
-            "طريقة الدفع",
-            &escape_html(payment_method_ar(&doc.payment_method)),
+            if is_en {
+                "Change"
+            } else {
+                "الباقي للعميل"
+            },
+            &fmt_money(change_val),
+            false,
+        );
+    }
+    if rc.show_payment_method {
+        let pm_text = if is_en {
+            payment_method_en(&doc.payment_method)
+        } else {
+            payment_method_ar(&doc.payment_method)
+        };
+        write_total_row(
+            &mut body,
+            if is_en {
+                "Payment Method"
+            } else {
+                "طريقة الدفع"
+            },
+            &escape_html(pm_text),
             false,
         );
     }
@@ -1056,8 +1248,14 @@ pub fn build_receipt_html_with_layout(
         if let Some(qr_svg) = render_qr_svg(&qr_payload) {
             body.push_str("    <div class=\"qr-code\">\n");
             let _ = writeln!(body, "      {qr_svg}");
-            if !tmpl.qr_label.trim().is_empty() {
-                let _ = writeln!(body, "      <p>{}</p>", escape_html(tmpl.qr_label.trim()));
+            let qr_lbl = tmpl.qr_label.trim();
+            if !qr_lbl.is_empty() {
+                let localized_qr_lbl = if is_en && qr_lbl == "امسح الـ QR Code" {
+                    "Scan QR Code"
+                } else {
+                    qr_lbl
+                };
+                let _ = writeln!(body, "      <p>{}</p>", escape_html(localized_qr_lbl));
             }
             body.push_str("    </div>\n");
         }
@@ -1073,7 +1271,8 @@ pub fn build_receipt_html_with_layout(
         if show_footer_addr {
             let _ = writeln!(
                 body,
-                "      <p><strong>العنوان:</strong> {}</p>",
+                "      <p><strong>{}</strong> {}</p>",
+                if is_en { "Address:" } else { "العنوان:" },
                 escape_html(effective_address)
             );
         }
@@ -1081,7 +1280,8 @@ pub fn build_receipt_html_with_layout(
             if let Some(phone) = effective_phone {
                 let _ = writeln!(
                     body,
-                    "      <p><strong>الهاتف:</strong> {}</p>",
+                    "      <p><strong>{}</strong> {}</p>",
+                    if is_en { "Phone:" } else { "الهاتف:" },
                     escape_html(phone)
                 );
             }
@@ -1090,11 +1290,13 @@ pub fn build_receipt_html_with_layout(
     }
 
     if tmpl.show_footer_message && !doc.receipt_footer.trim().is_empty() {
-        let _ = writeln!(
-            body,
-            "    <p>{}</p>",
-            escape_html_nl2br(doc.receipt_footer.trim())
-        );
+        let footer_msg = doc.receipt_footer.trim();
+        let localized_footer = if is_en && footer_msg == "شكراً لزيارتكم" {
+            "Thank you for visiting"
+        } else {
+            footer_msg
+        };
+        let _ = writeln!(body, "    <p>{}</p>", escape_html_nl2br(localized_footer));
     }
     body.push_str("  </div>\n");
 
@@ -1102,9 +1304,14 @@ pub fn build_receipt_html_with_layout(
     body.push_str("</div>\n");
 
     let clean = layout.sanitized();
+    let (dir_attr, lang_attr, title_text) = if is_en {
+        ("ltr", "en", format!("Receipt #{}", doc.invoice_id))
+    } else {
+        ("rtl", "ar", format!("طباعة الفاتورة #{}", doc.invoice_id))
+    };
     format!(
-        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>طباعة الفاتورة #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
-        clean.paper_width_mm, clean.printable_width_mm, doc.invoice_id
+        "<!DOCTYPE html>\n<html dir=\"{dir_attr}\" lang=\"{lang_attr}\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>{title_text}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        clean.paper_width_mm, clean.printable_width_mm
     )
 }
 
@@ -1118,9 +1325,16 @@ pub fn build_kitchen_ticket_html_with_layout(
     doc: &KitchenTicketDocument,
     layout: &PrinterLayoutSettings,
 ) -> String {
+    let is_en = doc.lang.trim().eq_ignore_ascii_case("en");
     let is_58 = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
     let tmpl = doc.template.sanitized();
     let css = render_thermal_css(layout, logo_height_mm("small", is_58), &tmpl);
+    let css = if is_en {
+        css.replace("direction: rtl", "direction: ltr")
+            .replace("text-align: right", "text-align: left")
+    } else {
+        css
+    };
 
     let ticket_num = doc
         .daily_order_number
@@ -1128,7 +1342,13 @@ pub fn build_kitchen_ticket_html_with_layout(
         .unwrap_or_else(|| format!("#{}", doc.order_id));
 
     let heading_label = if doc.order_type == "dine_in" {
-        "طلب مؤقت للمطبخ"
+        if is_en {
+            "Kitchen Prep Ticket"
+        } else {
+            "طلب مؤقت للمطبخ"
+        }
+    } else if is_en {
+        "Kitchen Order"
     } else {
         "طلب للمطبخ"
     };
@@ -1147,38 +1367,53 @@ pub fn build_kitchen_ticket_html_with_layout(
     );
     let _ = writeln!(
         body,
-        "    <div class=\"invoice-title\">{heading_label}<br />رقم الطلب: {ticket_num}</div>"
+        "    <div class=\"invoice-title\">{heading_label}<br />{} {ticket_num}</div>",
+        if is_en { "Order:" } else { "رقم الطلب:" }
     );
     if doc.is_modified {
-        body.push_str("    <div class=\"modified-banner\">★ طلب معدّل — يوجد أصناف جديدة ★</div>\n");
+        body.push_str(&format!(
+            "    <div class=\"modified-banner\">{}</div>\n",
+            if is_en {
+                "★ MODIFIED ORDER — NEW ITEMS ADDED ★"
+            } else {
+                "★ طلب معدّل — يوجد أصناف جديدة ★"
+            }
+        ));
     }
     body.push_str("  </div>\n");
 
-    // 2-column order metadata matching print_order_delivery.php / waiter/print_order.php
     body.push_str("  <div class=\"invoice-details\">\n");
     body.push_str("    <div class=\"row\">\n");
     body.push_str("      <div class=\"col-6\">\n");
     let _ = writeln!(
         body,
-        "        <div class=\"info-row\"><span>التاريخ :</span><span>{}</span></div>",
+        "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+        if is_en { "Date:" } else { "التاريخ :" },
         escape_html(&doc.created_date_display)
     );
     let _ = writeln!(
         body,
-        "        <div class=\"info-row\"><span>الوقت :</span><span style=\"direction: ltr; text-align: right;\">{}</span></div>",
+        "        <div class=\"info-row\"><span>{}</span><span style=\"direction: ltr;\">{}</span></div>",
+        if is_en { "Time:" } else { "الوقت :" },
         escape_html(&doc.created_time_display)
     );
     let _ = writeln!(
         body,
-        "        <div class=\"info-row\"><span>حالة الطلب:</span><span>{}</span></div>",
-        escape_html(order_status_ar(&doc.order_status))
+        "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+        if is_en { "Status:" } else { "حالة الطلب:" },
+        escape_html(if is_en {
+            order_status_en(&doc.order_status)
+        } else {
+            order_status_ar(&doc.order_status)
+        })
     );
     body.push_str("      </div>\n");
 
     body.push_str("      <div class=\"col-6\">\n");
     let _ = writeln!(
         body,
-        "        <div class=\"info-row\"><span>الفرع:</span><span>{}</span></div>",
+        "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+        if is_en { "Branch:" } else { "الفرع:" },
         escape_html(&doc.branch_name)
     );
 
@@ -1189,30 +1424,36 @@ pub fn build_kitchen_ticket_html_with_layout(
             .unwrap_or_else(|| "-".to_string());
         let _ = writeln!(
             body,
-            "        <div class=\"info-row\"><span>رقم الطاولة:</span><span>{}</span></div>",
+            "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+            if is_en { "Table:" } else { "رقم الطاولة:" },
             escape_html(&tbl_str)
         );
         if let Some(staff) = doc.staff_name.as_deref().filter(|s| !s.trim().is_empty()) {
             let _ = writeln!(
                 body,
-                "        <div class=\"info-row\"><span>النادل:</span><span>{}</span></div>",
+                "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+                if is_en { "Waiter:" } else { "النادل:" },
                 escape_html(staff)
             );
         }
     } else {
-        let kind_label = if doc.order_type == "delivery" {
+        let kind_label = if is_en {
+            order_type_en(&doc.order_type)
+        } else if doc.order_type == "delivery" {
             "دليفري"
         } else {
             "تيكاواي"
         };
         let _ = writeln!(
             body,
-            "        <div class=\"info-row\"><span>نوع الطلب:</span><span>{kind_label}</span></div>"
+            "        <div class=\"info-row\"><span>{}</span><span>{kind_label}</span></div>",
+            if is_en { "Type:" } else { "نوع الطلب:" }
         );
         if let Some(staff) = doc.staff_name.as_deref().filter(|s| !s.trim().is_empty()) {
             let _ = writeln!(
                 body,
-                "        <div class=\"info-row\"><span>الكاشير:</span><span>{}</span></div>",
+                "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+                if is_en { "Cashier:" } else { "الكاشير:" },
                 escape_html(staff)
             );
         }
@@ -1223,7 +1464,8 @@ pub fn build_kitchen_ticket_html_with_layout(
         {
             let _ = writeln!(
                 body,
-                "        <div class=\"info-row\"><span>العميل:</span><span>{}</span></div>",
+                "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+                if is_en { "Customer:" } else { "العميل:" },
                 escape_html(cust)
             );
         }
@@ -1255,13 +1497,25 @@ pub fn build_kitchen_ticket_html_with_layout(
         body.push_str("        <th>#</th>\n");
     }
     if kc.show_product {
-        body.push_str("        <th>المنتج</th>\n");
+        let _ = writeln!(
+            body,
+            "        <th>{}</th>",
+            if is_en { "Item" } else { "المنتج" }
+        );
     }
     if kc.show_quantity {
-        body.push_str("        <th class=\"text-center\">الكمية</th>\n");
+        let _ = writeln!(
+            body,
+            "        <th class=\"text-center\">{}</th>",
+            if is_en { "Qty" } else { "الكمية" }
+        );
     }
     if kc.show_notes {
-        body.push_str("        <th>الملاحظات</th>\n");
+        let _ = writeln!(
+            body,
+            "        <th>{}</th>",
+            if is_en { "Notes" } else { "الملاحظات" }
+        );
     }
     body.push_str("      </tr>\n");
     body.push_str("    </thead>\n");
@@ -1294,9 +1548,17 @@ pub fn build_kitchen_ticket_html_with_layout(
             ""
         };
         let badge_html = if item.is_new {
-            " <span class=\"kds-new-badge\">[+ جديد]</span>"
+            if is_en {
+                " <span class=\"kds-new-badge\">[+ NEW]</span>"
+            } else {
+                " <span class=\"kds-new-badge\">[+ جديد]</span>"
+            }
         } else if item.is_already_done {
-            " <span class=\"kds-done-badge\">(تم تحضيره)</span>"
+            if is_en {
+                " <span class=\"kds-done-badge\">(Prepared)</span>"
+            } else {
+                " <span class=\"kds-done-badge\">(تم تحضيره)</span>"
+            }
         } else {
             ""
         };
@@ -1343,7 +1605,15 @@ pub fn build_kitchen_ticket_html_with_layout(
 
     if let Some(note) = doc.notes.as_deref().filter(|s| !s.trim().is_empty()) {
         body.push_str("  <div class=\"order-notes-box\">\n");
-        body.push_str("    <h6>ملاحظات الطلب:</h6>\n");
+        let _ = writeln!(
+            body,
+            "    <h6>{}</h6>",
+            if is_en {
+                "Order Notes:"
+            } else {
+                "ملاحظات الطلب:"
+            }
+        );
         let _ = writeln!(body, "    <p>{}</p>", escape_html_nl2br(note));
         body.push_str("  </div>\n");
     }
@@ -1361,20 +1631,27 @@ pub fn build_kitchen_ticket_html_with_layout(
             );
         }
         if has_footer_msg {
-            let _ = writeln!(
-                body,
-                "    <p>{}</p>",
-                escape_html_nl2br(doc.receipt_footer.trim())
-            );
+            let fmsg = doc.receipt_footer.trim();
+            let localized_f = if is_en && fmsg == "شكراً لزيارتكم" {
+                "Thank you for visiting"
+            } else {
+                fmsg
+            };
+            let _ = writeln!(body, "    <p>{}</p>", escape_html_nl2br(localized_f));
         }
         body.push_str("  </div>\n");
     }
     body.push_str("</div>\n");
 
     let clean = layout.sanitized();
+    let (dir_attr, lang_attr, title_text) = if is_en {
+        ("ltr", "en", format!("Kitchen Order #{}", doc.order_id))
+    } else {
+        ("rtl", "ar", format!("طباعة الطلب #{}", doc.order_id))
+    };
     format!(
-        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>طباعة الطلب #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
-        clean.paper_width_mm, clean.printable_width_mm, doc.order_id
+        "<!DOCTYPE html>\n<html dir=\"{dir_attr}\" lang=\"{lang_attr}\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>{title_text}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        clean.paper_width_mm, clean.printable_width_mm
     )
 }
 
@@ -1394,9 +1671,10 @@ pub struct SamplePreviewSettings<'a> {
     pub receipt_footer: &'a str,
     pub branch_address: &'a str,
     pub branch_phone: Option<&'a str>,
+    pub lang: &'a str,
 }
 
-/// Renders a realistic Arabic receipt or kitchen ticket with full template & brand overrides.
+/// Renders a realistic Arabic or English receipt or kitchen ticket with full template & brand overrides.
 pub fn build_sample_preview_html_with_settings(
     sample_type: &str,
     layout: &PrinterLayoutSettings,
@@ -1405,6 +1683,8 @@ pub fn build_sample_preview_html_with_settings(
     settings: SamplePreviewSettings<'_>,
 ) -> String {
     let tmpl = settings.template.sanitized();
+    let is_en = settings.lang.trim().eq_ignore_ascii_case("en");
+    let lang_str = if is_en { "en" } else { "ar" }.to_string();
     if sample_type.trim() == "kitchen" {
         let doc = KitchenTicketDocument {
             order_id: 108,
@@ -1414,9 +1694,16 @@ pub fn build_sample_preview_html_with_settings(
             order_type: "dine_in".to_string(),
             order_status: "pending".to_string(),
             table_number: Some(5),
-            staff_name: Some("أحمد".to_string()),
+            staff_name: Some(if is_en { "Ahmed" } else { "أحمد" }.to_string()),
             customer_name: None,
-            notes: Some("تحضير سريع مع تقليل السكر".to_string()),
+            notes: Some(
+                if is_en {
+                    "Quick prep, less sugar"
+                } else {
+                    "تحضير سريع مع تقليل السكر"
+                }
+                .to_string(),
+            ),
             receipt_footer: settings.receipt_footer.to_string(),
             created_at_display: "09:42 PM".to_string(),
             created_date_display: "2026-12-12".to_string(),
@@ -1424,18 +1711,28 @@ pub fn build_sample_preview_html_with_settings(
             is_modified: false,
             items: vec![
                 KitchenTicketLineItem {
-                    category_name: "قهوة مختصة".to_string(),
-                    product_name: "فلات وايت".to_string(),
-                    variant_size: Some("كبير".to_string()),
+                    category_name: if is_en {
+                        "Specialty Coffee"
+                    } else {
+                        "قهوة مختصة"
+                    }
+                    .to_string(),
+                    product_name: if is_en { "Flat White" } else { "فلات وايت" }.to_string(),
+                    variant_size: Some(if is_en { "Large" } else { "كبير" }.to_string()),
                     quantity: Decimal::from(2),
-                    notes: Some("حليب قليل الدسم".to_string()),
-                    modifiers: vec!["شوت إضافي".to_string()],
+                    notes: Some(if is_en { "Low-fat milk" } else { "حليب قليل الدسم" }.to_string()),
+                    modifiers: vec![if is_en { "Extra Shot" } else { "شوت إضافي" }.to_string()],
                     is_new: false,
                     is_already_done: false,
                 },
                 KitchenTicketLineItem {
-                    category_name: "مخبوزات".to_string(),
-                    product_name: "كرواسون شوكولاتة".to_string(),
+                    category_name: if is_en { "Bakery" } else { "مخبوزات" }.to_string(),
+                    product_name: if is_en {
+                        "Chocolate Croissant"
+                    } else {
+                        "كرواسون شوكولاتة"
+                    }
+                    .to_string(),
                     variant_size: None,
                     quantity: Decimal::from(1),
                     notes: None,
@@ -1445,6 +1742,7 @@ pub fn build_sample_preview_html_with_settings(
                 },
             ],
             template: tmpl,
+            lang: lang_str,
         };
         build_kitchen_ticket_html_with_layout(&doc, layout)
     } else {
@@ -1460,7 +1758,12 @@ pub fn build_sample_preview_html_with_settings(
             },
             branch_name: branch_name.to_string(),
             branch_address: if settings.branch_address.trim().is_empty() {
-                "شارع التحرير الرئيسي".to_string()
+                if is_en {
+                    "Main Tahrir Street"
+                } else {
+                    "شارع التحرير الرئيسي"
+                }
+                .to_string()
             } else {
                 settings.branch_address.trim().to_string()
             },
@@ -1468,15 +1771,22 @@ pub fn build_sample_preview_html_with_settings(
                 .branch_phone
                 .map(ToString::to_string)
                 .or_else(|| Some("01000000000".to_string())),
-            cashier_name: "كاشير النظام".to_string(),
+            cashier_name: if is_en { "System Cashier" } else { "كاشير النظام" }.to_string(),
             payment_method: "cash".to_string(),
-            order_type: Some("delivery".to_string()),
+            order_type: Some("dine_in".to_string()),
             table_number: Some(5),
-            waiter_name: Some("أحمد".to_string()),
-            customer_name: Some("محمد علي".to_string()),
+            waiter_name: Some(if is_en { "Ahmed" } else { "أحمد" }.to_string()),
+            customer_name: Some(if is_en { "Mohamed Ali" } else { "محمد علي" }.to_string()),
             customer_phone: Some("01099887766".to_string()),
-            customer_address: Some("مدينة نصر - شارع عباس العقاد".to_string()),
-            driver_name: Some("كريم الطيّار".to_string()),
+            customer_address: Some(
+                if is_en {
+                    "Nasr City - Abbas El Akkad St"
+                } else {
+                    "مدينة نصر - شارع عباس العقاد"
+                }
+                .to_string(),
+            ),
+            driver_name: Some(if is_en { "Kareem" } else { "كريم الطيّار" }.to_string()),
             is_manual_invoice: false,
             created_at_display: "2026-12-12 09:42 PM".to_string(),
             created_date_display: "2026-12-12".to_string(),
@@ -1490,9 +1800,14 @@ pub fn build_sample_preview_html_with_settings(
             final_amount: Decimal::new(17100, 2),
             amount_paid: Some(Decimal::new(20000, 2)),
             change_amount: Some(Decimal::new(2900, 2)),
-            currency_symbol: "ج.م".to_string(),
+            currency_symbol: if is_en { "EGP" } else { "ج.م" }.to_string(),
             receipt_footer: if settings.receipt_footer.trim().is_empty() {
-                "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً".to_string()
+                if is_en {
+                    "Thank you for visiting"
+                } else {
+                    "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً"
+                }
+                .to_string()
             } else {
                 settings.receipt_footer.trim().to_string()
             },
@@ -1503,15 +1818,33 @@ pub fn build_sample_preview_html_with_settings(
             },
             items: vec![
                 ReceiptLineItem {
-                    product_name: "فلات وايت - كبير".to_string(),
+                    product_name: if is_en {
+                        "Flat White - Large"
+                    } else {
+                        "فلات وايت - كبير"
+                    }
+                    .to_string(),
                     quantity: Decimal::from(2),
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(10000, 2),
-                    notes: Some("حليب قليل الدسم".to_string()),
-                    modifiers: vec!["شوت إضافي (+10.00)".to_string(), "قليل السكر".to_string()],
+                    notes: Some(if is_en { "Low-fat milk" } else { "حليب قليل الدسم" }.to_string()),
+                    modifiers: vec![
+                        if is_en {
+                            "Extra Shot (+10.00)"
+                        } else {
+                            "شوت إضافي (+10.00)"
+                        }
+                        .to_string(),
+                        if is_en { "Less Sugar" } else { "قليل السكر" }.to_string(),
+                    ],
                 },
                 ReceiptLineItem {
-                    product_name: "كرواسون شوكولاتة".to_string(),
+                    product_name: if is_en {
+                        "Chocolate Croissant"
+                    } else {
+                        "كرواسون شوكولاتة"
+                    }
+                    .to_string(),
                     quantity: Decimal::from(1),
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(5000, 2),
@@ -1520,6 +1853,7 @@ pub fn build_sample_preview_html_with_settings(
                 },
             ],
             template: tmpl,
+            lang: lang_str,
         };
         build_receipt_html_with_layout(&doc, layout)
     }
@@ -1546,6 +1880,7 @@ pub fn build_sample_preview_html(
             receipt_footer: "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً",
             branch_address: "شارع التحرير الرئيسي",
             branch_phone: Some("01000000000"),
+            lang: "ar",
         },
     )
 }
@@ -1638,12 +1973,21 @@ fn render_shift_report_thermal_html(
     doc: &ShiftReportDocument,
     layout: &PrinterLayoutSettings,
 ) -> String {
+    let is_en = doc.lang.trim().eq_ignore_ascii_case("en");
     let is_compact = layout.printable_width_mm <= 54 || layout.paper_width_mm <= 58;
     let default_tmpl = PrintTemplateSettings::default();
     let css = render_thermal_css(layout, logo_height_mm("small", is_compact), &default_tmpl);
+    let css = if is_en {
+        css.replace("direction: rtl", "direction: ltr")
+            .replace("text-align: right", "text-align: left")
+    } else {
+        css
+    };
     let cur = escape_html(&doc.currency_symbol);
-    let status_ar = if doc.status == "closed" {
-        "مغلقة"
+    let status_lbl = if doc.status == "closed" {
+        if is_en { "Closed" } else { "مغلقة" }
+    } else if is_en {
+        "Open (Active)"
     } else {
         "مفتوحة (جارية)"
     };
@@ -1662,7 +2006,8 @@ fn render_shift_report_thermal_html(
     );
     let _ = writeln!(
         body,
-        "    <div class=\"invoice-title\">تقرير الوردية #{}</div>",
+        "    <div class=\"invoice-title\">{} #{}</div>",
+        if is_en { "Shift Report" } else { "تقرير الوردية" },
         doc.shift_id
     );
     let _ = writeln!(body, "    <p>{}</p>", escape_html(&doc.branch_name));
@@ -1671,123 +2016,164 @@ fn render_shift_report_thermal_html(
     body.push_str("  <div class=\"invoice-details\">\n");
     let _ = writeln!(
         body,
-        "    <div class=\"info-row\"><span>الكاشير:</span><span>{}</span></div>",
+        "    <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
+        if is_en { "Cashier:" } else { "الكاشير:" },
         escape_html(&doc.cashier_name)
     );
     let _ = writeln!(
         body,
-        "    <div class=\"info-row\"><span>الحالة:</span><span>{status_ar}</span></div>"
+        "    <div class=\"info-row\"><span>{}</span><span>{status_lbl}</span></div>",
+        if is_en { "Status:" } else { "الحالة:" }
     );
     let _ = writeln!(
         body,
-        "    <div class=\"info-row\"><span>الفتح:</span><span style=\"direction:ltr;\">{}</span></div>",
+        "    <div class=\"info-row\"><span>{}</span><span style=\"direction:ltr;\">{}</span></div>",
+        if is_en { "Opened:" } else { "الفتح:" },
         escape_html(&doc.opened_at_display)
     );
     if let Some(closed) = doc.closed_at_display.as_deref() {
         let _ = writeln!(
             body,
-            "    <div class=\"info-row\"><span>الإغلاق:</span><span style=\"direction:ltr;\">{}</span></div>",
+            "    <div class=\"info-row\"><span>{}</span><span style=\"direction:ltr;\">{}</span></div>",
+            if is_en { "Closed:" } else { "الإغلاق:" },
             escape_html(closed)
         );
     }
     body.push_str("  </div>\n");
 
-    // Cash drawer reconciliation
     body.push_str("  <table class=\"table\">\n");
-    body.push_str("    <thead><tr><th>تسوية الدرج</th><th>المبلغ</th></tr></thead>\n");
+    let _ = writeln!(
+        body,
+        "    <thead><tr><th>{}</th><th>{}</th></tr></thead>",
+        if is_en { "Drawer Reconciliation" } else { "تسوية الدرج" },
+        if is_en { "Amount" } else { "المبلغ" }
+    );
     body.push_str("    <tbody>\n");
     let _ = writeln!(
         body,
-        "      <tr><td>الرصيد الافتتاحي</td><td>{} {cur}</td></tr>",
+        "      <tr><td>{}</td><td>{} {cur}</td></tr>",
+        if is_en { "Opening Balance" } else { "الرصيد الافتتاحي" },
         fmt_money(doc.opening_cash)
     );
     let _ = writeln!(
         body,
-        "      <tr><td>مبيعات الكاش (+)</td><td>{} {cur}</td></tr>",
+        "      <tr><td>{}</td><td>{} {cur}</td></tr>",
+        if is_en { "Cash Sales (+)" } else { "مبيعات الكاش (+)" },
         fmt_money(doc.cash_sales)
     );
     let _ = writeln!(
         body,
-        "      <tr><td><strong>المتوقع بالدرج</strong></td><td><strong>{} {cur}</strong></td></tr>",
+        "      <tr><td><strong>{}</strong></td><td><strong>{} {cur}</strong></td></tr>",
+        if is_en { "Expected in Drawer" } else { "المتوقع بالدرج" },
         fmt_money(doc.expected_cash)
     );
     if let Some(actual) = doc.closing_cash {
         let _ = writeln!(
             body,
-            "      <tr><td>الفعلي عند الإغلاق</td><td>{} {cur}</td></tr>",
+            "      <tr><td>{}</td><td>{} {cur}</td></tr>",
+            if is_en { "Actual at Close" } else { "الفعلي عند الإغلاق" },
             fmt_money(actual)
         );
         let _ = writeln!(
             body,
-            "      <tr><td><strong>العجز / الزيادة</strong></td><td><strong style=\"direction:ltr;\">{} {cur}</strong></td></tr>",
+            "      <tr><td><strong>{}</strong></td><td><strong style=\"direction:ltr;\">{} {cur}</strong></td></tr>",
+            if is_en { "Shortage / Overage" } else { "العجز / الزيادة" },
             fmt_money(doc.cash_variance)
         );
     }
     body.push_str("    </tbody>\n  </table>\n");
 
-    // Payment & totals summary
     body.push_str("  <table class=\"table\">\n");
-    body.push_str("    <thead><tr><th>ملخص المبيعات</th><th>القيمة</th></tr></thead>\n");
+    let _ = writeln!(
+        body,
+        "    <thead><tr><th>{}</th><th>{}</th></tr></thead>",
+        if is_en { "Sales Summary" } else { "ملخص المبيعات" },
+        if is_en { "Value" } else { "القيمة" }
+    );
     body.push_str("    <tbody>\n");
     let _ = writeln!(
         body,
-        "      <tr><td>نقدي ({})</td><td>{} {cur}</td></tr>",
+        "      <tr><td>{} ({})</td><td>{} {cur}</td></tr>",
+        if is_en { "Cash" } else { "نقدي" },
         doc.completed_invoices,
         fmt_money(doc.cash_sales)
     );
     let _ = writeln!(
         body,
-        "      <tr><td>بطاقة ائتمان</td><td>{} {cur}</td></tr>",
+        "      <tr><td>{}</td><td>{} {cur}</td></tr>",
+        if is_en { "Credit Card" } else { "بطاقة ائتمان" },
         fmt_money(doc.card_sales)
     );
     if doc.bank_transfer_sales > Decimal::ZERO {
         let _ = writeln!(
             body,
-            "      <tr><td>تحويل بنكي</td><td>{} {cur}</td></tr>",
+            "      <tr><td>{}</td><td>{} {cur}</td></tr>",
+            if is_en { "Bank Transfer" } else { "تحويل بنكي" },
             fmt_money(doc.bank_transfer_sales)
         );
     }
     if doc.other_sales > Decimal::ZERO {
         let _ = writeln!(
             body,
-            "      <tr><td>أخرى</td><td>{} {cur}</td></tr>",
+            "      <tr><td>{}</td><td>{} {cur}</td></tr>",
+            if is_en { "Other" } else { "أخرى" },
             fmt_money(doc.other_sales)
         );
     }
     if doc.total_discounts > Decimal::ZERO {
         let _ = writeln!(
             body,
-            "      <tr><td>الخصومات</td><td>-{} {cur}</td></tr>",
+            "      <tr><td>{}</td><td>-{} {cur}</td></tr>",
+            if is_en { "Discounts" } else { "الخصومات" },
             fmt_money(doc.total_discounts)
         );
     }
     if doc.total_tax > Decimal::ZERO {
         let _ = writeln!(
             body,
-            "      <tr><td>الضريبة</td><td>{} {cur}</td></tr>",
+            "      <tr><td>{}</td><td>{} {cur}</td></tr>",
+            if is_en { "Tax" } else { "الضريبة" },
             fmt_money(doc.total_tax)
         );
     }
     let _ = writeln!(
         body,
-        "      <tr><td><strong>صافي المبيعات</strong></td><td><strong>{} {cur}</strong></td></tr>",
+        "      <tr><td><strong>{}</strong></td><td><strong>{} {cur}</strong></td></tr>",
+        if is_en { "Net Sales" } else { "صافي المبيعات" },
         fmt_money(doc.net_sales)
     );
     let _ = writeln!(
         body,
-        "      <tr><td>الطلبات (إجمالي/مفتوحة/ملغاة)</td><td style=\"direction:ltr;\">{}/{}/{}</td></tr>",
-        doc.total_orders, doc.open_orders, doc.cancelled_orders
+        "      <tr><td>{}</td><td style=\"direction:ltr;\">{}/{}/{}</td></tr>",
+        if is_en {
+            "Orders (Total/Open/Cancelled)"
+        } else {
+            "الطلبات (إجمالي/مفتوحة/ملغاة)"
+        },
+        doc.total_orders,
+        doc.open_orders,
+        doc.cancelled_orders
     );
     body.push_str("    </tbody>\n  </table>\n");
 
     if !doc.by_order_type.is_empty() {
         body.push_str("  <table class=\"table\">\n");
-        body.push_str("    <thead><tr><th>النوع</th><th>العدد</th><th>الإجمالي</th></tr></thead>\n    <tbody>\n");
+        let _ = writeln!(
+            body,
+            "    <thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead>\n    <tbody>",
+            if is_en { "Type" } else { "النوع" },
+            if is_en { "Count" } else { "العدد" },
+            if is_en { "Total" } else { "الإجمالي" }
+        );
         for row in &doc.by_order_type {
             let _ = writeln!(
                 body,
                 "      <tr><td>{}</td><td>{}</td><td>{} {cur}</td></tr>",
-                escape_html(order_type_ar(&row.order_type)),
+                escape_html(if is_en {
+                    order_type_en(&row.order_type)
+                } else {
+                    order_type_ar(&row.order_type)
+                }),
                 row.orders_count,
                 fmt_money(row.sales_total)
             );
@@ -1797,7 +2183,14 @@ fn render_shift_report_thermal_html(
 
     if !doc.drivers_summary.is_empty() {
         body.push_str("  <table class=\"table\">\n");
-        body.push_str("    <thead><tr><th>الطيّار</th><th>طلب</th><th>مدفوع</th><th>آجل</th></tr></thead>\n    <tbody>\n");
+        let _ = writeln!(
+            body,
+            "    <thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead>\n    <tbody>",
+            if is_en { "Driver" } else { "الطيّار" },
+            if is_en { "Orders" } else { "طلب" },
+            if is_en { "Paid" } else { "مدفوع" },
+            if is_en { "Unpaid" } else { "آجل" }
+        );
         for drv in &doc.drivers_summary {
             let _ = writeln!(
                 body,
@@ -1813,8 +2206,12 @@ fn render_shift_report_thermal_html(
 
     if !doc.top_products.is_empty() {
         body.push_str("  <table class=\"table\">\n");
-        body.push_str(
-            "    <thead><tr><th>الصنف</th><th>كمية</th><th>إجمالي</th></tr></thead>\n    <tbody>\n",
+        let _ = writeln!(
+            body,
+            "    <thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead>\n    <tbody>",
+            if is_en { "Item" } else { "الصنف" },
+            if is_en { "Qty" } else { "كمية" },
+            if is_en { "Total" } else { "إجمالي" }
         );
         for item in doc.top_products.iter().take(20) {
             let _ = writeln!(
@@ -1830,9 +2227,14 @@ fn render_shift_report_thermal_html(
 
     body.push_str("  <div class=\"footer-text\">Powered by injezly.com</div>\n</div>\n");
 
+    let (dir_attr, lang_attr, title_text) = if is_en {
+        ("ltr", "en", format!("Shift Report #{}", doc.shift_id))
+    } else {
+        ("rtl", "ar", format!("تقرير الوردية #{}", doc.shift_id))
+    };
     format!(
-        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>تقرير الوردية #{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
-        layout.paper_width_mm, layout.printable_width_mm, doc.shift_id
+        "<!DOCTYPE html>\n<html dir=\"{dir_attr}\" lang=\"{lang_attr}\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>{title_text}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        layout.paper_width_mm, layout.printable_width_mm
     )
 }
 
@@ -1840,16 +2242,25 @@ fn render_shift_report_a4_html(
     doc: &ShiftReportDocument,
     layout: &PrinterLayoutSettings,
 ) -> String {
+    let is_en = doc.lang.trim().eq_ignore_ascii_case("en");
     let cur = escape_html(&doc.currency_symbol);
-    let status_ar = if doc.status == "closed" {
-        "مغلقة"
+    let status_lbl = if doc.status == "closed" {
+        if is_en { "Closed" } else { "مغلقة" }
+    } else if is_en {
+        "Open (Active)"
     } else {
         "مفتوحة (جارية)"
     };
     let actual_str = doc
         .closing_cash
         .map(|v| format!("{} {cur}", fmt_money(v)))
-        .unwrap_or_else(|| "لم تُغلق بعد".to_string());
+        .unwrap_or_else(|| {
+            if is_en {
+                "Not closed yet".to_string()
+            } else {
+                "لم تُغلق بعد".to_string()
+            }
+        });
     let variance_cls = if doc.cash_variance < Decimal::ZERO {
         "bad"
     } else if doc.cash_variance > Decimal::ZERO {
@@ -2016,7 +2427,7 @@ th {
         escape_html(&doc.cashier_name)
     );
     body.push_str("    </div>\n    <div class=\"a4-meta\">\n");
-    let _ = writeln!(body, "      <div class=\"a4-badge\">{status_ar}</div>");
+    let _ = writeln!(body, "      <div class=\"a4-badge\">{status_lbl}</div>");
     let _ = writeln!(
         body,
         "      <div>فتح الوردية: <span class=\"num\">{}</span></div>",
@@ -2197,11 +2608,15 @@ th {
     body.push_str("</div>\n");
 
     let clean = layout.sanitized();
+    let (dir_attr, lang_attr, title_text) = if is_en {
+        ("ltr", "en", format!("Shift Report #{} (A4)", doc.shift_id))
+    } else {
+        ("rtl", "ar", format!("تقرير الوردية #{} (A4)", doc.shift_id))
+    };
     format!(
-        "<!DOCTYPE html>\n<html dir=\"rtl\" lang=\"ar\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>تقرير الوردية #{} (A4)</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
+        "<!DOCTYPE html>\n<html dir=\"{dir_attr}\" lang=\"{lang_attr}\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"injezly-paper-mm\" content=\"{}\" />\n<meta name=\"injezly-printable-mm\" content=\"{}\" />\n<title>{title_text}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{body}</body>\n</html>",
         clean.paper_width_mm.max(210),
         clean.printable_width_mm.max(190),
-        doc.shift_id
     )
 }
 

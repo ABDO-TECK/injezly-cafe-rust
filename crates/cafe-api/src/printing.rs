@@ -157,6 +157,8 @@ pub struct PrintHtmlPreviewResponse {
 pub struct PrintHtmlQuery {
     pub branch_id: Option<i64>,
     pub paper_width_mm: Option<i32>,
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -164,6 +166,8 @@ pub struct ShiftReportHtmlQuery {
     pub branch_id: Option<i64>,
     pub printer_id: Option<i64>,
     pub format: Option<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -171,6 +175,16 @@ pub struct ShiftReportPrintRequest {
     pub branch_id: Option<i64>,
     pub printer_id: Option<i64>,
     pub format: Option<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
+}
+
+fn normalize_print_lang(raw: Option<&str>) -> String {
+    if raw.is_some_and(|s| s.trim().eq_ignore_ascii_case("en")) {
+        "en".to_string()
+    } else {
+        "ar".to_string()
+    }
 }
 
 #[derive(Deserialize)]
@@ -309,6 +323,8 @@ pub struct PreviewLayoutRequest {
     pub cafe_logo: Option<String>,
     #[serde(default)]
     pub receipt_footer: Option<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -420,6 +436,8 @@ pub struct PrintActionRequest {
     pub branch_id: Option<i64>,
     pub printer_id: Option<i64>,
     pub open_drawer: Option<bool>,
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
 fn to_layout_settings(printer: &PrinterRow) -> PrinterLayoutSettings {
@@ -926,7 +944,9 @@ async fn build_receipt_document_from_db(
     pool: &sqlx::PgPool,
     branch_id: i64,
     invoice_id: i64,
+    lang: &str,
 ) -> Result<ReceiptDocument, ApiError> {
+    let is_en = lang.trim().eq_ignore_ascii_case("en");
     let receipt = get_invoice_receipt(pool, branch_id, invoice_id).await?;
     let qr_url = get_qr_code_url(pool).await.unwrap_or_default();
     let template = load_print_template_from_db(pool).await;
@@ -948,7 +968,7 @@ async fn build_receipt_document_from_db(
             cfg.payment_methods
                 .into_iter()
                 .find(|m| m.code == receipt.invoice.payment_method)
-                .map(|m| m.label_ar)
+                .map(|m| if is_en { m.label_en } else { m.label_ar })
         })
         .unwrap_or_else(|| receipt.invoice.payment_method.clone());
 
@@ -1012,6 +1032,11 @@ async fn build_receipt_document_from_db(
             })
             .collect(),
         template,
+        lang: if is_en {
+            "en".to_string()
+        } else {
+            "ar".to_string()
+        },
     })
 }
 
@@ -1019,6 +1044,7 @@ async fn build_kitchen_document_from_db(
     pool: &sqlx::PgPool,
     branch_id: i64,
     order_id: i64,
+    lang: &str,
 ) -> Result<KitchenTicketDocument, ApiError> {
     let ticket = get_kds_ticket_by_order_id(pool, branch_id, order_id).await?;
     let branch_name = get_branch_name(pool, branch_id).await?;
@@ -1119,6 +1145,7 @@ async fn build_kitchen_document_from_db(
             })
             .collect(),
         template,
+        lang: normalize_print_lang(Some(lang)),
     })
 }
 
@@ -1130,11 +1157,17 @@ async fn dispatch_receipt_with_printer(
     invoice_id: i64,
     printer: &PrinterRow,
     open_drawer: Option<bool>,
+    lang: &str,
 ) -> Result<PrintDispatchResponse, ApiError> {
-    let doc = build_receipt_document_from_db(pool, branch_id, invoice_id).await?;
+    let doc = build_receipt_document_from_db(pool, branch_id, invoice_id, lang).await?;
     let (profile, driver_metrics) = resolve_effective_profile(printer).await;
     let rendered = build_receipt_escpos(&doc, &profile, open_drawer);
     let should_open_drawer = open_drawer.unwrap_or(printer.open_cash_drawer);
+    let doc_title = if lang.eq_ignore_ascii_case("en") {
+        format!("Receipt #{invoice_id}")
+    } else {
+        format!("فاتورة #{invoice_id}")
+    };
     dispatch_and_log(
         state,
         pool,
@@ -1148,7 +1181,7 @@ async fn dispatch_receipt_with_printer(
             reference_id: Some(invoice_id),
             rendered,
             open_drawer_after_html: should_open_drawer,
-            document_title: format!("فاتورة #{invoice_id}"),
+            document_title: doc_title,
         },
     )
     .await
@@ -1161,10 +1194,16 @@ async fn dispatch_kitchen_ticket_with_printer(
     user_id: i64,
     order_id: i64,
     printer: &PrinterRow,
+    lang: &str,
 ) -> Result<PrintDispatchResponse, ApiError> {
-    let doc = build_kitchen_document_from_db(pool, branch_id, order_id).await?;
+    let doc = build_kitchen_document_from_db(pool, branch_id, order_id, lang).await?;
     let (profile, driver_metrics) = resolve_effective_profile(printer).await;
     let rendered = build_kitchen_ticket_escpos(&doc, &profile);
+    let doc_title = if lang.eq_ignore_ascii_case("en") {
+        format!("Kitchen Order #{order_id}")
+    } else {
+        format!("طلب للمطبخ #{order_id}")
+    };
     dispatch_and_log(
         state,
         pool,
@@ -1178,7 +1217,7 @@ async fn dispatch_kitchen_ticket_with_printer(
             reference_id: Some(order_id),
             rendered,
             open_drawer_after_html: false,
-            document_title: format!("طلب للمطبخ #{order_id}"),
+            document_title: doc_title,
         },
     )
     .await
@@ -1202,7 +1241,7 @@ pub(crate) async fn try_auto_print_receipt(
     if let Ok(Some(printer)) = resolve_default_printer(pool, branch_id, "receipt").await {
         if printer.is_active {
             let _ = dispatch_receipt_with_printer(
-                state, pool, branch_id, user_id, invoice_id, &printer, None,
+                state, pool, branch_id, user_id, invoice_id, &printer, None, "ar",
             )
             .await;
         }
@@ -1239,7 +1278,7 @@ pub(crate) async fn try_auto_print_kitchen_ticket(
     if let Ok(Some(printer)) = resolve_default_printer(pool, branch_id, "kitchen").await {
         if printer.is_active {
             let _ = dispatch_kitchen_ticket_with_printer(
-                state, pool, branch_id, user_id, order_id, &printer,
+                state, pool, branch_id, user_id, order_id, &printer, "ar",
             )
             .await;
         }
@@ -1265,6 +1304,7 @@ pub async fn post_print_receipt(
     )
     .await?;
 
+    let lang = normalize_print_lang(req.lang.as_deref());
     let res = dispatch_receipt_with_printer(
         &state,
         pool,
@@ -1273,6 +1313,7 @@ pub async fn post_print_receipt(
         invoice_id,
         &printer,
         req.open_drawer,
+        &lang,
     )
     .await?;
 
@@ -1298,8 +1339,9 @@ pub async fn post_print_kitchen(
     )
     .await?;
 
+    let lang = normalize_print_lang(req.lang.as_deref());
     let res = dispatch_kitchen_ticket_with_printer(
-        &state, pool, branch_id, auth.0.id, order_id, &printer,
+        &state, pool, branch_id, auth.0.id, order_id, &printer, &lang,
     )
     .await?;
 
@@ -1428,6 +1470,7 @@ pub async fn post_preview_printer_layout(
         })
         .unwrap_or_default();
 
+    let lang = normalize_print_lang(payload.lang.as_deref());
     let html = build_sample_preview_html_with_settings(
         &payload.sample_type,
         &effective_layout,
@@ -1441,10 +1484,17 @@ pub async fn post_preview_printer_layout(
             receipt_footer: &receipt_footer,
             branch_address: &branch_address,
             branch_phone: branch_phone.as_deref(),
+            lang: &lang,
         },
     );
     let title = if payload.sample_type.trim() == "kitchen" {
-        "معاينة بون المطبخ / الباريستا".to_string()
+        if lang == "en" {
+            "Kitchen Ticket Preview".to_string()
+        } else {
+            "معاينة بون المطبخ / الباريستا".to_string()
+        }
+    } else if lang == "en" {
+        "Customer Receipt Preview".to_string()
     } else {
         "معاينة فاتورة العميل".to_string()
     };
@@ -1490,7 +1540,8 @@ pub async fn get_receipt_print_html(
     require_receipt_read_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
-    let doc = build_receipt_document_from_db(pool, branch_id, invoice_id).await?;
+    let lang = normalize_print_lang(query.lang.as_deref());
+    let doc = build_receipt_document_from_db(pool, branch_id, invoice_id, &lang).await?;
     let default_printer = resolve_default_printer(pool, branch_id, "receipt").await?;
     let layout = match query.paper_width_mm {
         Some(w) if (40..=250).contains(&w) => PrinterLayoutSettings::for_paper_width(w),
@@ -1500,18 +1551,24 @@ pub async fn get_receipt_print_html(
             .unwrap_or_else(|| PrinterLayoutSettings::for_paper_width(80)),
     };
     let paper_width_mm = layout.paper_width_mm;
-    let numeral_system = get_branch_settings(pool, branch_id)
-        .await
-        .map(|s| s.numeral_system)
-        .unwrap_or_else(|_| "western".to_string());
-    let html = localize_html_body_numerals(
-        &build_receipt_html_with_layout(&doc, &layout),
-        &numeral_system,
-    );
+    let raw_html = build_receipt_html_with_layout(&doc, &layout);
+    let html = if lang == "en" {
+        raw_html
+    } else {
+        let numeral_system = get_branch_settings(pool, branch_id)
+            .await
+            .map(|s| s.numeral_system)
+            .unwrap_or_else(|_| "western".to_string());
+        localize_html_body_numerals(&raw_html, &numeral_system)
+    };
     Ok(Json(PrintHtmlPreviewResponse {
         html,
         paper_width_mm,
-        title: format!("فاتورة #{invoice_id}"),
+        title: if lang == "en" {
+            format!("Receipt #{invoice_id}")
+        } else {
+            format!("فاتورة #{invoice_id}")
+        },
         pdf_base64: None,
         preview_engine: "html-fallback",
         driver_metrics: None,
@@ -1528,7 +1585,8 @@ pub async fn get_kitchen_print_html(
     require_kitchen_read_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
-    let doc = build_kitchen_document_from_db(pool, branch_id, order_id).await?;
+    let lang = normalize_print_lang(query.lang.as_deref());
+    let doc = build_kitchen_document_from_db(pool, branch_id, order_id, &lang).await?;
     let default_printer = resolve_default_printer(pool, branch_id, "kitchen").await?;
     let layout = match query.paper_width_mm {
         Some(w) if (40..=250).contains(&w) => PrinterLayoutSettings::for_paper_width(w),
@@ -1538,19 +1596,25 @@ pub async fn get_kitchen_print_html(
             .unwrap_or_else(|| PrinterLayoutSettings::for_paper_width(80)),
     };
     let paper_width_mm = layout.paper_width_mm;
-    let numeral_system = get_branch_settings(pool, branch_id)
-        .await
-        .map(|s| s.numeral_system)
-        .unwrap_or_else(|_| "western".to_string());
-    let html = localize_html_body_numerals(
-        &build_kitchen_ticket_html_with_layout(&doc, &layout),
-        &numeral_system,
-    );
+    let raw_html = build_kitchen_ticket_html_with_layout(&doc, &layout);
+    let html = if lang == "en" {
+        raw_html
+    } else {
+        let numeral_system = get_branch_settings(pool, branch_id)
+            .await
+            .map(|s| s.numeral_system)
+            .unwrap_or_else(|_| "western".to_string());
+        localize_html_body_numerals(&raw_html, &numeral_system)
+    };
     let title_num = doc.daily_order_number.map(i64::from).unwrap_or(order_id);
     Ok(Json(PrintHtmlPreviewResponse {
         html,
         paper_width_mm,
-        title: format!("طلب للمطبخ #{title_num}"),
+        title: if lang == "en" {
+            format!("Kitchen Order #{title_num}")
+        } else {
+            format!("طلب للمطبخ #{title_num}")
+        },
         pdf_base64: None,
         preview_engine: "html-fallback",
         driver_metrics: None,
@@ -1562,6 +1626,7 @@ async fn build_shift_report_document_from_db(
     pool: &sqlx::PgPool,
     branch_id: i64,
     shift_id: i64,
+    lang: &str,
 ) -> Result<ShiftReportDocument, ApiError> {
     let report = get_shift_full_report(pool, branch_id, shift_id).await?;
     let time_format = get_pos_config(pool)
@@ -1652,6 +1717,7 @@ async fn build_shift_report_document_from_db(
                 }
             })
             .collect(),
+        lang: normalize_print_lang(Some(lang)),
     })
 }
 
@@ -1693,7 +1759,8 @@ pub async fn get_shift_report_print_html(
     require_receipt_read_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
-    let doc = build_shift_report_document_from_db(pool, branch_id, shift_id).await?;
+    let lang = normalize_print_lang(query.lang.as_deref());
+    let doc = build_shift_report_document_from_db(pool, branch_id, shift_id, &lang).await?;
     let want_a4 = query
         .format
         .as_deref()
@@ -1732,15 +1799,23 @@ pub async fn get_shift_report_print_html(
         )
     };
 
-    let numeral_system = get_branch_settings(pool, branch_id)
-        .await
-        .map(|s| s.numeral_system)
-        .unwrap_or_else(|_| "western".to_string());
-    let html = localize_html_body_numerals(
-        &build_shift_report_html_with_layout(&doc, &layout),
-        &numeral_system,
-    );
-    let title = if want_a4 {
+    let raw_html = build_shift_report_html_with_layout(&doc, &layout);
+    let html = if lang == "en" {
+        raw_html
+    } else {
+        let numeral_system = get_branch_settings(pool, branch_id)
+            .await
+            .map(|s| s.numeral_system)
+            .unwrap_or_else(|_| "western".to_string());
+        localize_html_body_numerals(&raw_html, &numeral_system)
+    };
+    let title = if lang == "en" {
+        if want_a4 {
+            format!("Shift Report #{shift_id} (A4)")
+        } else {
+            format!("Shift Report #{shift_id}")
+        }
+    } else if want_a4 {
         format!("تقرير الوردية #{shift_id} (A4)")
     } else {
         format!("تقرير الوردية #{shift_id}")
@@ -1801,7 +1876,8 @@ pub async fn post_print_shift_report(
             )
         })?;
 
-    let doc = build_shift_report_document_from_db(pool, branch_id, shift_id).await?;
+    let lang = normalize_print_lang(req.lang.as_deref());
+    let doc = build_shift_report_document_from_db(pool, branch_id, shift_id, &lang).await?;
     let (mut profile, driver_metrics) = resolve_effective_profile(&printer).await;
     if want_a4 && profile.paper_width_mm < 140 {
         profile.layout = PrinterLayoutSettings::for_paper_width(210);

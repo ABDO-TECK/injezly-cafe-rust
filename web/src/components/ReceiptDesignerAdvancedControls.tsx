@@ -3,6 +3,7 @@ import { Button, Input, Select, Surface, useToast } from './iids';
 import type {
   PrintTemplateSettings,
   ReceiptCustomFont,
+  ReceiptDetailSlot,
   ReceiptTableBorderStyle,
   ReceiptTablesConfig,
   ReceiptTextStyle,
@@ -51,7 +52,7 @@ export const DEFAULT_TABLES_CONFIG: ReceiptTablesConfig = {
     margin_y_tenths_mm: 8,
     border_style: 'full',
   },
-  totals_label_pct: 62,
+  totals_label_pct: 64,
   column_widths: {
     index_pct: 8,
     product_pct: 44,
@@ -62,6 +63,36 @@ export const DEFAULT_TABLES_CONFIG: ReceiptTablesConfig = {
   kitchen_table: { ...DEFAULT_TABLE_SECTION_STYLE },
 };
 
+function migrateDetailBlocks(rawBlocks: ReceiptDetailSlot[] | undefined, fallback: ReceiptDetailSlot[]): ReceiptDetailSlot[] {
+  const source = Array.isArray(rawBlocks) ? rawBlocks : fallback;
+  const out: ReceiptDetailSlot[] = [];
+  const seen = new Set<string>();
+  for (const slot of source) {
+    if (slot.key === 'table_or_waiter') {
+      if (!seen.has('table_number')) {
+        seen.add('table_number');
+        out.push({ key: 'table_number', visible: slot.visible, align: slot.align, zone: slot.zone });
+      }
+      if (!seen.has('waiter_name')) {
+        seen.add('waiter_name');
+        out.push({ key: 'waiter_name', visible: slot.visible, align: 'right', zone: 'right' });
+      }
+      continue;
+    }
+    if (!seen.has(slot.key)) {
+      seen.add(slot.key);
+      out.push(slot);
+    }
+  }
+  for (const def of fallback) {
+    if (!seen.has(def.key)) {
+      seen.add(def.key);
+      out.push(def);
+    }
+  }
+  return out;
+}
+
 export function normalizePrintTemplate(
   raw: Partial<PrintTemplateSettings> | null | undefined,
   fallback: PrintTemplateSettings,
@@ -71,7 +102,7 @@ export function normalizePrintTemplate(
     ...fallback,
     ...raw,
     header_blocks: raw.header_blocks ?? fallback.header_blocks,
-    detail_blocks: raw.detail_blocks ?? fallback.detail_blocks,
+    detail_blocks: migrateDetailBlocks(raw.detail_blocks, fallback.detail_blocks),
     receipt_columns: {
       ...fallback.receipt_columns,
       ...(raw.receipt_columns ?? {}),
@@ -798,7 +829,7 @@ export function ReceiptTablesControls({
                 ...prev,
                 tables: {
                   ...(prev.tables ?? DEFAULT_TABLES_CONFIG),
-                  totals_label_pct: Number(e.target.value) || 62,
+                  totals_label_pct: Number(e.target.value) || 64,
                 },
               }))
             }

@@ -286,7 +286,7 @@
   padding: 14px 10px;
   border-radius: var(--ids-radius-card);
   border: 1px solid var(--ids-border);
-  background: #14161a;
+  background: var(--ids-preview-stage);
   overflow: auto;
   max-height: 460px;
 }

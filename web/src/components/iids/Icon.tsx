@@ -44,7 +44,10 @@ export type IconName =
   | 'menu'
   | 'upload'
   | 'phone'
-  | 'edit';
+  | 'edit'
+  | 'sun'
+  | 'moon'
+  | 'bell';
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   pos: (
@@ -258,6 +261,22 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   edit: (
     <>
       <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </>
+  ),
+  moon: (
+    <>
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" />
     </>
   ),
 };

@@ -153,7 +153,7 @@ export function ClockTamperedPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية السجلات المالية والفواتير والاشتراك', 'Invoice & License Clock Integrity')}</span>
-            <span className="ids-num">v0.2.0-beta.33</span>
+            <span className="ids-num">v0.2.0-beta.34</span>
           </footer>
         </section>
       </main>

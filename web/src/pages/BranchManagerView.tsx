@@ -44,6 +44,7 @@ import { resolvePaymentMethodLabel } from '../lib/paymentMethods';
 import { exportFinancialReportPdf } from '../lib/reportExport';
 import { useRealtimeReload } from '../lib/realtime';
 import { formatQty, unitShortLabel } from '../lib/units';
+import { ApprovalsWorkspacePanel } from '../components/ApprovalsWorkspacePanel';
 
 export type ManagerTab =
   | 'overview'
@@ -51,6 +52,7 @@ export type ManagerTab =
   | 'availability'
   | 'staff'
   | 'tables'
+  | 'approvals'
   | 'reports'
   | 'settings';
 
@@ -1046,6 +1048,8 @@ export function BranchManagerView({
       </div>
 
       {error && <Alert tone="bad">{error}</Alert>}
+
+      {tab === 'approvals' && <ApprovalsWorkspacePanel branchId={branchId} />}
 
       {tab === 'overview' && (
         <>

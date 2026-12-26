@@ -3,10 +3,12 @@ import { Alert, Badge, BrandMark, Button, Icon, Input } from '../components/iids
 import { ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { useTheme } from '../lib/theme';
 
 export function LoginPage() {
   const { login, refreshBootstrap } = useAuth();
   const { lang, toggleLang, t } = useI18n();
+  const { theme, toggleTheme } = useTheme();
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -66,7 +68,15 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Button
+            variant="secondary"
+            size="compact"
+            icon={theme === 'light' ? 'moon' : 'sun'}
+            onClick={toggleTheme}
+          >
+            {theme === 'light' ? t('داكن', 'Dark') : t('فاتح', 'Light')}
+          </Button>
           <Button variant="secondary" size="compact" icon="globe" onClick={toggleLang}>
             {lang === 'ar' ? 'English' : 'العربية'}
           </Button>
@@ -81,7 +91,7 @@ export function LoginPage() {
               <h1 id="login-heading">{t('تسجيل الدخول إلى النظام', 'Sign in to Terminal')}</h1>
             </div>
             <Badge tone="accent" mono>
-              v0.2.0-beta.33
+              v0.2.0-beta.34
             </Badge>
           </header>
 

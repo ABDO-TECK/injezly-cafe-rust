@@ -30,6 +30,7 @@ import {
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
+import { ApprovalRequestControl } from '../components/ApprovalRequestControl';
 import { WaiterOrderEditorView } from './WaiterOrderEditorView';
 
 function tableTone(status: TableStatus): 'good' | 'warn' | 'info' {
@@ -488,8 +489,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
     }
   }
 
-  async function handleConfirmCancelOrder(e: FormEvent) {
-    e.preventDefault();
+  async function executeCancelOrder(approvalRequestId?: number) {
     if (!branchId || !cancelTarget) return;
     setBusy(true);
     try {
@@ -497,6 +497,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
         cancelTarget.id,
         branchId,
         cancelReason.trim() || t('إلغاء من النادل', 'Cancelled by waiter'),
+        approvalRequestId ? { approval_request_id: approvalRequestId } : undefined,
       );
       pushToast(
         t('تم إلغاء الطلب واسترجاع المخزون وتحرير الطاولة', 'Order cancelled & table freed'),
@@ -513,6 +514,11 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleConfirmCancelOrder(e: FormEvent) {
+    e.preventDefault();
+    await executeCancelOrder();
   }
 
   async function handleTableStatusChange(tableId: number, status: TableStatus) {
@@ -1681,6 +1687,19 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
             onChange={(e) => setCancelReason(e.target.value)}
             placeholder={t('مثال: طلب العميل الإلغاء قبل التحضير', 'Optional reason...')}
           />
+          {cancelTarget && (
+            <ApprovalRequestControl
+              branchId={branchId}
+              actionType="waiter_cancel_order"
+              targetOrderId={cancelTarget.id}
+              summary={t(
+                `إلغاء طلب النادل #${cancelTarget.daily_order_number ?? cancelTarget.id}`,
+                `Cancel waiter order #${cancelTarget.daily_order_number ?? cancelTarget.id}`,
+              )}
+              reason={cancelReason}
+              onApproved={(req) => void executeCancelOrder(req.id)}
+            />
+          )}
         </form>
       </Dialog>
 

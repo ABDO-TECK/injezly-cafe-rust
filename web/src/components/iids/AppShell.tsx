@@ -6,6 +6,7 @@ export interface NavItem {
   id: string;
   label: string;
   icon: IconName;
+  badge?: number;
 }
 
 export interface ShellBranchOption {
@@ -32,6 +33,9 @@ export interface AppShellProps {
   reconnectTitle?: string;
   lang: 'ar' | 'en';
   onToggleLang: () => void;
+  theme?: 'dark' | 'light';
+  onToggleTheme?: () => void;
+  viewportFit?: boolean;
   onLogout: () => void;
   logoutLabel: string;
   logoutLoading?: boolean;
@@ -57,6 +61,9 @@ export function AppShell({
   reconnectTitle,
   lang,
   onToggleLang,
+  theme = 'dark',
+  onToggleTheme,
+  viewportFit = false,
   onLogout,
   logoutLabel,
   logoutLoading = false,
@@ -116,7 +123,7 @@ export function AppShell({
         : 'is-offline';
 
   return (
-    <div className="ids-shell">
+    <div className={`ids-shell${viewportFit ? ' is-viewport-fit' : ''}`}>
       <aside className="ids-rail" aria-label={navAriaLabel}>
         <div className="ids-brandmark">
           <BrandMark size={38} />
@@ -135,6 +142,11 @@ export function AppShell({
               >
                 <Icon name={item.icon} size={19} />
                 <span>{item.label}</span>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span className="ids-rail-badge ids-num">
+                    {item.badge > 99 ? '99+' : item.badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -233,6 +245,36 @@ export function AppShell({
               <strong className="ids-num">{timeText}</strong>
               <span>{dateText}</span>
             </div>
+
+            {onToggleTheme && (
+              <Button
+                variant="secondary"
+                size="compact"
+                icon={theme === 'light' ? 'moon' : 'sun'}
+                className="ids-topbar-desktop-only"
+                onClick={onToggleTheme}
+                title={
+                  theme === 'light'
+                    ? lang === 'ar'
+                      ? 'الوضع الداكن'
+                      : 'Dark Mode'
+                    : lang === 'ar'
+                      ? 'الوضع الفاتح'
+                      : 'Light Mode'
+                }
+                aria-label={
+                  theme === 'light'
+                    ? lang === 'ar'
+                      ? 'الوضع الداكن'
+                      : 'Dark Mode'
+                    : lang === 'ar'
+                      ? 'الوضع الفاتح'
+                      : 'Light Mode'
+                }
+              >
+                {theme === 'light' ? (lang === 'ar' ? 'داكن' : 'Dark') : lang === 'ar' ? 'فاتح' : 'Light'}
+              </Button>
+            )}
 
             <Button
               variant="secondary"
@@ -341,6 +383,18 @@ export function AppShell({
             </div>
 
             <div className="ids-mobile-drawer-foot">
+              {onToggleTheme && (
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  icon={theme === 'light' ? 'moon' : 'sun'}
+                  onClick={() => { onToggleTheme(); setMobileNavOpen(false); }}
+                >
+                  {theme === 'light'
+                    ? lang === 'ar' ? 'الوضع الداكن' : 'Dark Mode'
+                    : lang === 'ar' ? 'الوضع الفاتح' : 'Light Mode'}
+                </Button>
+              )}
               <Button variant="secondary" fullWidth icon="globe" onClick={() => { onToggleLang(); setMobileNavOpen(false); }}>
                 {lang === 'ar' ? 'English' : 'العربية'}
               </Button>

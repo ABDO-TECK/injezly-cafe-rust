@@ -96,7 +96,7 @@ const DEFAULT_LAYOUT_BY_KIND: Record<PrinterKind, PrinterLayoutSettings> = {
 const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
   show_logo: true,
   show_qr: true,
-  qr_size_mm: 20,
+  qr_size_mm: 28,
   header_blocks: [
     { key: 'logo', visible: true, align: 'center' },
     { key: 'cafe_name', visible: true, align: 'center' },
@@ -111,7 +111,8 @@ const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
     { key: 'cashier', visible: true, align: 'right', zone: 'right' },
     { key: 'branch', visible: true, align: 'right', zone: 'left' },
     { key: 'order_type', visible: true, align: 'right', zone: 'left' },
-    { key: 'table_or_waiter', visible: true, align: 'right', zone: 'left' },
+    { key: 'table_number', visible: true, align: 'right', zone: 'left' },
+    { key: 'waiter_name', visible: true, align: 'right', zone: 'right' },
     { key: 'customer_name', visible: true, align: 'right', zone: 'right' },
     { key: 'driver_name', visible: true, align: 'right', zone: 'left' },
     { key: 'customer_phone', visible: true, align: 'right', zone: 'left' },
@@ -807,6 +808,10 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
         return t('اسم الفرع', 'Branch');
       case 'order_type':
         return t('نوع الطلب', 'Order Type');
+      case 'table_number':
+        return t('رقم الطاولة', 'Table Number');
+      case 'waiter_name':
+        return t('اسم النادل', 'Waiter Name');
       case 'table_or_waiter':
         return t('الطاولة والنادل', 'Table & Waiter');
       case 'customer_name':
@@ -1203,7 +1208,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                         step={1}
                         value={tmpl.qr_size_mm}
                         onChange={(e) => {
-                          const nextVal = Number(e.target.value) || 20;
+                          const nextVal = Number(e.target.value) || 28;
                           updateTemplate((prev) => ({ ...prev, qr_size_mm: nextVal }));
                         }}
                       />

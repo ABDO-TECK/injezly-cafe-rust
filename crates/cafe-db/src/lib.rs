@@ -1,3 +1,4 @@
+pub mod approval_repo;
 pub mod auth_repo;
 pub mod diagnostics_repo;
 pub mod manager_repo;

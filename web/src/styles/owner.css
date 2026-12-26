@@ -76,7 +76,7 @@
 }
 
 .own-bar.is-prev {
-  background: #42464f;
+  background: var(--ids-bar-prev);
 }
 
 .own-bar-label {

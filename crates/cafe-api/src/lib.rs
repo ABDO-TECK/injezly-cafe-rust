@@ -1,3 +1,4 @@
+pub mod approvals;
 pub mod auth;
 pub mod diagnostics;
 pub mod error;
@@ -403,6 +404,14 @@ pub fn api_routes() -> Router<AppState> {
             "/pos/verify-manager",
             post(pos::verify_manager_authorization),
         )
+        .route(
+            "/approvals",
+            get(approvals::list_approvals).post(approvals::create_approval),
+        )
+        .route("/approvals/{id}", get(approvals::get_approval))
+        .route("/approvals/{id}/approve", post(approvals::approve_approval))
+        .route("/approvals/{id}/reject", post(approvals::reject_approval))
+        .route("/approvals/{id}/cancel", post(approvals::cancel_approval))
         .route("/pos/customers/search", get(pos::search_customers))
         .route("/pos/checkout", post(pos::direct_checkout))
         .route("/pos/invoices", get(pos::list_invoices))
@@ -914,7 +923,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.33",
+                "0.2.0-beta.34",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -949,7 +958,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.33",
+            "0.2.0-beta.34",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -1036,7 +1045,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.33",
+                "0.2.0-beta.34",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1066,7 +1075,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.33",
+                "0.2.0-beta.34",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1104,7 +1113,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.33",
+                "0.2.0-beta.34",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1133,7 +1142,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.33",
+                "0.2.0-beta.34",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1173,7 +1182,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.33",
+                "0.2.0-beta.34",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

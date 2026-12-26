@@ -3,10 +3,12 @@ import { Alert, Badge, BrandMark, Button, Input, useToast } from '../components/
 import { ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { useTheme } from '../lib/theme';
 
 export function ActivationPage() {
   const { activation, activate, refreshBootstrap } = useAuth();
   const { lang, toggleLang, t } = useI18n();
+  const { theme, toggleTheme } = useTheme();
   const { pushToast } = useToast();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -98,9 +100,19 @@ export function ActivationPage() {
           </div>
         </div>
 
-        <Button variant="secondary" size="compact" icon="globe" onClick={toggleLang}>
-          {lang === 'ar' ? 'English' : 'العربية'}
-        </Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Button
+            variant="secondary"
+            size="compact"
+            icon={theme === 'light' ? 'moon' : 'sun'}
+            onClick={toggleTheme}
+          >
+            {theme === 'light' ? t('داكن', 'Dark') : t('فاتح', 'Light')}
+          </Button>
+          <Button variant="secondary" size="compact" icon="globe" onClick={toggleLang}>
+            {lang === 'ar' ? 'English' : 'العربية'}
+          </Button>
+        </div>
       </header>
 
       <main className="ids-auth-center">
@@ -240,7 +252,7 @@ export function ActivationPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية وترخيص جهاز العمل (Ed25519)', 'Hardware License Verification (Ed25519)')}</span>
-            <span className="ids-num">v0.2.0-beta.33</span>
+            <span className="ids-num">v0.2.0-beta.34</span>
           </footer>
         </section>
       </main>

@@ -232,6 +232,41 @@ fn normalize_payment_method_code(raw: &str) -> Result<String, ApiError> {
     Ok(cleaned)
 }
 
+async fn authorize_manager_or_approval(
+    pool: &sqlx::PgPool,
+    branch_id: i64,
+    requester_id: i64,
+    allowed_actions: &[&str],
+    mgr_user: Option<&str>,
+    mgr_pass: Option<&str>,
+    approval_request_id: Option<i64>,
+) -> Result<(i64, String, String), ApiError> {
+    if let Some(req_id) = approval_request_id {
+        let consumed = cafe_db::approval_repo::consume_approved_request(
+            pool,
+            req_id,
+            branch_id,
+            requester_id,
+            allowed_actions,
+        )
+        .await?;
+        let reviewer_id = consumed.reviewer_id.unwrap_or(0);
+        let reviewer_name = consumed
+            .reviewer_name
+            .unwrap_or_else(|| "الإدارة".to_string());
+        return Ok((reviewer_id, reviewer_name, "approval".to_string()));
+    }
+    let u = mgr_user.unwrap_or("").trim();
+    let p = mgr_pass.unwrap_or("");
+    if u.is_empty() || p.is_empty() {
+        return Err(ApiError::Forbidden(
+            "يتطلب اعتماد مدير الفرع أو المالك (كلمة المرور أو طلب موافقة معتمد)".to_string(),
+        ));
+    }
+    let (mid, mname, role) = verify_manager_credentials(pool, branch_id, u, p).await?;
+    Ok((mid, mname, role))
+}
+
 #[derive(Deserialize)]
 pub struct PayOrderRequest {
     pub branch_id: Option<i64>,
@@ -242,6 +277,8 @@ pub struct PayOrderRequest {
     pub service_charge_value: Option<Decimal>,
     pub amount_paid: Option<Decimal>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub approval_request_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -261,6 +298,8 @@ pub struct DirectCheckoutRequest {
     pub amount_paid: Option<Decimal>,
     pub notes: Option<String>,
     pub items: Vec<OrderItemInput>,
+    #[serde(default)]
+    pub approval_request_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -271,6 +310,8 @@ pub struct CancelOrderRequest {
     pub manager_username: Option<String>,
     #[serde(default)]
     pub manager_password: Option<String>,
+    #[serde(default)]
+    pub approval_request_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -303,6 +344,8 @@ pub struct EditOrderRequest {
     pub manager_username: Option<String>,
     #[serde(default)]
     pub manager_password: Option<String>,
+    #[serde(default)]
+    pub approval_request_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -339,6 +382,8 @@ pub struct CancelInvoiceRequest {
     pub reason: Option<String>,
     pub manager_username: Option<String>,
     pub manager_password: Option<String>,
+    #[serde(default)]
+    pub approval_request_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -511,6 +556,20 @@ pub async fn pay_order(
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
 
     let payment_method = normalize_payment_method_code(&payload.payment_method)?;
+    let mut approver_note = String::new();
+    if let Some(req_id) = payload.approval_request_id {
+        let (_, mgr_name, _) = authorize_manager_or_approval(
+            pool,
+            branch_id,
+            auth.0.id,
+            &["discount"],
+            None,
+            None,
+            Some(req_id),
+        )
+        .await?;
+        approver_note = format!(" | باعتماد: {mgr_name}");
+    }
     let receipt = pay_existing_order(
         pool,
         PayOrderInput {
@@ -528,6 +587,11 @@ pub async fn pay_order(
         },
     )
     .await?;
+
+    if !approver_note.is_empty() {
+        let d = format!("سداد الطلب #{order_id} بخصم{approver_note}");
+        let _ = log_activity(pool, auth.0.id, "تطبيق خصم معتمد", Some(&d), None).await;
+    }
 
     state
         .realtime
@@ -651,21 +715,34 @@ pub async fn cancel_order(
     let mut allow_paid_cancel = false;
     let mut approver_note = String::new();
     if pay_status.as_deref() == Some("paid") {
-        if auth.0.role == UserRole::Waiter {
+        if auth.0.role == UserRole::Waiter && payload.approval_request_id.is_none() {
             return Err(ApiError::Forbidden(
                 "إلغاء طلب مدفوع مخصص للكاشير باعتماد المدير فقط".to_string(),
             ));
         }
-        let mgr_user = payload.manager_username.as_deref().unwrap_or("").trim();
-        let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
-        if mgr_user.is_empty() || mgr_pass.is_empty() {
-            return Err(ApiError::Forbidden(
-                "إلغاء طلب مدفوع يتطلب اعتماد مدير الفرع أو المالك".to_string(),
-            ));
-        }
-        let (_, mgr_name, _) =
-            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?;
+        let (_, mgr_name, _) = authorize_manager_or_approval(
+            pool,
+            branch_id,
+            auth.0.id,
+            &["cancel_order", "waiter_cancel_order"],
+            payload.manager_username.as_deref(),
+            payload.manager_password.as_deref(),
+            payload.approval_request_id,
+        )
+        .await?;
         allow_paid_cancel = true;
+        approver_note = format!(" | باعتماد: {mgr_name}");
+    } else if let Some(req_id) = payload.approval_request_id {
+        let (_, mgr_name, _) = authorize_manager_or_approval(
+            pool,
+            branch_id,
+            auth.0.id,
+            &["cancel_order", "waiter_cancel_order"],
+            None,
+            None,
+            Some(req_id),
+        )
+        .await?;
         approver_note = format!(" | باعتماد: {mgr_name}");
     }
 
@@ -717,6 +794,20 @@ pub async fn direct_checkout(
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
 
     let payment_method = normalize_payment_method_code(&payload.payment_method)?;
+    let mut approver_note = String::new();
+    if let Some(req_id) = payload.approval_request_id {
+        let (_, mgr_name, _) = authorize_manager_or_approval(
+            pool,
+            branch_id,
+            auth.0.id,
+            &["discount"],
+            None,
+            None,
+            Some(req_id),
+        )
+        .await?;
+        approver_note = format!(" | باعتماد: {mgr_name}");
+    }
     let receipt = db_direct_checkout(
         pool,
         DirectCheckoutInput {
@@ -740,6 +831,11 @@ pub async fn direct_checkout(
         },
     )
     .await?;
+
+    if !approver_note.is_empty() {
+        let d = format!("بيع مباشر فاتورة #{} بخصم{approver_note}", receipt.invoice.id);
+        let _ = log_activity(pool, auth.0.id, "تطبيق خصم معتمد", Some(&d), None).await;
+    }
 
     if let Some(oid) = receipt.invoice.order_id {
         let ord_meta: Option<(String, bool, Option<chrono::DateTime<chrono::Utc>>)> =
@@ -837,20 +933,21 @@ pub async fn edit_order(
     let mut allow_completed_edit = false;
     let mut approver_note = String::new();
     if ord_status.as_deref() == Some("completed") {
-        if auth.0.role == UserRole::Waiter {
+        if auth.0.role == UserRole::Waiter && payload.approval_request_id.is_none() {
             return Err(ApiError::Forbidden(
                 "تعديل الطلب المكتمل متاح للكاشير باعتماد المدير فقط".to_string(),
             ));
         }
-        let mgr_user = payload.manager_username.as_deref().unwrap_or("").trim();
-        let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
-        if mgr_user.is_empty() || mgr_pass.is_empty() {
-            return Err(ApiError::Forbidden(
-                "تعديل الطلب المكتمل يتطلب اعتماد مدير الفرع أو المالك".to_string(),
-            ));
-        }
-        let (_, mgr_name, _) =
-            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?;
+        let (_, mgr_name, _) = authorize_manager_or_approval(
+            pool,
+            branch_id,
+            auth.0.id,
+            &["edit_completed_order"],
+            payload.manager_username.as_deref(),
+            payload.manager_password.as_deref(),
+            payload.approval_request_id,
+        )
+        .await?;
         allow_completed_edit = true;
         approver_note = format!(" | باعتماد: {mgr_name}");
     }
@@ -1026,10 +1123,16 @@ pub async fn cancel_invoice(
 
     let mut approver_note = String::new();
     if auth.0.role == UserRole::Cashier {
-        let mgr_user = payload.manager_username.as_deref().unwrap_or("");
-        let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
-        let (_, mgr_name, _) =
-            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?;
+        let (_, mgr_name, _) = authorize_manager_or_approval(
+            pool,
+            branch_id,
+            auth.0.id,
+            &["cancel_invoice"],
+            payload.manager_username.as_deref(),
+            payload.manager_password.as_deref(),
+            payload.approval_request_id,
+        )
+        .await?;
         approver_note = format!(" | باعتماد: {mgr_name}");
     }
 

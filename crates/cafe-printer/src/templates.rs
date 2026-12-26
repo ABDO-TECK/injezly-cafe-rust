@@ -37,7 +37,7 @@ fn default_zone_left() -> String {
 }
 
 fn default_qr_size_mm() -> i32 {
-    20
+    28
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -290,10 +290,16 @@ fn default_detail_blocks() -> Vec<ReceiptDetailSlot> {
             zone: "left".to_string(),
         },
         ReceiptDetailSlot {
-            key: "table_or_waiter".to_string(),
+            key: "table_number".to_string(),
             visible: true,
             align: "right".to_string(),
             zone: "left".to_string(),
+        },
+        ReceiptDetailSlot {
+            key: "waiter_name".to_string(),
+            visible: true,
+            align: "right".to_string(),
+            zone: "right".to_string(),
         },
         ReceiptDetailSlot {
             key: "customer_name".to_string(),
@@ -382,8 +388,8 @@ fn default_details_col_gap_10() -> i32 {
     10
 }
 
-fn default_totals_label_pct_62() -> i32 {
-    62
+fn default_totals_label_pct_64() -> i32 {
+    64
 }
 
 fn default_col_index_8() -> i32 {
@@ -532,7 +538,7 @@ pub struct ReceiptTablesConfig {
     pub items_table: TableSectionStyle,
     #[serde(default)]
     pub totals_table: TableSectionStyle,
-    #[serde(default = "default_totals_label_pct_62")]
+    #[serde(default = "default_totals_label_pct_64")]
     pub totals_label_pct: i32,
     #[serde(default)]
     pub column_widths: ReceiptColumnWidths,
@@ -556,7 +562,7 @@ impl Default for ReceiptTablesConfig {
                 margin_y_tenths_mm: 8,
                 border_style: default_border_style_full(),
             },
-            totals_label_pct: 62,
+            totals_label_pct: 64,
             column_widths: ReceiptColumnWidths::default(),
             kitchen_table: TableSectionStyle::default(),
         }
@@ -766,6 +772,25 @@ impl PrintTemplateSettings {
         let mut seen_detail = std::collections::BTreeSet::new();
         for slot in &self.detail_blocks {
             let key = slot.key.trim();
+            if key == "table_or_waiter" {
+                if seen_detail.insert("table_number".to_string()) {
+                    detail_blocks.push(ReceiptDetailSlot {
+                        key: "table_number".to_string(),
+                        visible: slot.visible,
+                        align: norm_align(&slot.align, "right"),
+                        zone: norm_zone(&slot.zone, "left"),
+                    });
+                }
+                if seen_detail.insert("waiter_name".to_string()) {
+                    detail_blocks.push(ReceiptDetailSlot {
+                        key: "waiter_name".to_string(),
+                        visible: slot.visible,
+                        align: "right".to_string(),
+                        zone: "right".to_string(),
+                    });
+                }
+                continue;
+            }
             if matches!(
                 key,
                 "date"
@@ -773,7 +798,8 @@ impl PrintTemplateSettings {
                     | "cashier"
                     | "branch"
                     | "order_type"
-                    | "table_or_waiter"
+                    | "table_number"
+                    | "waiter_name"
                     | "customer_name"
                     | "customer_phone"
                     | "customer_address"
@@ -1004,6 +1030,7 @@ pub struct ReceiptDocument {
     pub qr_code_url: String,
     pub items: Vec<ReceiptLineItem>,
     pub template: PrintTemplateSettings,
+    pub lang: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1037,6 +1064,7 @@ pub struct KitchenTicketDocument {
     pub is_modified: bool,
     pub items: Vec<KitchenTicketLineItem>,
     pub template: PrintTemplateSettings,
+    pub lang: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1109,6 +1137,7 @@ pub struct ShiftReportDocument {
     pub top_products: Vec<ShiftReportProductItem>,
     pub drivers_summary: Vec<ShiftReportDriverItem>,
     pub invoices: Vec<ShiftReportInvoiceItem>,
+    pub lang: String,
 }
 
 fn fmt_money(val: Decimal) -> String {

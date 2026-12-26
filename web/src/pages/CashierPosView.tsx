@@ -48,6 +48,7 @@ import {
   productHasRequiredModifiers,
 } from '../components/ProductCustomizeDialog';
 import { useRealtimeReload } from '../lib/realtime';
+import { ApprovalRequestControl } from '../components/ApprovalRequestControl';
 import { formatQty, isFractionalUnit, unitShortLabel } from '../lib/units';
 
 interface CartEntry {
@@ -278,6 +279,7 @@ export function CashierPosView({
   const [authorizedManager, setAuthorizedManager] = useState<{
     name: string;
     amount: string;
+    approvalRequestId?: number;
   } | null>(null);
 
   const [customerSuggestions, setCustomerSuggestions] = useState<DeliveryCustomerSuggestion[]>([]);
@@ -1180,15 +1182,16 @@ export function CashierPosView({
     }
   }
 
-  async function handleConfirmCancelInvoice() {
+  async function handleConfirmCancelInvoice(approvalRequestId?: number) {
     if (!cancelInvoiceTarget || !branchId) return;
     setSubmitting(true);
     try {
       await apiClient.cancelPosInvoice(cancelInvoiceTarget.id, {
         branch_id: branchId,
         reason: cancelInvReason.trim() || undefined,
-        manager_username: userRole === 'cashier' ? mgrUsername.trim() : undefined,
-        manager_password: userRole === 'cashier' ? mgrPassword : undefined,
+        manager_username: userRole === 'cashier' && !approvalRequestId ? mgrUsername.trim() : undefined,
+        manager_password: userRole === 'cashier' && !approvalRequestId ? mgrPassword : undefined,
+        approval_request_id: approvalRequestId,
       });
       pushToast(t('تم إلغاء الفاتورة', 'Invoice cancelled'), 'good');
       setCancelInvoiceTarget(null);
@@ -1237,6 +1240,7 @@ export function CashierPosView({
           discount: round2(Math.max(0, Number(discountInput) || 0)).toFixed(2),
           discount_reason: discountReason.trim() || undefined,
           amount_paid: resolvedPaidStr,
+          approval_request_id: discVal > 0 ? authorizedManager?.approvalRequestId : undefined,
         });
         pushToast(
           t(`تم سداد الطلب وإصدار الفاتورة #${issued.id}`, `Paid order — Invoice #${issued.id}`),
@@ -1258,6 +1262,7 @@ export function CashierPosView({
           discount_reason: discountReason.trim() || undefined,
           amount_paid: resolvedPaidStr,
           notes: orderNotes.trim() || undefined,
+          approval_request_id: discVal > 0 ? authorizedManager?.approvalRequestId : undefined,
           items: cart.map((entry) => ({
             product_id: entry.productId,
             variant_id: entry.variantId,
@@ -1324,6 +1329,7 @@ export function CashierPosView({
         discount_reason: discountReason.trim() || undefined,
         amount_paid: resolvedPaidStr,
         notes: orderNotes.trim() || undefined,
+        approval_request_id: discVal > 0 ? authorizedManager?.approvalRequestId : undefined,
         items: cart.map((entry) => ({
           product_id: entry.productId,
           variant_id: entry.variantId,
@@ -1700,7 +1706,11 @@ export function CashierPosView({
     }
   }
 
-  async function handleSaveEditedOrder(mgrOverride?: { username: string; password: string }) {
+  async function handleSaveEditedOrder(mgrOverride?: {
+    username?: string;
+    password?: string;
+    approvalRequestId?: number;
+  }) {
     if (!branchId || !editingOrder || cart.length === 0) return;
     if (editingOrder.status === 'completed' && userRole === 'cashier' && !mgrOverride) {
       setMgrUsername('');
@@ -1721,6 +1731,7 @@ export function CashierPosView({
         driver_name: orderType === 'delivery' ? driverName.trim() : undefined,
         manager_username: mgrOverride?.username,
         manager_password: mgrOverride?.password,
+        approval_request_id: mgrOverride?.approvalRequestId,
         items: cart.map((entry) => ({
           product_id: entry.productId,
           variant_id: entry.variantId,
@@ -1781,17 +1792,21 @@ export function CashierPosView({
     }
   }
 
-  async function handleCancelOrder() {
+  async function handleCancelOrder(approvalRequestId?: number) {
     if (!cancelTarget || !branchId) return;
     setSubmitting(true);
     try {
       const mgrAuth =
         userRole === 'cashier' && cancelTarget.payment_status === 'paid'
-          ? {
-              manager_username: mgrUsername.trim(),
-              manager_password: mgrPassword,
-            }
-          : undefined;
+          ? approvalRequestId
+            ? { approval_request_id: approvalRequestId }
+            : {
+                manager_username: mgrUsername.trim(),
+                manager_password: mgrPassword,
+              }
+          : approvalRequestId
+            ? { approval_request_id: approvalRequestId }
+            : undefined;
       await apiClient.cancelPosOrder(
         cancelTarget.id,
         branchId,
@@ -3392,6 +3407,24 @@ export function CashierPosView({
                             {t('اعتماد', 'Auth')}
                           </Button>
                         </div>
+                        <ApprovalRequestControl
+                          compact
+                          branchId={branchId}
+                          actionType="discount"
+                          summary={t(
+                            `طلب خصم ${totals.discount.toFixed(2)} ${currencySymbol}`,
+                            `Discount request: ${totals.discount.toFixed(2)} ${currencySymbol}`,
+                          )}
+                          reason={discountReason}
+                          payload={{ discount: totals.discount.toFixed(2) }}
+                          onApproved={(req) => {
+                            setAuthorizedManager({
+                              name: req.reviewer_name ?? t('الإدارة', 'Management'),
+                              amount: totals.discount.toFixed(2),
+                              approvalRequestId: req.id,
+                            });
+                          }}
+                        />
                       </div>
                     )}
                   {authorizedManager && authorizedManager.amount === totals.discount.toFixed(2) && (
@@ -4500,6 +4533,16 @@ export function CashierPosView({
                 value={mgrPassword}
                 onChange={(e) => setMgrPassword(e.target.value)}
               />
+              <ApprovalRequestControl
+                branchId={branchId}
+                actionType="cancel_order"
+                targetOrderId={cancelTarget.id}
+                summary={t(
+                  `إلغاء الطلب المدفوع #${cancelTarget.daily_order_number ?? cancelTarget.id} (${cancelTarget.amount} ${currencySymbol})`,
+                  `Cancel paid order #${cancelTarget.daily_order_number ?? cancelTarget.id} (${cancelTarget.amount} ${currencySymbol})`,
+                )}
+                onApproved={(req) => void handleCancelOrder(req.id)}
+              />
             </>
           )}
         </div>
@@ -4934,6 +4977,39 @@ export function CashierPosView({
             value={mgrPassword}
             onChange={(e) => setMgrPassword(e.target.value)}
           />
+          <ApprovalRequestControl
+            branchId={branchId}
+            actionType={mgrAuthAction === 'edit_completed_order' ? 'edit_completed_order' : 'discount'}
+            targetOrderId={mgrAuthAction === 'edit_completed_order' ? editingOrder?.id ?? null : payingOrderTarget?.id ?? null}
+            summary={
+              mgrAuthAction === 'edit_completed_order'
+                ? t(
+                    `تعديل الطلب المكتمل #${editingOrder?.daily_order_number ?? editingOrder?.id ?? ''}`,
+                    `Edit completed order #${editingOrder?.daily_order_number ?? editingOrder?.id ?? ''}`,
+                  )
+                : t(
+                    `خصم ${(payingOrderTarget ? round2(Math.max(0, Number(discountInput) || 0)) : totals.discount).toFixed(2)} ${currencySymbol}`,
+                    `Discount ${(payingOrderTarget ? round2(Math.max(0, Number(discountInput) || 0)) : totals.discount).toFixed(2)} ${currencySymbol}`,
+                  )
+            }
+            reason={discountReason}
+            onApproved={(req) => {
+              if (mgrAuthAction === 'edit_completed_order') {
+                setMgrAuthOpen(false);
+                void handleSaveEditedOrder({ approvalRequestId: req.id });
+              } else {
+                const discVal = payingOrderTarget
+                  ? round2(Math.max(0, Number(discountInput) || 0)).toFixed(2)
+                  : totals.discount.toFixed(2);
+                setAuthorizedManager({
+                  name: req.reviewer_name ?? t('الإدارة', 'Management'),
+                  amount: discVal,
+                  approvalRequestId: req.id,
+                });
+                setMgrAuthOpen(false);
+              }
+            }}
+          />
         </div>
       </Dialog>
 
@@ -4985,6 +5061,19 @@ export function CashierPosView({
                 value={mgrPassword}
                 onChange={(e) => setMgrPassword(e.target.value)}
               />
+              {cancelInvoiceTarget && (
+                <ApprovalRequestControl
+                  branchId={branchId}
+                  actionType="cancel_invoice"
+                  targetInvoiceId={cancelInvoiceTarget.id}
+                  summary={t(
+                    `إلغاء الفاتورة #${cancelInvoiceTarget.id} (${cancelInvoiceTarget.final_amount} ${currencySymbol})`,
+                    `Void invoice #${cancelInvoiceTarget.id} (${cancelInvoiceTarget.final_amount} ${currencySymbol})`,
+                  )}
+                  reason={cancelInvReason}
+                  onApproved={(req) => void handleConfirmCancelInvoice(req.id)}
+                />
+              )}
             </>
           )}
         </div>

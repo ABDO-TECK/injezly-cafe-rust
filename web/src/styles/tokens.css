@@ -1,8 +1,10 @@
-/* Injezly Industrial Design System v1.0 — semantic CSS variables */
+/* Injezly Industrial Design System v1.1 — Dark & Light semantic CSS variables */
 :root {
+  color-scheme: dark;
   --ids-canvas: #101113;
   --ids-rail: #151619;
   --ids-panel: #181A1E;
+  --ids-surface: #181A1E;
   --ids-raised: #1E2025;
   --ids-hover: #26292E;
   --ids-border: #2B2E34;
@@ -12,15 +14,26 @@
   --ids-accent: #FF783E;
   --ids-accent-hover: #FF905E;
   --ids-accent-subtle: #2C211D;
+  --ids-accent-border: #5C3828;
+  --ids-accent-border-soft: #4A3025;
   --ids-on-accent: #171211;
   --ids-success: #68C99B;
   --ids-success-bg: #1E332A;
+  --ids-success-border: #345242;
   --ids-warning: #EFBD69;
   --ids-warning-bg: #332B20;
+  --ids-warning-border: #5B4930;
   --ids-danger: #FF8585;
   --ids-danger-bg: #352323;
+  --ids-danger-border: #603737;
+  --ids-danger-hover: #422929;
   --ids-info: #88B7CA;
   --ids-info-bg: #202B32;
+  --ids-info-border: #30424D;
+  --ids-bar-prev: #42464F;
+  --ids-preview-stage: #14161A;
+  --ids-backdrop: rgba(0, 0, 0, 0.66);
+  --ids-dialog-shadow: 0 20px 70px rgba(0, 0, 0, 0.66);
   --ids-font-latin: Inter, "Segoe UI", Arial, sans-serif;
   --ids-font-arabic: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
   --ids-font-mono: ui-monospace, Consolas, monospace;
@@ -42,6 +55,43 @@
   --ids-pos-cart-width: 365px;
   --ids-touch-target: 48px;
   --ids-motion-fast: 150ms;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ids-canvas: #F3F4F6;
+  --ids-rail: #FFFFFF;
+  --ids-panel: #FFFFFF;
+  --ids-surface: #FFFFFF;
+  --ids-raised: #F8F9FB;
+  --ids-hover: #ECEEF2;
+  --ids-border: #E2E5EB;
+  --ids-border-strong: #CBD1DC;
+  --ids-text: #16181D;
+  --ids-muted: #5C6472;
+  --ids-accent: #E85E24;
+  --ids-accent-hover: #CF4F19;
+  --ids-accent-subtle: #FFF1EB;
+  --ids-accent-border: #F5C2AC;
+  --ids-accent-border-soft: #F7D3C3;
+  --ids-on-accent: #FFFFFF;
+  --ids-success: #16794F;
+  --ids-success-bg: #E7F7EF;
+  --ids-success-border: #A8DFC4;
+  --ids-warning: #9B6408;
+  --ids-warning-bg: #FEF5E3;
+  --ids-warning-border: #F2D296;
+  --ids-danger: #C52C2C;
+  --ids-danger-bg: #FDECEC;
+  --ids-danger-border: #F3B8B8;
+  --ids-danger-hover: #FAD6D6;
+  --ids-info: #1D5E7E;
+  --ids-info-bg: #E8F4FA;
+  --ids-info-border: #B2D6E6;
+  --ids-bar-prev: #B9C0CC;
+  --ids-preview-stage: #E6E9EF;
+  --ids-backdrop: rgba(15, 23, 42, 0.42);
+  --ids-dialog-shadow: 0 22px 60px rgba(15, 23, 42, 0.2);
 }
 
 @media (max-height: 820px) {

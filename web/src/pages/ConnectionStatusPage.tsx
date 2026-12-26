@@ -9,6 +9,7 @@ import {
 } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
+import { useTheme } from '../lib/theme';
 
 const MONO_PANEL_STYLE: CSSProperties = {
   marginTop: 8,
@@ -54,6 +55,7 @@ function fallbackCopy(text: string): boolean {
 export function ConnectionStatusPage() {
   const { phase, health, diagnostics, lastError, refreshBootstrap } = useAuth();
   const { lang, toggleLang, t } = useI18n();
+  const { theme, toggleTheme } = useTheme();
   const [retrying, setRetrying] = useState(false);
   const [serverUrl, setServerUrl] = useState(() => getApiBaseUrl() || 'http://127.0.0.1:8080');
   const [showTechDetails, setShowTechDetails] = useState(false);
@@ -243,9 +245,19 @@ export function ConnectionStatusPage() {
           </div>
         </div>
 
-        <Button variant="secondary" size="compact" icon="globe" onClick={toggleLang}>
-          {lang === 'ar' ? 'English' : 'العربية'}
-        </Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Button
+            variant="secondary"
+            size="compact"
+            icon={theme === 'light' ? 'moon' : 'sun'}
+            onClick={toggleTheme}
+          >
+            {theme === 'light' ? t('داكن', 'Dark') : t('فاتح', 'Light')}
+          </Button>
+          <Button variant="secondary" size="compact" icon="globe" onClick={toggleLang}>
+            {lang === 'ar' ? 'English' : 'العربية'}
+          </Button>
+        </div>
       </header>
 
       <main className="ids-auth-center">
@@ -433,7 +445,7 @@ export function ConnectionStatusPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('إنجزلي كافيه', 'Injezly Cafe POS')}</span>
-            <span className="ids-num">v0.2.0-beta.33</span>
+            <span className="ids-num">v0.2.0-beta.34</span>
           </footer>
         </section>
       </main>

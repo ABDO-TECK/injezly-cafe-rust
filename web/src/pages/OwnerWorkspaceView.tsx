@@ -46,12 +46,14 @@ import { useI18n } from '../lib/i18n';
 import { resolvePaymentMethodLabel } from '../lib/paymentMethods';
 import { exportFinancialReportPdf } from '../lib/reportExport';
 import { useRealtimeReload } from '../lib/realtime';
+import { ApprovalsWorkspacePanel } from '../components/ApprovalsWorkspacePanel';
 
 export type OwnerTab =
   | 'overview'
   | 'branches'
   | 'catalog'
   | 'inventory'
+  | 'approvals'
   | 'reports'
   | 'users'
   | 'settings';
@@ -1264,6 +1266,8 @@ export function OwnerWorkspaceView({
       </div>
 
       {error && <Alert tone="bad">{error}</Alert>}
+
+      {tab === 'approvals' && <ApprovalsWorkspacePanel branchId={selectedBranchId} />}
 
       {tab === 'overview' && overview && (
         <>
