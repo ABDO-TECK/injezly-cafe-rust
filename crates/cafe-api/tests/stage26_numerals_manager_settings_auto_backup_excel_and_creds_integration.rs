@@ -297,11 +297,11 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     .unwrap();
 
     // Ensure preview kitchen printer exists.
-    let _ = api_call(
+    let k_prn_resp = api_call(
         &state,
         "POST",
         "/api/v1/printers",
-        &mgr_token,
+        &cashier_token,
         Some(json!({
             "branch_id": branch_id,
             "name": "S26 Kitchen Preview",
@@ -318,6 +318,7 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
         })),
     )
     .await;
+    assert_eq!(k_prn_resp.status(), StatusCode::CREATED);
 
     let checkout_resp = api_call(
         &state,
