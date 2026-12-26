@@ -18,13 +18,12 @@ pub use html_templates::{
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
     build_test_slip_escpos, consolidate_receipt_items, filter_receipt_modifiers,
-    is_paid_modifier_label, render_shift_report,
-    KitchenColumnsConfig, KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings,
-    PrinterProfile, ReceiptColumnWidths, ReceiptColumnsConfig, ReceiptCustomFont,
-    ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot, ReceiptLineItem, ReceiptTablesConfig,
-    ReceiptTextStyle, ReceiptTypographyConfig, RenderedPrintJob, ShiftReportDocument,
-    ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
-    ShiftReportProductItem, TableSectionStyle, DEFAULT_QR_CODE_URL,
+    is_paid_modifier_label, render_shift_report, KitchenColumnsConfig, KitchenTicketDocument,
+    KitchenTicketLineItem, PrintTemplateSettings, PrinterProfile, ReceiptColumnWidths,
+    ReceiptColumnsConfig, ReceiptCustomFont, ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot,
+    ReceiptLineItem, ReceiptTablesConfig, ReceiptTextStyle, ReceiptTypographyConfig,
+    RenderedPrintJob, ShiftReportDocument, ShiftReportDriverItem, ShiftReportInvoiceItem,
+    ShiftReportOrderTypeItem, ShiftReportProductItem, TableSectionStyle, DEFAULT_QR_CODE_URL,
 };
 pub use transport::{
     detect_lan_ipv4_addresses, discover_system_printers, discover_system_printers_detailed,
