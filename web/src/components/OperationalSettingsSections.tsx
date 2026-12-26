@@ -1,5 +1,7 @@
 import { Input, Select, Switch } from './iids';
 import { BaristaSoundSettingsSection } from './BaristaSoundSettingsSection';
+import { PaymentMethodsManager } from './PaymentMethodsManager';
+import type { PaymentMethodOption } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
 export interface OperationalSettingsValues {
@@ -28,6 +30,7 @@ export interface OperationalSettingsValues {
   waiter_sound_preset?: string;
   waiter_custom_sound?: string;
   waiter_custom_sound_name?: string;
+  payment_methods?: PaymentMethodOption[];
 }
 
 export interface OperationalSettingsSectionsProps {
@@ -115,6 +118,12 @@ export function OperationalSettingsSections({
           onChange={(v) => onChange({ auto_print_kitchen_ticket: v })}
         />
       </div>
+
+      {/* Customizable Payment Methods */}
+      <PaymentMethodsManager
+        value={values.payment_methods}
+        onChange={(payment_methods) => onChange({ payment_methods })}
+      />
 
       {/* Barista Display Controls */}
       <div style={SECTION_BOX_STYLE}>

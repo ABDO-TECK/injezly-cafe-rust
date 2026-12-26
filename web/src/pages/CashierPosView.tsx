@@ -34,6 +34,11 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import {
+  getActivePaymentMethods,
+  resolvePaymentMethodIcon,
+  resolvePaymentMethodLabel,
+} from '../lib/paymentMethods';
 import { exportInvoicesExcel, exportInvoicesPdf } from '../lib/reportExport';
 import { reconcileCartWithCatalog, type SelectedCartModifier } from '../lib/cartSync';
 import {
@@ -235,6 +240,7 @@ export function CashierPosView({
   const [payingOrderTarget, setPayingOrderTarget] = useState<OrderDetail | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [cashTendered, setCashTendered] = useState('');
+  const [cashTenderedDirty, setCashTenderedDirty] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<OrderDetail | null>(null);
   const [receipt, setReceipt] = useState<InvoiceReceipt | null>(null);
   const [receiptHtml, setReceiptHtml] = useState<string | null>(null);
@@ -940,15 +946,73 @@ export function CashierPosView({
     };
   }, [cart, discountInput, catalog]);
 
-  const paymentDueTotal = useMemo(() => {
-    if (!payingOrderTarget) return totals.finalTotal;
-    const sub = round2(Number(payingOrderTarget.amount) || 0);
-    const discount = Math.min(sub, round2(Math.max(0, Number(discountInput) || 0)));
-    const taxable = round2(sub - discount);
+  const activePaymentMethods = useMemo(
+    () => getActivePaymentMethods(catalog?.config.payment_methods),
+    [catalog?.config.payment_methods],
+  );
+
+  useEffect(() => {
+    if (!activePaymentMethods.some((m) => m.code === paymentMethod)) {
+      setPaymentMethod(activePaymentMethods[0]?.code ?? 'cash');
+    }
+  }, [activePaymentMethods, paymentMethod]);
+
+  const invoiceMethodFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of catalog?.config.payment_methods ?? []) {
+      map.set(m.code, isAr ? m.label_ar || m.label_en : m.label_en || m.label_ar);
+    }
+    for (const inv of invoices) {
+      if (!map.has(inv.payment_method)) {
+        map.set(
+          inv.payment_method,
+          resolvePaymentMethodLabel(inv.payment_method, catalog?.config.payment_methods, isAr),
+        );
+      }
+    }
+    if (!map.has('cash')) {
+      map.set('cash', t('نقدي', 'Cash'));
+    }
+    return Array.from(map.entries());
+  }, [catalog?.config.payment_methods, invoices, isAr, t]);
+
+  const paymentBreakdown = useMemo(() => {
+    if (!payingOrderTarget) {
+      return {
+        subtotal: totals.subtotal,
+        discount: totals.discount,
+        taxRate: totals.taxRate,
+        taxAmount: totals.taxAmount,
+        serviceRate: totals.serviceRate,
+        serviceCharge: totals.serviceCharge,
+        total: totals.finalTotal,
+      };
+    }
+    const subtotal = round2(Number(payingOrderTarget.amount) || 0);
+    const discount = Math.min(subtotal, round2(Math.max(0, Number(discountInput) || 0)));
+    const taxable = round2(subtotal - discount);
     const taxRate = Number(catalog?.config.tax_rate ?? 0);
+    const taxAmount = round2((taxable * taxRate) / 100);
     const serviceRate = Number(catalog?.config.service_fee_rate ?? 0);
-    return round2(taxable + round2((taxable * taxRate) / 100) + round2((taxable * serviceRate) / 100));
-  }, [payingOrderTarget, totals.finalTotal, discountInput, catalog]);
+    const serviceCharge = round2((taxable * serviceRate) / 100);
+    return {
+      subtotal,
+      discount,
+      taxRate,
+      taxAmount,
+      serviceRate,
+      serviceCharge,
+      total: round2(taxable + taxAmount + serviceCharge),
+    };
+  }, [payingOrderTarget, totals, discountInput, catalog]);
+
+  const paymentDueTotal = paymentBreakdown.total;
+
+  useEffect(() => {
+    if (paymentDialogOpen && payingOrderTarget && !cashTenderedDirty) {
+      setCashTendered(paymentDueTotal.toFixed(2));
+    }
+  }, [paymentDialogOpen, payingOrderTarget, cashTenderedDirty, paymentDueTotal]);
 
   const inlineCashChange = useMemo(() => {
     const tendered = Number(cashTendered);
@@ -1075,12 +1139,17 @@ export function CashierPosView({
       setOpenShiftDialogOpen(true);
       return;
     }
+    const sub = round2(Number(order.amount) || 0);
+    const taxRate = Number(catalog?.config.tax_rate ?? 0);
+    const serviceRate = Number(catalog?.config.service_fee_rate ?? 0);
+    const dueTotal = round2(sub + round2((sub * taxRate) / 100) + round2((sub * serviceRate) / 100));
     setPayingOrderTarget(order);
-    setPaymentMethod('cash');
+    setPaymentMethod(activePaymentMethods[0]?.code ?? 'cash');
     setDiscountInput('0');
     setDiscountReason('');
     setAuthorizedManager(null);
-    setCashTendered(order.amount);
+    setCashTenderedDirty(false);
+    setCashTendered(dueTotal.toFixed(2));
     setPaymentDialogOpen(true);
   }
 
@@ -1952,13 +2021,7 @@ export function CashierPosView({
       header: t('طريقة الدفع', 'Method'),
       render: (row) => (
         <Badge tone="info">
-          {row.payment_method === 'cash'
-            ? t('نقدي', 'Cash')
-            : row.payment_method === 'credit_card'
-              ? t('بطاقة', 'Card')
-              : row.payment_method === 'bank_transfer'
-                ? t('تحويل', 'Transfer')
-                : t('أخرى', 'Other')}
+          {resolvePaymentMethodLabel(row.payment_method, catalog?.config.payment_methods, isAr)}
         </Badge>
       ),
     },
@@ -3203,7 +3266,7 @@ export function CashierPosView({
             </div>
 
             <div className="pos-cart-bottom">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 6 }}>
                 <Input
                   label={t('خصم', 'Discount')}
                   type="number"
@@ -3226,31 +3289,47 @@ export function CashierPosView({
               </div>
 
               {(orderType === 'takeaway' || orderType === 'delivery') && (
-                <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
-                  <div className="pos-methods-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
-                    {(
-                      [
-                        ['cash', 'cash', t('نقدي', 'Cash')],
-                        ['credit_card', 'card', t('بطاقة', 'Card')],
-                        ['bank_transfer', 'arrow', t('تحويل', 'Transfer')],
-                        ['other', 'layers', t('أخرى', 'Other')],
-                      ] as const
-                    ).map(([method, iconName, label]) => (
-                      <button
-                        key={method}
-                        type="button"
-                        className={`pos-method-btn ${paymentMethod === method ? 'is-active' : ''}`}
-                        style={{ padding: '7px 6px', fontSize: 11.5 }}
-                        onClick={() => setPaymentMethod(method)}
-                      >
-                        <Icon name={iconName} size={14} />
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
+                <div style={{ display: 'grid', gap: 6, marginBottom: 6 }}>
+                  {activePaymentMethods.length > 1 ? (
+                    <div className="pos-methods-grid is-compact">
+                      {activePaymentMethods.map((method) => (
+                        <button
+                          key={method.code}
+                          type="button"
+                          className={`pos-method-btn ${paymentMethod === method.code ? 'is-active' : ''}`}
+                          style={{ padding: '6px 6px', fontSize: 11.5, justifyContent: 'center' }}
+                          onClick={() => setPaymentMethod(method.code)}
+                        >
+                          <Icon name={resolvePaymentMethodIcon(method.icon)} size={13} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {isAr ? method.label_ar : method.label_en}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
 
                   {paymentMethod === 'cash' && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'end' }}>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: activePaymentMethods.length === 1 ? 'auto 1fr auto' : '1fr auto',
+                        gap: 8,
+                        alignItems: 'end',
+                      }}
+                    >
+                      {activePaymentMethods.length === 1 && (
+                        <div className="pos-single-method-pill" style={{ marginBottom: 1 }}>
+                          <Icon name="cash" size={14} />
+                          <span>
+                            {resolvePaymentMethodLabel(
+                              activePaymentMethods[0].code,
+                              catalog?.config.payment_methods,
+                              isAr,
+                            )}
+                          </span>
+                        </div>
+                      )}
                       <Input
                         label={t('المدفوع نقداً', 'Cash Tendered')}
                         type="number"
@@ -3261,11 +3340,14 @@ export function CashierPosView({
                         dir="ltr"
                         mono
                       />
-                      <div style={{ textAlign: 'end', paddingBottom: 6 }}>
-                        <div className="ids-muted" style={{ fontSize: 11 }}>{t('الباقي للعميل', 'Change')}</div>
+                      <div style={{ textAlign: 'end', paddingBottom: 4 }}>
+                        <div className="ids-muted" style={{ fontSize: 10.5 }}>{t('الباقي', 'Change')}</div>
                         <strong
                           className="ids-num"
-                          style={{ color: inlineCashChange < 0 ? 'var(--ids-danger)' : 'var(--ids-success)' }}
+                          style={{
+                            fontSize: 12.5,
+                            color: inlineCashChange < 0 ? 'var(--ids-danger)' : 'var(--ids-success)',
+                          }}
                         >
                           {moneyFmt(inlineCashChange)} {currencySymbol}
                         </strong>
@@ -3525,15 +3607,16 @@ export function CashierPosView({
                 />
                 <select
                   className="ids-input"
-                  style={{ width: 115, height: 30, fontSize: 12 }}
+                  style={{ width: 130, height: 30, fontSize: 12 }}
                   value={invMethodFilter}
-                  onChange={(e) => setInvMethodFilter(e.target.value as 'all' | PaymentMethod)}
+                  onChange={(e) => setInvMethodFilter(e.target.value)}
                 >
                   <option value="all">{t('كل الطرق', 'All Methods')}</option>
-                  <option value="cash">{t('نقدي', 'Cash')}</option>
-                  <option value="credit_card">{t('بطاقة', 'Card')}</option>
-                  <option value="bank_transfer">{t('تحويل', 'Transfer')}</option>
-                  <option value="other">{t('أخرى', 'Other')}</option>
+                  {invoiceMethodFilterOptions.map(([code, label]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
                 <select
                   className="ids-input"
@@ -4217,31 +4300,81 @@ export function CashierPosView({
           </>
         }
       >
-        <div style={{ display: 'grid', gap: 14 }}>
-          <div style={{ fontSize: 30, fontWeight: 750 }} className="ids-num">
-            {moneyFmt(paymentDueTotal)} <small style={{ fontSize: 14 }}>{currencySymbol}</small>
+        <div style={{ display: 'grid', gap: 12 }}>
+          <div
+            style={{
+              display: 'grid',
+              gap: 6,
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--ids-border)',
+              background: 'var(--ids-raised)',
+            }}
+          >
+            <div className="ids-kv-row">
+              <span className="ids-muted">{t('المجموع الفرعي', 'Subtotal')}</span>
+              <span className="ids-num">{moneyFmt(paymentBreakdown.subtotal)} {currencySymbol}</span>
+            </div>
+            {paymentBreakdown.discount > 0 && (
+              <div className="ids-kv-row">
+                <span className="ids-muted">{t('الخصم', 'Discount')}</span>
+                <span className="ids-num" style={{ color: 'var(--ids-warning)' }}>
+                  -{moneyFmt(paymentBreakdown.discount)} {currencySymbol}
+                </span>
+              </div>
+            )}
+            {paymentBreakdown.taxAmount > 0 && (
+              <div className="ids-kv-row">
+                <span className="ids-muted">
+                  {t('الضريبة', 'Tax')} (<span className="ids-num">{paymentBreakdown.taxRate}%</span>)
+                </span>
+                <span className="ids-num">{moneyFmt(paymentBreakdown.taxAmount)} {currencySymbol}</span>
+              </div>
+            )}
+            {paymentBreakdown.serviceCharge > 0 && (
+              <div className="ids-kv-row">
+                <span className="ids-muted">
+                  {t('رسوم الخدمة', 'Service')} (<span className="ids-num">{paymentBreakdown.serviceRate}%</span>)
+                </span>
+                <span className="ids-num">{moneyFmt(paymentBreakdown.serviceCharge)} {currencySymbol}</span>
+              </div>
+            )}
+            <div
+              className="ids-kv-row"
+              style={{ borderTop: '1px dashed var(--ids-border-strong)', paddingTop: 6, marginTop: 2 }}
+            >
+              <strong>{t('الإجمالي المستحق شامل الضريبة والخدمة', 'Total Due (incl. Tax & Service)')}</strong>
+              <strong style={{ fontSize: 24, color: 'var(--ids-accent)' }} className="ids-num">
+                {moneyFmt(paymentDueTotal)} <small style={{ fontSize: 13 }}>{currencySymbol}</small>
+              </strong>
+            </div>
           </div>
 
-          <div className="pos-methods-grid">
-            {(
-              [
-                ['cash', 'cash', t('نقدي', 'Cash')],
-                ['credit_card', 'card', t('بطاقة بنكية', 'Credit Card')],
-                ['bank_transfer', 'arrow', t('تحويل بنكي', 'Bank Transfer')],
-                ['other', 'layers', t('أخرى', 'Other')],
-              ] as const
-            ).map(([method, iconName, label]) => (
-              <button
-                key={method}
-                type="button"
-                className={`pos-method-btn ${paymentMethod === method ? 'is-active' : ''}`}
-                onClick={() => setPaymentMethod(method)}
-              >
-                <Icon name={iconName} size={18} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
+          {activePaymentMethods.length === 1 ? (
+            <div className="ids-kv-row" style={{ alignItems: 'center' }}>
+              <span className="ids-muted">{t('طريقة الدفع', 'Payment Method')}</span>
+              <div className="pos-single-method-pill">
+                <Icon name={resolvePaymentMethodIcon(activePaymentMethods[0].icon)} size={15} />
+                <span>
+                  {isAr ? activePaymentMethods[0].label_ar : activePaymentMethods[0].label_en}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="pos-methods-grid">
+              {activePaymentMethods.map((method) => (
+                <button
+                  key={method.code}
+                  type="button"
+                  className={`pos-method-btn ${paymentMethod === method.code ? 'is-active' : ''}`}
+                  onClick={() => setPaymentMethod(method.code)}
+                >
+                  <Icon name={resolvePaymentMethodIcon(method.icon)} size={18} />
+                  <span>{isAr ? method.label_ar : method.label_en}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {payingOrderTarget && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -4270,7 +4403,10 @@ export function CashierPosView({
                 type="number"
                 step="0.5"
                 value={cashTendered}
-                onChange={(e) => setCashTendered(e.target.value)}
+                onChange={(e) => {
+                  setCashTenderedDirty(true);
+                  setCashTendered(e.target.value);
+                }}
                 dir="ltr"
                 mono
               />

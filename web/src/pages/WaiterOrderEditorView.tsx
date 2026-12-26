@@ -524,7 +524,37 @@ export function WaiterOrderEditorView({
                 return (
                   <article
                     key={prod.id}
+                    role="button"
+                    tabIndex={disabledSingle || isUnavailable ? -1 : 0}
+                    aria-disabled={disabledSingle || isUnavailable}
                     className={`wo-prod-card${isUnavailable ? ' is-unavailable' : ''}${qtyInCart > 0 ? ' in-cart' : ''}`}
+                    onClick={() => {
+                      if (singleMode) {
+                        if (!disabledSingle) addLine(prod, firstVariant);
+                      } else if (!isUnavailable) {
+                        setCustomizeDialogState({
+                          product: prod,
+                          initialVariantId: firstVariant ? firstVariant.id : null,
+                          initialModifierIds: [],
+                          initialNotes: '',
+                        });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (singleMode) {
+                          if (!disabledSingle) addLine(prod, firstVariant);
+                        } else if (!isUnavailable) {
+                          setCustomizeDialogState({
+                            product: prod,
+                            initialVariantId: firstVariant ? firstVariant.id : null,
+                            initialModifierIds: [],
+                            initialNotes: '',
+                          });
+                        }
+                      }
+                    }}
                   >
                     <div className="wo-prod-head">
                       <div className="wo-prod-title-wrap">
@@ -549,7 +579,10 @@ export function WaiterOrderEditorView({
                           type="button"
                           className="wo-add-main-btn"
                           disabled={disabledSingle}
-                          onClick={() => addLine(prod, firstVariant)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            addLine(prod, firstVariant);
+                          }}
                         >
                           <span className="wo-price ids-num">
                             {moneyFmt(firstVariant?.price ?? prod.base_price)}{' '}
@@ -565,14 +598,15 @@ export function WaiterOrderEditorView({
                             type="button"
                             className="wo-mod-quick-btn"
                             title={t('تخصيص الإضافات', 'Customize add-ons')}
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setCustomizeDialogState({
                                 product: prod,
                                 initialVariantId: firstVariant ? firstVariant.id : null,
                                 initialModifierIds: [],
                                 initialNotes: '',
-                              })
-                            }
+                              });
+                            }}
                           >
                             {t('+ إضافات', '+ Add-ons')}
                           </button>
@@ -586,7 +620,10 @@ export function WaiterOrderEditorView({
                             type="button"
                             className="wo-variant-btn"
                             disabled={isUnavailable}
-                            onClick={() => addLine(prod, v)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              addLine(prod, v);
+                            }}
                           >
                             <span className="wo-variant-size">{v.size}</span>
                             <strong className="wo-variant-price ids-num">

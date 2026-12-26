@@ -941,6 +941,16 @@ async fn build_receipt_document_from_db(
     };
     let (created_date_display, created_time_display) =
         format_time_for_receipt(receipt.invoice.created_at, &receipt.time_format);
+    let payment_method_display = cafe_db::owner_repo::get_branch_settings(pool, branch_id)
+        .await
+        .ok()
+        .and_then(|cfg| {
+            cfg.payment_methods
+                .into_iter()
+                .find(|m| m.code == receipt.invoice.payment_method)
+                .map(|m| m.label_ar)
+        })
+        .unwrap_or_else(|| receipt.invoice.payment_method.clone());
 
     Ok(ReceiptDocument {
         invoice_id: receipt.invoice.id,
@@ -952,7 +962,7 @@ async fn build_receipt_document_from_db(
         branch_address: receipt.branch_address,
         branch_phone: receipt.branch_phone,
         cashier_name: receipt.invoice.cashier_name,
-        payment_method: receipt.invoice.payment_method,
+        payment_method: payment_method_display,
         order_type: receipt.order_type,
         table_number: receipt.table_number,
         waiter_name: receipt.waiter_name,

@@ -3,7 +3,7 @@
 
 use crate::driver_profile::PrinterLayoutSettings;
 use crate::templates::{
-    filter_receipt_modifiers, KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings,
+    consolidate_receipt_items, KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings,
     PrinterProfile, ReceiptCustomFont, ReceiptDocument, ReceiptLineItem, ReceiptTextStyle,
     ShiftReportDocument, TableSectionStyle, DEFAULT_QR_CODE_URL,
 };
@@ -894,30 +894,31 @@ pub fn build_receipt_html_with_layout(
     body.push_str("    </thead>\n");
     body.push_str("    <tbody>\n");
 
-    if doc.items.is_empty() {
+    let consolidated_items = consolidate_receipt_items(&doc.items, rc);
+    if consolidated_items.is_empty() {
         let _ = writeln!(
             body,
             "      <tr><td colspan=\"{visible_cols}\" class=\"text-center\">لا توجد منتجات في هذه الفاتورة</td></tr>"
         );
     } else {
-        for (idx, item) in doc.items.iter().enumerate() {
+        for (idx, item) in consolidated_items.iter().enumerate() {
             body.push_str("      <tr>");
             if rc.show_index {
                 let _ = write!(body, "<td>{}</td>", idx + 1);
             }
             if rc.show_product {
-                let mods_sub: String =
-                    filter_receipt_modifiers(&item.modifiers, &rc.modifiers_display_mode)
-                        .into_iter()
-                        .map(|m| format!("<div class=\"item-mod-sub\">+ {}</div>", escape_html(m)))
-                        .collect::<Vec<_>>()
-                        .join("");
+                let mods_sub: String = item
+                    .modifiers
+                    .iter()
+                    .map(|m| format!("<div class=\"item-mod-sub\">+ {}</div>", escape_html(m)))
+                    .collect::<Vec<_>>()
+                    .join("");
                 let note_sub = if rc.show_item_notes {
                     item.notes
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(|n| format!("<div class=\"item-note-sub\">↳ {}</div>", escape_html(n)))
+                        .map(|n| format!("<div class=\"item-note-sub\">↲ {}</div>", escape_html(n)))
                         .unwrap_or_default()
                 } else {
                     String::new()

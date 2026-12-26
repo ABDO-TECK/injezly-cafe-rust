@@ -218,15 +218,19 @@ textarea {
 
 .ids-topbar {
   min-height: var(--ids-topbar-height);
+  height: var(--ids-topbar-height);
   background: var(--ids-rail);
   border-bottom: 1px solid var(--ids-border);
   padding-inline: var(--ids-space-7);
-  padding-block: 10px;
+  padding-block: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--ids-space-4);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  position: sticky;
+  top: 0;
+  z-index: 14;
 }
 
 .ids-brand {
@@ -752,11 +756,23 @@ select.ids-input option,
   align-items: center;
   gap: 10px;
   cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ids-switch-row label {
+  min-width: 0;
+  line-height: 1.35;
 }
 
 .ids-switch {
   width: 44px;
+  min-width: 44px;
   height: 24px;
+  min-height: 24px;
+  flex: 0 0 44px;
+  box-sizing: border-box;
+  position: relative;
   border-radius: 20px;
   border: 1px solid var(--ids-border-strong);
   background: var(--ids-raised);
@@ -770,6 +786,8 @@ select.ids-input option,
 .ids-switch-thumb {
   width: 16px;
   height: 16px;
+  flex: 0 0 16px;
+  display: block;
   border-radius: 50%;
   background: var(--ids-muted);
   transition: transform var(--ids-motion-fast) ease, background-color var(--ids-motion-fast) ease;
@@ -1729,10 +1747,11 @@ select.ids-input option,
     top: 0;
     z-index: 25;
     min-height: 54px;
+    height: auto;
     padding-inline: 12px;
     padding-block: 8px;
     gap: 8px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
   .ids-brand {
     gap: 8px;

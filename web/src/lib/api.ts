@@ -158,8 +158,17 @@ export interface BranchScopePayload {
 }
 
 export type OrderType = 'dine_in' | 'delivery' | 'takeaway';
-export type PaymentMethod = 'cash' | 'credit_card' | 'bank_transfer' | 'other';
+export type PaymentMethod = string;
 export type ServiceChargeType = 'fixed' | 'percentage';
+
+export interface PaymentMethodOption {
+  code: string;
+  label_ar: string;
+  label_en: string;
+  icon: string;
+  is_active: boolean;
+  is_system?: boolean;
+}
 
 export interface PosConfig {
   tax_rate: string;
@@ -187,6 +196,7 @@ export interface PosConfig {
   allow_waiter_reservations?: boolean;
   show_kitchen_buttons?: boolean;
   numeral_system?: 'western' | 'arabic_indic';
+  payment_methods?: PaymentMethodOption[];
 }
 
 export interface PosCategory {
@@ -854,6 +864,7 @@ export interface BranchSettingsPayload {
   waiter_custom_sound?: string;
   waiter_custom_sound_name?: string;
   numeral_system: 'western' | 'arabic_indic';
+  payment_methods?: PaymentMethodOption[];
   has_overrides: boolean;
 }
 
@@ -1424,6 +1435,7 @@ export interface SystemSettingsPayload {
   waiter_custom_sound?: string;
   waiter_custom_sound_name?: string;
   numeral_system: 'western' | 'arabic_indic';
+  payment_methods?: PaymentMethodOption[];
 }
 
 export interface BranchDetailStaffRow {

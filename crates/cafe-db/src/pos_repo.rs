@@ -7,7 +7,7 @@ use cafe_domain::units::{
     serialize_qty_number, unit_label_ar,
 };
 use cafe_domain::{
-    calculate_invoice_totals, MoneyError, OrderStatus, OrderType, PaymentMethod, ServiceChargeType,
+    calculate_invoice_totals, MoneyError, OrderStatus, OrderType, ServiceChargeType,
 };
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -86,6 +86,7 @@ pub struct PosConfig {
     pub allow_waiter_reservations: bool,
     pub show_kitchen_buttons: bool,
     pub numeral_system: String,
+    pub payment_methods: Vec<crate::owner_repo::PaymentMethodOption>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -198,7 +199,7 @@ pub struct PayOrderInput {
     pub order_id: i64,
     pub cashier_id: i64,
     pub require_cashier_open_shift: bool,
-    pub payment_method: PaymentMethod,
+    pub payment_method: String,
     pub discount: Decimal,
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
@@ -218,7 +219,7 @@ pub struct DirectCheckoutInput {
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
     pub driver_name: Option<String>,
-    pub payment_method: PaymentMethod,
+    pub payment_method: String,
     pub discount: Decimal,
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
@@ -601,7 +602,7 @@ async fn load_pos_config_for_branch_conn(
              'barista_enable_keyboard_bump', 'barista_enable_double_tap_bump', 'barista_auto_clear_minutes',
              'inventory_enabled', 'allow_negative_stock', 'require_open_shift_for_sales', 'reset_order_counter_on_shift',
              'show_unavailable_products_in_pos', 'allow_waiter_table_requests', 'allow_waiter_reservations',
-             'show_kitchen_buttons', 'numeral_system'
+             'show_kitchen_buttons', 'numeral_system', 'payment_methods_json'
          )",
     )
     .fetch_all(&mut *conn)
@@ -643,6 +644,7 @@ async fn load_pos_config_for_branch_conn(
     let mut allow_waiter_reservations = true;
     let mut show_kitchen_buttons = true;
     let mut numeral_system = "western".to_string();
+    let mut payment_methods = crate::owner_repo::default_payment_methods();
 
     for (key, val) in settings_rows.into_iter().chain(branch_rows) {
         match key.as_str() {
@@ -731,6 +733,11 @@ async fn load_pos_config_for_branch_conn(
                     numeral_system = crate::owner_repo::normalize_numeral_system(&v);
                 }
             }
+            "payment_methods_json" => {
+                if let Some(v) = val {
+                    payment_methods = crate::owner_repo::parse_payment_methods_json(&v);
+                }
+            }
             _ => {}
         }
     }
@@ -773,6 +780,7 @@ async fn load_pos_config_for_branch_conn(
         allow_waiter_reservations,
         show_kitchen_buttons,
         numeral_system,
+        payment_methods,
     })
 }
 

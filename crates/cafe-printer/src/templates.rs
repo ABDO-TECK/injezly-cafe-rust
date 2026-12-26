@@ -96,6 +96,59 @@ pub fn filter_receipt_modifiers<'a>(modifiers: &'a [String], mode: &str) -> Vec<
         .collect()
 }
 
+/// Consolidates identical visible line items on customer receipts (after applying
+/// modifier visibility and item note visibility). Kitchen tickets stay unmerged.
+pub fn consolidate_receipt_items(
+    items: &[ReceiptLineItem],
+    rc: &ReceiptColumnsConfig,
+) -> Vec<ReceiptLineItem> {
+    let mut merged: Vec<ReceiptLineItem> = Vec::with_capacity(items.len());
+    let mut index_by_key: std::collections::HashMap<
+        (String, Decimal, Vec<String>, Option<String>),
+        usize,
+    > = std::collections::HashMap::new();
+
+    for item in items {
+        let visible_mods: Vec<String> =
+            filter_receipt_modifiers(&item.modifiers, &rc.modifiers_display_mode)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+        let visible_note: Option<String> = if rc.show_item_notes {
+            item.notes
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
+        let key = (
+            item.product_name.trim().to_string(),
+            item.unit_price.normalize(),
+            visible_mods.clone(),
+            visible_note.clone(),
+        );
+
+        if let Some(&idx) = index_by_key.get(&key) {
+            merged[idx].quantity += item.quantity;
+            merged[idx].line_total += item.line_total;
+        } else {
+            index_by_key.insert(key, merged.len());
+            merged.push(ReceiptLineItem {
+                product_name: item.product_name.clone(),
+                quantity: item.quantity,
+                unit_price: item.unit_price,
+                line_total: item.line_total,
+                notes: visible_note,
+                modifiers: visible_mods,
+            });
+        }
+    }
+
+    merged
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReceiptColumnsConfig {
     #[serde(default = "default_true_bool")]
@@ -1109,11 +1162,12 @@ pub fn build_receipt_escpos(
     b.separator('-', cols);
 
     let rc_sanitized = doc.template.sanitized().receipt_columns;
-    for item in &doc.items {
+    let visible_items = consolidate_receipt_items(&doc.items, &rc_sanitized);
+    for item in &visible_items {
         let item_title = format!("{}x {}", fmt_qty_clean(item.quantity), item.product_name);
         let item_total = format!("{} {}", fmt_money(item.line_total), doc.currency_symbol);
         b.left_right(&item_title, &item_total, cols);
-        for m in filter_receipt_modifiers(&item.modifiers, &rc_sanitized.modifiers_display_mode) {
+        for m in &item.modifiers {
             b.line(&format!("   + {m}"));
         }
         if let Some(note) = item

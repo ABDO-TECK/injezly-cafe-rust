@@ -40,6 +40,7 @@ import {
   type TableStatus,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { resolvePaymentMethodLabel } from '../lib/paymentMethods';
 import { exportFinancialReportPdf } from '../lib/reportExport';
 import { useRealtimeReload } from '../lib/realtime';
 import { formatQty, unitShortLabel } from '../lib/units';
@@ -117,18 +118,7 @@ export function BranchManagerView({
   }
 
   function paymentMethodLabel(method: string): string {
-    switch (method) {
-      case 'cash':
-        return t('نقدي', 'Cash');
-      case 'credit_card':
-        return t('بطاقة ائتمان', 'Credit Card');
-      case 'bank_transfer':
-        return t('تحويل بنكي', 'Bank Transfer');
-      case 'other':
-        return t('أخرى', 'Other');
-      default:
-        return method;
-    }
+    return resolvePaymentMethodLabel(method, branchSettings?.payment_methods, lang === 'ar');
   }
 
   function inventoryItemStatus(row: InventoryItem): 'out' | 'low' | 'good' {

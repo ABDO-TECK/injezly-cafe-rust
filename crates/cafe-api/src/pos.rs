@@ -25,7 +25,7 @@ use cafe_db::pos_repo::{
     InvoiceReceipt, InvoiceSummary, OrderDetail, OrderItemInput, PayOrderInput, PosCatalog,
     ShiftFullReport, ShiftSummary, UpdateOrderItemInput,
 };
-use cafe_domain::{OrderType, PaymentMethod, ServiceChargeType, UserRole};
+use cafe_domain::{OrderType, ServiceChargeType, UserRole};
 use cafe_security::password::verify_password;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -206,10 +206,36 @@ pub struct CreateOrderRequest {
     pub items: Vec<OrderItemInput>,
 }
 
+fn normalize_payment_method_code(raw: &str) -> Result<String, ApiError> {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c.to_ascii_lowercase()
+            } else if c.is_whitespace() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        return Err(ApiError::Unprocessable("طريقة الدفع مطلوبة".to_string()));
+    }
+    if cleaned.chars().count() > 64 {
+        return Err(ApiError::Unprocessable(
+            "رمز طريقة الدفع طويل جداً (الحد الأقصى 64 حرفاً)".to_string(),
+        ));
+    }
+    Ok(cleaned)
+}
+
 #[derive(Deserialize)]
 pub struct PayOrderRequest {
     pub branch_id: Option<i64>,
-    pub payment_method: PaymentMethod,
+    pub payment_method: String,
     pub discount: Option<Decimal>,
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
@@ -227,7 +253,7 @@ pub struct DirectCheckoutRequest {
     pub customer_phone: Option<String>,
     pub customer_address: Option<String>,
     pub driver_name: Option<String>,
-    pub payment_method: PaymentMethod,
+    pub payment_method: String,
     pub discount: Option<Decimal>,
     pub discount_reason: Option<String>,
     pub service_charge_type: Option<ServiceChargeType>,
@@ -484,13 +510,14 @@ pub async fn pay_order(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
 
+    let payment_method = normalize_payment_method_code(&payload.payment_method)?;
     let receipt = pay_existing_order(
         pool,
         PayOrderInput {
             branch_id,
             order_id,
             cashier_id: auth.0.id,
-            payment_method: payload.payment_method,
+            payment_method,
             discount: payload.discount.unwrap_or(Decimal::ZERO),
             discount_reason: payload.discount_reason,
             service_charge_type: payload.service_charge_type,
@@ -689,6 +716,7 @@ pub async fn direct_checkout(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
 
+    let payment_method = normalize_payment_method_code(&payload.payment_method)?;
     let receipt = db_direct_checkout(
         pool,
         DirectCheckoutInput {
@@ -700,7 +728,7 @@ pub async fn direct_checkout(
             customer_phone: payload.customer_phone,
             customer_address: payload.customer_address,
             driver_name: payload.driver_name,
-            payment_method: payload.payment_method,
+            payment_method,
             discount: payload.discount.unwrap_or(Decimal::ZERO),
             discount_reason: payload.discount_reason,
             service_charge_type: payload.service_charge_type,

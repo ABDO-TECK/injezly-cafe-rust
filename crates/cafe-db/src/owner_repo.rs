@@ -673,6 +673,157 @@ impl Default for AutoBackupSchedulePayload {
     }
 }
 
+fn default_payment_method_icon() -> String {
+    "card".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PaymentMethodOption {
+    pub code: String,
+    pub label_ar: String,
+    pub label_en: String,
+    #[serde(default = "default_payment_method_icon")]
+    pub icon: String,
+    #[serde(default = "default_true_flag")]
+    pub is_active: bool,
+    #[serde(default)]
+    pub is_system: bool,
+}
+
+pub fn default_payment_methods() -> Vec<PaymentMethodOption> {
+    vec![PaymentMethodOption {
+        code: "cash".to_string(),
+        label_ar: "نقدي".to_string(),
+        label_en: "Cash".to_string(),
+        icon: "cash".to_string(),
+        is_active: true,
+        is_system: true,
+    }]
+}
+
+fn normalize_payment_icon(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "cash" | "card" | "arrow" | "layers" | "phone" | "globe" | "store" | "orders" => {
+            raw.trim().to_ascii_lowercase()
+        }
+        "wallet" | "tag" => "layers".to_string(),
+        "bank" => "store".to_string(),
+        _ => default_payment_method_icon(),
+    }
+}
+
+pub fn sanitize_payment_methods(items: Vec<PaymentMethodOption>) -> Vec<PaymentMethodOption> {
+    let mut result: Vec<PaymentMethodOption> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut cash_item: Option<PaymentMethodOption> = None;
+
+    for (idx, item) in items.into_iter().enumerate() {
+        let cleaned_code: String = item
+            .code
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c.to_ascii_lowercase()
+                } else if c.is_whitespace() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+            .trim_matches('_')
+            .chars()
+            .take(64)
+            .collect();
+        let code = if cleaned_code.is_empty() {
+            format!("method_{}", idx + 1)
+        } else {
+            cleaned_code
+        };
+
+        let label_ar_raw: String = item
+            .label_ar
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect();
+        let label_en_raw: String = item
+            .label_en
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect();
+
+        let label_ar = if !label_ar_raw.is_empty() {
+            label_ar_raw
+        } else if !label_en_raw.is_empty() {
+            label_en_raw.clone()
+        } else {
+            code.clone()
+        };
+        let label_en = if !label_en_raw.is_empty() {
+            label_en_raw
+        } else {
+            label_ar.clone()
+        };
+
+        if code == "cash" {
+            if cash_item.is_none() {
+                cash_item = Some(PaymentMethodOption {
+                    code: "cash".to_string(),
+                    label_ar: if label_ar == "cash" {
+                        "نقدي".to_string()
+                    } else {
+                        label_ar
+                    },
+                    label_en: if label_en == "cash" {
+                        "Cash".to_string()
+                    } else {
+                        label_en
+                    },
+                    icon: "cash".to_string(),
+                    is_active: true,
+                    is_system: true,
+                });
+            }
+            continue;
+        }
+
+        if !seen.insert(code.clone()) {
+            continue;
+        }
+
+        result.push(PaymentMethodOption {
+            code,
+            label_ar,
+            label_en,
+            icon: normalize_payment_icon(&item.icon),
+            is_active: item.is_active,
+            is_system: false,
+        });
+    }
+
+    let mut final_list = Vec::with_capacity(result.len() + 1);
+    final_list.push(cash_item.unwrap_or_else(|| default_payment_methods().remove(0)));
+    final_list.extend(result);
+    final_list
+}
+
+pub fn parse_payment_methods_json(raw: &str) -> Vec<PaymentMethodOption> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return default_payment_methods();
+    }
+    match serde_json::from_str::<Vec<PaymentMethodOption>>(trimmed) {
+        Ok(items) => sanitize_payment_methods(items),
+        Err(_) => default_payment_methods(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSettingsPayload {
     pub cafe_name: String,
@@ -737,6 +888,8 @@ pub struct SystemSettingsPayload {
     pub waiter_custom_sound_name: String,
     #[serde(default = "default_numeral_system")]
     pub numeral_system: String,
+    #[serde(default = "default_payment_methods")]
+    pub payment_methods: Vec<PaymentMethodOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -803,6 +956,8 @@ pub struct BranchSettingsPayload {
     pub waiter_custom_sound_name: String,
     #[serde(default = "default_numeral_system")]
     pub numeral_system: String,
+    #[serde(default = "default_payment_methods")]
+    pub payment_methods: Vec<PaymentMethodOption>,
     #[serde(default)]
     pub has_overrides: bool,
 }
@@ -3911,6 +4066,7 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         waiter_custom_sound: String::new(),
         waiter_custom_sound_name: String::new(),
         numeral_system: default_numeral_system(),
+        payment_methods: default_payment_methods(),
     };
 
     for (k, v) in rows {
@@ -4026,6 +4182,9 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             }
             "numeral_system" => {
                 payload.numeral_system = normalize_numeral_system(&val);
+            }
+            "payment_methods_json" => {
+                payload.payment_methods = parse_payment_methods_json(&val);
             }
             _ => {}
         }
@@ -4350,6 +4509,13 @@ pub async fn update_owner_settings(
             "numeral_system",
             normalize_numeral_system(&payload.numeral_system),
         ),
+        (
+            "payment_methods_json",
+            serde_json::to_string(&sanitize_payment_methods(payload.payment_methods))
+                .unwrap_or_else(|_| {
+                    serde_json::to_string(&default_payment_methods()).unwrap_or_default()
+                }),
+        ),
     ];
 
     let mut tx = pool.begin().await?;
@@ -4433,6 +4599,7 @@ pub async fn get_branch_settings(
         waiter_custom_sound: global.waiter_custom_sound,
         waiter_custom_sound_name: global.waiter_custom_sound_name,
         numeral_system: global.numeral_system,
+        payment_methods: global.payment_methods,
         has_overrides,
     };
 
@@ -4529,6 +4696,7 @@ pub async fn get_branch_settings(
             "waiter_custom_sound" => payload.waiter_custom_sound = val,
             "waiter_custom_sound_name" => payload.waiter_custom_sound_name = val,
             "numeral_system" => payload.numeral_system = normalize_numeral_system(&val),
+            "payment_methods_json" => payload.payment_methods = parse_payment_methods_json(&val),
             _ => {}
         }
     }
@@ -4689,6 +4857,13 @@ pub async fn update_branch_settings(
         (
             "numeral_system",
             normalize_numeral_system(&payload.numeral_system),
+        ),
+        (
+            "payment_methods_json",
+            serde_json::to_string(&sanitize_payment_methods(payload.payment_methods))
+                .unwrap_or_else(|_| {
+                    serde_json::to_string(&default_payment_methods()).unwrap_or_default()
+                }),
         ),
     ];
 

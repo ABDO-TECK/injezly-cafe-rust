@@ -38,10 +38,16 @@
   --ids-radius-card: 8px;
   --ids-radius-dialog: 12px;
   --ids-rail-width: 76px;
-  --ids-topbar-height: 72px;
+  --ids-topbar-height: 62px;
   --ids-pos-cart-width: 365px;
   --ids-touch-target: 48px;
   --ids-motion-fast: 150ms;
+}
+
+@media (max-height: 820px) {
+  :root {
+    --ids-topbar-height: 54px;
+  }
 }
 
 [lang="ar"] {

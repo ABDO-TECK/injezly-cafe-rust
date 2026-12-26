@@ -17,7 +17,8 @@ pub use html_templates::{
 };
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
-    build_test_slip_escpos, filter_receipt_modifiers, is_paid_modifier_label, render_shift_report,
+    build_test_slip_escpos, consolidate_receipt_items, filter_receipt_modifiers,
+    is_paid_modifier_label, render_shift_report,
     KitchenColumnsConfig, KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings,
     PrinterProfile, ReceiptColumnWidths, ReceiptColumnsConfig, ReceiptCustomFont,
     ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot, ReceiptLineItem, ReceiptTablesConfig,
@@ -595,5 +596,210 @@ mod tests {
         assert!(escpos.preview_text.contains("[QR: https://injezly.com/]"));
         assert!(escpos.preview_text.contains("Extra shot (+10.00)"));
         assert!(!escpos.preview_text.contains("Less ice"));
+    }
+
+    fn sample_receipt() -> ReceiptDocument {
+        ReceiptDocument {
+            invoice_id: 42,
+            daily_order_number: Some(7),
+            cafe_name: "Injezly Industrial".to_string(),
+            cafe_logo: String::new(),
+            logo_size: "small".to_string(),
+            branch_name: "Main Branch".to_string(),
+            branch_address: "123 Nile St".to_string(),
+            branch_phone: Some("01000000000".to_string()),
+            cashier_name: "Omar".to_string(),
+            payment_method: "cash".to_string(),
+            order_type: Some("dine_in".to_string()),
+            table_number: Some(4),
+            waiter_name: Some("Ali".to_string()),
+            customer_name: None,
+            customer_phone: None,
+            customer_address: None,
+            driver_name: None,
+            is_manual_invoice: false,
+            created_at_display: "2026-12-10 12:30".to_string(),
+            created_date_display: "2026-12-10".to_string(),
+            created_time_display: "12:30 PM".to_string(),
+            subtotal: dec!(30.00),
+            discount: dec!(0.00),
+            tax_rate: dec!(0.00),
+            tax_amount: dec!(0.00),
+            service_charge: dec!(0.00),
+            service_charge_rate: dec!(0.00),
+            final_amount: dec!(30.00),
+            amount_paid: Some(dec!(30.00)),
+            change_amount: Some(dec!(0.00)),
+            currency_symbol: "EGP".to_string(),
+            receipt_footer: "Thank you!".to_string(),
+            qr_code_url: String::new(),
+            items: Vec::new(),
+            template: PrintTemplateSettings::default(),
+        }
+    }
+
+    fn sample_kitchen_ticket() -> KitchenTicketDocument {
+        KitchenTicketDocument {
+            order_id: 99,
+            daily_order_number: Some(15),
+            cafe_name: "Injezly Industrial".to_string(),
+            branch_name: "Main Branch".to_string(),
+            order_type: "dine_in".to_string(),
+            order_status: "pending".to_string(),
+            table_number: Some(4),
+            staff_name: Some("Waiter Ali".to_string()),
+            customer_name: None,
+            notes: None,
+            receipt_footer: "Thank you!".to_string(),
+            created_at_display: "12:35".to_string(),
+            created_date_display: "2026-12-10".to_string(),
+            created_time_display: "12:35 PM".to_string(),
+            is_modified: false,
+            items: Vec::new(),
+            template: PrintTemplateSettings::default(),
+        }
+    }
+
+    #[test]
+    fn receipt_html_uses_rtl_return_arrow_for_item_notes() {
+        let mut doc = sample_receipt();
+        doc.items = vec![ReceiptLineItem {
+            product_name: "شاي".to_string(),
+            quantity: dec!(1),
+            unit_price: dec!(15.00),
+            line_total: dec!(15.00),
+            notes: Some("نعناع زيادة".to_string()),
+            modifiers: Vec::new(),
+        }];
+        let html = build_receipt_html(&doc, 80);
+        assert!(html.contains("↲ نعناع زيادة"));
+        assert!(!html.contains("↳"));
+    }
+
+    #[test]
+    fn receipt_consolidates_identical_visible_items_when_free_modifiers_hidden() {
+        let mut doc = sample_receipt();
+        doc.items = vec![
+            ReceiptLineItem {
+                product_name: "شاي".to_string(),
+                quantity: dec!(1),
+                unit_price: dec!(15.00),
+                line_total: dec!(15.00),
+                notes: None,
+                modifiers: vec!["بدون سكر".to_string()],
+            },
+            ReceiptLineItem {
+                product_name: "شاي".to_string(),
+                quantity: dec!(1),
+                unit_price: dec!(15.00),
+                line_total: dec!(15.00),
+                notes: None,
+                modifiers: vec!["سكر زيادة".to_string()],
+            },
+        ];
+
+        doc.template.receipt_columns.modifiers_display_mode = "paid_only".to_string();
+        let paid_only_html = build_receipt_html(&doc, 80);
+        assert_eq!(paid_only_html.matches("<td>شاي</td>").count(), 1);
+        assert!(paid_only_html.contains("<td class=\"text-center\">2</td>"));
+        assert!(paid_only_html.contains("30.00"));
+
+        doc.template.receipt_columns.modifiers_display_mode = "none".to_string();
+        let none_html = build_receipt_html(&doc, 80);
+        assert_eq!(none_html.matches("<td>شاي</td>").count(), 1);
+
+        doc.template.receipt_columns.modifiers_display_mode = "all".to_string();
+        let all_html = build_receipt_html(&doc, 80);
+        assert_eq!(all_html.matches("<td>شاي").count(), 2);
+    }
+
+    #[test]
+    fn receipt_consolidates_same_paid_mods_and_respects_notes_visibility() {
+        let mut doc = sample_receipt();
+        doc.items = vec![
+            ReceiptLineItem {
+                product_name: "شاي".to_string(),
+                quantity: dec!(1),
+                unit_price: dec!(20.00),
+                line_total: dec!(20.00),
+                notes: Some("ملاحظة أ".to_string()),
+                modifiers: vec!["حليب (+5.00)".to_string()],
+            },
+            ReceiptLineItem {
+                product_name: "شاي".to_string(),
+                quantity: dec!(1),
+                unit_price: dec!(20.00),
+                line_total: dec!(20.00),
+                notes: Some("ملاحظة ب".to_string()),
+                modifiers: vec!["حليب (+5.00)".to_string()],
+            },
+        ];
+        doc.template.receipt_columns.show_item_notes = true;
+        let with_notes = consolidate_receipt_items(&doc.items, &doc.template.receipt_columns);
+        assert_eq!(with_notes.len(), 2);
+
+        doc.template.receipt_columns.show_item_notes = false;
+        let without_notes = consolidate_receipt_items(&doc.items, &doc.template.receipt_columns);
+        assert_eq!(without_notes.len(), 1);
+        assert_eq!(without_notes[0].quantity, dec!(2));
+        assert_eq!(without_notes[0].line_total, dec!(40.00));
+    }
+
+    #[test]
+    fn kitchen_ticket_does_not_merge_separate_items_with_free_modifiers() {
+        let mut ticket = sample_kitchen_ticket();
+        ticket.items = vec![
+            KitchenTicketLineItem {
+                category_name: "Drinks".to_string(),
+                product_name: "شاي".to_string(),
+                variant_size: None,
+                quantity: dec!(1),
+                notes: None,
+                modifiers: vec!["بدون سكر".to_string()],
+                is_new: false,
+                is_already_done: false,
+            },
+            KitchenTicketLineItem {
+                category_name: "Drinks".to_string(),
+                product_name: "شاي".to_string(),
+                variant_size: None,
+                quantity: dec!(1),
+                notes: None,
+                modifiers: vec!["سكر زيادة".to_string()],
+                is_new: false,
+                is_already_done: false,
+            },
+        ];
+        let html = build_kitchen_ticket_html(&ticket, 80);
+        assert!(html.contains("بدون سكر"));
+        assert!(html.contains("سكر زيادة"));
+    }
+
+    #[test]
+    fn escpos_receipt_consolidates_identical_visible_items() {
+        let mut doc = sample_receipt();
+        doc.items = vec![
+            ReceiptLineItem {
+                product_name: "Tea".to_string(),
+                quantity: dec!(1),
+                unit_price: dec!(15.00),
+                line_total: dec!(15.00),
+                notes: None,
+                modifiers: vec!["No sugar".to_string()],
+            },
+            ReceiptLineItem {
+                product_name: "Tea".to_string(),
+                quantity: dec!(1),
+                unit_price: dec!(15.00),
+                line_total: dec!(15.00),
+                notes: None,
+                modifiers: vec!["Extra sugar".to_string()],
+            },
+        ];
+        doc.template.receipt_columns.modifiers_display_mode = "paid_only".to_string();
+        let escpos =
+            build_receipt_escpos(&doc, &PrinterProfile::default_for_width("POS", 80), None);
+        assert!(escpos.preview_text.contains("2x Tea"));
+        assert!(escpos.preview_text.contains("30.00"));
     }
 }
