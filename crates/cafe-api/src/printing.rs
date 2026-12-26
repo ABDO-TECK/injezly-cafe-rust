@@ -1494,7 +1494,10 @@ pub async fn get_receipt_print_html(
         .await
         .map(|s| s.numeral_system)
         .unwrap_or_else(|_| "western".to_string());
-    let html = localize_html_body_numerals(&build_receipt_html_with_layout(&doc, &layout), &numeral_system);
+    let html = localize_html_body_numerals(
+        &build_receipt_html_with_layout(&doc, &layout),
+        &numeral_system,
+    );
     Ok(Json(PrintHtmlPreviewResponse {
         html,
         paper_width_mm,

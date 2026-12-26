@@ -4551,11 +4551,11 @@ pub async fn update_branch_settings(
             .map(str::trim)
             .filter(|s| !s.is_empty());
         sqlx::query("UPDATE branches SET address = $1, phone = $2 WHERE id = $3")
-        .bind(trimmed_addr)
-        .bind(trimmed_phone)
-        .bind(branch_id)
-        .execute(&mut *tx)
-        .await?;
+            .bind(trimmed_addr)
+            .bind(trimmed_phone)
+            .bind(branch_id)
+            .execute(&mut *tx)
+            .await?;
     }
 
     for (key, value) in entries {

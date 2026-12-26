@@ -2432,8 +2432,8 @@ pub fn evaluate_auto_backup_due(
             .unwrap_or(true),
         "weekly" => {
             let today_wd = now_local.weekday().num_days_from_sunday() as i32;
-            let reached_time =
-                now_local.hour() > target_h || (now_local.hour() == target_h && now_local.minute() >= target_m);
+            let reached_time = now_local.hour() > target_h
+                || (now_local.hour() == target_h && now_local.minute() >= target_m);
             if today_wd != schedule.weekday.clamp(0, 6) || !reached_time {
                 return false;
             }
@@ -2442,8 +2442,8 @@ pub fn evaluate_auto_backup_due(
                 .unwrap_or(true)
         }
         _ => {
-            let reached_time =
-                now_local.hour() > target_h || (now_local.hour() == target_h && now_local.minute() >= target_m);
+            let reached_time = now_local.hour() > target_h
+                || (now_local.hour() == target_h && now_local.minute() >= target_m);
             if !reached_time {
                 return false;
             }

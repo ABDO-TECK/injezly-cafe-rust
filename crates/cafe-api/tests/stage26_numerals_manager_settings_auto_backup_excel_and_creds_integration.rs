@@ -14,7 +14,12 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 async fn body_bytes(resp: axum::response::Response) -> Vec<u8> {
-    resp.into_body().collect().await.unwrap().to_bytes().to_vec()
+    resp.into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec()
 }
 
 async fn body_json(resp: axum::response::Response) -> Value {
@@ -248,7 +253,10 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     )
     .await;
     assert_eq!(save_owner_cfg.status(), StatusCode::OK);
-    assert_eq!(body_json(save_owner_cfg).await["numeral_system"], "arabic_indic");
+    assert_eq!(
+        body_json(save_owner_cfg).await["numeral_system"],
+        "arabic_indic"
+    );
 
     let dp_resp = api_call(
         &state,
@@ -359,7 +367,10 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     )
     .await;
     assert_eq!(r_html.status(), StatusCode::OK);
-    let r_html_str = body_json(r_html).await["html"].as_str().unwrap().to_string();
+    let r_html_str = body_json(r_html).await["html"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(
         r_html_str.contains('١') || r_html_str.contains('٠') || r_html_str.contains('٥'),
         "receipt HTML should contain Arabic-Indic digits when enabled"
@@ -407,7 +418,14 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
         .execute(&pool)
         .await
         .unwrap();
-    let cash_sched = api_call(&state, "GET", "/api/v1/backups/schedule", &cashier_token, None).await;
+    let cash_sched = api_call(
+        &state,
+        "GET",
+        "/api/v1/backups/schedule",
+        &cashier_token,
+        None,
+    )
+    .await;
     assert_eq!(cash_sched.status(), StatusCode::FORBIDDEN);
 
     let set_sched = api_call(
@@ -450,7 +468,10 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(auto_count, 1, "retention_count=1 should prune older auto backup");
+    assert_eq!(
+        auto_count, 1,
+        "retention_count=1 should prune older auto backup"
+    );
 
     let run_now = api_call(&state, "POST", "/api/v1/backups/run-now", &mgr_token, None).await;
     assert_eq!(run_now.status(), StatusCode::CREATED);

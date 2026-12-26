@@ -2247,7 +2247,10 @@ pub fn localize_html_body_numerals(html: &str, numeral_system: &str) -> String {
 
     while i < bytes.len() {
         if bytes[i] == b'<' {
-            let tag_end = rest[i..].find('>').map(|o| i + o + 1).unwrap_or(bytes.len());
+            let tag_end = rest[i..]
+                .find('>')
+                .map(|o| i + o + 1)
+                .unwrap_or(bytes.len());
             let tag = &rest[i..tag_end];
             let lower = tag.to_ascii_lowercase();
             if skip_tag_depth.is_none() {
