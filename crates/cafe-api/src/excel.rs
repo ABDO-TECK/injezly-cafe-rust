@@ -175,7 +175,7 @@ pub fn build_financial_report_xlsx(
             num_i64(d.invoices_count),
             num_dec(d.gross_sales),
             num_dec(d.discounts),
-            num_dec(d.tax),
+            num_dec(d.tax_amount),
             num_dec(d.service_charge),
             num_dec(d.net_sales),
             num_dec(d.estimated_cost),
@@ -198,7 +198,7 @@ pub fn build_financial_report_xlsx(
     for p in &report.top_products {
         prod_rows.push(vec![
             txt(p.product_name.clone()),
-            num_i64(p.units_sold),
+            num_dec(p.units_sold),
             num_dec(p.revenue),
             num_dec(p.estimated_cost),
             num_dec(p.estimated_profit),
@@ -218,7 +218,7 @@ pub fn build_financial_report_xlsx(
         mod_rows.push(vec![
             txt(m.group_name.clone()),
             txt(m.modifier_name.clone()),
-            num_i64(m.times_selected),
+            num_dec(m.times_selected),
             num_dec(m.revenue),
             num_dec(m.estimated_cost),
         ]);
@@ -272,14 +272,8 @@ pub fn build_financial_report_xlsx(
             txt(s.cashier_name.clone()),
             num_i64(s.invoices_count),
             num_dec(s.expected_cash),
-            num_dec(s.actual_cash.unwrap_or(Decimal::ZERO)),
-            txt(format!(
-                "{} ({})",
-                s.cash_difference
-                    .map(|d| d.round_dp(2).to_string())
-                    .unwrap_or_else(|| "—".to_string()),
-                s.status
-            )),
+            num_dec(s.closing_cash.unwrap_or(Decimal::ZERO)),
+            txt(format!("{} ({})", s.cash_variance.round_dp(2), s.status)),
         ]);
     }
     for st in &report.staff_performance {
@@ -287,7 +281,7 @@ pub fn build_financial_report_xlsx(
             txt("موظف"),
             txt(format!("{} ({})", st.user_name, st.role)),
             num_i64(st.invoices_count),
-            num_dec(st.net_sales),
+            num_dec(st.total_sales),
             num_dec(st.average_invoice),
             txt(""),
         ]);
@@ -298,7 +292,7 @@ pub fn build_financial_report_xlsx(
             txt(dr.driver_name.clone()),
             num_i64(dr.orders_count),
             num_dec(dr.total_sales),
-            num_dec(dr.cash_cod_amount),
+            num_dec(dr.paid_total),
             txt(""),
         ]);
     }
