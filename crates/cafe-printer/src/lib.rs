@@ -838,13 +838,15 @@ mod tests {
         assert_eq!(waiter_slot.zone, "right");
         assert_eq!(waiter_slot.align, "right");
 
-        let mut legacy = PrintTemplateSettings::default();
-        legacy.detail_blocks = vec![ReceiptDetailSlot {
-            key: "table_or_waiter".to_string(),
-            visible: true,
-            align: "right".to_string(),
-            zone: "left".to_string(),
-        }];
+        let legacy = PrintTemplateSettings {
+            detail_blocks: vec![ReceiptDetailSlot {
+                key: "table_or_waiter".to_string(),
+                visible: true,
+                align: "right".to_string(),
+                zone: "left".to_string(),
+            }],
+            ..PrintTemplateSettings::default()
+        };
         let migrated = legacy.sanitized();
         assert!(migrated
             .detail_blocks
