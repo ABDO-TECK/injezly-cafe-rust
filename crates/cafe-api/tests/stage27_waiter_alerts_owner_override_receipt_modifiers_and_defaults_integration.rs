@@ -426,7 +426,7 @@ async fn stage27_waiter_alerts_owner_override_receipt_modifiers_and_defaults() {
     .await;
     assert_eq!(pay_resp.status(), StatusCode::OK);
     let paid_json = body_json(pay_resp).await;
-    let invoice_id = paid_json["invoice"]["id"].as_i64().unwrap();
+    let invoice_id = paid_json["id"].as_i64().unwrap();
 
     // Default receipt HTML uses Calibri and displays both modifiers
     let default_html_json = body_json(
