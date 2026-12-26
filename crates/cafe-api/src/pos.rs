@@ -833,7 +833,10 @@ pub async fn direct_checkout(
     .await?;
 
     if !approver_note.is_empty() {
-        let d = format!("بيع مباشر فاتورة #{} بخصم{approver_note}", receipt.invoice.id);
+        let d = format!(
+            "بيع مباشر فاتورة #{} بخصم{approver_note}",
+            receipt.invoice.id
+        );
         let _ = log_activity(pool, auth.0.id, "تطبيق خصم معتمد", Some(&d), None).await;
     }
 

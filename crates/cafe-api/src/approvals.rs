@@ -81,11 +81,15 @@ pub async fn create_approval(
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let action_type = payload.action_type.trim().to_ascii_lowercase();
     if !is_valid_action_type(&action_type) {
-        return Err(ApiError::Unprocessable("نوع طلب الموافقة غير صالح".to_string()));
+        return Err(ApiError::Unprocessable(
+            "نوع طلب الموافقة غير صالح".to_string(),
+        ));
     }
     let summary = payload.summary.trim();
     if summary.is_empty() {
-        return Err(ApiError::Unprocessable("ملخص طلب الموافقة مطلوب".to_string()));
+        return Err(ApiError::Unprocessable(
+            "ملخص طلب الموافقة مطلوب".to_string(),
+        ));
     }
     let payload_json = payload
         .payload

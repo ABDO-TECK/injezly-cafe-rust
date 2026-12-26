@@ -1368,7 +1368,11 @@ pub fn build_kitchen_ticket_html_with_layout(
     let _ = writeln!(
         body,
         "    <div class=\"invoice-title\">{heading_label}<br />{} {ticket_num}</div>",
-        if is_en { "Order:" } else { "رقم الطلب:" }
+        if is_en {
+            "Order:"
+        } else {
+            "رقم الطلب:"
+        }
     );
     if doc.is_modified {
         body.push_str(&format!(
@@ -1400,7 +1404,11 @@ pub fn build_kitchen_ticket_html_with_layout(
     let _ = writeln!(
         body,
         "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
-        if is_en { "Status:" } else { "حالة الطلب:" },
+        if is_en {
+            "Status:"
+        } else {
+            "حالة الطلب:"
+        },
         escape_html(if is_en {
             order_status_en(&doc.order_status)
         } else {
@@ -1425,7 +1433,11 @@ pub fn build_kitchen_ticket_html_with_layout(
         let _ = writeln!(
             body,
             "        <div class=\"info-row\"><span>{}</span><span>{}</span></div>",
-            if is_en { "Table:" } else { "رقم الطاولة:" },
+            if is_en {
+                "Table:"
+            } else {
+                "رقم الطاولة:"
+            },
             escape_html(&tbl_str)
         );
         if let Some(staff) = doc.staff_name.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -1717,11 +1729,28 @@ pub fn build_sample_preview_html_with_settings(
                         "قهوة مختصة"
                     }
                     .to_string(),
-                    product_name: if is_en { "Flat White" } else { "فلات وايت" }.to_string(),
+                    product_name: if is_en {
+                        "Flat White"
+                    } else {
+                        "فلات وايت"
+                    }
+                    .to_string(),
                     variant_size: Some(if is_en { "Large" } else { "كبير" }.to_string()),
                     quantity: Decimal::from(2),
-                    notes: Some(if is_en { "Low-fat milk" } else { "حليب قليل الدسم" }.to_string()),
-                    modifiers: vec![if is_en { "Extra Shot" } else { "شوت إضافي" }.to_string()],
+                    notes: Some(
+                        if is_en {
+                            "Low-fat milk"
+                        } else {
+                            "حليب قليل الدسم"
+                        }
+                        .to_string(),
+                    ),
+                    modifiers: vec![if is_en {
+                        "Extra Shot"
+                    } else {
+                        "شوت إضافي"
+                    }
+                    .to_string()],
                     is_new: false,
                     is_already_done: false,
                 },
@@ -1771,12 +1800,24 @@ pub fn build_sample_preview_html_with_settings(
                 .branch_phone
                 .map(ToString::to_string)
                 .or_else(|| Some("01000000000".to_string())),
-            cashier_name: if is_en { "System Cashier" } else { "كاشير النظام" }.to_string(),
+            cashier_name: if is_en {
+                "System Cashier"
+            } else {
+                "كاشير النظام"
+            }
+            .to_string(),
             payment_method: "cash".to_string(),
             order_type: Some("dine_in".to_string()),
             table_number: Some(5),
             waiter_name: Some(if is_en { "Ahmed" } else { "أحمد" }.to_string()),
-            customer_name: Some(if is_en { "Mohamed Ali" } else { "محمد علي" }.to_string()),
+            customer_name: Some(
+                if is_en {
+                    "Mohamed Ali"
+                } else {
+                    "محمد علي"
+                }
+                .to_string(),
+            ),
             customer_phone: Some("01099887766".to_string()),
             customer_address: Some(
                 if is_en {
@@ -1786,7 +1827,14 @@ pub fn build_sample_preview_html_with_settings(
                 }
                 .to_string(),
             ),
-            driver_name: Some(if is_en { "Kareem" } else { "كريم الطيّار" }.to_string()),
+            driver_name: Some(
+                if is_en {
+                    "Kareem"
+                } else {
+                    "كريم الطيّار"
+                }
+                .to_string(),
+            ),
             is_manual_invoice: false,
             created_at_display: "2026-12-12 09:42 PM".to_string(),
             created_date_display: "2026-12-12".to_string(),
@@ -1827,7 +1875,14 @@ pub fn build_sample_preview_html_with_settings(
                     quantity: Decimal::from(2),
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(10000, 2),
-                    notes: Some(if is_en { "Low-fat milk" } else { "حليب قليل الدسم" }.to_string()),
+                    notes: Some(
+                        if is_en {
+                            "Low-fat milk"
+                        } else {
+                            "حليب قليل الدسم"
+                        }
+                        .to_string(),
+                    ),
                     modifiers: vec![
                         if is_en {
                             "Extra Shot (+10.00)"
@@ -1835,7 +1890,12 @@ pub fn build_sample_preview_html_with_settings(
                             "شوت إضافي (+10.00)"
                         }
                         .to_string(),
-                        if is_en { "Less Sugar" } else { "قليل السكر" }.to_string(),
+                        if is_en {
+                            "Less Sugar"
+                        } else {
+                            "قليل السكر"
+                        }
+                        .to_string(),
                     ],
                 },
                 ReceiptLineItem {
@@ -1985,7 +2045,11 @@ fn render_shift_report_thermal_html(
     };
     let cur = escape_html(&doc.currency_symbol);
     let status_lbl = if doc.status == "closed" {
-        if is_en { "Closed" } else { "مغلقة" }
+        if is_en {
+            "Closed"
+        } else {
+            "مغلقة"
+        }
     } else if is_en {
         "Open (Active)"
     } else {
@@ -2007,7 +2071,11 @@ fn render_shift_report_thermal_html(
     let _ = writeln!(
         body,
         "    <div class=\"invoice-title\">{} #{}</div>",
-        if is_en { "Shift Report" } else { "تقرير الوردية" },
+        if is_en {
+            "Shift Report"
+        } else {
+            "تقرير الوردية"
+        },
         doc.shift_id
     );
     let _ = writeln!(body, "    <p>{}</p>", escape_html(&doc.branch_name));
@@ -2045,33 +2113,53 @@ fn render_shift_report_thermal_html(
     let _ = writeln!(
         body,
         "    <thead><tr><th>{}</th><th>{}</th></tr></thead>",
-        if is_en { "Drawer Reconciliation" } else { "تسوية الدرج" },
+        if is_en {
+            "Drawer Reconciliation"
+        } else {
+            "تسوية الدرج"
+        },
         if is_en { "Amount" } else { "المبلغ" }
     );
     body.push_str("    <tbody>\n");
     let _ = writeln!(
         body,
         "      <tr><td>{}</td><td>{} {cur}</td></tr>",
-        if is_en { "Opening Balance" } else { "الرصيد الافتتاحي" },
+        if is_en {
+            "Opening Balance"
+        } else {
+            "الرصيد الافتتاحي"
+        },
         fmt_money(doc.opening_cash)
     );
     let _ = writeln!(
         body,
         "      <tr><td>{}</td><td>{} {cur}</td></tr>",
-        if is_en { "Cash Sales (+)" } else { "مبيعات الكاش (+)" },
+        if is_en {
+            "Cash Sales (+)"
+        } else {
+            "مبيعات الكاش (+)"
+        },
         fmt_money(doc.cash_sales)
     );
     let _ = writeln!(
         body,
         "      <tr><td><strong>{}</strong></td><td><strong>{} {cur}</strong></td></tr>",
-        if is_en { "Expected in Drawer" } else { "المتوقع بالدرج" },
+        if is_en {
+            "Expected in Drawer"
+        } else {
+            "المتوقع بالدرج"
+        },
         fmt_money(doc.expected_cash)
     );
     if let Some(actual) = doc.closing_cash {
         let _ = writeln!(
             body,
             "      <tr><td>{}</td><td>{} {cur}</td></tr>",
-            if is_en { "Actual at Close" } else { "الفعلي عند الإغلاق" },
+            if is_en {
+                "Actual at Close"
+            } else {
+                "الفعلي عند الإغلاق"
+            },
             fmt_money(actual)
         );
         let _ = writeln!(
@@ -2087,7 +2175,11 @@ fn render_shift_report_thermal_html(
     let _ = writeln!(
         body,
         "    <thead><tr><th>{}</th><th>{}</th></tr></thead>",
-        if is_en { "Sales Summary" } else { "ملخص المبيعات" },
+        if is_en {
+            "Sales Summary"
+        } else {
+            "ملخص المبيعات"
+        },
         if is_en { "Value" } else { "القيمة" }
     );
     body.push_str("    <tbody>\n");
@@ -2101,14 +2193,22 @@ fn render_shift_report_thermal_html(
     let _ = writeln!(
         body,
         "      <tr><td>{}</td><td>{} {cur}</td></tr>",
-        if is_en { "Credit Card" } else { "بطاقة ائتمان" },
+        if is_en {
+            "Credit Card"
+        } else {
+            "بطاقة ائتمان"
+        },
         fmt_money(doc.card_sales)
     );
     if doc.bank_transfer_sales > Decimal::ZERO {
         let _ = writeln!(
             body,
             "      <tr><td>{}</td><td>{} {cur}</td></tr>",
-            if is_en { "Bank Transfer" } else { "تحويل بنكي" },
+            if is_en {
+                "Bank Transfer"
+            } else {
+                "تحويل بنكي"
+            },
             fmt_money(doc.bank_transfer_sales)
         );
     }
@@ -2124,7 +2224,11 @@ fn render_shift_report_thermal_html(
         let _ = writeln!(
             body,
             "      <tr><td>{}</td><td>-{} {cur}</td></tr>",
-            if is_en { "Discounts" } else { "الخصومات" },
+            if is_en {
+                "Discounts"
+            } else {
+                "الخصومات"
+            },
             fmt_money(doc.total_discounts)
         );
     }
@@ -2139,7 +2243,11 @@ fn render_shift_report_thermal_html(
     let _ = writeln!(
         body,
         "      <tr><td><strong>{}</strong></td><td><strong>{} {cur}</strong></td></tr>",
-        if is_en { "Net Sales" } else { "صافي المبيعات" },
+        if is_en {
+            "Net Sales"
+        } else {
+            "صافي المبيعات"
+        },
         fmt_money(doc.net_sales)
     );
     let _ = writeln!(
@@ -2245,7 +2353,11 @@ fn render_shift_report_a4_html(
     let is_en = doc.lang.trim().eq_ignore_ascii_case("en");
     let cur = escape_html(&doc.currency_symbol);
     let status_lbl = if doc.status == "closed" {
-        if is_en { "Closed" } else { "مغلقة" }
+        if is_en {
+            "Closed"
+        } else {
+            "مغلقة"
+        }
     } else if is_en {
         "Open (Active)"
     } else {
