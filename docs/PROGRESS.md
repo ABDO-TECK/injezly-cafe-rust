@@ -1,15 +1,43 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.33` (`Pre-release` منشور على GitHub عبر `Release Build` Run `51923980433` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.34` (`Pre-release` منشور على GitHub عبر `Release Build` Run `51953861927` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 35 (`v0.2.0-beta.33` — Issue `#27`) مكتملة ومنشورة — إصلاح ضغط أزرار الـ Switch في RTL/LTR على مستوى النظام، عكس سهم ملاحظات الصنف على فاتورة العميل العربية (`↳` ← `↲`)، دمج الأصناف المتطابقة ظاهرياً في فاتورة العميل (بعد تطبيق `modifiers_display_mode` و`show_item_notes`) مع إبقاء بون المطبخ مفصلاً، ضبط تخطيط شاشة الكاشير وطلب النادل ليتناسب مع ارتفاع الشاشة بدون تمرير عمودي غير ضروري، نظام طرق دفع مخصصة في إعدادات المالك ومدير الفرع مع ترك «نقدي» كافتراضي وحيد وتكيّف واجهة السلة ونافذة الدفع تلقائياً، إصلاح حساب المبلغ المدفوع نقداً في نافذة التحصيل ليشمل الضريبة ورسوم الخدمة مع عرض تفصيل الحساب، وجعل كامل بطاقة الصنف في صفحة طلب النادل قابلة للنقر للإضافة المباشرة
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.33` ميدانياً (أزرار Switch في الإعدادات، سهم الملاحظات العربية `↲` ودمج الأصناف المتطابقة على الفاتورة، عدم الحاجة للتمرير في شاشة الكاشير وطلب النادل، إضافة/تعطيل/حذف طرق دفع مخصصة وتكيّف واجهة الكاشير، تعبئة المبلغ المدفوع نقداً شاملاً الضريبة والخدمة، والنقر على كامل بطاقة الصنف لدى النادل)
+- **المرحلة الحالية:** المرحلة 36 (`v0.2.0-beta.34` — Issue `#28`) مكتملة ومنشورة — إصلاح التمرير العمودي في شاشة الكاشير على ويندوز 10 مع ظهور شريط الفترة التجريبية (`viewportFit` في `AppShell` + `.ids-shell-banners` المدمجة)، ضبط افتراضيات جدول الإجماليات والـ QR Code (`28mm`) حسب لقطة الشاشة المعتمدة، فصل `table_or_waiter` إلى عنصرين مستقلين (`table_number` عمود يسار/يمين و`waiter_name` عمود يمين/يمين) مع ترحيل تلقائي للقوالب القديمة، إضافة ثيم الوضع الفاتح الكامل (`Light Mode`) مع زر تبديل في الشريط العلوي وصفحات الدخول والتفعيل وحالة الاتصال، استكمال دعم اللغة الإنجليزية في الواجهة وكافة المستندات المطبوعة (`dir="ltr" lang="en"` وأرقام غربية وسهم `↳` وتسميات `label_en`)، ونظام طلبات الموافقة اللحظية للمالك ومدير الفرع بجانب كلمة المرور مع قسم «طلبات الموافقة» (`pending` / `history`) ورمز استهلاك أحادي الاستخدام
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.34` ميدانياً (شاشة الكاشير على ويندوز 10 أثناء الفترة التجريبية، افتراضيات جدول الإجماليات والـ QR `28mm`، فصل الطاولة عن النادل في الفاتورة، الوضع الفاتح والداكن في جميع الصفحات والنوافذ والإشعارات، التبديل للإنجليزية وطباعة فاتورة وبون وتقرير وردية بالإنجليزية، وسير عمل طلبات الموافقة اللحظية قبولاً ورفضاً وإلغاءً)
 
 ---
 
 ## سجل المراحل
+
+### إصلاح شاشة الكاشير على ويندوز 10، افتراضيات الطباعة والـ QR `28mm`، فصل الطاولة والنادل، الوضع الفاتح، الإنجليزية الكاملة، وطلبات الموافقة اللحظية (`v0.2.0-beta.34` · Issue `#28`) ✅
+- **ما تم تنفيذه:**
+  - **إصلاح التمرير العمودي في شاشة الكاشير مع ظهور شريط التجربة (`AppShell.tsx`, `tokens.css`, `base.css`, `pos.css`, `CashierPosView.tsx`):**
+    - تفعيل وضع `viewportFit` داخل `AppShell` بارتفاع `100dvh; overflow: hidden;` وتغليف الأشرطة العلوية (مثل تنبيه الفترة التجريبية) داخل `.ids-shell-banners` مدمجة مع `flex-shrink: 0`، وضبط `.pos-shell-split` على `flex: 1 1 0; min-height: 0; margin: 0;` لضمان بقاء زر إتمام الطلب ظاهراً دائماً على ويندوز 10 وجميع ارتفاعات الشاشات دون تمرير الصفحة.
+  - **افتراضيات الطباعة الجديدة والـ QR Code (`templates.rs`, `html_templates.rs`, `lib.rs`, `ReceiptDesignerAdvancedControls.tsx`, `PrintersWorkspaceView.tsx`):**
+    - اعتماد افتراضيات جدول الإجماليات من الصورة المرجعية: `width_pct: 100`، `cell_pad_y_tenths_mm: 5` (`0.5mm`)، `cell_pad_x_tenths_mm: 7` (`0.7mm`)، `margin_y_tenths_mm: 8` (`0.8mm`)، `border_style: "full"`، `totals_label_pct: 64` (`64% / 36%`)، و`qr_size_mm: 28`.
+  - **فصل `table_or_waiter` إلى عنصرين مستقلين (`templates.rs`, `html_templates.rs`, `ReceiptDesignerAdvancedControls.tsx`, `PrintersWorkspaceView.tsx`, `stage24`):**
+    - استبدال `table_or_waiter` بـ `table_number` (افتراضي: `zone: "left", align: "right"`) و`waiter_name` (افتراضي: `zone: "right", align: "right"`)، مع ترحيل تلقائي خلفي في `PrintTemplateSettings::sanitized()` و`migrateDetailBlocks()` لأي قوالب محفوظة مسبقاً تحتوي على `table_or_waiter`.
+  - **نظام الوضع الفاتح الكامل (`web/src/lib/theme.tsx`, `tokens.css`, `base.css`, `pos.css`, `ops.css`, `owner.css`, `printers.css`, `ErrorBoundary.tsx`, `Icon.tsx`, `AppShell.tsx`, `LoginPage.tsx`, `ActivationPage.tsx`, `ConnectionStatusPage.tsx`):**
+    - إضافة لوحة ألوان دلالية كاملة للوضع الفاتح والداكن واستبدال الألوان الداكنة الصلبة عبر ملفات الأنماط ومكوّن `ErrorBoundary`، مع زر تبديل الثيم في الشريط العلوي/القائمة الجانبية وصفحات الدخول والتفعيل وحالة الاتصال.
+  - **استكمال دعم اللغة الإنجليزية في الواجهة والمطبوعات (`api.ts`, `printing.rs`, `html_templates.rs`, `ErrorBoundary.tsx`, `RoleWorkspacePage.tsx`):**
+    - تمرير `lang` (`en`/`ar`) تلقائياً من `localStorage` (`injezly_lang`) إلى جميع نقاط الطباعة والمعاينة.
+    - تصيير الفواتير وبونات المطبخ والمعاينات وتقارير الوردية الإنجليزية بـ `dir="ltr" lang="en"` مع تسميات إنجليزية كاملة وأسماء طرق الدفع الإنجليزية (`label_en`) وأرقام غربية وسهم ملاحظات `↳` (مع إبقاء `dir="rtl" lang="ar"` وسهم `↲` في العربية).
+  - **طلبات الموافقة اللحظية للمالك ومدير الفرع بجانب كلمة المرور (`0013_approval_requests.sql`, `approval_repo.rs`, `approvals.rs`, `pos.rs`, `lib.rs`, `ApprovalRequestControl.tsx`, `ApprovalsWorkspacePanel.tsx`, `ManagerApprovalNotifier.tsx`, `RoleWorkspacePage.tsx`, `OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`, `CashierPosView.tsx`, `WaiterFloorView.tsx`):**
+    - إضافة جدول `approval_requests` ومستودع `approval_repo.rs` ومسارات `approvals.rs` مع استهلاك ذري أحادي الاستخدام (`approved -> consumed` لنفس الفرع والطالب ونوع الإجراء خلال ساعتين) وإبقاء رمز `422 UNPROCESSABLE_ENTITY` في `cancel_invoice` عند غياب بيانات الاعتماد والموافقة معاً.
+    - إتاحة إرسال طلب موافقة فوري (خصم، إلغاء طلب، إلغاء فاتورة، تعديل طلب مكتمل، إلغاء طلب النادل) مع إشعار لحظي وصوت للمالك ومدير الفرع وقسم **طلبات الموافقة** (`pending` / `history`)، حيث يسمح القبول بالتنفيذ دون إدخال كلمة المرور، ويرسل الرفض إشعاراً لحظياً مع الملاحظة، ويزيل إلغاء الطالب الطلب من قائمة الانتظار لدى الجميع ويحفظه كـ `cancelled` في السجل.
+  - **اختبار التكامل (`stage29_approvals_english_print_and_defaults_integration.rs`):**
+    - التحقق من افتراضيات الطباعة والـ `qr_size_mm == 28`، فصل `table_number`/`waiter_name` وترحيل القالب القديم، طباعة الفاتورة وبون المطبخ وتقرير الوردية بالإنجليزية (`dir="ltr" lang="en"` و`↳`)، ودورة حياة طلبات الموافقة الكاملة (إنشاء، إشعار، قبول، استهلاك أحادي الاستخدام، رفض، وإلغاء الطالب).
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `51953445569` (على Commit `07168a1`): نجحت جميع الوظائف الثلاث بالكامل (`Frontend (React + TypeScript)` في `17s`، `Tauri v2 Desktop Check (Windows)` في `1m35s`، `Rust Workspace + PostgreSQL Tests` في `3m4s` شاملة `clippy -- -D warnings` و`stage1`–`stage29` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `51953861927` للوسم `v0.2.0-beta.34`: نجح (`13m9s`) مع تأكيد تضمين المفتاح العام المخصص (`Custom Ed25519 license public key configured (64 hex chars).`) ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.34`:
+    - `Injezly-Cafe-delta-0.2.0-beta.33-to-0.2.0-beta.34.injzpatch` (`4,282,314` بايت)
+    - `Injezly-Cafe-0.2.0-beta.34-app-files.zip` (`18,884,846` بايت)
+    - `Injezly-Cafe-0.2.0-beta.34-Windows-x64-Setup.exe` (`52,442,292` بايت)
+    - `update-manifest.json` (`3,741` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#28` مغلقة بالإصدار `v0.2.0-beta.34`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### إصلاح الـ Switch، سهم الملاحظات ودمج الأصناف بالفاتورة، استجابة الشاشات، طرق الدفع المخصصة، وتصحيح تحصيل الضريبة (`v0.2.0-beta.33` · Issue `#27`) ✅
 - **ما تم تنفيذه:**
