@@ -4550,9 +4550,7 @@ pub async fn update_branch_settings(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        sqlx::query(
-            "UPDATE branches SET address = $1, phone = $2, updated_at = NOW() WHERE id = $3",
-        )
+        sqlx::query("UPDATE branches SET address = $1, phone = $2 WHERE id = $3")
         .bind(trimmed_addr)
         .bind(trimmed_phone)
         .bind(branch_id)
