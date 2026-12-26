@@ -120,10 +120,12 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     let owner_token = login_as(&state, "admin", "admin123").await;
 
     // 1) Relaxed credentials: 1-char username & 4-char password allowed; <4 or empty rejected.
-    sqlx::query("DELETE FROM users WHERE username IN ('x', 'y', 's26_mgr', 's26_cashier')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE users SET deleted_at = NOW() WHERE username IN ('x', 'y', 's26_mgr', 's26_cashier') AND deleted_at IS NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let bad_pw = api_call(
         &state,
@@ -274,10 +276,10 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     );
 
     // 3) Create a completed takeaway order & verify kitchen ticket reprint + Arabic-Indic HTML.
-    let variant_id: i64 = sqlx::query_scalar(
-        "SELECT pv.id FROM product_variants pv
+    let (product_id, variant_id): (i64, i64) = sqlx::query_as(
+        "SELECT pv.product_id, pv.id FROM product_variants pv
          JOIN products p ON p.id = pv.product_id
-         WHERE p.deleted_at IS NULL
+         WHERE p.availability = TRUE
          ORDER BY pv.id ASC LIMIT 1",
     )
     .fetch_one(&pool)
@@ -299,7 +301,7 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
         &state,
         "POST",
         "/api/v1/printers",
-        &cashier_token,
+        &mgr_token,
         Some(json!({
             "branch_id": branch_id,
             "name": "S26 Kitchen Preview",
@@ -327,14 +329,14 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
             "order_type": "takeaway",
             "payment_method": "cash",
             "amount_paid": "500.00",
-            "items": [{ "variant_id": variant_id, "quantity": 1 }]
+            "items": [{ "product_id": product_id, "variant_id": variant_id, "quantity": 1 }]
         })),
     )
     .await;
     assert_eq!(checkout_resp.status(), StatusCode::CREATED);
     let checkout_json = body_json(checkout_resp).await;
     let order_id = checkout_json["order_id"].as_i64().unwrap();
-    let invoice_id = checkout_json["invoice"]["id"].as_i64().unwrap();
+    let invoice_id = checkout_json["id"].as_i64().unwrap();
 
     // Reprint kitchen slip for completed takeaway order.
     let k_print = api_call(
@@ -400,6 +402,10 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     assert_eq!(saved_mgr["branch_phone"], "01012345678");
 
     // 4) Auto-backup schedule (Owner & Branch Manager allowed; Cashier forbidden) + pruning.
+    sqlx::query("DELETE FROM backup_records WHERE filename LIKE 'injezly-auto-backup-%'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let cash_sched = api_call(&state, "GET", "/api/v1/backups/schedule", &cashier_token, None).await;
     assert_eq!(cash_sched.status(), StatusCode::FORBIDDEN);
 
@@ -501,10 +507,12 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("DELETE FROM users WHERE username IN ('x', 'y', 's26_mgr', 's26_cashier')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE users SET deleted_at = NOW() WHERE username IN ('x', 'y', 's26_mgr', 's26_cashier') AND deleted_at IS NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let _ = std::fs::remove_dir_all(&temp_backup_dir);
     seed_defaults(&pool, &admin_hash).await.unwrap();
 }
