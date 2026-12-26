@@ -1123,16 +1123,22 @@ pub async fn cancel_invoice(
 
     let mut approver_note = String::new();
     if auth.0.role == UserRole::Cashier {
-        let (_, mgr_name, _) = authorize_manager_or_approval(
-            pool,
-            branch_id,
-            auth.0.id,
-            &["cancel_invoice"],
-            payload.manager_username.as_deref(),
-            payload.manager_password.as_deref(),
-            payload.approval_request_id,
-        )
-        .await?;
+        let (_, mgr_name, _) = if payload.approval_request_id.is_some() {
+            authorize_manager_or_approval(
+                pool,
+                branch_id,
+                auth.0.id,
+                &["cancel_invoice"],
+                payload.manager_username.as_deref(),
+                payload.manager_password.as_deref(),
+                payload.approval_request_id,
+            )
+            .await?
+        } else {
+            let mgr_user = payload.manager_username.as_deref().unwrap_or("");
+            let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
+            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?
+        };
         approver_note = format!(" | باعتماد: {mgr_name}");
     }
 
