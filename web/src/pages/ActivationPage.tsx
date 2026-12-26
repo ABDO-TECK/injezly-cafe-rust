@@ -125,7 +125,7 @@ export function ActivationPage() {
             <div className="ids-hw-box">
               <span className="ids-eyebrow">{t('كود الجهاز الفريد (Machine Code)', 'Machine Code')}</span>
               <div className="ids-hw-val" style={{ marginTop: 4 }}>
-                <span className="ids-mono" style={{ fontSize: 16, fontWeight: 700 }}>
+                <span className="ids-mono" data-latin-digits="true" style={{ fontSize: 16, fontWeight: 700 }}>
                   {machineCode}
                 </span>
                 {machineCode !== '—' && (
@@ -240,7 +240,7 @@ export function ActivationPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية وترخيص جهاز العمل (Ed25519)', 'Hardware License Verification (Ed25519)')}</span>
-            <span className="ids-num">v0.2.0-beta.30</span>
+            <span className="ids-num">v0.2.0-beta.31</span>
           </footer>
         </section>
       </main>

@@ -2221,3 +2221,126 @@ pub fn build_shift_report_html_with_layout(
         render_shift_report_thermal_html(doc, &clean)
     }
 }
+
+/// Converts ASCII digits `0..=9` to Arabic-Indic digits `٠..=٩` strictly inside
+/// visible HTML `<body>` text nodes, skipping tags, `<style>`, `<script>`, `<svg>`,
+/// HTML entities (`&...;`), and URLs/domains such as `injezly.com`.
+pub fn localize_html_body_numerals(html: &str, numeral_system: &str) -> String {
+    if !matches!(
+        numeral_system.trim().to_ascii_lowercase().as_str(),
+        "arabic_indic" | "arabic-indic" | "hindi" | "eastern"
+    ) {
+        return html.to_string();
+    }
+
+    let body_start = match html.find("<body") {
+        Some(idx) => html[idx..].find('>').map(|off| idx + off + 1).unwrap_or(0),
+        None => 0,
+    };
+    let (prefix, rest) = html.split_at(body_start);
+    let mut out = String::with_capacity(html.len() + 64);
+    out.push_str(prefix);
+
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    let mut skip_tag_depth: Option<&'static str> = None;
+
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let tag_end = rest[i..].find('>').map(|o| i + o + 1).unwrap_or(bytes.len());
+            let tag = &rest[i..tag_end];
+            let lower = tag.to_ascii_lowercase();
+            if skip_tag_depth.is_none() {
+                if lower.starts_with("<style") {
+                    skip_tag_depth = Some("</style");
+                } else if lower.starts_with("<script") {
+                    skip_tag_depth = Some("</script");
+                } else if lower.starts_with("<svg") {
+                    skip_tag_depth = Some("</svg");
+                }
+            } else if let Some(closer) = skip_tag_depth {
+                if lower.starts_with(closer) {
+                    skip_tag_depth = None;
+                }
+            }
+            out.push_str(tag);
+            i = tag_end;
+            continue;
+        }
+
+        let next_tag = rest[i..].find('<').map(|o| i + o).unwrap_or(bytes.len());
+        let text = &rest[i..next_tag];
+        if skip_tag_depth.is_some() {
+            out.push_str(text);
+        } else {
+            let chars: Vec<char> = text.chars().collect();
+            let mut c = 0;
+            while c < chars.len() {
+                if chars[c] == '&' {
+                    out.push('&');
+                    c += 1;
+                    while c < chars.len() && chars[c] != ';' && chars[c] != ' ' && chars[c] != '\n'
+                    {
+                        out.push(chars[c]);
+                        c += 1;
+                    }
+                    if c < chars.len() && chars[c] == ';' {
+                        out.push(';');
+                        c += 1;
+                    }
+                    continue;
+                }
+                let rem: String = chars[c..].iter().collect();
+                if rem.starts_with("http://") || rem.starts_with("https://") {
+                    while c < chars.len() && !chars[c].is_whitespace() {
+                        out.push(chars[c]);
+                        c += 1;
+                    }
+                    continue;
+                }
+                let ch = chars[c];
+                if ch.is_ascii_digit() {
+                    let mapped = match ch {
+                        '0' => '٠',
+                        '1' => '١',
+                        '2' => '٢',
+                        '3' => '٣',
+                        '4' => '٤',
+                        '5' => '٥',
+                        '6' => '٦',
+                        '7' => '٧',
+                        '8' => '٨',
+                        '9' => '٩',
+                        _ => ch,
+                    };
+                    out.push(mapped);
+                } else {
+                    out.push(ch);
+                }
+                c += 1;
+            }
+        }
+        i = next_tag;
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod numeral_tests {
+    use super::localize_html_body_numerals;
+
+    #[test]
+    fn converts_visible_body_digits_only() {
+        let html = "<html><head><style>.a{font-size:12px}</style></head><body><div class=\"n1\">Total: 125.50 EGP &#39;ok&#39; <svg><path d=\"M0 10 L20 30\"/></svg><span>https://example.com/123</span> <span>2026-12-26</span></div></body></html>";
+        let out = localize_html_body_numerals(html, "arabic_indic");
+        assert!(out.contains("font-size:12px"));
+        assert!(out.contains("class=\"n1\""));
+        assert!(out.contains("١٢٥.٥٠"));
+        assert!(out.contains("&#39;ok&#39;"));
+        assert!(out.contains("M0 10 L20 30"));
+        assert!(out.contains("https://example.com/123"));
+        assert!(out.contains("٢٠٢٦-١٢-٢٦"));
+        assert_eq!(localize_html_body_numerals(html, "western"), html);
+    }
+}

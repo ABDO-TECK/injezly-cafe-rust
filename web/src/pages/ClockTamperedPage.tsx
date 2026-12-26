@@ -108,7 +108,7 @@ export function ClockTamperedPage() {
               <div className="ids-hw-box">
                 <span className="ids-eyebrow">{t('كود الجهاز (للدعم الفني)', 'Machine Code')}</span>
                 <div className="ids-hw-val">
-                  <span className="ids-mono">{activation.machine_code}</span>
+                  <span className="ids-mono" data-latin-digits="true">{activation.machine_code}</span>
                 </div>
               </div>
             )}
@@ -153,7 +153,7 @@ export function ClockTamperedPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية السجلات المالية والفواتير والاشتراك', 'Invoice & License Clock Integrity')}</span>
-            <span className="ids-num">v0.2.0-beta.30</span>
+            <span className="ids-num">v0.2.0-beta.31</span>
           </footer>
         </section>
       </main>

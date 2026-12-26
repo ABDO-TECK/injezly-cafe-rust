@@ -15,10 +15,12 @@ import {
 } from '../components/iids';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
+import { AutoBackupScheduleCard } from '../components/AutoBackupScheduleCard';
 import { ErrorReportsSettingsSection } from '../components/ErrorReportsSettingsSection';
 import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import { RemoteAccessSettingsSection } from '../components/RemoteAccessSettingsSection';
 import { FinancialReportView } from '../components/FinancialReportView';
+import { UpdatesWorkspaceView } from './UpdatesWorkspaceView';
 import {
   apiClient,
   ApiError,
@@ -40,6 +42,7 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { exportFinancialReportPdf } from '../lib/reportExport';
 import { useRealtimeReload } from '../lib/realtime';
 
 export type OwnerTab =
@@ -103,7 +106,7 @@ export function OwnerWorkspaceView({
   onBranchesUpdated,
   onNavigateTab,
 }: OwnerWorkspaceViewProps) {
-  const { t, roleLabel } = useI18n();
+  const { lang, numeralSystem, setNumeralSystem, t, roleLabel } = useI18n();
   const { pushToast } = useToast();
 
   function orderStatusLabel(status: string): string {
@@ -213,7 +216,7 @@ export function OwnerWorkspaceView({
   const [submitting, setSubmitting] = useState(false);
   const [backupBusyId, setBackupBusyId] = useState<number | null>(null);
   const [settingsSubTab, setSettingsSubTab] = useState<
-    'general' | 'operations' | 'license' | 'remote' | 'backups' | 'diagnostics'
+    'general' | 'operations' | 'license' | 'remote' | 'backups' | 'updates' | 'diagnostics'
   >('general');
   const [licenseInfo, setLicenseInfo] = useState<ActivationStatusPayload | null>(null);
   const [renewSerial, setRenewSerial] = useState('');
@@ -645,6 +648,7 @@ export function OwnerWorkspaceView({
     try {
       const updated = await apiClient.updateOwnerSettings(settings);
       setSettings(updated);
+      setNumeralSystem(updated.numeral_system);
       pushToast(t('تم حفظ الإعدادات العامة للنظام', 'System settings saved'), 'good');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر الحفظ', 'Save failed'), 'bad');
@@ -1163,9 +1167,41 @@ export function OwnerWorkspaceView({
             </Button>
           )}
           {tab === 'reports' && (
-            <Button variant="primary" icon="orders" onClick={() => void handleExportCsv()}>
-              {t('تصدير جدول البيانات', 'Export CSV')}
-            </Button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <Button variant="secondary" icon="download" onClick={() => void handleExportCsv()}>
+                {t('CSV', 'CSV')}
+              </Button>
+              <Button
+                variant="secondary"
+                icon="download"
+                onClick={() =>
+                  void apiClient.downloadOwnerReportExcel({
+                    startDate,
+                    endDate,
+                    branchId: selectedBranchId,
+                  })
+                }
+              >
+                {t('Excel', 'Excel')}
+              </Button>
+              <Button
+                variant="primary"
+                icon="printer"
+                disabled={!report}
+                onClick={() => {
+                  if (!report) return;
+                  exportFinancialReportPdf(report, {
+                    title: t('التقرير المالي الشامل', 'Financial Report'),
+                    startDate,
+                    endDate,
+                    numeralSystem,
+                    lang,
+                  });
+                }}
+              >
+                {t('PDF', 'PDF')}
+              </Button>
+            </div>
           )}
           {tab === 'users' && (
             <Button variant="primary" icon="plus" onClick={openCreateUser}>
@@ -1483,6 +1519,23 @@ export function OwnerWorkspaceView({
           onChangeEndDate={setEndDate}
           onReload={() => void loadData()}
           onExportCsv={() => void handleExportCsv()}
+          onExportExcel={() =>
+            void apiClient.downloadOwnerReportExcel({
+              startDate,
+              endDate,
+              branchId: selectedBranchId,
+            })
+          }
+          onExportPdf={() => {
+            if (!report) return;
+            exportFinancialReportPdf(report, {
+              title: t('التقرير المالي الشامل', 'Financial Report'),
+              startDate,
+              endDate,
+              numeralSystem,
+              lang,
+            });
+          }}
           showBranchComparison
         />
       )}
@@ -1524,6 +1577,7 @@ export function OwnerWorkspaceView({
                 ['license', 'key', t('الترخيص والاشتراك', 'License & Plan')],
                 ['remote', 'globe', t('الوصول عن بُعد', 'Remote Access')],
                 ['backups', 'shield', t('النسخ وإعادة التهيئة', 'Backups & Reset')],
+                ['updates', 'download', t('التحديثات', 'Updates')],
                 ['diagnostics', 'alert', t('التشخيص والسجل', 'Diagnostics & Log')],
               ] as const
             ).map(([key, iconName, label]) => (
@@ -1593,13 +1647,27 @@ export function OwnerWorkspaceView({
                         value={settings.time_format}
                         onChange={(e) => setSettings({ ...settings, time_format: e.target.value })}
                       />
-                      <div style={{ display: 'grid', gap: 10, alignContent: 'center' }}>
-                        <Switch
-                          checked={settings.show_financial_details}
-                          label={t('إظهار التفاصيل المالية في التقارير', 'Show Detailed Financials')}
-                          onChange={(v) => setSettings({ ...settings, show_financial_details: v })}
-                        />
-                      </div>
+                      <Select
+                        label={t('نظام الأرقام في النظام والفواتير', 'Numeral System')}
+                        options={[
+                          { value: 'western', label: t('أرقام إنجليزية / عربية أصلية (0123456789)', 'Western / Latin Digits (0123456789)') },
+                          { value: 'arabic_indic', label: t('أرقام عربية-هندية (٠١٢٣٤٥٦٧٨٩)', 'Arabic-Indic Digits (٠١٢٣٤٥٦٧٨٩)') },
+                        ]}
+                        value={settings.numeral_system ?? 'western'}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            numeral_system: e.target.value as 'western' | 'arabic_indic',
+                          })
+                        }
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gap: 10, alignContent: 'center' }}>
+                      <Switch
+                        checked={settings.show_financial_details}
+                        label={t('إظهار التفاصيل المالية في التقارير', 'Show Detailed Financials')}
+                        onChange={(v) => setSettings({ ...settings, show_financial_details: v })}
+                      />
                     </div>
                   </form>
                 </Surface>
@@ -1738,7 +1806,7 @@ export function OwnerWorkspaceView({
                       <div className="ids-kv-row">
                         <span className="ids-muted">{t('كود الجهاز (Machine Code)', 'Machine Code')}</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span className="ids-mono" dir="ltr" style={{ fontWeight: 700 }}>
+                          <span className="ids-mono" data-latin-digits="true" dir="ltr" style={{ fontWeight: 700 }}>
                             {licenseInfo.machine_code || '—'}
                           </span>
                           {licenseInfo.machine_code && (
@@ -1761,15 +1829,15 @@ export function OwnerWorkspaceView({
                       </div>
                       <div className="ids-kv-row">
                         <span className="ids-muted">{t('معرّف المعالج (CPU ID)', 'Processor ID')}</span>
-                        <span className="ids-mono" dir="ltr">{licenseInfo.processor_id || '—'}</span>
+                        <span className="ids-mono" data-latin-digits="true" dir="ltr">{licenseInfo.processor_id || '—'}</span>
                       </div>
                       <div className="ids-kv-row">
                         <span className="ids-muted">{t('بارتشن التثبيت (Install Vol)', 'Install Volume')}</span>
-                        <span className="ids-mono" dir="ltr">{licenseInfo.install_volume_id || '—'}</span>
+                        <span className="ids-mono" data-latin-digits="true" dir="ltr">{licenseInfo.install_volume_id || '—'}</span>
                       </div>
                       <div className="ids-kv-row">
                         <span className="ids-muted">{t('بارتشن البيانات (Data Vol)', 'Data Volume')}</span>
-                        <span className="ids-mono" dir="ltr">{licenseInfo.data_volume_id || '—'}</span>
+                        <span className="ids-mono" data-latin-digits="true" dir="ltr">{licenseInfo.data_volume_id || '—'}</span>
                       </div>
                       <div className="ids-kv-row">
                         <span className="ids-muted">{t('حالة الساعة', 'Clock Integrity')}</span>
@@ -1877,6 +1945,7 @@ export function OwnerWorkspaceView({
 
           {settingsSubTab === 'backups' && (
             <>
+              <AutoBackupScheduleCard onBackupCreated={() => void loadData()} />
               <Surface
                 title={t('مركز النسخ الاحتياطي والاستعادة الشاملة', 'Full Encrypted Backup & Restore Center')}
                 subtitle={t(
@@ -1963,6 +2032,8 @@ export function OwnerWorkspaceView({
               </Surface>
             </>
           )}
+
+          {settingsSubTab === 'updates' && <UpdatesWorkspaceView />}
 
           {settingsSubTab === 'diagnostics' && (
             <>
@@ -2123,9 +2194,9 @@ export function OwnerWorkspaceView({
           )}
           {!editingUser && (
             <Input
-              label={t('كلمة المرور (8 أحرف فأكثر)', 'Password (min 8 chars)')}
+              label={t('كلمة المرور (4 أحرف أو أرقام فأكثر)', 'Password (min 4 chars)')}
               type="password"
-              minLength={8}
+              minLength={4}
               required
               value={usrPassword}
               onChange={(e) => setUsrPassword(e.target.value)}
@@ -2172,9 +2243,9 @@ export function OwnerWorkspaceView({
       >
         <form id="owner-reset-pass-form" className="own-form-grid" onSubmit={(e) => void handleResetPassword(e)}>
           <Input
-            label={t('كلمة المرور الجديدة (8 أحرف فأكثر)', 'New Password (min 8 chars)')}
+            label={t('كلمة المرور الجديدة (4 أحرف أو أرقام فأكثر)', 'New Password (min 4 chars)')}
             type="password"
-            minLength={8}
+            minLength={4}
             required
             value={resetUserPassword}
             onChange={(e) => setResetUserPassword(e.target.value)}

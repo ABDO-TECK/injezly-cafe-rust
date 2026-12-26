@@ -110,8 +110,8 @@ export function ProfileWorkspaceView() {
 
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault();
-    if (newPassword.length < 8) {
-      pushToast(t('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل', 'New password must be at least 8 characters'), 'warn');
+    if (newPassword.length < 4) {
+      pushToast(t('كلمة المرور الجديدة يجب أن تكون 4 أحرف أو أرقام على الأقل', 'New password must be at least 4 characters'), 'warn');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -257,10 +257,10 @@ export function ProfileWorkspaceView() {
               leadingIcon="key"
               type="password"
               dir="ltr"
-              minLength={8}
+              minLength={4}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder={t('8 أحرف على الأقل', 'At least 8 characters')}
+              placeholder={t('4 أحرف أو أرقام على الأقل', 'At least 4 characters')}
               required
             />
             <Input
@@ -268,7 +268,7 @@ export function ProfileWorkspaceView() {
               leadingIcon="check"
               type="password"
               dir="ltr"
-              minLength={8}
+              minLength={4}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder={t('أعد إدخال كلمة المرور', 'Repeat new password')}

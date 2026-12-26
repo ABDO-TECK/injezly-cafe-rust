@@ -186,6 +186,7 @@ export interface PosConfig {
   allow_waiter_table_requests?: boolean;
   allow_waiter_reservations?: boolean;
   show_kitchen_buttons?: boolean;
+  numeral_system?: 'western' | 'arabic_indic';
 }
 
 export interface PosCategory {
@@ -807,8 +808,20 @@ export interface MaterialLinkResult {
   tracking_enabled_products: number;
 }
 
+export interface AutoBackupSchedulePayload {
+  enabled: boolean;
+  frequency: 'daily' | 'every_6h' | 'every_12h' | 'weekly';
+  backup_time: string;
+  weekday: number;
+  retention_count: number;
+  last_run_at: string | null;
+  last_error: string | null;
+}
+
 export interface BranchSettingsPayload {
   branch_id: number;
+  branch_address: string;
+  branch_phone: string | null;
   cafe_name: string;
   tax_rate: string;
   service_fee_rate: string;
@@ -835,6 +848,7 @@ export interface BranchSettingsPayload {
   barista_sound_preset: string;
   barista_custom_sound: string;
   barista_custom_sound_name: string;
+  numeral_system: 'western' | 'arabic_indic';
   has_overrides: boolean;
 }
 
@@ -1393,6 +1407,7 @@ export interface SystemSettingsPayload {
   show_unavailable_products_in_pos: boolean;
   allow_waiter_table_requests: boolean;
   allow_waiter_reservations: boolean;
+  numeral_system: 'western' | 'arabic_indic';
 }
 
 export interface BranchDetailStaffRow {
@@ -2550,6 +2565,21 @@ export const apiClient = {
       `injezly-branch-report-${params.startDate}-${params.endDate}.csv`,
     );
   },
+  downloadManagerReportExcel: (params: {
+    startDate: string;
+    endDate: string;
+    branchId?: number | null;
+  }) => {
+    const qs = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+    });
+    if (params.branchId) qs.set('branch_id', String(params.branchId));
+    return apiDownloadBlob(
+      `/api/v1/manager/reports/export.xlsx?${qs.toString()}`,
+      `injezly-branch-report-${params.startDate}-${params.endDate}.xlsx`,
+    );
+  },
   getManagerInventory: (branchId?: number | null) => {
     const qs = branchId ? `?branch_id=${branchId}` : '';
     return apiFetch<InventoryItem[]>(`/api/v1/manager/inventory${qs}`);
@@ -3085,6 +3115,36 @@ export const apiClient = {
       `injezly-report-${params.startDate}-${params.endDate}.csv`,
     );
   },
+  downloadOwnerReportExcel: (params: {
+    startDate: string;
+    endDate: string;
+    branchId?: number | null;
+  }) => {
+    const qs = new URLSearchParams({
+      start_date: params.startDate,
+      end_date: params.endDate,
+    });
+    if (params.branchId) qs.set('branch_id', String(params.branchId));
+    return apiDownloadBlob(
+      `/api/v1/owner/reports/export.xlsx?${qs.toString()}`,
+      `injezly-report-${params.startDate}-${params.endDate}.xlsx`,
+    );
+  },
+  getDisplayPreferences: (branchId?: number | null) => {
+    const qs = branchId ? `?branch_id=${branchId}` : '';
+    return apiFetch<{ numeral_system: 'western' | 'arabic_indic' }>(
+      `/api/v1/system/display-preferences${qs}`,
+    );
+  },
+  getBackupSchedule: () => apiFetch<AutoBackupSchedulePayload>('/api/v1/backups/schedule'),
+  updateBackupSchedule: (payload: AutoBackupSchedulePayload) =>
+    apiFetch<AutoBackupSchedulePayload>('/api/v1/backups/schedule', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listBackupsShared: () => apiFetch<BackupRecord[]>('/api/v1/backups/list'),
+  runBackupNowShared: () =>
+    apiFetch<BackupRecord>('/api/v1/backups/run-now', { method: 'POST' }),
   getOwnerSettings: () => apiFetch<SystemSettingsPayload>('/api/v1/owner/settings'),
   updateOwnerSettings: (payload: SystemSettingsPayload) =>
     apiFetch<SystemSettingsPayload>('/api/v1/owner/settings', {

@@ -593,6 +593,7 @@ fn spawn_embedded_server(ctx: EmbeddedServerContext) {
             if is_production {
                 cafe_api::auth::bootstrap_license_and_watchdog(app_state.clone()).await;
             }
+            cafe_api::owner::spawn_auto_backup_scheduler(app_state.clone());
 
             if db_error.is_some() {
                 let code = db_error_code

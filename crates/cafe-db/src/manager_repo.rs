@@ -2711,10 +2711,8 @@ pub async fn create_branch_staff(
 ) -> Result<StaffMemberRow, PosRepoError> {
     ensure_manageable_staff_role(input.role)?;
     let username = input.username.trim();
-    if username.len() < 3 {
-        return Err(PosRepoError::Validation(
-            "اسم المستخدم يجب أن يكون 3 أحرف على الأقل".to_string(),
-        ));
+    if username.is_empty() {
+        return Err(PosRepoError::Validation("اسم المستخدم مطلوب".to_string()));
     }
     let name = input.name.trim();
     if name.is_empty() {

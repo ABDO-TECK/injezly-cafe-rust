@@ -30,6 +30,8 @@ export interface FinancialReportViewProps {
   onChangeEndDate: (val: string) => void;
   onReload: () => void;
   onExportCsv?: () => void;
+  onExportExcel?: () => void;
+  onExportPdf?: () => void;
   showBranchComparison?: boolean;
 }
 
@@ -83,6 +85,8 @@ export function FinancialReportView({
   onChangeEndDate,
   onReload,
   onExportCsv,
+  onExportExcel,
+  onExportPdf,
   showBranchComparison = false,
 }: FinancialReportViewProps) {
   const { t, roleLabel } = useI18n();
@@ -306,7 +310,17 @@ export function FinancialReportView({
             </Button>
             {onExportCsv && (
               <Button variant="secondary" icon="download" onClick={onExportCsv}>
-                {t('تصدير CSV شامل', 'Export Full CSV')}
+                {t('تصدير CSV', 'CSV')}
+              </Button>
+            )}
+            {onExportExcel && (
+              <Button variant="secondary" icon="download" onClick={onExportExcel}>
+                {t('تصدير Excel', 'Excel')}
+              </Button>
+            )}
+            {onExportPdf && (
+              <Button variant="secondary" icon="printer" onClick={onExportPdf}>
+                {t('تصدير PDF', 'PDF')}
               </Button>
             )}
           </div>

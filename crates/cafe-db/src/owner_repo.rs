@@ -599,6 +599,61 @@ impl Default for WorkflowSettingsPayload {
     }
 }
 
+fn default_numeral_system() -> String {
+    "western".to_string()
+}
+
+pub fn normalize_numeral_system(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "arabic_indic" | "arabic-indic" | "hindi" | "eastern" => "arabic_indic".to_string(),
+        _ => "western".to_string(),
+    }
+}
+
+fn default_auto_backup_frequency() -> String {
+    "daily".to_string()
+}
+
+fn default_auto_backup_time() -> String {
+    "03:00".to_string()
+}
+
+fn default_auto_backup_retention() -> i32 {
+    14
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutoBackupSchedulePayload {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_auto_backup_frequency")]
+    pub frequency: String,
+    #[serde(default = "default_auto_backup_time")]
+    pub backup_time: String,
+    #[serde(default)]
+    pub weekday: i32,
+    #[serde(default = "default_auto_backup_retention")]
+    pub retention_count: i32,
+    #[serde(default)]
+    pub last_run_at: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+impl Default for AutoBackupSchedulePayload {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            frequency: default_auto_backup_frequency(),
+            backup_time: default_auto_backup_time(),
+            weekday: 0,
+            retention_count: default_auto_backup_retention(),
+            last_run_at: None,
+            last_error: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSettingsPayload {
     pub cafe_name: String,
@@ -651,12 +706,18 @@ pub struct SystemSettingsPayload {
     pub allow_waiter_table_requests: bool,
     #[serde(default = "default_true_flag")]
     pub allow_waiter_reservations: bool,
+    #[serde(default = "default_numeral_system")]
+    pub numeral_system: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BranchSettingsPayload {
     #[serde(default)]
     pub branch_id: i64,
+    #[serde(default)]
+    pub branch_address: String,
+    #[serde(default)]
+    pub branch_phone: Option<String>,
     pub cafe_name: String,
     pub tax_rate: String,
     pub service_fee_rate: String,
@@ -701,6 +762,8 @@ pub struct BranchSettingsPayload {
     pub barista_custom_sound: String,
     #[serde(default)]
     pub barista_custom_sound_name: String,
+    #[serde(default = "default_numeral_system")]
+    pub numeral_system: String,
     #[serde(default)]
     pub has_overrides: bool,
 }
@@ -2545,10 +2608,8 @@ pub async fn create_owner_user(
     input: OwnerUserCreateInput,
 ) -> Result<OwnerUserRow, PosRepoError> {
     let username = input.username.trim();
-    if username.len() < 3 {
-        return Err(PosRepoError::Validation(
-            "اسم المستخدم يجب أن يكون 3 أحرف على الأقل".to_string(),
-        ));
+    if username.is_empty() {
+        return Err(PosRepoError::Validation("اسم المستخدم مطلوب".to_string()));
     }
     let name = input.name.trim();
     if name.is_empty() {
@@ -3805,6 +3866,7 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         show_unavailable_products_in_pos: false,
         allow_waiter_table_requests: true,
         allow_waiter_reservations: true,
+        numeral_system: default_numeral_system(),
     };
 
     for (k, v) in rows {
@@ -3897,6 +3959,9 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             }
             "allow_waiter_reservations" => {
                 payload.allow_waiter_reservations = val == "1" || val == "true";
+            }
+            "numeral_system" => {
+                payload.numeral_system = normalize_numeral_system(&val);
             }
             _ => {}
         }
@@ -4170,6 +4235,10 @@ pub async fn update_owner_settings(
             "allow_waiter_reservations",
             bool_str(payload.allow_waiter_reservations),
         ),
+        (
+            "numeral_system",
+            normalize_numeral_system(&payload.numeral_system),
+        ),
     ];
 
     let mut tx = pool.begin().await?;
@@ -4194,14 +4263,14 @@ pub async fn get_branch_settings(
     pool: &PgPool,
     branch_id: i64,
 ) -> Result<BranchSettingsPayload, PosRepoError> {
-    let branch_exists: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM branches WHERE id = $1 LIMIT 1")
+    let branch_info: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT address, phone FROM branches WHERE id = $1 LIMIT 1")
             .bind(branch_id)
             .fetch_optional(pool)
             .await?;
-    if branch_exists.is_none() {
+    let Some((branch_address, branch_phone)) = branch_info else {
         return Err(PosRepoError::NotFound("الفرع غير موجود".to_string()));
-    }
+    };
 
     let global = get_owner_settings(pool).await?;
     let overrides: Vec<(String, Option<String>)> = sqlx::query_as(
@@ -4214,6 +4283,8 @@ pub async fn get_branch_settings(
     let has_overrides = !overrides.is_empty();
     let mut payload = BranchSettingsPayload {
         branch_id,
+        branch_address,
+        branch_phone,
         cafe_name: global.cafe_name,
         tax_rate: global.tax_rate,
         service_fee_rate: global.service_fee_rate,
@@ -4239,6 +4310,7 @@ pub async fn get_branch_settings(
         barista_sound_preset: global.barista_sound_preset,
         barista_custom_sound: global.barista_custom_sound,
         barista_custom_sound_name: global.barista_custom_sound_name,
+        numeral_system: global.numeral_system,
         has_overrides,
     };
 
@@ -4318,6 +4390,7 @@ pub async fn get_branch_settings(
             }
             "barista_custom_sound" => payload.barista_custom_sound = val,
             "barista_custom_sound_name" => payload.barista_custom_sound_name = val,
+            "numeral_system" => payload.numeral_system = normalize_numeral_system(&val),
             _ => {}
         }
     }
@@ -4454,6 +4527,10 @@ pub async fn update_branch_settings(
         ("barista_sound_preset", sound_preset),
         ("barista_custom_sound", custom_sound),
         ("barista_custom_sound_name", custom_sound_name),
+        (
+            "numeral_system",
+            normalize_numeral_system(&payload.numeral_system),
+        ),
     ];
 
     let mut tx = pool.begin().await?;
@@ -4464,6 +4541,23 @@ pub async fn update_branch_settings(
             .await?;
     if branch_exists.is_none() {
         return Err(PosRepoError::NotFound("الفرع غير موجود".to_string()));
+    }
+
+    let trimmed_addr = payload.branch_address.trim();
+    if !trimmed_addr.is_empty() {
+        let trimmed_phone = payload
+            .branch_phone
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        sqlx::query(
+            "UPDATE branches SET address = $1, phone = $2, updated_at = NOW() WHERE id = $3",
+        )
+        .bind(trimmed_addr)
+        .bind(trimmed_phone)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     for (key, value) in entries {
@@ -5584,6 +5678,161 @@ pub async fn delete_backup_record(pool: &PgPool, backup_id: i64) -> Result<Strin
             .fetch_optional(pool)
             .await?;
     filename.ok_or_else(|| PosRepoError::NotFound("سجل النسخة الاحتياطية غير موجود".to_string()))
+}
+
+pub async fn get_auto_backup_schedule(
+    pool: &PgPool,
+) -> Result<AutoBackupSchedulePayload, PosRepoError> {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT setting_key, setting_value
+         FROM system_settings
+         WHERE setting_key IN (
+             'auto_backup_enabled', 'auto_backup_frequency', 'auto_backup_time',
+             'auto_backup_weekday', 'auto_backup_retention', 'auto_backup_last_run_at',
+             'auto_backup_last_error'
+         )",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut payload = AutoBackupSchedulePayload::default();
+    for (k, v) in rows {
+        let val = v.unwrap_or_default();
+        match k.as_str() {
+            "auto_backup_enabled" => payload.enabled = val == "1" || val == "true",
+            "auto_backup_frequency"
+                if matches!(val.as_str(), "daily" | "every_6h" | "every_12h" | "weekly") =>
+            {
+                payload.frequency = val;
+            }
+            "auto_backup_time" if val.trim().len() == 5 && val.contains(':') => {
+                payload.backup_time = val.trim().to_string();
+            }
+            "auto_backup_weekday" => {
+                if let Ok(d) = val.trim().parse::<i32>() {
+                    payload.weekday = d.clamp(0, 6);
+                }
+            }
+            "auto_backup_retention" => {
+                if let Ok(r) = val.trim().parse::<i32>() {
+                    payload.retention_count = r.clamp(1, 90);
+                }
+            }
+            "auto_backup_last_run_at" if !val.trim().is_empty() => {
+                payload.last_run_at = Some(val.trim().to_string());
+            }
+            "auto_backup_last_error" if !val.trim().is_empty() => {
+                payload.last_error = Some(val.trim().to_string());
+            }
+            _ => {}
+        }
+    }
+    Ok(payload)
+}
+
+pub async fn update_auto_backup_schedule(
+    pool: &PgPool,
+    payload: AutoBackupSchedulePayload,
+) -> Result<AutoBackupSchedulePayload, PosRepoError> {
+    let freq = match payload.frequency.trim() {
+        "daily" | "every_6h" | "every_12h" | "weekly" => payload.frequency.trim().to_string(),
+        _ => {
+            return Err(PosRepoError::Validation(
+                "تكرار النسخ التلقائي غير صالح".to_string(),
+            ));
+        }
+    };
+    let time_trimmed = payload.backup_time.trim();
+    let valid_time = time_trimmed.len() == 5
+        && time_trimmed.as_bytes()[2] == b':'
+        && time_trimmed[0..2]
+            .parse::<u32>()
+            .map(|h| h < 24)
+            .unwrap_or(false)
+        && time_trimmed[3..5]
+            .parse::<u32>()
+            .map(|m| m < 60)
+            .unwrap_or(false);
+    if !valid_time {
+        return Err(PosRepoError::Validation(
+            "وقت النسخ الاحتياطي يجب أن يكون بصيغة HH:MM (مثال 03:00)".to_string(),
+        ));
+    }
+    let weekday = payload.weekday.clamp(0, 6);
+    let retention = payload.retention_count.clamp(1, 90);
+
+    let entries = [
+        ("auto_backup_enabled", bool_str(payload.enabled)),
+        ("auto_backup_frequency", freq),
+        ("auto_backup_time", time_trimmed.to_string()),
+        ("auto_backup_weekday", weekday.to_string()),
+        ("auto_backup_retention", retention.to_string()),
+    ];
+
+    let mut tx = pool.begin().await?;
+    for (k, v) in entries {
+        sqlx::query(
+            "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (setting_key)
+             DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+        )
+        .bind(k)
+        .bind(v)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    get_auto_backup_schedule(pool).await
+}
+
+pub async fn record_auto_backup_result(
+    pool: &PgPool,
+    last_run_at: &str,
+    last_error: Option<&str>,
+) -> Result<(), PosRepoError> {
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+         VALUES ('auto_backup_last_run_at', $1, NOW())
+         ON CONFLICT (setting_key)
+         DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+    )
+    .bind(last_run_at)
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO system_settings (setting_key, setting_value, updated_at)
+         VALUES ('auto_backup_last_error', $1, NOW())
+         ON CONFLICT (setting_key)
+         DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()",
+    )
+    .bind(last_error.unwrap_or(""))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_auto_backup_records_for_pruning(
+    pool: &PgPool,
+) -> Result<Vec<BackupRecordRow>, PosRepoError> {
+    sqlx::query_as::<_, BackupRecordRow>(
+        "SELECT br.id,
+                br.filename,
+                br.size_bytes,
+                br.checksum_sha256,
+                br.created_by,
+                u.name AS created_by_name,
+                br.created_at
+         FROM backup_records br
+         LEFT JOIN users u ON u.id = br.created_by
+         WHERE br.filename LIKE 'injezly-auto-backup-%'
+         ORDER BY br.created_at DESC, br.id DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(Into::into)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

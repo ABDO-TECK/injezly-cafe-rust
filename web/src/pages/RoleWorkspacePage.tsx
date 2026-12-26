@@ -11,7 +11,7 @@ import {
 import { apiClient, type NodeInfoPayload, type UserRole } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
-import { useRealtimeState, appRealtime } from '../lib/realtime';
+import { useRealtimeState, useRealtimeReload, appRealtime } from '../lib/realtime';
 import { BranchManagerView } from './BranchManagerView';
 import { CashierPosView } from './CashierPosView';
 import { CashierReservationsPanel } from '../components/CashierReservationsPanel';
@@ -19,7 +19,6 @@ import { KitchenDisplayView } from './KitchenDisplayView';
 import { OwnerWorkspaceView } from './OwnerWorkspaceView';
 import { PrintersWorkspaceView } from './PrintersWorkspaceView';
 import { ProfileWorkspaceView } from './ProfileWorkspaceView';
-import { UpdatesWorkspaceView } from './UpdatesWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
@@ -34,7 +33,6 @@ function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string):
         { id: 'orders', label: t('الطلبات', 'Orders'), icon: 'orders' },
         { id: 'reports', label: t('التقارير', 'Reports'), icon: 'orders' },
         { id: 'settings', label: t('الإعدادات', 'Settings'), icon: 'settings' },
-        { id: 'updates', label: t('التحديثات', 'Updates'), icon: 'download' },
         { id: 'profile', label: t('الملف الشخصي', 'Profile'), icon: 'users' },
       ];
     case 'branch_manager':
@@ -87,7 +85,7 @@ export function RoleWorkspacePage() {
     refreshBootstrap,
     logout,
   } = useAuth();
-  const { lang, toggleLang, t, roleLabel } = useI18n();
+  const { lang, toggleLang, setNumeralSystem, t, roleLabel } = useI18n();
 
   const [activeNav, setActiveNav] = useState('overview');
   const [loggingOut, setLoggingOut] = useState(false);
@@ -112,6 +110,39 @@ export function RoleWorkspacePage() {
       active = false;
     };
   }, [user?.id, user?.role]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const bid = selectedBranchId ?? user.branch_id ?? null;
+    void apiClient
+      .getDisplayPreferences(bid)
+      .then((prefs) => {
+        if (active && prefs?.numeral_system) {
+          setNumeralSystem(prefs.numeral_system);
+        }
+      })
+      .catch(() => {
+        // keep current numeral preference
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, selectedBranchId, user?.branch_id]);
+
+  useRealtimeReload(
+    (ev) => ev.event === 'settings_updated',
+    () => {
+      if (!user) return;
+      const bid = selectedBranchId ?? user.branch_id ?? null;
+      void apiClient
+        .getDisplayPreferences(bid)
+        .then((prefs) => {
+          if (prefs?.numeral_system) setNumeralSystem(prefs.numeral_system);
+        })
+        .catch(() => {});
+    },
+  );
 
   const navItems = useMemo(() => {
     if (!user) return [];
@@ -150,7 +181,6 @@ export function RoleWorkspacePage() {
   const isWaiterFloorView = user.role === 'waiter' && activeNav !== 'profile';
   const isKitchenView = user.role === 'employee' && activeNav !== 'profile';
   const isPrintersView = user.role === 'cashier' && activeNav === 'printers';
-  const isUpdatesView = user.role === 'owner' && activeNav === 'updates';
   const isProfileView = activeNav === 'profile';
   const hideOuterHead =
     isOwnerWorkspaceView ||
@@ -160,7 +190,6 @@ export function RoleWorkspacePage() {
     isWaiterFloorView ||
     isKitchenView ||
     isPrintersView ||
-    isUpdatesView ||
     isProfileView;
 
   async function handleLogout() {
@@ -331,7 +360,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.30'}
+              {health?.version ?? 'v0.2.0-beta.31'}
             </Badge>
           </div>
         </div>
@@ -372,8 +401,6 @@ export function RoleWorkspacePage() {
         />
       ) : isProfileView ? (
         <ProfileWorkspaceView />
-      ) : isUpdatesView ? (
-        <UpdatesWorkspaceView />
       ) : isPrintersView ? (
         <PrintersWorkspaceView branchId={posBranchId} userRole={user.role} />
       ) : isKitchenView ? (

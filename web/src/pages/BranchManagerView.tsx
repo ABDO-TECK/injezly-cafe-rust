@@ -15,14 +15,17 @@ import {
 } from '../components/iids';
 import { CatalogManagerPanel } from '../components/CatalogManagerPanel';
 import { InventoryWorkspacePanel } from '../components/InventoryWorkspacePanel';
+import { AutoBackupScheduleCard } from '../components/AutoBackupScheduleCard';
 import { ErrorReportsSettingsSection } from '../components/ErrorReportsSettingsSection';
 import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import { FinancialReportView } from '../components/FinancialReportView';
+import { PrintersWorkspaceView } from './PrintersWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
 import {
   apiClient,
   ApiError,
   type ActiveShiftOverviewRow,
+  type BackupRecord,
   type BranchAvailabilityCatalog,
   type BranchOverview,
   type BranchSettingsPayload,
@@ -37,6 +40,7 @@ import {
   type TableStatus,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { exportFinancialReportPdf } from '../lib/reportExport';
 import { useRealtimeReload } from '../lib/realtime';
 import { formatQty, unitShortLabel } from '../lib/units';
 
@@ -84,10 +88,14 @@ export function BranchManagerView({
   currentUserId,
   onNavigateTab,
 }: BranchManagerViewProps) {
-  const { isAr, t, roleLabel } = useI18n();
+  const { isAr, lang, numeralSystem, setNumeralSystem, t, roleLabel } = useI18n();
   const { pushToast } = useToast();
   const [watchMode, setWatchMode] = useState<'items' | 'materials'>('items');
   const [tablesSubTab, setTablesSubTab] = useState<'manage' | 'floor' | 'requests'>('manage');
+  const [settingsSubTab, setSettingsSubTab] = useState<
+    'general' | 'operations' | 'printers' | 'backups' | 'diagnostics'
+  >('general');
+  const [sharedBackups, setSharedBackups] = useState<BackupRecord[]>([]);
 
   function orderStatusLabel(status: string): string {
     switch (status) {
@@ -233,8 +241,12 @@ export function BranchManagerView({
         setManagerCatalog(cat);
         setManagerMaterials(mats);
       } else if (tab === 'settings') {
-        const cfg = await apiClient.getBranchSettings(branchId);
+        const [cfg, bks] = await Promise.all([
+          apiClient.getBranchSettings(branchId),
+          apiClient.listBackupsShared().catch(() => [] as BackupRecord[]),
+        ]);
         setBranchSettings(cfg);
+        setSharedBackups(bks);
       } else if (tab === 'staff') {
         const st = await apiClient.getManagerStaff(branchId);
         setStaff(st);
@@ -863,6 +875,7 @@ export function BranchManagerView({
     try {
       const saved = await apiClient.updateBranchSettings(branchSettings, branchId);
       setBranchSettings(saved);
+      setNumeralSystem(saved.numeral_system);
       pushToast(t('تم حفظ إعدادات الفرع بنجاح', 'Branch settings saved'), 'good');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر حفظ الإعدادات', 'Save settings failed'), 'bad');
@@ -877,6 +890,7 @@ export function BranchManagerView({
     try {
       const reset = await apiClient.resetBranchSettings(branchId);
       setBranchSettings(reset);
+      setNumeralSystem(reset.numeral_system);
       pushToast(t('تمت استعادة الإعدادات الافتراضية للنظام', 'Branch reset to system defaults'), 'good');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر الاستعادة', 'Reset failed'), 'bad');
@@ -975,19 +989,51 @@ export function BranchManagerView({
             </Button>
           )}
           {tab === 'reports' && (
-            <Button
-              variant="secondary"
-              icon="download"
-              onClick={() =>
-                void apiClient.downloadManagerReportCsv({
-                  startDate: reportStartDate,
-                  endDate: reportEndDate,
-                  branchId,
-                })
-              }
-            >
-              {t('تصدير جدول البيانات', 'Export CSV')}
-            </Button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <Button
+                variant="secondary"
+                icon="download"
+                onClick={() =>
+                  void apiClient.downloadManagerReportCsv({
+                    startDate: reportStartDate,
+                    endDate: reportEndDate,
+                    branchId,
+                  })
+                }
+              >
+                {t('CSV', 'CSV')}
+              </Button>
+              <Button
+                variant="secondary"
+                icon="download"
+                onClick={() =>
+                  void apiClient.downloadManagerReportExcel({
+                    startDate: reportStartDate,
+                    endDate: reportEndDate,
+                    branchId,
+                  })
+                }
+              >
+                {t('Excel', 'Excel')}
+              </Button>
+              <Button
+                variant="primary"
+                icon="printer"
+                disabled={!report}
+                onClick={() => {
+                  if (!report) return;
+                  exportFinancialReportPdf(report, {
+                    title: t('التقرير المالي للفرع', 'Branch Financial Report'),
+                    startDate: reportStartDate,
+                    endDate: reportEndDate,
+                    numeralSystem,
+                    lang,
+                  });
+                }}
+              >
+                {t('PDF', 'PDF')}
+              </Button>
+            </div>
           )}
           <Button variant="secondary" icon="refresh" loading={loading} onClick={() => void loadData()}>
             {t('تحديث', 'Refresh')}
@@ -1341,99 +1387,208 @@ export function BranchManagerView({
       )}
 
       {tab === 'settings' && branchSettings && (
-        <>
-        <Surface
-          title={t('إعدادات هذا الفرع فقط', 'Branch-Scoped Settings')}
-          subtitle={t(
-            'تتحكم هذه الخيارات في هذا الفرع فقط (القيم الافتراضية تأتي من إعدادات المالك العامة)',
-            'These overrides control this branch only (defaults inherit from Owner settings)',
-          )}
-          action={
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <Badge tone={branchSettings.has_overrides ? 'accent' : 'neutral'}>
-                {branchSettings.has_overrides
-                  ? t('مخصصة للفرع', 'Branch Override Active')
-                  : t('افتراضية من المالك', 'Inheriting System Defaults')}
-              </Badge>
-              {branchSettings.has_overrides && (
-                <Button
-                  size="compact"
-                  variant="secondary"
-                  loading={settingsSaving}
-                  onClick={() => void handleResetBranchSettings()}
-                >
-                  {t('استعادة إعدادات النظام', 'Reset to Defaults')}
-                </Button>
-              )}
-              <Button type="submit" form="mgr-settings-form" variant="primary" loading={settingsSaving}>
-                {t('حفظ إعدادات الفرع', 'Save Branch Settings')}
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div className="ids-tabs" role="tablist" aria-label={t('أقسام إعدادات الفرع', 'Branch settings tabs')}>
+            {(
+              [
+                ['general', 'settings', t('عام وضرائب وأرقام', 'General & Numerals')],
+                ['operations', 'kitchen', t('التشغيل والباريستا', 'Operations & Barista')],
+                ['printers', 'printer', t('الطابعات وتصميم الفاتورة', 'Printers & Receipt')],
+                ['backups', 'shield', t('النسخ الاحتياطي التلقائي', 'Auto Backups')],
+                ['diagnostics', 'alert', t('التشخيص وبلاغات الأعطال', 'Diagnostics')],
+              ] as const
+            ).map(([key, iconName, label]) => (
+              <Button
+                key={key}
+                type="button"
+                size="compact"
+                variant={settingsSubTab === key ? 'primary' : 'secondary'}
+                icon={iconName}
+                onClick={() => setSettingsSubTab(key)}
+              >
+                {label}
               </Button>
-            </div>
-          }
-        >
-          <form id="mgr-settings-form" className="mgr-form-grid" onSubmit={(e) => void handleSaveBranchSettings(e)}>
-            <div className="mgr-form-2">
-              <Input
-                label={t('اسم الكافيه / المتجر على الفواتير', 'Cafe / Store Display Name')}
-                required
-                value={branchSettings.cafe_name}
-                onChange={(e) => setBranchSettings({ ...branchSettings, cafe_name: e.target.value })}
-              />
-              <Select
-                label={t('تنسيق الوقت', 'Time Format')}
-                value={branchSettings.time_format}
-                onChange={(e) => setBranchSettings({ ...branchSettings, time_format: e.target.value })}
-                options={[
-                  { value: '12', label: t('نظام 12 ساعة', '12-hour') },
-                  { value: '24', label: t('نظام 24 ساعة', '24-hour') },
-                ]}
-              />
-            </div>
+            ))}
+          </div>
 
-            <div className="mgr-form-2">
-              <Input
-                label={t('نسبة الضريبة (%)', 'Tax Rate (%)')}
-                mono
-                required
-                value={branchSettings.tax_rate}
-                onChange={(e) => setBranchSettings({ ...branchSettings, tax_rate: e.target.value })}
-              />
-              <Input
-                label={t('نسبة رسوم الخدمة (%)', 'Service Fee (%)')}
-                mono
-                required
-                value={branchSettings.service_fee_rate}
-                onChange={(e) => setBranchSettings({ ...branchSettings, service_fee_rate: e.target.value })}
-              />
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gap: 10,
-                padding: 12,
-                borderRadius: 10,
-                border: '1px solid var(--ids-border)',
-                background: 'var(--ids-raised)',
-              }}
+          {settingsSubTab === 'general' && (
+            <Surface
+              title={t('إعدادات الفرع الأساسية والضرائب والأرقام', 'Branch General Settings, Taxes & Numerals')}
+              subtitle={t(
+                'تتحكم هذه الخيارات في هذا الفرع فقط (القيم الافتراضية تأتي من إعدادات المالك العامة)',
+                'These overrides control this branch only (defaults inherit from Owner settings)',
+              )}
+              action={
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Badge tone={branchSettings.has_overrides ? 'accent' : 'neutral'}>
+                    {branchSettings.has_overrides
+                      ? t('مخصصة للفرع', 'Branch Override Active')
+                      : t('افتراضية من المالك', 'Inheriting System Defaults')}
+                  </Badge>
+                  {branchSettings.has_overrides && (
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      loading={settingsSaving}
+                      onClick={() => void handleResetBranchSettings()}
+                    >
+                      {t('استعادة إعدادات النظام', 'Reset to Defaults')}
+                    </Button>
+                  )}
+                  <Button type="submit" form="mgr-settings-form" variant="primary" loading={settingsSaving}>
+                    {t('حفظ إعدادات الفرع', 'Save Branch Settings')}
+                  </Button>
+                </div>
+              }
             >
-              <Switch
-                checked={branchSettings.show_financial_details}
-                label={t('إظهار التفاصيل المالية في تقارير الفرع', 'Show Detailed Financials')}
-                onChange={(v) => setBranchSettings({ ...branchSettings, show_financial_details: v })}
-              />
-            </div>
+              <form id="mgr-settings-form" className="mgr-form-grid" onSubmit={(e) => void handleSaveBranchSettings(e)}>
+                <div className="mgr-form-2">
+                  <Input
+                    label={t('اسم الكافيه / المتجر على الفواتير', 'Cafe / Store Display Name')}
+                    required
+                    value={branchSettings.cafe_name}
+                    onChange={(e) => setBranchSettings({ ...branchSettings, cafe_name: e.target.value })}
+                  />
+                  <Select
+                    label={t('تنسيق الوقت', 'Time Format')}
+                    value={branchSettings.time_format}
+                    onChange={(e) => setBranchSettings({ ...branchSettings, time_format: e.target.value })}
+                    options={[
+                      { value: '12', label: t('نظام 12 ساعة', '12-hour') },
+                      { value: '24', label: t('نظام 24 ساعة', '24-hour') },
+                    ]}
+                  />
+                </div>
 
-            <OperationalSettingsSections
-              values={branchSettings}
-              onChange={(patch) => setBranchSettings({ ...branchSettings, ...patch })}
-            />
-          </form>
-        </Surface>
-        <div style={{ marginTop: 18 }}>
-          <ErrorReportsSettingsSection mode="manager" branchId={branchId} />
+                <div className="mgr-form-2">
+                  <Input
+                    label={t('عنوان الفرع (يظهر في الفواتير)', 'Branch Address')}
+                    value={branchSettings.branch_address ?? ''}
+                    onChange={(e) => setBranchSettings({ ...branchSettings, branch_address: e.target.value })}
+                  />
+                  <Input
+                    label={t('رقم هاتف الفرع', 'Branch Phone')}
+                    mono
+                    dir="ltr"
+                    value={branchSettings.branch_phone ?? ''}
+                    onChange={(e) => setBranchSettings({ ...branchSettings, branch_phone: e.target.value })}
+                  />
+                </div>
+
+                <div className="mgr-form-2">
+                  <Input
+                    label={t('نسبة الضريبة (%)', 'Tax Rate (%)')}
+                    mono
+                    required
+                    value={branchSettings.tax_rate}
+                    onChange={(e) => setBranchSettings({ ...branchSettings, tax_rate: e.target.value })}
+                  />
+                  <Input
+                    label={t('نسبة رسوم الخدمة (%)', 'Service Fee (%)')}
+                    mono
+                    required
+                    value={branchSettings.service_fee_rate}
+                    onChange={(e) => setBranchSettings({ ...branchSettings, service_fee_rate: e.target.value })}
+                  />
+                </div>
+
+                <div className="mgr-form-2">
+                  <Select
+                    label={t('نظام الأرقام في الفرع والفواتير', 'Numeral System')}
+                    value={branchSettings.numeral_system ?? 'western'}
+                    onChange={(e) =>
+                      setBranchSettings({
+                        ...branchSettings,
+                        numeral_system: e.target.value as 'western' | 'arabic_indic',
+                      })
+                    }
+                    options={[
+                      { value: 'western', label: t('أرقام إنجليزية / عربية أصلية (0123456789)', 'Western / Latin Digits (0123456789)') },
+                      { value: 'arabic_indic', label: t('أرقام عربية-هندية (٠١٢٣٤٥٦٧٨٩)', 'Arabic-Indic Digits (٠١٢٣٤٥٦٧٨٩)') },
+                    ]}
+                  />
+                  <div
+                    style={{
+                      display: 'grid',
+                      gap: 10,
+                      padding: 12,
+                      borderRadius: 10,
+                      border: '1px solid var(--ids-border)',
+                      background: 'var(--ids-raised)',
+                      alignContent: 'center',
+                    }}
+                  >
+                    <Switch
+                      checked={branchSettings.show_financial_details}
+                      label={t('إظهار التفاصيل المالية في تقارير الفرع', 'Show Detailed Financials')}
+                      onChange={(v) => setBranchSettings({ ...branchSettings, show_financial_details: v })}
+                    />
+                  </div>
+                </div>
+              </form>
+            </Surface>
+          )}
+
+          {settingsSubTab === 'operations' && (
+            <Surface
+              title={t('إعدادات التشغيل والباريستا والطباعة والمخزون للفرع', 'Branch Operations, Barista & Inventory')}
+              subtitle={t(
+                'إدارة وضع تشغيل شاشة الباريستا، قواعد الورديات، المخزون، وصلاحيات النادل لهذا الفرع',
+                'Configure barista mode, shift rules, inventory behavior, and waiter permissions for this branch',
+              )}
+              action={
+                <Button type="submit" form="mgr-ops-settings-form" variant="primary" loading={settingsSaving}>
+                  {t('حفظ إعدادات التشغيل', 'Save Operational Settings')}
+                </Button>
+              }
+            >
+              <form id="mgr-ops-settings-form" className="mgr-form-grid" onSubmit={(e) => void handleSaveBranchSettings(e)}>
+                <OperationalSettingsSections
+                  values={branchSettings}
+                  onChange={(patch) => setBranchSettings({ ...branchSettings, ...patch })}
+                />
+              </form>
+            </Surface>
+          )}
+
+          {settingsSubTab === 'printers' && (
+            <PrintersWorkspaceView branchId={branchId} userRole="branch_manager" />
+          )}
+
+          {settingsSubTab === 'backups' && (
+            <div style={{ display: 'grid', gap: 16 }}>
+              <AutoBackupScheduleCard
+                onBackupCreated={() => {
+                  void apiClient.listBackupsShared().then(setSharedBackups).catch(() => {});
+                }}
+              />
+              <Surface
+                title={t('أحدث النسخ الاحتياطية المشفّرة', 'Recent Encrypted Backups')}
+                subtitle={t(
+                  'للاستعادة أو الحذف أو التنزيل يُرجى استخدام حساب المالك',
+                  'Restore, download, and deletion require Owner privileges',
+                )}
+                noPadding
+              >
+                <DataTable
+                  columns={[
+                    { key: 'file', header: t('اسم الملف', 'Filename'), render: (b) => <span className="ids-mono">{b.filename}</span> },
+                    { key: 'size', header: t('الحجم', 'Size'), numeric: true, render: (b) => `${(b.size_bytes / 1024).toFixed(1)} KB` },
+                    { key: 'by', header: t('أنشئت بواسطة', 'Created By'), render: (b) => b.created_by_name ?? '—' },
+                    { key: 'at', header: t('التاريخ', 'Created At'), render: (b) => new Date(b.created_at).toLocaleString() },
+                  ]}
+                  rows={sharedBackups}
+                  rowKey={(b) => String(b.id)}
+                  emptyTitle={t('لا توجد نسخ احتياطية بعد', 'No backups yet')}
+                />
+              </Surface>
+            </div>
+          )}
+
+          {settingsSubTab === 'diagnostics' && (
+            <ErrorReportsSettingsSection mode="manager" branchId={branchId} />
+          )}
         </div>
-        </>
       )}
 
       {tab === 'staff' && (
@@ -1526,6 +1681,23 @@ export function BranchManagerView({
               branchId,
             })
           }
+          onExportExcel={() =>
+            void apiClient.downloadManagerReportExcel({
+              startDate: reportStartDate,
+              endDate: reportEndDate,
+              branchId,
+            })
+          }
+          onExportPdf={() => {
+            if (!report) return;
+            exportFinancialReportPdf(report, {
+              title: t('التقرير المالي للفرع', 'Branch Financial Report'),
+              startDate: reportStartDate,
+              endDate: reportEndDate,
+              numeralSystem,
+              lang,
+            });
+          }}
           showBranchComparison={false}
         />
       )}
@@ -1655,9 +1827,9 @@ export function BranchManagerView({
           </div>
           <div className="ids-form-2">
             <Input
-              label={t('كلمة المرور (8 أحرف فأكثر)', 'Password (min 8 chars)')}
+              label={t('كلمة المرور (4 أحرف أو أرقام فأكثر)', 'Password (min 4 chars)')}
               type="password"
-              minLength={8}
+              minLength={4}
               required
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
@@ -1759,9 +1931,9 @@ export function BranchManagerView({
             )}
           </Alert>
           <Input
-            label={t('كلمة المرور الجديدة (8 أحرف فأكثر)', 'New Password (min 8 chars)')}
+            label={t('كلمة المرور الجديدة (4 أحرف أو أرقام فأكثر)', 'New Password (min 4 chars)')}
             type="password"
-            minLength={8}
+            minLength={4}
             required
             value={resetPassword}
             onChange={(e) => setResetPassword(e.target.value)}

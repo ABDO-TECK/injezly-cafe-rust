@@ -85,6 +85,7 @@ pub struct PosConfig {
     pub allow_waiter_table_requests: bool,
     pub allow_waiter_reservations: bool,
     pub show_kitchen_buttons: bool,
+    pub numeral_system: String,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -600,7 +601,7 @@ async fn load_pos_config_for_branch_conn(
              'barista_enable_keyboard_bump', 'barista_enable_double_tap_bump', 'barista_auto_clear_minutes',
              'inventory_enabled', 'allow_negative_stock', 'require_open_shift_for_sales', 'reset_order_counter_on_shift',
              'show_unavailable_products_in_pos', 'allow_waiter_table_requests', 'allow_waiter_reservations',
-             'show_kitchen_buttons'
+             'show_kitchen_buttons', 'numeral_system'
          )",
     )
     .fetch_all(&mut *conn)
@@ -641,6 +642,7 @@ async fn load_pos_config_for_branch_conn(
     let mut allow_waiter_table_requests = true;
     let mut allow_waiter_reservations = true;
     let mut show_kitchen_buttons = true;
+    let mut numeral_system = "western".to_string();
 
     for (key, val) in settings_rows.into_iter().chain(branch_rows) {
         match key.as_str() {
@@ -722,6 +724,11 @@ async fn load_pos_config_for_branch_conn(
             "show_kitchen_buttons" => {
                 show_kitchen_buttons = parse_bool_setting(val, true);
             }
+            "numeral_system" => {
+                if let Some(v) = val {
+                    numeral_system = crate::owner_repo::normalize_numeral_system(&v);
+                }
+            }
             _ => {}
         }
     }
@@ -763,6 +770,7 @@ async fn load_pos_config_for_branch_conn(
         allow_waiter_table_requests,
         allow_waiter_reservations,
         show_kitchen_buttons,
+        numeral_system,
     })
 }
 

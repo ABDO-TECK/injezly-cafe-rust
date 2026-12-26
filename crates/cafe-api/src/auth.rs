@@ -1030,9 +1030,9 @@ pub async fn post_change_password(
     auth: AuthenticatedUser,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<Json<ChangePasswordResponse>, ApiError> {
-    if payload.new_password.len() < 8 {
+    if payload.new_password.len() < 4 {
         return Err(ApiError::Unprocessable(
-            "كلمة المرور الجديدة يجب أن تتكون من 8 أحرف على الأقل".to_string(),
+            "كلمة المرور الجديدة يجب أن تتكون من 4 أحرف أو أرقام على الأقل".to_string(),
         ));
     }
 

@@ -624,9 +624,9 @@ pub async fn post_create_staff(
     Json(payload): Json<CreateStaffRequest>,
 ) -> Result<(StatusCode, Json<StaffMemberRow>), ApiError> {
     ensure_manager_or_owner(&auth)?;
-    if payload.password.len() < 8 {
+    if payload.password.len() < 4 {
         return Err(ApiError::Unprocessable(
-            "كلمة المرور يجب أن تكون 8 أحرف على الأقل".to_string(),
+            "كلمة المرور يجب أن تكون 4 أحرف أو أرقام على الأقل".to_string(),
         ));
     }
 
@@ -720,9 +720,9 @@ pub async fn post_reset_staff_password(
     Json(payload): Json<ResetStaffPasswordRequest>,
 ) -> Result<Json<StaffActionResponse>, ApiError> {
     ensure_manager_or_owner(&auth)?;
-    if payload.new_password.len() < 8 {
+    if payload.new_password.len() < 4 {
         return Err(ApiError::Unprocessable(
-            "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل".to_string(),
+            "كلمة المرور الجديدة يجب أن تكون 4 أحرف أو أرقام على الأقل".to_string(),
         ));
     }
 
@@ -1188,6 +1188,19 @@ pub async fn get_report_financial(
     let (start_date, end_date) = resolve_report_dates(&query);
     let report = get_financial_report(pool, start_date, end_date, Some(branch_id)).await?;
     Ok(Json(report))
+}
+
+pub async fn get_report_xlsx(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<ReportQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    ensure_manager_or_owner(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let branch_id = resolve_branch_scope(&auth, query.branch_id)?;
+    let (start_date, end_date) = resolve_report_dates(&query);
+    let report = get_financial_report(pool, start_date, end_date, Some(branch_id)).await?;
+    crate::owner::build_financial_report_xlsx_response(&report, start_date, end_date)
 }
 
 pub async fn get_report_csv(

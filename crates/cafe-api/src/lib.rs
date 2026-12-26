@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod diagnostics;
 pub mod error;
+pub mod excel;
 pub mod manager;
 pub mod ops;
 pub mod owner;
@@ -352,6 +353,16 @@ pub fn api_routes() -> Router<AppState> {
             get(auth::get_activation_status).post(auth::post_activate),
         )
         .route("/system/clock/recheck", post(auth::post_clock_recheck))
+        .route(
+            "/system/display-preferences",
+            get(owner::get_display_preferences),
+        )
+        .route(
+            "/backups/schedule",
+            get(owner::get_shared_backup_schedule).post(owner::post_shared_backup_schedule),
+        )
+        .route("/backups/list", get(owner::get_shared_backups_list))
+        .route("/backups/run-now", post(owner::post_shared_run_backup_now))
         .route("/owner/license", get(auth::get_owner_license))
         .route("/owner/license/renew", post(auth::post_owner_license_renew))
         .route("/owner/ping", get(auth::owner_ping))
@@ -571,6 +582,10 @@ pub fn api_routes() -> Router<AppState> {
             get(manager::get_report_financial),
         )
         .route("/manager/reports/export.csv", get(manager::get_report_csv))
+        .route(
+            "/manager/reports/export.xlsx",
+            get(manager::get_report_xlsx),
+        )
         .route("/owner/overview", get(owner::get_overview))
         .route("/owner/inventory", get(owner::get_inventory))
         .route(
@@ -670,6 +685,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/owner/users/{id}/delete", post(owner::post_delete_user))
         .route("/owner/reports/financial", get(owner::get_report_financial))
         .route("/owner/reports/export.csv", get(owner::get_report_csv))
+        .route("/owner/reports/export.xlsx", get(owner::get_report_xlsx))
         .route(
             "/owner/settings",
             get(owner::get_settings)
@@ -898,7 +914,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.30",
+                "0.2.0-beta.31",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -933,7 +949,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.30",
+            "0.2.0-beta.31",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -1020,7 +1036,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.30",
+                "0.2.0-beta.31",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1050,7 +1066,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.30",
+                "0.2.0-beta.31",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1088,7 +1104,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.30",
+                "0.2.0-beta.31",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1117,7 +1133,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.30",
+                "0.2.0-beta.31",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1157,7 +1173,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.30",
+                "0.2.0-beta.31",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

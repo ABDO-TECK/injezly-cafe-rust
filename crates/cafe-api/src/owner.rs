@@ -38,20 +38,21 @@ use cafe_db::owner_repo::{
     create_product as db_create_product, delete_backup_record, delete_branch as db_delete_branch,
     delete_category as db_delete_category, delete_currency as db_delete_currency,
     delete_owner_user as db_delete_owner_user, delete_product as db_delete_product,
-    get_backup_record, get_financial_report, get_owner_branch_details, get_owner_overview,
-    get_owner_settings, insert_backup_record, list_activity_logs, list_backup_records,
-    list_currencies, list_owner_branches, list_owner_catalog, list_owner_users,
+    get_auto_backup_schedule, get_backup_record, get_branch_settings, get_financial_report,
+    get_owner_branch_details, get_owner_overview, get_owner_settings, insert_backup_record,
+    list_activity_logs, list_auto_backup_records_for_pruning, list_backup_records, list_currencies,
+    list_owner_branches, list_owner_catalog, list_owner_users, record_auto_backup_result,
     reset_database_full, reset_owner_user_password as db_reset_owner_user_password,
     restore_logical_snapshot_json, set_default_currency as db_set_default_currency,
-    update_branch as db_update_branch, update_category as db_update_category,
-    update_owner_settings, update_owner_user as db_update_owner_user,
-    update_product as db_update_product, update_remote_access_settings,
-    upsert_currency as db_upsert_currency, ActivityLogRow, BackupRecordRow, BranchUpsertInput,
-    CategoryUpsertInput, CurrencyRow, CurrencyUpsertInput, FinancialReport, OwnerBranchDetails,
-    OwnerBranchRow, OwnerCatalog, OwnerCategoryRow, OwnerOverview, OwnerProductRow,
-    OwnerUserCreateInput, OwnerUserRow, OwnerUserUpdateInput, ProductUpsertInput,
-    ProductVariantInput, RemoteAccessSettingsPayload, ResetDatabaseSummary, RestoreBackupSummary,
-    SystemSettingsPayload,
+    update_auto_backup_schedule, update_branch as db_update_branch,
+    update_category as db_update_category, update_owner_settings,
+    update_owner_user as db_update_owner_user, update_product as db_update_product,
+    update_remote_access_settings, upsert_currency as db_upsert_currency, ActivityLogRow,
+    AutoBackupSchedulePayload, BackupRecordRow, BranchUpsertInput, CategoryUpsertInput,
+    CurrencyRow, CurrencyUpsertInput, FinancialReport, OwnerBranchDetails, OwnerBranchRow,
+    OwnerCatalog, OwnerCategoryRow, OwnerOverview, OwnerProductRow, OwnerUserCreateInput,
+    OwnerUserRow, OwnerUserUpdateInput, ProductUpsertInput, ProductVariantInput,
+    RemoteAccessSettingsPayload, ResetDatabaseSummary, RestoreBackupSummary, SystemSettingsPayload,
 };
 use cafe_domain::UserRole;
 use cafe_printer::detect_lan_ipv4_addresses;
@@ -60,7 +61,7 @@ use cafe_security::backup::{
 };
 use cafe_security::password::{hash_password, verify_password};
 use cafe_security::tokens::hash_session_token;
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -488,9 +489,9 @@ pub async fn post_create_user(
     Json(payload): Json<CreateOwnerUserPayload>,
 ) -> Result<(StatusCode, Json<OwnerUserRow>), ApiError> {
     auth.require_role(UserRole::Owner)?;
-    if payload.password.len() < 8 {
+    if payload.password.len() < 4 {
         return Err(ApiError::Unprocessable(
-            "كلمة المرور يجب أن تكون 8 أحرف على الأقل".to_string(),
+            "كلمة المرور يجب أن تكون 4 أحرف أو أرقام على الأقل".to_string(),
         ));
     }
 
@@ -584,9 +585,9 @@ pub async fn post_reset_user_password(
     Json(payload): Json<ResetOwnerUserPasswordPayload>,
 ) -> Result<Json<OwnerActionResponse>, ApiError> {
     auth.require_role(UserRole::Owner)?;
-    if payload.new_password.len() < 8 {
+    if payload.new_password.len() < 4 {
         return Err(ApiError::Unprocessable(
-            "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل".to_string(),
+            "كلمة المرور الجديدة يجب أن تكون 4 أحرف أو أرقام على الأقل".to_string(),
         ));
     }
 
@@ -859,6 +860,43 @@ pub async fn get_report_financial(
     let (start_date, end_date) = resolve_report_dates(&query);
     let report = get_financial_report(pool, start_date, end_date, query.branch_id).await?;
     Ok(Json(report))
+}
+
+pub(crate) fn build_financial_report_xlsx_response(
+    report: &FinancialReport,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+) -> Result<axum::response::Response, ApiError> {
+    let bytes = crate::excel::build_financial_report_xlsx(report, start_date, end_date)
+        .map_err(|e| ApiError::Internal(format!("تعذر إنشاء ملف Excel: {e}")))?;
+    let filename = format!("injezly-report-{start_date}-{end_date}.xlsx");
+    Ok((
+        StatusCode::OK,
+        [
+            (
+                CONTENT_TYPE,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
+            ),
+            (
+                CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+pub async fn get_report_xlsx(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<ReportQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    auth.require_role(UserRole::Owner)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let (start_date, end_date) = resolve_report_dates(&query);
+    let report = get_financial_report(pool, start_date, end_date, query.branch_id).await?;
+    build_financial_report_xlsx_response(&report, start_date, end_date)
 }
 
 pub async fn get_report_csv(
@@ -2246,4 +2284,243 @@ pub async fn post_revoke_remote_sessions(
         success: true,
         revoked_count,
     }))
+}
+
+#[derive(Serialize)]
+pub struct DisplayPreferencesResponse {
+    pub numeral_system: String,
+}
+
+pub async fn get_display_preferences(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Query(query): Query<BranchQuery>,
+) -> Result<Json<DisplayPreferencesResponse>, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let target_branch = match auth.0.role {
+        UserRole::Owner => query.branch_id,
+        _ => auth.0.branch_id.or(query.branch_id),
+    };
+    let numeral_system = if let Some(bid) = target_branch {
+        get_branch_settings(pool, bid)
+            .await
+            .map(|s| s.numeral_system)
+            .unwrap_or_else(|_| "western".to_string())
+    } else {
+        get_owner_settings(pool)
+            .await
+            .map(|s| s.numeral_system)
+            .unwrap_or_else(|_| "western".to_string())
+    };
+    Ok(Json(DisplayPreferencesResponse { numeral_system }))
+}
+
+fn ensure_owner_or_manager(auth: &AuthenticatedUser) -> Result<(), ApiError> {
+    if matches!(auth.0.role, UserRole::Owner | UserRole::BranchManager) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(
+            "هذه الصلاحية متاحة للمالك ومدير الفرع فقط".to_string(),
+        ))
+    }
+}
+
+pub async fn get_shared_backup_schedule(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<AutoBackupSchedulePayload>, ApiError> {
+    ensure_owner_or_manager(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    Ok(Json(get_auto_backup_schedule(pool).await?))
+}
+
+pub async fn post_shared_backup_schedule(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(payload): Json<AutoBackupSchedulePayload>,
+) -> Result<Json<AutoBackupSchedulePayload>, ApiError> {
+    ensure_owner_or_manager(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let updated = update_auto_backup_schedule(pool, payload).await?;
+    let details = format!(
+        "تفعيل: {} | التكرار: {} | الوقت: {} | الاحتفاظ: {}",
+        updated.enabled, updated.frequency, updated.backup_time, updated.retention_count
+    );
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "تحديث جدول النسخ الاحتياطي التلقائي",
+        Some(&details),
+        None,
+    )
+    .await;
+    state
+        .realtime
+        .publish_global("backup_updated", 0, Some("schedule_updated"))
+        .await;
+    Ok(Json(updated))
+}
+
+pub async fn get_shared_backups_list(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<Vec<BackupRecordRow>>, ApiError> {
+    ensure_owner_or_manager(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    Ok(Json(list_backup_records(pool).await?))
+}
+
+pub async fn post_shared_run_backup_now(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<(StatusCode, Json<BackupRecordRow>), ApiError> {
+    ensure_owner_or_manager(&auth)?;
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let rec = create_backup_internal(&state, auth.0.id, "injezly-backup").await?;
+    let details = format!("ملف: {} ({} bytes)", rec.filename, rec.size_bytes);
+    let _ = log_activity(
+        pool,
+        auth.0.id,
+        "إنشاء نسخة احتياطية مشفرة",
+        Some(&details),
+        None,
+    )
+    .await;
+    state
+        .realtime
+        .publish_global("backup_updated", rec.id, Some("created"))
+        .await;
+    Ok((StatusCode::CREATED, Json(rec)))
+}
+
+fn parse_hh_mm(raw: &str) -> (u32, u32) {
+    let mut parts = raw.trim().split(':');
+    let h = parts
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v < 24)
+        .unwrap_or(3);
+    let m = parts
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v < 60)
+        .unwrap_or(0);
+    (h, m)
+}
+
+pub fn evaluate_auto_backup_due(
+    schedule: &AutoBackupSchedulePayload,
+    now_local: DateTime<Local>,
+) -> bool {
+    if !schedule.enabled {
+        return false;
+    }
+    let last_run_utc = schedule
+        .last_run_at
+        .as_deref()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.with_timezone(&Utc));
+    let now_utc = now_local.with_timezone(&Utc);
+    let (target_h, target_m) = parse_hh_mm(&schedule.backup_time);
+
+    match schedule.frequency.as_str() {
+        "every_6h" => last_run_utc
+            .map(|lr| now_utc - lr >= Duration::hours(6))
+            .unwrap_or(true),
+        "every_12h" => last_run_utc
+            .map(|lr| now_utc - lr >= Duration::hours(12))
+            .unwrap_or(true),
+        "weekly" => {
+            let today_wd = now_local.weekday().num_days_from_sunday() as i32;
+            let reached_time =
+                now_local.hour() > target_h || (now_local.hour() == target_h && now_local.minute() >= target_m);
+            if today_wd != schedule.weekday.clamp(0, 6) || !reached_time {
+                return false;
+            }
+            last_run_utc
+                .map(|lr| lr.with_timezone(&Local).date_naive() < now_local.date_naive())
+                .unwrap_or(true)
+        }
+        _ => {
+            let reached_time =
+                now_local.hour() > target_h || (now_local.hour() == target_h && now_local.minute() >= target_m);
+            if !reached_time {
+                return false;
+            }
+            last_run_utc
+                .map(|lr| lr.with_timezone(&Local).date_naive() < now_local.date_naive())
+                .unwrap_or(true)
+        }
+    }
+}
+
+pub async fn run_scheduled_backup_if_due(
+    state: &AppState,
+    now_local: DateTime<Local>,
+) -> Result<Option<BackupRecordRow>, ApiError> {
+    let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let schedule = get_auto_backup_schedule(pool).await?;
+    if !evaluate_auto_backup_due(&schedule, now_local) {
+        return Ok(None);
+    }
+
+    let owner_id: i64 = sqlx::query_scalar(
+        "SELECT id FROM users WHERE role = 'owner' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(cafe_db::pos_repo::PosRepoError::Database)?
+    .unwrap_or(1);
+
+    let now_rfc3339 = now_local.with_timezone(&Utc).to_rfc3339();
+    match create_backup_internal(state, owner_id, "injezly-auto-backup").await {
+        Ok(rec) => {
+            let keep = schedule.retention_count.clamp(1, 90) as usize;
+            if let Ok(auto_rows) = list_auto_backup_records_for_pruning(pool).await {
+                for stale in auto_rows.into_iter().skip(keep) {
+                    if let Ok(fname) = delete_backup_record(pool, stale.id).await {
+                        if let Ok(path) = safe_backup_path(&state.backup_dir, &fname) {
+                            let _ = tokio::fs::remove_file(path).await;
+                        }
+                    }
+                }
+            }
+            let _ = record_auto_backup_result(pool, &now_rfc3339, None).await;
+            let details = format!("نسخة تلقائية: {} ({} bytes)", rec.filename, rec.size_bytes);
+            let _ = log_activity(
+                pool,
+                owner_id,
+                "إنشاء نسخة احتياطية تلقائية",
+                Some(&details),
+                None,
+            )
+            .await;
+            state
+                .realtime
+                .publish_global("backup_updated", rec.id, Some("auto_created"))
+                .await;
+            Ok(Some(rec))
+        }
+        Err(err) => {
+            let _ = record_auto_backup_result(pool, &now_rfc3339, Some(&err.to_string())).await;
+            Err(err)
+        }
+    }
+}
+
+pub fn spawn_auto_backup_scheduler(state: AppState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            if state.db.is_none() {
+                continue;
+            }
+            if let Err(err) = run_scheduled_backup_if_due(&state, Local::now()).await {
+                tracing::warn!("auto backup scheduler error: {err}");
+            }
+        }
+    });
 }

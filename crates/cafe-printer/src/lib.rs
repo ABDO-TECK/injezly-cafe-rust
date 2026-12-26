@@ -13,7 +13,7 @@ pub use html_templates::{
     build_kitchen_ticket_html, build_kitchen_ticket_html_with_layout, build_receipt_html,
     build_receipt_html_with_layout, build_sample_preview_html,
     build_sample_preview_html_with_settings, build_shift_report_html_with_layout,
-    build_test_slip_html, SamplePreviewSettings,
+    build_test_slip_html, localize_html_body_numerals, SamplePreviewSettings,
 };
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,

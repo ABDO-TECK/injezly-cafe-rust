@@ -162,6 +162,7 @@ async fn main() {
     if is_production {
         cafe_api::auth::bootstrap_license_and_watchdog(server_state.clone()).await;
     }
+    cafe_api::owner::spawn_auto_backup_scheduler(server_state.clone());
 
     let app = cafe_api::build_router(server_state, Some(static_dir));
 

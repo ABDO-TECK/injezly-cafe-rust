@@ -34,6 +34,7 @@ import {
   type UserRole,
 } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { exportInvoicesExcel, exportInvoicesPdf } from '../lib/reportExport';
 import { reconcileCartWithCatalog, type SelectedCartModifier } from '../lib/cartSync';
 import {
   buildCartLineKey,
@@ -148,7 +149,7 @@ export function CashierPosView({
   userRole = 'cashier',
   onNavigateTab,
 }: CashierPosViewProps) {
-  const { isAr, t } = useI18n();
+  const { isAr, lang, numeralSystem, t } = useI18n();
   const { pushToast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -1801,14 +1802,14 @@ export function CashierPosView({
     }
   }
 
-  async function handlePreviewKitchenOrder(order: OrderDetail) {
+  async function handlePreviewKitchenById(orderId: number, label: string) {
     if (!branchId) return;
     setKitchenPrintBusy(true);
     try {
-      const res = await apiClient.getKitchenPrintHtml(order.id, branchId);
+      const res = await apiClient.getKitchenPrintHtml(orderId, branchId);
       setKitchenPreview({
-        orderId: order.id,
-        label: `#${order.daily_order_number ?? order.id}`,
+        orderId,
+        label,
         html: res.html,
         paperWidth: res.paper_width_mm,
       });
@@ -1820,6 +1821,10 @@ export function CashierPosView({
     } finally {
       setKitchenPrintBusy(false);
     }
+  }
+
+  async function handlePreviewKitchenOrder(order: OrderDetail) {
+    await handlePreviewKitchenById(order.id, `#${order.daily_order_number ?? order.id}`);
   }
 
   if (!branchId) {
@@ -1990,6 +1995,17 @@ export function CashierPosView({
           >
             {t('عرض', 'View')}
           </Button>
+          {!readOnly && row.order_id && (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon="printer"
+              loading={kitchenPrintBusy}
+              onClick={() => void handlePrintKitchenOrder(row.order_id!)}
+            >
+              {t('بون المطبخ', 'Kitchen')}
+            </Button>
+          )}
           {!readOnly && row.status === 'completed' && row.order_id && Date.now() - Date.parse(row.created_at) <= 30 * 60_000 && (
             <Button
               variant="secondary"
@@ -3551,7 +3567,29 @@ export function CashierPosView({
                   icon="download"
                   onClick={exportFilteredInvoicesCsv}
                 >
-                  {t('تصدير جدول البيانات', 'Export CSV')}
+                  {t('CSV', 'CSV')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="download"
+                  onClick={() => exportInvoicesExcel(filteredInvoices, currencySymbol, lang)}
+                >
+                  {t('Excel', 'Excel')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="compact"
+                  icon="printer"
+                  onClick={() =>
+                    exportInvoicesPdf(filteredInvoices, {
+                      currencySymbol,
+                      numeralSystem,
+                      lang,
+                    })
+                  }
+                >
+                  {t('PDF', 'PDF')}
                 </Button>
               </div>
             }
@@ -4328,6 +4366,31 @@ export function CashierPosView({
             <Button variant="secondary" onClick={() => setReceipt(null)}>
               {t('إغلاق', 'Close')}
             </Button>
+            {receipt?.order_id && (
+              <Button
+                variant="secondary"
+                icon="orders"
+                loading={kitchenPrintBusy}
+                onClick={() =>
+                  void handlePreviewKitchenById(
+                    receipt.order_id!,
+                    `#${receipt.daily_order_number ?? receipt.order_id}`,
+                  )
+                }
+              >
+                {t('معاينة بون المطبخ', 'Preview Kitchen')}
+              </Button>
+            )}
+            {!readOnly && receipt?.order_id && (
+              <Button
+                variant="secondary"
+                icon="printer"
+                loading={kitchenPrintBusy}
+                onClick={() => void handlePrintKitchenOrder(receipt.order_id!)}
+              >
+                {t('طباعة بون المطبخ', 'Print Kitchen')}
+              </Button>
+            )}
             <Button
               variant="secondary"
               icon="orders"

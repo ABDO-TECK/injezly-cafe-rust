@@ -8,8 +8,8 @@ use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::ops_repo::get_kds_ticket_by_order_id;
 use cafe_db::owner_repo::{
-    get_owner_settings, get_print_settings, get_print_settings_for_branch, get_workflow_settings,
-    update_print_settings_for_branch, CashierPrintSettingsPayload,
+    get_branch_settings, get_owner_settings, get_print_settings, get_print_settings_for_branch,
+    get_workflow_settings, update_print_settings_for_branch, CashierPrintSettingsPayload,
 };
 use cafe_db::pos_repo::{get_invoice_receipt, get_pos_config, get_shift_full_report};
 use cafe_db::printer_repo::{
@@ -24,12 +24,12 @@ use cafe_printer::{
     build_receipt_escpos, build_receipt_html_with_layout, build_sample_preview_html_with_settings,
     build_shift_report_html_with_layout, build_test_slip_escpos, detect_lan_ipv4_addresses,
     discover_system_printers_detailed, dispatch_escpos, layout_from_driver_metrics,
-    probe_system_printer_driver_metrics, render_shift_report, DetectedSystemPrinter,
-    DriverPaperMetrics, HtmlPrintRequest, KitchenTicketDocument, KitchenTicketLineItem,
-    PrintTemplateSettings, PrinterConnectionType, PrinterError, PrinterLayoutSettings,
-    PrinterPrintMode, PrinterProfile, ReceiptDocument, ReceiptLineItem, RenderedPrintJob,
-    SamplePreviewSettings, ShiftReportDocument, ShiftReportDriverItem, ShiftReportInvoiceItem,
-    ShiftReportOrderTypeItem, ShiftReportProductItem,
+    localize_html_body_numerals, probe_system_printer_driver_metrics, render_shift_report,
+    DetectedSystemPrinter, DriverPaperMetrics, HtmlPrintRequest, KitchenTicketDocument,
+    KitchenTicketLineItem, PrintTemplateSettings, PrinterConnectionType, PrinterError,
+    PrinterLayoutSettings, PrinterPrintMode, PrinterProfile, ReceiptDocument, ReceiptLineItem,
+    RenderedPrintJob, SamplePreviewSettings, ShiftReportDocument, ShiftReportDriverItem,
+    ShiftReportInvoiceItem, ShiftReportOrderTypeItem, ShiftReportProductItem,
 };
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -1490,7 +1490,11 @@ pub async fn get_receipt_print_html(
             .unwrap_or_else(|| PrinterLayoutSettings::for_paper_width(80)),
     };
     let paper_width_mm = layout.paper_width_mm;
-    let html = build_receipt_html_with_layout(&doc, &layout);
+    let numeral_system = get_branch_settings(pool, branch_id)
+        .await
+        .map(|s| s.numeral_system)
+        .unwrap_or_else(|_| "western".to_string());
+    let html = localize_html_body_numerals(&build_receipt_html_with_layout(&doc, &layout), &numeral_system);
     Ok(Json(PrintHtmlPreviewResponse {
         html,
         paper_width_mm,
@@ -1521,7 +1525,14 @@ pub async fn get_kitchen_print_html(
             .unwrap_or_else(|| PrinterLayoutSettings::for_paper_width(80)),
     };
     let paper_width_mm = layout.paper_width_mm;
-    let html = build_kitchen_ticket_html_with_layout(&doc, &layout);
+    let numeral_system = get_branch_settings(pool, branch_id)
+        .await
+        .map(|s| s.numeral_system)
+        .unwrap_or_else(|_| "western".to_string());
+    let html = localize_html_body_numerals(
+        &build_kitchen_ticket_html_with_layout(&doc, &layout),
+        &numeral_system,
+    );
     let title_num = doc.daily_order_number.map(i64::from).unwrap_or(order_id);
     Ok(Json(PrintHtmlPreviewResponse {
         html,
@@ -1708,7 +1719,14 @@ pub async fn get_shift_report_print_html(
         )
     };
 
-    let html = build_shift_report_html_with_layout(&doc, &layout);
+    let numeral_system = get_branch_settings(pool, branch_id)
+        .await
+        .map(|s| s.numeral_system)
+        .unwrap_or_else(|_| "western".to_string());
+    let html = localize_html_body_numerals(
+        &build_shift_report_html_with_layout(&doc, &layout),
+        &numeral_system,
+    );
     let title = if want_a4 {
         format!("تقرير الوردية #{shift_id} (A4)")
     } else {
