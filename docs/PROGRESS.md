@@ -1,15 +1,48 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.31` (`Pre-release` منشور على GitHub عبر `Release Build` Run `51905553550` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.32` (`Pre-release` منشور على GitHub عبر `Release Build` Run `51913591072` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 33 (`v0.2.0-beta.31` — Issue `#25`) مكتملة ومنشورة — دعم نظام الأرقام (`western` / `arabic_indic`) على مستوى النظام والفرع مع تطبيق شامل على الواجهة وقوالب الطباعة، إعادة تنظيم وتوسيع إعدادات مدير الفرع في 5 تبويبات فرعية (شاملة العنوان والهاتف والطابعات ومصمم الفاتورة والنسخ التلقائي والتشخيص)، جدولة النسخ الاحتياطي المشفّر التلقائي مع سياسة الاحتفاظ والتشغيل الفوري للمالك ومدير الفرع، تخفيف قيود بيانات الدخول (كلمة المرور ≥ 4 أحرف/أرقام واسم المستخدم ≥ حرف واحد)، دمج قسم التحديثات داخل إعدادات المالك كتبويب فرعي مستقل، إضافة تصدير **Excel (`.xlsx`)** و**PDF** بجانب **CSV** في كافة التقارير، وإضافة إعادة طباعة بون المطبخ لطلبات التيك أواي المكتملة من صفحة الطلبات والفواتير
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.31` ميدانياً (تبديل نظام الأرقام بين الإنجليزي والهندي، إعدادات مدير الفرع الـ 5، جدولة النسخ التلقائي، تسجيل حساب بكلمة سر 4 أرقام واسم مستخدم بحرف واحد، تبويب التحديثات داخل إعدادات المالك، تصدير Excel/PDF في التقارير، وإعادة طباعة بون المطبخ من سجل الفواتير)
+- **المرحلة الحالية:** المرحلة 34 (`v0.2.0-beta.32` — Issue `#26`) مكتملة ومنشورة — نظام إشعارات وصوت تنبيه للنادل عند جاهزية/تسليم الطلب من الباريستا (`barista_order_ready`) مع خيارات تحكم كاملة للمالك ومدير الفرع، إشعارات Toast عند تصدير التقارير بصيغة Excel/CSV، فرض أولوية إعدادات المالك (تطبيق على فرع محدد أو تعميم فوري على كل الفروع مع مسح التجاوزات القديمة)، إصلاح قص أزرار النوافذ المنبثقة (`flex-wrap` وتوسيع نوافذ المعاينة والتفاصيل)، استبدال جميع قوائم الاختيار بـ Checkbox بمكوّن `<MultiSelect>` قابل للبحث والتجميع، خيار التحكم في عرض الإضافات بفاتورة العميل (`all` / `paid_only` / `none`) مع إبقاء جميع الإضافات ظاهرة في بون المطبخ، إعادة تصميم وتنظيم صفحة إضافة/تعديل طلب النادل (`WaiterOrderEditorView`)، ضبط تتبع المخزون الافتراضي للصنف الجديد على «بدون تتبع»، واعتماد خط `Calibri` ورابط الـ QR Code الافتراضي `https://injezly.com/`
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.32` ميدانياً (إشعارات وصوت النادل عند إنهاء الطلب من الباريستا، إشعارات تصدير Excel، تطبيق إعدادات المالك على فرع محدد أو تعميمها على الكل، نوافذ عرض الفاتورة والطلب، مكوّن الاختيار المتعدد القابل للبحث، أوضاع إظهار الإضافات على الفاتورة، الصفحة الجديدة لطلب النادل، افتراضي «بدون تتبع» للصنف الجديد، وخط `Calibri` + رابط QR `https://injezly.com/`)
 
 ---
 
 ## سجل المراحل
+
+### إشعارات النادل، أولوية إعدادات المالك، إصلاح النوافذ والاختيار المتعدد، خيارات إضافات الفاتورة، وإعادة تصميم طلب النادل (`v0.2.0-beta.32` · Issue `#26`) ✅
+- **ما تم تنفيذه:**
+  - **إشعارات النادل وصوت التنبيه وخيارات التحكم (`ops.rs`, `owner_repo.rs`, `api.ts`, `BaristaSoundSettingsSection.tsx`, `OperationalSettingsSections.tsx`, `WaiterReadyNotifier.tsx`, `RoleWorkspacePage.tsx`):**
+    - بث حدث لحظي `barista_order_ready` عند تسليم/إنهاء تحضير طلب الصالة أو أي طلب بحالة `ready` من شاشة الباريستا (`post_dismiss_barista_takeaway` و`post_bump_barista_takeaway_by_number`).
+    - إضافة حقول التحكم الـ 5 (`waiter_notifications_enabled`, `waiter_sound_enabled`, `waiter_sound_preset`, `waiter_custom_sound`, `waiter_custom_sound_name`) في `SystemSettingsPayload` و`BranchSettingsPayload` و`WorkflowSettingsPayload` مع إعادة استخدام دالة التحقق المشتركة `validate_notification_sound`.
+    - إنشاء مكوّن `WaiterReadyNotifier.tsx` وتضمينه في مساحة عمل النادل لإظهار Toast وشريط إشعارات قابل للإغلاق وتشغيل صوت التنبيه (مع زر كتم محلي للجلسة وانتقال سريع لصفحة الطلبات).
+  - **أولوية إعدادات المالك (`owner_repo.rs`, `OwnerWorkspaceView.tsx`):**
+    - مسح التجاوزات القديمة في `branch_settings` لنفس المفاتيح عند حفظ المالك للإعدادات العامة (`update_owner_settings`) أو إعدادات الطباعة/سير العمل العامة (`update_print_settings_for_branch` عند `branch_id.is_none()`) لتعميم قرارات المالك فوراً على جميع الفروع.
+    - دعم تعديل المالك لإعدادات فرع محدد (عبر `selectedBranchId` وموجّه `manager/settings`) أو جميع الفروع مع شريط نطاق واضح وزر استعادة الإعدادات العامة للفرع.
+  - **إشعارات تصدير Excel/CSV (`OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`, `CashierPosView.tsx`):**
+    - إضافة إشعارات Toast واضحة عند نجاح أو فشل تصدير Excel (وCSV) في لوحتَي المالك ومدير الفرع وجدول فواتير الكاشير.
+  - **إصلاح النوافذ المنبثقة ومكوّن الاختيار المتعدد القابل للبحث (`base.css`, `MultiSelect.tsx`, `index.ts`, `CashierPosView.tsx`, `WaiterFloorView.tsx`, `PrintersWorkspaceView.tsx`, `CatalogManagerPanel.tsx`, `ModifiersManagerSection.tsx`, `InventoryWorkspacePanel.tsx`, `CashierReservationsPanel.tsx`):**
+    - إصلاح `.ids-dialog-foot` بـ `flex-wrap: wrap` ومنع قص العناوين/المحتوى وتحسين التجاوب على الشاشات الصغيرة، وتوسيع النوافذ متعددة الأزرار (`size="lg"` لمعاينة الفاتورة وتفاصيل الطلب ومعاينة بون المطبخ وإيصالات الطابعة).
+    - إنشاء مكوّن `<MultiSelect>` قابل للبحث والتجميع مع شرائح اختيار وأزرار «تحديد الكل / مسح التحديد»، واستبدال **كافة** قوائم `type="checkbox"` وأزرار الدمج العشوائية في الكتالوج ومجموعات الإضافات وربط المواد الخام بالأصناف وحجوزات الطاولات المدمجة (صفر `checkbox` متبقي في `web/src/`).
+  - **خيار عرض الإضافات بفاتورة العميل وافتراضيات الطباعة (`templates.rs`, `html_templates.rs`, `cafe-printer/src/lib.rs`, `seed.rs`, `printer_repo.rs`, `pos_repo.rs`, `ReceiptDesignerAdvancedControls.tsx`, `PrintersWorkspaceView.tsx`):**
+    - إضافة `modifiers_display_mode` (`all` / `paid_only` / `none`) مع `is_paid_modifier_label` و`filter_receipt_modifiers` وتطبيقهما على فاتورة العميل (HTML وESC/POS) مع إبقاء كافة الإضافات ظاهرة دائماً في بون المطبخ.
+    - اعتماد خط `Calibri` كخط افتراضي عام، ورابط الـ QR Code الافتراضي `https://injezly.com/` في جميع المواضع (البذرة، إعادة التهيئة، الإعدادات، المحرك الحراري والـ HTML، والمعاينة).
+  - **إعادة تصميم صفحة إضافة/تعديل طلب النادل (`WaiterOrderEditorView.tsx`, `ops.css`):**
+    - تصميم جديد بواجهات `.wo-*`: شريط علوي مع زر منتقي طاولات بصري قابل للبحث والتصفية حسب المنطقة، تبديل `قائمة الأصناف / تذكرة الطلب` للشاشات المتوسطة والهواتف، شريط فئات أفقي مدمج مع عدد الأصناف، شارات كمية مباشرة (`×N`) على البطاقات، وتذكرة طلب منظمة مع ملاحظات قابلة للطي لكل صنف.
+  - **افتراضي تتبع المخزون للصنف الجديد = بدون تتبع (`owner.rs`, `manager.rs`, `CatalogManagerPanel.tsx`):**
+    - تغيير القيمة الافتراضية لـ `track_inventory` إلى `false` في الخادم (`ProductPayload` و`ManagerProductRequest`) ووضع `prodStockMode` الافتراضي على `'none'` في واجهة إضافة صنف جديد.
+  - **الاختبارات (`stage27_waiter_alerts_owner_override_receipt_modifiers_and_defaults_integration.rs` + اختبارات وحدة `cafe-printer`):**
+    - تغطية افتراضي `track_inventory == false` للمالك ومدير الفرع، تعميم إعدادات المالك ومسح تجاوزات الفروع، تخصيص فرع محدد، حدث `barista_order_ready` اللحظي، خط `Calibri` ورابط `https://injezly.com/`، وأوضاع عرض الإضافات (`all` / `paid_only` / `none`) مع بقاء بون المطبخ كاملاً.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `51913182079` (على Commit `ab81158`): نجحت جميع الوظائف الثلاث بالكامل (`Frontend (React + TypeScript)` في `17s`، `Tauri v2 Desktop Check (Windows)` في `1m34s`، `Rust Workspace + PostgreSQL Tests` في `3m28s` شاملة `clippy -- -D warnings` و`stage1`–`stage27` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `51913591072` للوسم `v0.2.0-beta.32`: نجح (`16m56s`) مع تأكيد تضمين المفتاح العام المخصص (`Custom Ed25519 license public key configured (64 hex chars).`) ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.32`:
+    - `Injezly-Cafe-delta-0.2.0-beta.31-to-0.2.0-beta.32.injzpatch` (`3,933,807` بايت)
+    - `Injezly-Cafe-0.2.0-beta.32-app-files.zip` (`18,654,945` بايت)
+    - `Injezly-Cafe-0.2.0-beta.32-Windows-x64-Setup.exe` (`52,349,041` بايت)
+    - `update-manifest.json` (`3,618` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#26` مغلقة بالإصدار `v0.2.0-beta.32`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### نظام الأرقام، توسيع إعدادات مدير الفرع، النسخ التلقائي، تخفيف قيود الدخول، دمج التحديثات، تصدير Excel/PDF، وإعادة طباعة بون المطبخ (`v0.2.0-beta.31` · Issue `#25`) ✅
 - **ما تم تنفيذه:**
