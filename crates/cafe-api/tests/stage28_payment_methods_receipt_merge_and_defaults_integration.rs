@@ -372,7 +372,30 @@ async fn stage28_payment_methods_receipt_merge_and_defaults() {
     assert_eq!(paid["final_amount"], "37.20");
     let invoice_id = paid["id"].as_i64().unwrap();
 
-    // Fetch receipt HTML — with default `paid_only` modifiers, both Tea lines merge into 1 row with qty=2
+    // Switch receipt modifiers mode to `paid_only` so free modifiers are hidden and identical Tea rows merge
+    let mut prn_cfg = body_json(
+        api_call(
+            &state,
+            "GET",
+            &format!("/api/v1/printers/settings?branch_id={branch_id}"),
+            &cashier_token,
+            None,
+        )
+        .await,
+    )
+    .await;
+    prn_cfg["template"]["receipt_columns"]["modifiers_display_mode"] = json!("paid_only");
+    let save_prn_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/printers/settings?branch_id={branch_id}"),
+        &cashier_token,
+        Some(prn_cfg),
+    )
+    .await;
+    assert_eq!(save_prn_resp.status(), StatusCode::OK);
+
+    // Fetch receipt HTML — with `paid_only` modifiers, both Tea lines merge into 1 row with qty=2
     let html_resp = api_call(
         &state,
         "GET",
@@ -382,7 +405,8 @@ async fn stage28_payment_methods_receipt_merge_and_defaults() {
     )
     .await;
     assert_eq!(html_resp.status(), StatusCode::OK);
-    let html = String::from_utf8(body_bytes(html_resp).await).unwrap();
+    let html_json = body_json(html_resp).await;
+    let html = html_json["html"].as_str().unwrap();
     assert!(html.contains("إنستاباي"));
     assert_eq!(html.matches("<td>شاي ستيج28</td>").count(), 1);
     assert!(html.contains("<td class=\"text-center\">2</td>"));
@@ -418,7 +442,8 @@ async fn stage28_payment_methods_receipt_merge_and_defaults() {
     )
     .await;
     assert_eq!(note_html_resp.status(), StatusCode::OK);
-    let note_html = String::from_utf8(body_bytes(note_html_resp).await).unwrap();
+    let note_html_json = body_json(note_html_resp).await;
+    let note_html = note_html_json["html"].as_str().unwrap();
     assert!(note_html.contains("↲ نعناع طازج"));
     assert!(!note_html.contains("↳"));
 
@@ -429,7 +454,7 @@ async fn stage28_payment_methods_receipt_merge_and_defaults() {
         .await
         .unwrap();
     sqlx::query(
-        "DELETE FROM system_settings WHERE setting_key IN ('payment_methods_json', 'tax_rate', 'service_fee_rate')",
+        "DELETE FROM system_settings WHERE setting_key IN ('payment_methods_json', 'tax_rate', 'service_fee_rate', 'print_template_config')",
     )
     .execute(&pool)
     .await
