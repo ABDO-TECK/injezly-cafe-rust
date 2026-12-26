@@ -1,15 +1,45 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.30` (`Pre-release` منشور على GitHub عبر `Release Build` Run `50656257592` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.31` (`Pre-release` منشور على GitHub عبر `Release Build` Run `51905553550` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 32 (`v0.2.0-beta.30` — Issue `#24`) مكتملة ومنشورة — فرض وضع الإنتاج التلقائي وتوليد `CAFE_SECRET_KEY` عشوائي (64 حرفاً) في نسخ الإصدار من `InjezlyCafe.exe` وترقية ملفات `.env` القديمة، ترحيل أي سجل تفعيل تطويري قديم (`plan_code = 'legacy'` و`machine_code IS NULL`) تلقائياً إلى **التجربة المجانية 14 يوماً** مع تفعيل المراسي الثلاث والـ Watchdog، تضمين المفتاح العام الحقيقي **`INJEZLY_LICENSE_PUBLIC_KEY_HEX`** داخل البناء، وتوفير أداة المشغّل المستقلة `injezly-keygen.exe` عبر [build-keygen.yml](../.github/workflows/build-keygen.yml) (غير مشحونة للعملاء)
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.30` ميدانياً بالكامل (ترقية جهاز قديم ← تجربة 14 يوماً، حذف وإعادة تثبيت ← بقاء نفس الأيام المتبقية عبر مرساة `DPAPI`، إصدار مفتاح حقيقي من `injezly-keygen.exe` وتفعيله بصيغة `INJ2-...` وملف `.injzlic`، وتجربة كود فك قفل الوقت `CLK2-...`)
+- **المرحلة الحالية:** المرحلة 33 (`v0.2.0-beta.31` — Issue `#25`) مكتملة ومنشورة — دعم نظام الأرقام (`western` / `arabic_indic`) على مستوى النظام والفرع مع تطبيق شامل على الواجهة وقوالب الطباعة، إعادة تنظيم وتوسيع إعدادات مدير الفرع في 5 تبويبات فرعية (شاملة العنوان والهاتف والطابعات ومصمم الفاتورة والنسخ التلقائي والتشخيص)، جدولة النسخ الاحتياطي المشفّر التلقائي مع سياسة الاحتفاظ والتشغيل الفوري للمالك ومدير الفرع، تخفيف قيود بيانات الدخول (كلمة المرور ≥ 4 أحرف/أرقام واسم المستخدم ≥ حرف واحد)، دمج قسم التحديثات داخل إعدادات المالك كتبويب فرعي مستقل، إضافة تصدير **Excel (`.xlsx`)** و**PDF** بجانب **CSV** في كافة التقارير، وإضافة إعادة طباعة بون المطبخ لطلبات التيك أواي المكتملة من صفحة الطلبات والفواتير
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.31` ميدانياً (تبديل نظام الأرقام بين الإنجليزي والهندي، إعدادات مدير الفرع الـ 5، جدولة النسخ التلقائي، تسجيل حساب بكلمة سر 4 أرقام واسم مستخدم بحرف واحد، تبويب التحديثات داخل إعدادات المالك، تصدير Excel/PDF في التقارير، وإعادة طباعة بون المطبخ من سجل الفواتير)
 
 ---
 
 ## سجل المراحل
+
+### نظام الأرقام، توسيع إعدادات مدير الفرع، النسخ التلقائي، تخفيف قيود الدخول، دمج التحديثات، تصدير Excel/PDF، وإعادة طباعة بون المطبخ (`v0.2.0-beta.31` · Issue `#25`) ✅
+- **ما تم تنفيذه:**
+  - **نظام الأرقام (`western` / `arabic_indic`) للمالك ومدير الفرع (`owner_repo.rs`, `pos_repo.rs`, `cafe-printer/src/html_templates.rs`, `printing.rs`, `web/src/lib/numerals.ts`, `i18n.tsx`, `RoleWorkspacePage.tsx`, `OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`):**
+    - إضافة إعداد `numeral_system` على مستوى النظام والفرع ومسار `GET /api/v1/system/display-preferences` وحقن `numeral_system` داخل `PosConfig`.
+    - إضافة `localize_html_body_numerals` في `cafe-printer` وتطبيقها على فواتير العملاء وبون المطبخ وتقرير الوردية، و`useGlobalNumeralObserver` في الواجهة مع استثناء الحقول النصية والروابط وأكواد الأجهزة والتراخيص (`MC-` / `INJ2-` / `CLK2-` / `data-latin-digits="true"`).
+  - **إعادة تنظيم وتوسيع إعدادات مدير الفرع (`owner_repo.rs`, `BranchManagerView.tsx`):**
+    - تقسيم إعدادات مدير الفرع إلى 5 تبويبات فرعية واضحة (`general`, `operations`, `printers`, `backups`, `diagnostics`) وإضافة تحديث عنوان وهاتف الفرع مباشرةً (`branch_address`, `branch_phone`) وإصلاح استعلام `UPDATE branches` في `update_branch_settings` بإزالة `updated_at` غير الموجود في المخطط.
+  - **جدولة النسخ الاحتياطي المشفّر التلقائي (`owner_repo.rs`, `owner.rs`, `lib.rs`, `cafe-desktop/src/main.rs`, `cafe-server/src/main.rs`, `AutoBackupScheduleCard.tsx`):**
+    - إضافة المسارات المشتركة `/api/v1/backups/{schedule,list,run-now}` للمالك ومدير الفرع (مع إبقاء الاستعادة والتنزيل والحذف للمالك فقط)، وتشغيل المجدول `spawn_auto_backup_scheduler` (كل 60 ثانية) مع التقليم التلقائي (`retention_count`) لنسخ `injezly-auto-backup-*`.
+  - **تخفيف قيود بيانات الدخول (`auth.rs`, `manager.rs`, `owner.rs`, `manager_repo.rs`, `owner_repo.rs`, `OwnerWorkspaceView.tsx`, `BranchManagerView.tsx`, `ProfileWorkspaceView.tsx`):**
+    - خفض الحد الأدنى لكلمة المرور من `8` إلى `4` خانات، ولاسم المستخدم من `3` إلى حرف واحد (`1`).
+  - **دمج التحديثات داخل إعدادات المالك (`RoleWorkspacePage.tsx`, `OwnerWorkspaceView.tsx`):**
+    - إزالة عنصر «التحديثات» المستقل من القائمة الجانبية للمالك ودمجه كتبويب فرعي (`updates`) داخل صفحة الإعدادات.
+  - **تصدير Excel (`.xlsx`) وPDF بجانب CSV (`crates/cafe-api/src/excel.rs`, `owner.rs`, `manager.rs`, `lib.rs`, `web/src/lib/reportExport.ts`, `FinancialReportView.tsx`, `CashierPosView.tsx`):**
+    - إضافة تصدير OOXML `.xlsx` متعدد الأوراق ومصمم RTL عبر `GET /api/v1/owner/reports/export.xlsx` و`GET /api/v1/manager/reports/export.xlsx`.
+    - إضافة تصدير `Excel` و`PDF` (A4 RTL) في التقارير المالية للمالك ومدير الفرع وجدول الطلبات والفواتير عند الكاشير.
+  - **إعادة طباعة بون المطبخ لطلبات التيك أواي المكتملة (`CashierPosView.tsx`):**
+    - إضافة زر إعادة طباعة بون المطبخ في جدول الطلبات والفواتير وداخل نافذة معاينة وطباعة الفاتورة طالما توفر `order_id`.
+  - **الاختبارات (`stage26_numerals_manager_settings_auto_backup_excel_and_creds_integration.rs`):**
+    - تغطية قيود الدخول المخففة، نظام الأرقام وعرض الفاتورة بالأرقام الهندية، تحديث عنوان وهاتف الفرع، إعادة طباعة بون المطبخ، جدولة النسخ التلقائي والتقليم وصلاحياته، وتصدير `.xlsx` للمالك ومدير الفرع.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `51903636604` (على Commit `17d3952`): نجحت جميع الوظائف الثلاث بالكامل (`Frontend (React + TypeScript)`، `Tauri v2 Desktop Check (Windows)`، `Rust Workspace + PostgreSQL Tests` شاملة `clippy -- -D warnings` و`stage1`–`stage26` و`cargo fmt --all -- --check`).
+  - `Release Build (Alpha / Beta / Stable)` Run `51905553550` للوسم `v0.2.0-beta.31`: نجح (`11m44s`) مع تأكيد تضمين المفتاح العام المخصص (`Custom Ed25519 license public key configured (64 hex chars).`) ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.31`:
+    - `Injezly-Cafe-delta-0.2.0-beta.30-to-0.2.0-beta.31.injzpatch` (`7,782,334` بايت)
+    - `Injezly-Cafe-0.2.0-beta.31-app-files.zip` (`18,588,516` بايت)
+    - `Injezly-Cafe-0.2.0-beta.31-Windows-x64-Setup.exe` (`52,319,843` بايت)
+    - `update-manifest.json` (`3,741` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#25` مغلقة بالإصدار `v0.2.0-beta.31`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### فرض وضع الإنتاج والترخيص في سطح المكتب، ترحيل سجلات `legacy` للتجربة 14 يوماً، وتضمين المفتاح العام الحقيقي (`v0.2.0-beta.30` · Issue `#24`) ✅
 - **ما تم تنفيذه:**
