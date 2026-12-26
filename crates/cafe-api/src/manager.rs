@@ -812,7 +812,7 @@ pub struct ManagerProductRequest {
     pub requires_barista: bool,
     #[serde(default = "default_piece_unit_mgr")]
     pub stock_unit: String,
-    #[serde(default = "default_true_mgr")]
+    #[serde(default = "default_false_mgr")]
     pub track_inventory: bool,
     #[serde(default = "default_false_mgr")]
     pub sell_by_weight: bool,

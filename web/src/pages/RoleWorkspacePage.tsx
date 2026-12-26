@@ -20,6 +20,7 @@ import { OwnerWorkspaceView } from './OwnerWorkspaceView';
 import { PrintersWorkspaceView } from './PrintersWorkspaceView';
 import { ProfileWorkspaceView } from './ProfileWorkspaceView';
 import { WaiterFloorView } from './WaiterFloorView';
+import { WaiterReadyNotifier } from '../components/WaiterReadyNotifier';
 
 function buildNavForRole(role: UserRole, t: (ar: string, en: string) => string): NavItem[] {
   switch (role) {
@@ -360,7 +361,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.31'}
+              {health?.version ?? 'v0.2.0-beta.32'}
             </Badge>
           </div>
         </div>
@@ -406,18 +407,24 @@ export function RoleWorkspacePage() {
       ) : isKitchenView ? (
         <KitchenDisplayView branchId={posBranchId} userRole={user.role} />
       ) : isWaiterFloorView ? (
-        <WaiterFloorView
-          tab={
-            activeNav === 'requests'
-              ? 'requests'
-              : activeNav === 'orders'
-                ? 'orders'
-                : 'floor'
-          }
-          branchId={posBranchId}
-          userRole={user.role}
-          readOnly={user.role !== 'waiter'}
-        />
+        <>
+          <WaiterReadyNotifier
+            branchId={posBranchId}
+            onOpenOrders={() => setActiveNav('orders')}
+          />
+          <WaiterFloorView
+            tab={
+              activeNav === 'requests'
+                ? 'requests'
+                : activeNav === 'orders'
+                  ? 'orders'
+                  : 'floor'
+            }
+            branchId={posBranchId}
+            userRole={user.role}
+            readOnly={user.role !== 'waiter'}
+          />
+        </>
       ) : isCashierReservationsView ? (
         <CashierReservationsPanel branchId={posBranchId} readOnly={user.role !== 'cashier'} />
       ) : isCashierPosView ? (

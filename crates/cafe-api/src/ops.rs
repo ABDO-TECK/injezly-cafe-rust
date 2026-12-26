@@ -141,6 +141,17 @@ pub async fn post_dismiss_barista_takeaway(
             Some(new_status),
         )
         .await;
+    if updated.order.order_type == "dine_in" || new_status == "ready" {
+        state
+            .realtime
+            .publish(
+                branch_id,
+                "barista_order_ready",
+                updated.order.id,
+                Some("ready"),
+            )
+            .await;
+    }
 
     Ok(Json(updated))
 }
@@ -167,6 +178,17 @@ pub async fn post_bump_barista_takeaway_by_number(
             Some(new_status),
         )
         .await;
+    if updated.order.order_type == "dine_in" || new_status == "ready" {
+        state
+            .realtime
+            .publish(
+                branch_id,
+                "barista_order_ready",
+                updated.order.id,
+                Some("ready"),
+            )
+            .await;
+    }
 
     Ok(Json(updated))
 }

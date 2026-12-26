@@ -7,6 +7,7 @@ import {
   Dialog,
   Icon,
   Input,
+  MultiSelect,
   StatCard,
   Surface,
   useToast,
@@ -540,29 +541,27 @@ export function CashierReservationsPanel({ branchId, readOnly }: CashierReservat
         }
       >
         <form id="cashier-merge-res-form" onSubmit={(e) => void handleCreateMergedReservation(e)} style={{ display: 'grid', gap: 12 }}>
-          <div style={{ display: 'grid', gap: 6 }}>
-            <span className="ids-label">{t('اختر الطاولات المراد دمجها', 'Select Tables to Merge')}</span>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {tables.map((tb) => {
-                const selected = mergeTableIds.includes(tb.id);
-                return (
-                  <Button
-                    key={tb.id}
-                    type="button"
-                    size="compact"
-                    variant={selected ? 'primary' : 'secondary'}
-                    onClick={() =>
-                      setMergeTableIds((prev) =>
-                        prev.includes(tb.id) ? prev.filter((id) => id !== tb.id) : [...prev, tb.id],
-                      )
-                    }
-                  >
-                    #{tb.number} ({tb.capacity})
-                  </Button>
-                );
-              })}
-            </div>
-          </div>
+          <MultiSelect
+            label={t('الطاولات المراد دمجها', 'Tables to Merge')}
+            placeholder={t('ابحث واختر الطاولات المراد دمجها...', 'Search & select tables to merge...')}
+            options={tables.map((tb) => ({
+              value: tb.id,
+              label: t(`طاولة ${tb.number}`, `Table ${tb.number}`),
+              subtitle: `${tb.capacity} ${t('مقاعد', 'seats')}${tb.location ? ` · ${tb.location}` : ''}`,
+              group: tb.location || t('الصالة الرئيسية', 'Main Hall'),
+              badge:
+                tb.status === 'available'
+                  ? t('متاحة', 'Available')
+                  : tb.status === 'occupied'
+                    ? t('مشغولة', 'Occupied')
+                    : t('محجوزة', 'Reserved'),
+              badgeTone: tableTone(tb.status),
+            }))}
+            selected={mergeTableIds}
+            onChange={setMergeTableIds}
+            defaultOpen
+            maxListHeight={200}
+          />
           <div className="mgr-form-2">
             <Input
               label={t('اسم العميل', 'Guest Name')}

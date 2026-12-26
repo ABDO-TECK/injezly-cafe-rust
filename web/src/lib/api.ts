@@ -848,6 +848,11 @@ export interface BranchSettingsPayload {
   barista_sound_preset: string;
   barista_custom_sound: string;
   barista_custom_sound_name: string;
+  waiter_notifications_enabled?: boolean;
+  waiter_sound_enabled?: boolean;
+  waiter_sound_preset?: string;
+  waiter_custom_sound?: string;
+  waiter_custom_sound_name?: string;
   numeral_system: 'western' | 'arabic_indic';
   has_overrides: boolean;
 }
@@ -1236,6 +1241,11 @@ export interface WorkflowSettingsPayload {
   barista_grid_columns?: number;
   barista_card_density?: 'compact' | 'balanced' | 'comfortable';
   barista_max_rows?: number;
+  waiter_notifications_enabled?: boolean;
+  waiter_sound_enabled?: boolean;
+  waiter_sound_preset?: string;
+  waiter_custom_sound?: string;
+  waiter_custom_sound_name?: string;
 }
 
 export interface ReceiptFieldSlot {
@@ -1268,6 +1278,7 @@ export interface ReceiptColumnsConfig {
   show_unit_price: boolean;
   show_line_total: boolean;
   show_item_notes: boolean;
+  modifiers_display_mode?: 'all' | 'paid_only' | 'none';
   show_payment_method: boolean;
   show_amount_paid: boolean;
   show_change_amount: boolean;
@@ -1407,6 +1418,11 @@ export interface SystemSettingsPayload {
   show_unavailable_products_in_pos: boolean;
   allow_waiter_table_requests: boolean;
   allow_waiter_reservations: boolean;
+  waiter_notifications_enabled?: boolean;
+  waiter_sound_enabled?: boolean;
+  waiter_sound_preset?: string;
+  waiter_custom_sound?: string;
+  waiter_custom_sound_name?: string;
   numeral_system: 'western' | 'arabic_indic';
 }
 

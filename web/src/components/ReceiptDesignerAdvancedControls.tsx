@@ -18,7 +18,7 @@ export const DEFAULT_TEXT_STYLE: ReceiptTextStyle = {
 };
 
 export const DEFAULT_TYPOGRAPHY_CONFIG: ReceiptTypographyConfig = {
-  global_font: 'default',
+  global_font: 'calibri',
   header_title: { ...DEFAULT_TEXT_STYLE },
   invoice_title: { ...DEFAULT_TEXT_STYLE },
   header_sub: { ...DEFAULT_TEXT_STYLE },
@@ -72,7 +72,15 @@ export function normalizePrintTemplate(
     ...raw,
     header_blocks: raw.header_blocks ?? fallback.header_blocks,
     detail_blocks: raw.detail_blocks ?? fallback.detail_blocks,
-    receipt_columns: { ...fallback.receipt_columns, ...(raw.receipt_columns ?? {}) },
+    receipt_columns: {
+      ...fallback.receipt_columns,
+      ...(raw.receipt_columns ?? {}),
+      modifiers_display_mode:
+        raw.receipt_columns?.modifiers_display_mode === 'paid_only' ||
+        raw.receipt_columns?.modifiers_display_mode === 'none'
+          ? raw.receipt_columns.modifiers_display_mode
+          : 'all',
+    },
     kitchen_columns: { ...fallback.kitchen_columns, ...(raw.kitchen_columns ?? {}) },
     custom_fonts: Array.isArray(raw.custom_fonts) ? raw.custom_fonts : [],
     typography: {
@@ -110,7 +118,7 @@ export function normalizePrintTemplate(
 }
 
 const BUILTIN_FONT_OPTIONS: Array<{ value: string; labelAr: string; labelEn: string }> = [
-  { value: 'default', labelAr: 'الافتراضي (Arial / Tahoma)', labelEn: 'Default (Arial / Tahoma)' },
+  { value: 'calibri', labelAr: 'Calibri — الافتراضي (خفيف ومضغوط)', labelEn: 'Calibri — Default (Compact & Clean)' },
   { value: 'tahoma', labelAr: 'Tahoma — واضح جداً للحراري', labelEn: 'Tahoma — Crisp Thermal' },
   { value: 'segoe_ui', labelAr: 'Segoe UI — عصري ونظيف', labelEn: 'Segoe UI — Modern Clean' },
   { value: 'arial', labelAr: 'Arial — قياسي متوازن', labelEn: 'Arial — Classic Balanced' },
@@ -118,8 +126,8 @@ const BUILTIN_FONT_OPTIONS: Array<{ value: string; labelAr: string; labelEn: str
   { value: 'sakkal_majalla', labelAr: 'Sakkal Majalla — عربي أنيق', labelEn: 'Sakkal Majalla' },
   { value: 'traditional_arabic', labelAr: 'Traditional Arabic — تقليدي', labelEn: 'Traditional Arabic' },
   { value: 'andalus', labelAr: 'Andalus — أندلسي مميز', labelEn: 'Andalus' },
-  { value: 'calibri', labelAr: 'Calibri — خفيف ومضغوط', labelEn: 'Calibri — Compact' },
   { value: 'courier_new', labelAr: 'Courier New — ثابت العرض', labelEn: 'Courier New — Monospace' },
+  { value: 'default', labelAr: 'نظام افتراضي احتياطي', labelEn: 'System Fallback' },
 ];
 
 type TypographySectionKey =
@@ -216,7 +224,7 @@ export function ReceiptTypographyControls({
         ...prev,
         custom_fonts: nextFonts,
         typography: {
-          global_font: ty.global_font === removedKey ? 'default' : ty.global_font,
+          global_font: ty.global_font === removedKey ? 'calibri' : ty.global_font,
           header_title: cleanStyle(ty.header_title),
           invoice_title: cleanStyle(ty.invoice_title),
           header_sub: cleanStyle(ty.header_sub),

@@ -5,6 +5,7 @@ import {
   Button,
   Dialog,
   Input,
+  MultiSelect,
   Select,
   Surface,
   Switch,
@@ -110,7 +111,7 @@ export function CatalogManagerPanel({
   const [prodUseVariants, setProdUseVariants] = useState(false);
   const [prodAvailable, setProdAvailable] = useState(true);
   const [prodReqBarista, setProdReqBarista] = useState(true);
-  const [prodStockMode, setProdStockMode] = useState<'none' | 'direct' | 'recipe'>('direct');
+  const [prodStockMode, setProdStockMode] = useState<'none' | 'direct' | 'recipe'>('none');
   const [customSingleDeduction, setCustomSingleDeduction] = useState(false);
   const [activeRecipeVariantIdx, setActiveRecipeVariantIdx] = useState(0);
   const [prodStockUnit, setProdStockUnit] = useState('piece');
@@ -447,7 +448,7 @@ export function CatalogManagerPanel({
     setProdUseVariants(false);
     setProdAvailable(true);
     setProdReqBarista(true);
-    setProdStockMode('direct');
+    setProdStockMode('none');
     setCustomSingleDeduction(false);
     setActiveRecipeVariantIdx(0);
     setProdStockUnit('piece');
@@ -1072,50 +1073,33 @@ export function CatalogManagerPanel({
                 onChange={(e) => setCatDesc(e.target.value)}
               />
               {mode === 'owner' && branches.length > 0 && (
-                <div>
-                  <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                    {t('الفروع المتاح بها الفئة (اتركه فارغاً لكل الفروع)', 'Branches (empty = all branches)')}
-                  </div>
-                  <div className="own-branch-checks">
-                    {branches.map((br) => (
-                      <label key={br.id} className="own-check-pill">
-                        <input
-                          type="checkbox"
-                          checked={catBranches.includes(br.id)}
-                          onChange={(e) =>
-                            setCatBranches((prev) =>
-                              e.target.checked ? [...prev, br.id] : prev.filter((id) => id !== br.id),
-                            )
-                          }
-                        />
-                        <span>{br.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
+                <MultiSelect
+                  label={t('الفروع المتاح بها الفئة', 'Branches')}
+                  hint={t('اتركه فارغاً لتكون الفئة متاحة في جميع الفروع', 'Leave empty for all branches')}
+                  placeholder={t('كل الفروع (اضغط لتحديد فروع معينة)', 'All branches (click to filter)')}
+                  options={branches.map((br) => ({
+                    value: br.id,
+                    label: br.name,
+                  }))}
+                  selected={catBranches}
+                  onChange={setCatBranches}
+                />
               )}
               {modifierGroups.length > 0 && (
-                <div>
-                  <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                    {t('مجموعات الإضافات المطبقة على كل أصناف الفئة', 'Add-on Groups for Category')}
-                  </div>
-                  <div className="own-branch-checks">
-                    {modifierGroups.map((mg) => (
-                      <label key={mg.id} className="own-check-pill">
-                        <input
-                          type="checkbox"
-                          checked={catModGroups.includes(mg.id)}
-                          onChange={(e) =>
-                            setCatModGroups((prev) =>
-                              e.target.checked ? [...prev, mg.id] : prev.filter((id) => id !== mg.id),
-                            )
-                          }
-                        />
-                        <span>{mg.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
+                <MultiSelect
+                  label={t('مجموعات الإضافات المطبقة على كل أصناف الفئة', 'Add-on Groups for Category')}
+                  placeholder={t('اختر مجموعات الإضافات...', 'Select add-on groups...')}
+                  options={modifierGroups.map((mg) => ({
+                    value: mg.id,
+                    label: mg.name,
+                    subtitle: t(
+                      `${mg.options.length} خيار`,
+                      `${mg.options.length} options`,
+                    ),
+                  }))}
+                  selected={catModGroups}
+                  onChange={setCatModGroups}
+                />
               )}
             </div>
           )}
@@ -1360,61 +1344,40 @@ export function CatalogManagerPanel({
                 </div>
 
                 {modifierGroups.length > 0 && (
-                  <div>
-                    <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                      {t('مجموعات الإضافات المرتبطة (اختياري)', 'Attached Add-ons (Optional)')}
-                    </div>
-                    <div className="own-branch-checks">
-                      {modifierGroups.map((mg) => {
-                        const inherited = prodCategoryId
-                          ? mg.category_ids.includes(Number(prodCategoryId))
-                          : false;
-                        const checked = inherited || prodModGroups.includes(mg.id);
-                        return (
-                          <label key={mg.id} className="own-check-pill">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={inherited}
-                              onChange={(e) =>
-                                setProdModGroups((prev) =>
-                                  e.target.checked ? [...prev, mg.id] : prev.filter((id) => id !== mg.id),
-                                )
-                              }
-                            />
-                            <span>
-                              {mg.name}
-                              {inherited ? ` (${t('من الفئة', 'Category')})` : ''}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <MultiSelect
+                    label={t('مجموعات الإضافات المرتبطة (اختياري)', 'Attached Add-ons (Optional)')}
+                    placeholder={t('اضغط للبحث واختيار مجموعات الإضافات...', 'Click to search & select add-on groups...')}
+                    options={modifierGroups.map((mg) => {
+                      const inherited = prodCategoryId
+                        ? mg.category_ids.includes(Number(prodCategoryId))
+                        : false;
+                      return {
+                        value: mg.id,
+                        label: mg.name,
+                        subtitle: t(`${mg.options.length} خيار`, `${mg.options.length} options`),
+                        locked: inherited,
+                        lockedSelected: inherited,
+                        badge: inherited ? t('من الفئة', 'Category') : undefined,
+                        badgeTone: 'info' as const,
+                      };
+                    })}
+                    selected={prodModGroups}
+                    onChange={setProdModGroups}
+                  />
                 )}
 
                 {mode === 'owner' && branches.length > 0 && (
-                  <div>
-                    <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                      {t('نطاق الفروع (اتركه فارغاً لكل الفروع)', 'Branches (empty = all)')}
-                    </div>
-                    <div className="own-branch-checks">
-                      {branches.map((br) => (
-                        <label key={br.id} className="own-check-pill">
-                          <input
-                            type="checkbox"
-                            checked={prodBranches.includes(br.id)}
-                            onChange={(e) =>
-                              setProdBranches((prev) =>
-                                e.target.checked ? [...prev, br.id] : prev.filter((id) => id !== br.id),
-                              )
-                            }
-                          />
-                          <span>{br.name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
+                  <MultiSelect
+                    label={t('نطاق الفروع', 'Branches')}
+                    hint={t('اتركه فارغاً ليكون الصنف متاحاً في جميع الفروع', 'Leave empty for all branches')}
+                    placeholder={t('كل الفروع (اضغط لتحديد فروع معينة)', 'All branches (click to filter)')}
+                    options={branches.map((br) => ({
+                      value: br.id,
+                      label: br.name,
+                    }))}
+                    selected={prodBranches}
+                    onChange={setProdBranches}
+                  />
                 )}
               </div>
 
@@ -1425,6 +1388,13 @@ export function CatalogManagerPanel({
                     {t('طريقة حساب المخزون عند البيع', 'Inventory & Deduction Mode')}
                   </strong>
                   <div className="ids-tabs">
+                    <Button
+                      size="compact"
+                      variant={prodStockMode === 'none' ? 'primary' : 'secondary'}
+                      onClick={() => setProdStockMode('none')}
+                    >
+                      {t('بدون تتبع', 'No Tracking')}
+                    </Button>
                     <Button
                       size="compact"
                       variant={prodStockMode === 'direct' ? 'primary' : 'secondary'}
@@ -1438,13 +1408,6 @@ export function CatalogManagerPanel({
                       onClick={() => setProdStockMode('recipe')}
                     >
                       {t('مكونات خام (وصفة)', 'Ingredients (Recipe)')}
-                    </Button>
-                    <Button
-                      size="compact"
-                      variant={prodStockMode === 'none' ? 'primary' : 'secondary'}
-                      onClick={() => setProdStockMode('none')}
-                    >
-                      {t('بدون تتبع', 'No Tracking')}
                     </Button>
                   </div>
 

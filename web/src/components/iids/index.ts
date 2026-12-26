@@ -6,6 +6,7 @@ export { DataTable, type DataTableProps, type TableColumn } from './DataTable';
 export { Dialog, type DialogProps } from './Dialog';
 export { BrandMark, Icon, type IconName, type IconProps } from './Icon';
 export { Input, type InputProps } from './Input';
+export { MultiSelect, type MultiSelectOption, type MultiSelectProps } from './MultiSelect';
 export { Select, type SelectOption, type SelectProps } from './Select';
 export { StatCard, type StatCardProps, type StatTone } from './StatCard';
 export { Surface, type SurfaceProps } from './Surface';

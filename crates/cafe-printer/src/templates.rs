@@ -10,6 +10,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub const DEFAULT_QR_CODE_URL: &str = "https://injezly.com/";
+
 fn default_true_bool() -> bool {
     true
 }
@@ -58,6 +60,42 @@ pub struct ReceiptDetailSlot {
     pub zone: String,
 }
 
+fn default_modifiers_display_mode() -> String {
+    "all".to_string()
+}
+
+pub fn is_paid_modifier_label(label: &str) -> bool {
+    let mut rest = label;
+    while let Some(idx) = rest.find("(+") {
+        let after = &rest[idx + 2..];
+        if let Some(end) = after.find(')') {
+            let num_part = after[..end].trim().replace(',', ".");
+            if let Ok(val) = num_part.parse::<f64>() {
+                if val > 0.0 {
+                    return true;
+                }
+            }
+            rest = &after[end + 1..];
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+pub fn filter_receipt_modifiers<'a>(modifiers: &'a [String], mode: &str) -> Vec<&'a str> {
+    let norm = mode.trim();
+    if norm == "none" {
+        return Vec::new();
+    }
+    modifiers
+        .iter()
+        .map(|m| m.trim())
+        .filter(|m| !m.is_empty())
+        .filter(|m| norm != "paid_only" || is_paid_modifier_label(m))
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReceiptColumnsConfig {
     #[serde(default = "default_true_bool")]
@@ -72,6 +110,8 @@ pub struct ReceiptColumnsConfig {
     pub show_line_total: bool,
     #[serde(default = "default_true_bool")]
     pub show_item_notes: bool,
+    #[serde(default = "default_modifiers_display_mode")]
+    pub modifiers_display_mode: String,
     #[serde(default = "default_true_bool")]
     pub show_payment_method: bool,
     #[serde(default = "default_true_bool")]
@@ -95,6 +135,7 @@ impl Default for ReceiptColumnsConfig {
             show_unit_price: true,
             show_line_total: true,
             show_item_notes: true,
+            modifiers_display_mode: default_modifiers_display_mode(),
             show_payment_method: true,
             show_amount_paid: true,
             show_change_amount: true,
@@ -241,7 +282,7 @@ fn default_font_inherit() -> String {
 }
 
 fn default_font_default() -> String {
-    "default".to_string()
+    "calibri".to_string()
 }
 
 fn default_size_pct_100() -> i32 {
@@ -530,7 +571,7 @@ fn sanitize_font_key(raw: &str, allow_inherit: bool, valid_custom: &[String]) ->
     if allow_inherit {
         "inherit".to_string()
     } else {
-        "default".to_string()
+        "calibri".to_string()
     }
 }
 
@@ -701,6 +742,13 @@ impl PrintTemplateSettings {
         }
 
         let mut receipt_columns = self.receipt_columns.clone();
+        receipt_columns.modifiers_display_mode =
+            match receipt_columns.modifiers_display_mode.trim() {
+                "all" | "paid_only" | "none" => {
+                    receipt_columns.modifiers_display_mode.trim().to_string()
+                }
+                _ => "all".to_string(),
+            };
         if !receipt_columns.show_index
             && !receipt_columns.show_product
             && !receipt_columns.show_quantity
@@ -1060,15 +1108,13 @@ pub fn build_receipt_escpos(
     );
     b.separator('-', cols);
 
+    let rc_sanitized = doc.template.sanitized().receipt_columns;
     for item in &doc.items {
         let item_title = format!("{}x {}", fmt_qty_clean(item.quantity), item.product_name);
         let item_total = format!("{} {}", fmt_money(item.line_total), doc.currency_symbol);
         b.left_right(&item_title, &item_total, cols);
-        for m in &item.modifiers {
-            let trimmed = m.trim();
-            if !trimmed.is_empty() {
-                b.line(&format!("   + {trimmed}"));
-            }
+        for m in filter_receipt_modifiers(&item.modifiers, &rc_sanitized.modifiers_display_mode) {
+            b.line(&format!("   + {m}"));
         }
         if let Some(note) = item
             .notes
@@ -1138,10 +1184,13 @@ pub fn build_receipt_escpos(
         );
     }
 
-    if !doc.qr_code_url.trim().is_empty() {
-        b.empty_line()
-            .align(Align::Center)
-            .qr_code(&doc.qr_code_url, 5);
+    if doc.template.show_qr {
+        let qr_payload = if doc.qr_code_url.trim().is_empty() {
+            DEFAULT_QR_CODE_URL
+        } else {
+            doc.qr_code_url.trim()
+        };
+        b.empty_line().align(Align::Center).qr_code(qr_payload, 5);
     }
 
     if !doc.receipt_footer.trim().is_empty() {

@@ -17,12 +17,13 @@ pub use html_templates::{
 };
 pub use templates::{
     build_cash_drawer_kick, build_kitchen_ticket_escpos, build_receipt_escpos,
-    build_test_slip_escpos, render_shift_report, KitchenColumnsConfig, KitchenTicketDocument,
-    KitchenTicketLineItem, PrintTemplateSettings, PrinterProfile, ReceiptColumnWidths,
-    ReceiptColumnsConfig, ReceiptCustomFont, ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot,
-    ReceiptLineItem, ReceiptTablesConfig, ReceiptTextStyle, ReceiptTypographyConfig,
-    RenderedPrintJob, ShiftReportDocument, ShiftReportDriverItem, ShiftReportInvoiceItem,
-    ShiftReportOrderTypeItem, ShiftReportProductItem, TableSectionStyle,
+    build_test_slip_escpos, filter_receipt_modifiers, is_paid_modifier_label, render_shift_report,
+    KitchenColumnsConfig, KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings,
+    PrinterProfile, ReceiptColumnWidths, ReceiptColumnsConfig, ReceiptCustomFont,
+    ReceiptDetailSlot, ReceiptDocument, ReceiptFieldSlot, ReceiptLineItem, ReceiptTablesConfig,
+    ReceiptTextStyle, ReceiptTypographyConfig, RenderedPrintJob, ShiftReportDocument,
+    ShiftReportDriverItem, ShiftReportInvoiceItem, ShiftReportOrderTypeItem,
+    ShiftReportProductItem, TableSectionStyle, DEFAULT_QR_CODE_URL,
 };
 pub use transport::{
     detect_lan_ipv4_addresses, discover_system_printers, discover_system_printers_detailed,
@@ -383,6 +384,7 @@ mod tests {
                 show_unit_price: false,
                 show_line_total: true,
                 show_item_notes: true,
+                modifiers_display_mode: "all".to_string(),
                 show_payment_method: true,
                 show_amount_paid: true,
                 show_change_amount: false,
@@ -495,5 +497,102 @@ mod tests {
         assert!(html.contains("width: 66.00%;"));
         assert!(html.contains("Powered by injezly.com"));
         assert!(!html.contains("01096352154"));
+    }
+
+    #[test]
+    fn default_font_calibri_default_qr_and_modifiers_display_modes() {
+        let def = PrintTemplateSettings::default();
+        assert_eq!(def.typography.global_font, "calibri");
+        assert_eq!(def.receipt_columns.modifiers_display_mode, "all");
+        assert_eq!(DEFAULT_QR_CODE_URL, "https://injezly.com/");
+
+        let layout = PrinterLayoutSettings::for_paper_width(80);
+        let mk_html = |mode: &str| {
+            let mut tmpl = PrintTemplateSettings::default();
+            tmpl.receipt_columns.modifiers_display_mode = mode.to_string();
+            build_sample_preview_html_with_settings(
+                "receipt",
+                &layout,
+                "Injezly Cafe",
+                "الفرع الرئيسي",
+                SamplePreviewSettings {
+                    template: &tmpl,
+                    cafe_logo: "",
+                    logo_size: "small",
+                    qr_code_url: "",
+                    receipt_footer: "شكراً لزيارتكم",
+                    branch_address: "شارع التحرير",
+                    branch_phone: None,
+                },
+            )
+        };
+
+        let html_all = mk_html("all");
+        assert!(html_all.contains("'Calibri'"));
+        assert!(html_all.contains("شوت إضافي (+10.00)"));
+        assert!(html_all.contains("قليل السكر"));
+
+        let html_paid = mk_html("paid_only");
+        assert!(html_paid.contains("شوت إضافي (+10.00)"));
+        assert!(!html_paid.contains("قليل السكر"));
+
+        let html_none = mk_html("none");
+        assert!(!html_none.contains("شوت إضافي (+10.00)"));
+        assert!(!html_none.contains("قليل السكر"));
+
+        let doc = ReceiptDocument {
+            invoice_id: 77,
+            daily_order_number: Some(3),
+            cafe_name: "Injezly".to_string(),
+            cafe_logo: String::new(),
+            logo_size: "small".to_string(),
+            branch_name: "Main".to_string(),
+            branch_address: "Addr".to_string(),
+            branch_phone: None,
+            cashier_name: "Ali".to_string(),
+            payment_method: "cash".to_string(),
+            order_type: Some("takeaway".to_string()),
+            table_number: None,
+            waiter_name: None,
+            customer_name: None,
+            customer_phone: None,
+            customer_address: None,
+            driver_name: None,
+            is_manual_invoice: false,
+            created_at_display: "2026-12-26 10:00".to_string(),
+            created_date_display: "2026-12-26".to_string(),
+            created_time_display: "10:00 AM".to_string(),
+            subtotal: dec!(50.00),
+            discount: dec!(0.00),
+            tax_rate: dec!(0.00),
+            tax_amount: dec!(0.00),
+            service_charge: dec!(0.00),
+            service_charge_rate: dec!(0.00),
+            final_amount: dec!(50.00),
+            amount_paid: Some(dec!(50.00)),
+            change_amount: Some(dec!(0.00)),
+            currency_symbol: "EGP".to_string(),
+            receipt_footer: "Thanks".to_string(),
+            qr_code_url: String::new(),
+            items: vec![ReceiptLineItem {
+                product_name: "Latte".to_string(),
+                quantity: dec!(1),
+                unit_price: dec!(50.00),
+                line_total: dec!(50.00),
+                notes: None,
+                modifiers: vec!["Extra shot (+10.00)".to_string(), "Less ice".to_string()],
+            }],
+            template: PrintTemplateSettings {
+                receipt_columns: ReceiptColumnsConfig {
+                    modifiers_display_mode: "paid_only".to_string(),
+                    ..ReceiptColumnsConfig::default()
+                },
+                ..PrintTemplateSettings::default()
+            },
+        };
+        let escpos = build_receipt_escpos(&doc, &PrinterProfile::default_for_width("POS", 80), None);
+        assert!(escpos.preview_text.contains("[QR: https://injezly.com/]"));
+        assert!(escpos.preview_text.contains("Extra shot (+10.00)"));
+        assert!(!escpos.preview_text.contains("Less ice"));
     }
 }

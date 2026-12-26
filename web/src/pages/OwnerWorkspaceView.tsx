@@ -28,6 +28,7 @@ import {
   type ActiveShiftOverviewRow,
   type ActivityLogRecord,
   type BackupRecord,
+  type BranchSettingsPayload,
   type CurrencyRecord,
   type FinancialReport,
   type MaterialStockItem,
@@ -166,6 +167,7 @@ export function OwnerWorkspaceView({
   const [users, setUsers] = useState<OwnerUser[]>([]);
   const [report, setReport] = useState<FinancialReport | null>(null);
   const [settings, setSettings] = useState<SystemSettingsPayload | null>(null);
+  const [branchSettings, setBranchSettings] = useState<BranchSettingsPayload | null>(null);
   const [currencies, setCurrencies] = useState<CurrencyRecord[]>([]);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogRecord[]>([]);
@@ -316,18 +318,27 @@ export function OwnerWorkspaceView({
         setUsers(us);
         setBranches(br);
       } else if (tab === 'settings') {
-        const [cfg, cur, bks, logs, lic] = await Promise.all([
-          apiClient.getOwnerSettings(),
+        const [brList, cur, bks, logs, lic] = await Promise.all([
+          apiClient.getOwnerBranches(),
           apiClient.getOwnerCurrencies(),
           apiClient.getOwnerBackups(),
           apiClient.getOwnerActivityLog(40),
           apiClient.getOwnerLicense().catch(() => null),
         ]);
-        setSettings(cfg);
+        setBranches(brList);
         setCurrencies(cur);
         setBackups(bks);
         setActivityLogs(logs);
         if (lic) setLicenseInfo(lic);
+        if (selectedBranchId !== null) {
+          const bCfg = await apiClient.getBranchSettings(selectedBranchId);
+          setBranchSettings(bCfg);
+          setSettings(null);
+        } else {
+          const cfg = await apiClient.getOwnerSettings();
+          setSettings(cfg);
+          setBranchSettings(null);
+        }
       }
     } catch (err) {
       setError(
@@ -348,20 +359,26 @@ export function OwnerWorkspaceView({
 
   const refreshSettingsLive = useCallback(async (includeSettingsForm: boolean) => {
     try {
-      const [cfg, cur, bks, logs] = await Promise.all([
-        includeSettingsForm ? apiClient.getOwnerSettings() : Promise.resolve(null),
+      const [cfg, bCfg, cur, bks, logs] = await Promise.all([
+        includeSettingsForm && selectedBranchId === null
+          ? apiClient.getOwnerSettings()
+          : Promise.resolve(null),
+        includeSettingsForm && selectedBranchId !== null
+          ? apiClient.getBranchSettings(selectedBranchId)
+          : Promise.resolve(null),
         apiClient.getOwnerCurrencies(),
         apiClient.getOwnerBackups(),
         apiClient.getOwnerActivityLog(40),
       ]);
       if (cfg) setSettings(cfg);
+      if (bCfg) setBranchSettings(bCfg);
       setCurrencies(cur);
       setBackups(bks);
       setActivityLogs(logs);
     } catch {
       // ignore transient live sync errors
     }
-  }, []);
+  }, [selectedBranchId]);
 
   const wsState = useRealtimeReload(
     (ev) => {
@@ -643,15 +660,44 @@ export function OwnerWorkspaceView({
   // ---------- Settings, Currency & Backup handlers ----------
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
-    if (!settings) return;
     setSubmitting(true);
     try {
-      const updated = await apiClient.updateOwnerSettings(settings);
-      setSettings(updated);
-      setNumeralSystem(updated.numeral_system);
-      pushToast(t('تم حفظ الإعدادات العامة للنظام', 'System settings saved'), 'good');
+      if (selectedBranchId !== null) {
+        if (!branchSettings) return;
+        const updated = await apiClient.updateBranchSettings(
+          { ...branchSettings, branch_id: selectedBranchId },
+          selectedBranchId,
+        );
+        setBranchSettings(updated);
+        setNumeralSystem(updated.numeral_system);
+        pushToast(t('تم تطبيق إعدادات الفرع بنجاح', 'Branch settings applied successfully'), 'good');
+      } else {
+        if (!settings) return;
+        const updated = await apiClient.updateOwnerSettings(settings);
+        setSettings(updated);
+        setNumeralSystem(updated.numeral_system);
+        pushToast(
+          t('تم حفظ وتعميم الإعدادات على جميع الفروع بنجاح', 'Global settings saved and applied to all branches'),
+          'good',
+        );
+      }
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر الحفظ', 'Save failed'), 'bad');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResetSelectedBranchOverrides() {
+    if (selectedBranchId === null) return;
+    setSubmitting(true);
+    try {
+      const reset = await apiClient.resetBranchSettings(selectedBranchId);
+      setBranchSettings(reset);
+      setNumeralSystem(reset.numeral_system);
+      pushToast(t('تمت استعادة الإعدادات العامة للفرع', 'Branch reset to global owner settings'), 'good');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر الاستعادة', 'Reset failed'), 'bad');
     } finally {
       setSubmitting(false);
     }
@@ -816,9 +862,22 @@ export function OwnerWorkspaceView({
         endDate,
         branchId: selectedBranchId,
       });
-      pushToast(t('تم تصدير التقرير المالي بنجاح', 'Financial CSV exported'), 'good');
+      pushToast(t('تم تصدير التقرير المالي بصيغة CSV بنجاح', 'Financial CSV exported'), 'good');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : t('تعذر التصدير', 'Export failed'), 'bad');
+    }
+  }
+
+  async function handleExportExcel() {
+    try {
+      await apiClient.downloadOwnerReportExcel({
+        startDate,
+        endDate,
+        branchId: selectedBranchId,
+      });
+      pushToast(t('تم تصدير التقرير المالي بصيغة Excel بنجاح', 'Financial Excel report exported'), 'good');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تصدير ملف Excel', 'Excel export failed'), 'bad');
     }
   }
 
@@ -1174,13 +1233,7 @@ export function OwnerWorkspaceView({
               <Button
                 variant="secondary"
                 icon="download"
-                onClick={() =>
-                  void apiClient.downloadOwnerReportExcel({
-                    startDate,
-                    endDate,
-                    branchId: selectedBranchId,
-                  })
-                }
+                onClick={() => void handleExportExcel()}
               >
                 {t('Excel', 'Excel')}
               </Button>
@@ -1519,13 +1572,7 @@ export function OwnerWorkspaceView({
           onChangeEndDate={setEndDate}
           onReload={() => void loadData()}
           onExportCsv={() => void handleExportCsv()}
-          onExportExcel={() =>
-            void apiClient.downloadOwnerReportExcel({
-              startDate,
-              endDate,
-              branchId: selectedBranchId,
-            })
-          }
+          onExportExcel={() => void handleExportExcel()}
           onExportPdf={() => {
             if (!report) return;
             exportFinancialReportPdf(report, {
@@ -1596,13 +1643,125 @@ export function OwnerWorkspaceView({
 
           {settingsSubTab === 'general' && (
             <>
-              {settings && (
+              <Alert tone="info">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span>
+                    {selectedBranchId !== null
+                      ? t(
+                          `أنت تعدّل إعدادات فرع «${branches.find((b) => b.id === selectedBranchId)?.name ?? `#${selectedBranchId}`}» فقط — تُطبَّق التعديلات فوراً على هذا الفرع.`,
+                          `Editing settings for branch "${branches.find((b) => b.id === selectedBranchId)?.name ?? `#${selectedBranchId}`}" only.`,
+                        )
+                      : t(
+                          'أنت تعدّل الإعدادات العامة لجميع الفروع — عند الحفظ سيتم تطبيق التعديلات وتعميمها فوراً على كافة الفروع (وتجاوز أي تخصيصات سابقة).',
+                          'Editing global settings for ALL branches — saving overrides all existing branch customizations immediately.',
+                        )}
+                  </span>
+                  {selectedBranchId !== null && branchSettings?.has_overrides && (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="secondary"
+                      loading={submitting}
+                      onClick={() => void handleResetSelectedBranchOverrides()}
+                    >
+                      {t('استعادة الإعدادات العامة', 'Reset to Global Defaults')}
+                    </Button>
+                  )}
+                </div>
+              </Alert>
+
+              {selectedBranchId !== null && branchSettings && (
                 <Surface
-                  title={t('الإعدادات العامة والضرائب', 'General Settings & Taxes')}
-                  subtitle={t('تؤثر مباشرة على حسابات نقطة البيع والإيصالات', 'Applied directly to POS calculations and receipts')}
+                  title={t('إعدادات الفرع المحدد والضرائب والأرقام', 'Selected Branch Settings & Taxes')}
+                  subtitle={t('تُطبَّق مباشرةً على هذا الفرع فقط', 'Applied directly to this branch')}
                   action={
                     <Button type="submit" form="owner-settings-form" variant="primary" loading={submitting}>
-                      {t('حفظ الإعدادات', 'Save Settings')}
+                      {t('حفظ إعدادات الفرع', 'Save Branch Settings')}
+                    </Button>
+                  }
+                >
+                  <form id="owner-settings-form" className="own-form-grid" onSubmit={(e) => void handleSaveSettings(e)}>
+                    <div className="own-form-2">
+                      <Input
+                        label={t('اسم الكافيه / المتجر على الفواتير', 'Cafe / Store Name')}
+                        required
+                        value={branchSettings.cafe_name}
+                        onChange={(e) => setBranchSettings({ ...branchSettings, cafe_name: e.target.value })}
+                      />
+                      <Select
+                        label={t('تنسيق الوقت', 'Time Format')}
+                        options={[
+                          { value: '12', label: t('نظام 12 ساعة', '12-hour') },
+                          { value: '24', label: t('نظام 24 ساعة', '24-hour') },
+                        ]}
+                        value={branchSettings.time_format}
+                        onChange={(e) => setBranchSettings({ ...branchSettings, time_format: e.target.value })}
+                      />
+                    </div>
+                    <div className="own-form-2">
+                      <Input
+                        label={t('عنوان الفرع', 'Branch Address')}
+                        value={branchSettings.branch_address ?? ''}
+                        onChange={(e) => setBranchSettings({ ...branchSettings, branch_address: e.target.value })}
+                      />
+                      <Input
+                        label={t('هاتف الفرع', 'Branch Phone')}
+                        mono
+                        dir="ltr"
+                        value={branchSettings.branch_phone ?? ''}
+                        onChange={(e) => setBranchSettings({ ...branchSettings, branch_phone: e.target.value })}
+                      />
+                    </div>
+                    <div className="own-form-2">
+                      <Input
+                        label={t('نسبة الضريبة (%)', 'Tax Rate (%)')}
+                        mono
+                        required
+                        value={branchSettings.tax_rate}
+                        onChange={(e) => setBranchSettings({ ...branchSettings, tax_rate: e.target.value })}
+                      />
+                      <Input
+                        label={t('نسبة رسوم الخدمة (%)', 'Service Charge (%)')}
+                        mono
+                        required
+                        value={branchSettings.service_fee_rate}
+                        onChange={(e) => setBranchSettings({ ...branchSettings, service_fee_rate: e.target.value })}
+                      />
+                    </div>
+                    <div className="own-form-2">
+                      <Select
+                        label={t('نظام الأرقام في الفرع والفواتير', 'Numeral System')}
+                        options={[
+                          { value: 'western', label: t('أرقام إنجليزية / عربية أصلية (0123456789)', 'Western / Latin Digits (0123456789)') },
+                          { value: 'arabic_indic', label: t('أرقام عربية-هندية (٠١٢٣٤٥٦٧٨٩)', 'Arabic-Indic Digits (٠١٢٣٤٥٦٧٨٩)') },
+                        ]}
+                        value={branchSettings.numeral_system ?? 'western'}
+                        onChange={(e) =>
+                          setBranchSettings({
+                            ...branchSettings,
+                            numeral_system: e.target.value as 'western' | 'arabic_indic',
+                          })
+                        }
+                      />
+                      <div style={{ display: 'grid', gap: 10, alignContent: 'center' }}>
+                        <Switch
+                          checked={branchSettings.show_financial_details}
+                          label={t('إظهار التفاصيل المالية في تقارير الفرع', 'Show Detailed Financials')}
+                          onChange={(v) => setBranchSettings({ ...branchSettings, show_financial_details: v })}
+                        />
+                      </div>
+                    </div>
+                  </form>
+                </Surface>
+              )}
+
+              {selectedBranchId === null && settings && (
+                <Surface
+                  title={t('الإعدادات العامة والضرائب', 'General Settings & Taxes')}
+                  subtitle={t('تؤثر مباشرة على حسابات نقطة البيع والإيصالات في جميع الفروع', 'Applied directly to POS calculations and receipts across all branches')}
+                  action={
+                    <Button type="submit" form="owner-settings-form" variant="primary" loading={submitting}>
+                      {t('حفظ وتعميم الإعدادات', 'Save & Apply to All')}
                     </Button>
                   }
                 >
@@ -1693,24 +1852,44 @@ export function OwnerWorkspaceView({
             </>
           )}
 
-          {settingsSubTab === 'operations' && settings && (
+          {settingsSubTab === 'operations' && (selectedBranchId !== null ? branchSettings : settings) && (
             <Surface
-              title={t('إعدادات التشغيل والباريستا والطباعة والمخزون', 'Operations, Barista, Printing & Inventory')}
-              subtitle={t(
-                'إدارة وضع تشغيل شاشة الباريستا، قواعد الورديات، المخزون، وصلاحيات النادل',
-                'Configure barista display/ticket mode, shift rules, inventory behavior, and waiter permissions',
-              )}
+              title={
+                selectedBranchId !== null
+                  ? t(
+                      `إعدادات التشغيل والباريستا والنادل — ${branches.find((b) => b.id === selectedBranchId)?.name ?? `#${selectedBranchId}`}`,
+                      `Operations & Barista — ${branches.find((b) => b.id === selectedBranchId)?.name ?? `#${selectedBranchId}`}`,
+                    )
+                  : t('إعدادات التشغيل والباريستا والنادل (جميع الفروع)', 'Operations, Barista & Waiter (All Branches)')
+              }
+              subtitle={
+                selectedBranchId !== null
+                  ? t('تُطبَّق هذه الإعدادات فوراً على الفرع المحدد فقط', 'Applied immediately to the selected branch')
+                  : t(
+                      'عند الحفظ تُعمَّم الإعدادات فوراً على جميع الفروع وتُستبدل أي تخصيصات قديمة',
+                      'Saving applies immediately across all branches and clears stale overrides',
+                    )
+              }
               action={
                 <Button type="submit" form="owner-ops-settings-form" variant="primary" loading={submitting}>
-                  {t('حفظ إعدادات التشغيل', 'Save Operational Settings')}
+                  {selectedBranchId !== null
+                    ? t('حفظ إعدادات الفرع', 'Save Branch Settings')
+                    : t('حفظ وتعميم على كل الفروع', 'Save & Apply to All')}
                 </Button>
               }
             >
               <form id="owner-ops-settings-form" className="own-form-grid" onSubmit={(e) => void handleSaveSettings(e)}>
-                <OperationalSettingsSections
-                  values={settings}
-                  onChange={(patch) => setSettings({ ...settings, ...patch })}
-                />
+                {selectedBranchId !== null && branchSettings ? (
+                  <OperationalSettingsSections
+                    values={branchSettings}
+                    onChange={(patch) => setBranchSettings({ ...branchSettings, ...patch })}
+                  />
+                ) : settings ? (
+                  <OperationalSettingsSections
+                    values={settings}
+                    onChange={(patch) => setSettings({ ...settings, ...patch })}
+                  />
+                ) : null}
               </form>
             </Surface>
           )}

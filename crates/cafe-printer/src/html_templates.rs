@@ -3,9 +3,9 @@
 
 use crate::driver_profile::PrinterLayoutSettings;
 use crate::templates::{
-    KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings, PrinterProfile,
-    ReceiptCustomFont, ReceiptDocument, ReceiptLineItem, ReceiptTextStyle, ShiftReportDocument,
-    TableSectionStyle,
+    filter_receipt_modifiers, KitchenTicketDocument, KitchenTicketLineItem, PrintTemplateSettings,
+    PrinterProfile, ReceiptCustomFont, ReceiptDocument, ReceiptLineItem, ReceiptTextStyle,
+    ShiftReportDocument, TableSectionStyle, DEFAULT_QR_CODE_URL,
 };
 use rust_decimal::Decimal;
 use std::fmt::Write as _;
@@ -128,8 +128,8 @@ fn builtin_font_stack(key: &str) -> &'static str {
         "traditional_arabic" => "'Traditional Arabic', 'Simplified Arabic', 'Tahoma', serif",
         "andalus" => "'Andalus', 'Traditional Arabic', 'Tahoma', serif",
         "courier_new" => "'Courier New', 'DejaVu Sans Mono', monospace",
-        "calibri" => "'Calibri', 'Segoe UI', 'Tahoma', sans-serif",
-        _ => "Arial, 'Tahoma', 'DejaVu Sans', sans-serif",
+        "calibri" => "'Calibri', 'Segoe UI', 'Tahoma', 'Arial', sans-serif",
+        _ => "'Calibri', 'Segoe UI', 'Tahoma', 'Arial', sans-serif",
     }
 }
 
@@ -237,7 +237,7 @@ fn render_thermal_css(
     let font_faces = format_font_faces(&t.custom_fonts);
     let global_stack = resolve_font_stack(
         &t.typography.global_font,
-        builtin_font_stack("default"),
+        builtin_font_stack("calibri"),
         &t.custom_fonts,
     );
 
@@ -906,14 +906,12 @@ pub fn build_receipt_html_with_layout(
                 let _ = write!(body, "<td>{}</td>", idx + 1);
             }
             if rc.show_product {
-                let mods_sub: String = item
-                    .modifiers
-                    .iter()
-                    .map(|m| m.trim())
-                    .filter(|m| !m.is_empty())
-                    .map(|m| format!("<div class=\"item-mod-sub\">+ {}</div>", escape_html(m)))
-                    .collect::<Vec<_>>()
-                    .join("");
+                let mods_sub: String =
+                    filter_receipt_modifiers(&item.modifiers, &rc.modifiers_display_mode)
+                        .into_iter()
+                        .map(|m| format!("<div class=\"item-mod-sub\">+ {}</div>", escape_html(m)))
+                        .collect::<Vec<_>>()
+                        .join("");
                 let note_sub = if rc.show_item_notes {
                     item.notes
                         .as_deref()
@@ -1047,10 +1045,7 @@ pub fn build_receipt_html_with_layout(
     body.push_str("  </table>\n");
 
     let qr_payload = if doc.qr_code_url.trim().is_empty() {
-        format!(
-            "Invoice:{}|Date:{}|Amount:{:.2}",
-            doc.invoice_id, doc.created_date_display, doc.final_amount
-        )
+        DEFAULT_QR_CODE_URL.to_string()
     } else {
         doc.qr_code_url.trim().to_string()
     };
@@ -1501,7 +1496,7 @@ pub fn build_sample_preview_html_with_settings(
                 settings.receipt_footer.trim().to_string()
             },
             qr_code_url: if settings.qr_code_url.trim().is_empty() {
-                "Invoice:1042|Total:171.00".to_string()
+                DEFAULT_QR_CODE_URL.to_string()
             } else {
                 settings.qr_code_url.trim().to_string()
             },
@@ -1512,7 +1507,7 @@ pub fn build_sample_preview_html_with_settings(
                     unit_price: Decimal::new(5000, 2),
                     line_total: Decimal::new(10000, 2),
                     notes: Some("حليب قليل الدسم".to_string()),
-                    modifiers: vec!["شوت إضافي (+10.00)".to_string()],
+                    modifiers: vec!["شوت إضافي (+10.00)".to_string(), "قليل السكر".to_string()],
                 },
                 ReceiptLineItem {
                     product_name: "كرواسون شوكولاتة".to_string(),
@@ -1546,7 +1541,7 @@ pub fn build_sample_preview_html(
             template: &default_template,
             cafe_logo: "",
             logo_size: "small",
-            qr_code_url: "Invoice:1042|Total:171.00",
+            qr_code_url: DEFAULT_QR_CODE_URL,
             receipt_footer: "شكراً لزيارتكم ونتمنى لكم وقتاً سعيداً",
             branch_address: "شارع التحرير الرئيسي",
             branch_phone: Some("01000000000"),

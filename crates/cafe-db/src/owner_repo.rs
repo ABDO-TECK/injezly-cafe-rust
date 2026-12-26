@@ -491,6 +491,10 @@ pub fn default_barista_sound_preset() -> String {
     "chime".to_string()
 }
 
+pub fn default_qr_code_url() -> String {
+    "https://injezly.com/".to_string()
+}
+
 pub fn default_barista_grid_columns() -> i32 {
     0
 }
@@ -554,6 +558,16 @@ pub struct WorkflowSettingsPayload {
     pub barista_card_density: String,
     #[serde(default = "default_barista_max_rows")]
     pub barista_max_rows: i32,
+    #[serde(default = "default_true_flag")]
+    pub waiter_notifications_enabled: bool,
+    #[serde(default = "default_true_flag")]
+    pub waiter_sound_enabled: bool,
+    #[serde(default = "default_barista_sound_preset")]
+    pub waiter_sound_preset: String,
+    #[serde(default)]
+    pub waiter_custom_sound: String,
+    #[serde(default)]
+    pub waiter_custom_sound_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -595,6 +609,11 @@ impl Default for WorkflowSettingsPayload {
             barista_grid_columns: default_barista_grid_columns(),
             barista_card_density: default_barista_card_density(),
             barista_max_rows: default_barista_max_rows(),
+            waiter_notifications_enabled: true,
+            waiter_sound_enabled: true,
+            waiter_sound_preset: default_barista_sound_preset(),
+            waiter_custom_sound: String::new(),
+            waiter_custom_sound_name: String::new(),
         }
     }
 }
@@ -706,6 +725,16 @@ pub struct SystemSettingsPayload {
     pub allow_waiter_table_requests: bool,
     #[serde(default = "default_true_flag")]
     pub allow_waiter_reservations: bool,
+    #[serde(default = "default_true_flag")]
+    pub waiter_notifications_enabled: bool,
+    #[serde(default = "default_true_flag")]
+    pub waiter_sound_enabled: bool,
+    #[serde(default = "default_barista_sound_preset")]
+    pub waiter_sound_preset: String,
+    #[serde(default)]
+    pub waiter_custom_sound: String,
+    #[serde(default)]
+    pub waiter_custom_sound_name: String,
     #[serde(default = "default_numeral_system")]
     pub numeral_system: String,
 }
@@ -762,6 +791,16 @@ pub struct BranchSettingsPayload {
     pub barista_custom_sound: String,
     #[serde(default)]
     pub barista_custom_sound_name: String,
+    #[serde(default = "default_true_flag")]
+    pub waiter_notifications_enabled: bool,
+    #[serde(default = "default_true_flag")]
+    pub waiter_sound_enabled: bool,
+    #[serde(default = "default_barista_sound_preset")]
+    pub waiter_sound_preset: String,
+    #[serde(default)]
+    pub waiter_custom_sound: String,
+    #[serde(default)]
+    pub waiter_custom_sound_name: String,
     #[serde(default = "default_numeral_system")]
     pub numeral_system: String,
     #[serde(default)]
@@ -3842,7 +3881,7 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         receipt_footer: "شكراً لزيارتكم".to_string(),
         cafe_logo: String::new(),
         logo_size: "medium".to_string(),
-        qr_code_url: String::new(),
+        qr_code_url: default_qr_code_url(),
         timezone: "Africa/Cairo".to_string(),
         time_format: "12".to_string(),
         show_kitchen_buttons: true,
@@ -3866,6 +3905,11 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
         show_unavailable_products_in_pos: false,
         allow_waiter_table_requests: true,
         allow_waiter_reservations: true,
+        waiter_notifications_enabled: true,
+        waiter_sound_enabled: true,
+        waiter_sound_preset: default_barista_sound_preset(),
+        waiter_custom_sound: String::new(),
+        waiter_custom_sound_name: String::new(),
         numeral_system: default_numeral_system(),
     };
 
@@ -3880,7 +3924,7 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             "logo_size" if matches!(val.as_str(), "small" | "medium" | "large") => {
                 payload.logo_size = val;
             }
-            "qr_code_url" => payload.qr_code_url = val,
+            "qr_code_url" if !val.trim().is_empty() => payload.qr_code_url = val,
             "timezone" if !val.is_empty() => payload.timezone = val,
             "time_format" if !val.is_empty() => payload.time_format = val,
             "show_kitchen_buttons" => payload.show_kitchen_buttons = val == "1" || val == "true",
@@ -3960,6 +4004,26 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
             "allow_waiter_reservations" => {
                 payload.allow_waiter_reservations = val == "1" || val == "true";
             }
+            "waiter_notifications_enabled" => {
+                payload.waiter_notifications_enabled = val == "1" || val == "true";
+            }
+            "waiter_sound_enabled" => {
+                payload.waiter_sound_enabled = val == "1" || val == "true";
+            }
+            "waiter_sound_preset"
+                if matches!(
+                    val.as_str(),
+                    "chime" | "bell" | "soft" | "urgent" | "custom"
+                ) =>
+            {
+                payload.waiter_sound_preset = val;
+            }
+            "waiter_custom_sound" => {
+                payload.waiter_custom_sound = val;
+            }
+            "waiter_custom_sound_name" => {
+                payload.waiter_custom_sound_name = val;
+            }
             "numeral_system" => {
                 payload.numeral_system = normalize_numeral_system(&val);
             }
@@ -3970,14 +4034,18 @@ pub async fn get_owner_settings(pool: &PgPool) -> Result<SystemSettingsPayload, 
     if payload.barista_sound_preset == "custom" && payload.barista_custom_sound.is_empty() {
         payload.barista_sound_preset = default_barista_sound_preset();
     }
+    if payload.waiter_sound_preset == "custom" && payload.waiter_custom_sound.is_empty() {
+        payload.waiter_sound_preset = default_barista_sound_preset();
+    }
 
     Ok(payload)
 }
 
-pub fn validate_barista_sound(
+pub fn validate_notification_sound(
     preset: &str,
     custom_sound: &str,
     custom_name: &str,
+    label: &str,
 ) -> Result<(String, String, String), PosRepoError> {
     let mut normalized_preset = preset.trim().to_ascii_lowercase();
     if normalized_preset.is_empty() {
@@ -3987,9 +4055,9 @@ pub fn validate_barista_sound(
         normalized_preset.as_str(),
         "chime" | "bell" | "soft" | "urgent" | "custom"
     ) {
-        return Err(PosRepoError::Validation(
-            "نغمة تنبيه الباريستا غير صالحة".to_string(),
-        ));
+        return Err(PosRepoError::Validation(format!(
+            "نغمة تنبيه {label} غير صالحة"
+        )));
     }
 
     let trimmed_sound = custom_sound.trim().to_string();
@@ -4018,6 +4086,14 @@ pub fn validate_barista_sound(
     Ok((normalized_preset, trimmed_sound, clean_name))
 }
 
+pub fn validate_barista_sound(
+    preset: &str,
+    custom_sound: &str,
+    custom_name: &str,
+) -> Result<(String, String, String), PosRepoError> {
+    validate_notification_sound(preset, custom_sound, custom_name, "الباريستا")
+}
+
 pub async fn get_workflow_settings(
     pool: &PgPool,
     branch_id: Option<i64>,
@@ -4036,6 +4112,11 @@ pub async fn get_workflow_settings(
         barista_grid_columns: full.barista_grid_columns,
         barista_card_density: full.barista_card_density,
         barista_max_rows: full.barista_max_rows,
+        waiter_notifications_enabled: full.waiter_notifications_enabled,
+        waiter_sound_enabled: full.waiter_sound_enabled,
+        waiter_sound_preset: full.waiter_sound_preset,
+        waiter_custom_sound: full.waiter_custom_sound,
+        waiter_custom_sound_name: full.waiter_custom_sound_name,
     };
     if let Some(bid) = branch_id {
         if let Ok(branch_cfg) = get_branch_settings(pool, bid).await {
@@ -4051,6 +4132,11 @@ pub async fn get_workflow_settings(
             wf.barista_grid_columns = branch_cfg.barista_grid_columns;
             wf.barista_card_density = branch_cfg.barista_card_density;
             wf.barista_max_rows = branch_cfg.barista_max_rows;
+            wf.waiter_notifications_enabled = branch_cfg.waiter_notifications_enabled;
+            wf.waiter_sound_enabled = branch_cfg.waiter_sound_enabled;
+            wf.waiter_sound_preset = branch_cfg.waiter_sound_preset;
+            wf.waiter_custom_sound = branch_cfg.waiter_custom_sound;
+            wf.waiter_custom_sound_name = branch_cfg.waiter_custom_sound_name;
         }
     }
     Ok(wf)
@@ -4105,6 +4191,13 @@ pub async fn update_owner_settings(
         &payload.barista_custom_sound,
         &payload.barista_custom_sound_name,
     )?;
+    let (waiter_sound_preset, waiter_custom_sound, waiter_custom_sound_name) =
+        validate_notification_sound(
+            &payload.waiter_sound_preset,
+            &payload.waiter_custom_sound,
+            &payload.waiter_custom_sound_name,
+            "النادل",
+        )?;
 
     let entries = [
         ("cafe_name", cafe_name.to_string()),
@@ -4113,7 +4206,14 @@ pub async fn update_owner_settings(
         ("receipt_footer", payload.receipt_footer.trim().to_string()),
         ("cafe_logo", cafe_logo),
         ("logo_size", logo_size),
-        ("qr_code_url", payload.qr_code_url.trim().to_string()),
+        (
+            "qr_code_url",
+            if payload.qr_code_url.trim().is_empty() {
+                default_qr_code_url()
+            } else {
+                payload.qr_code_url.trim().to_string()
+            },
+        ),
         ("timezone", payload.timezone.trim().to_string()),
         ("time_format", payload.time_format.clone()),
         (
@@ -4236,13 +4336,25 @@ pub async fn update_owner_settings(
             bool_str(payload.allow_waiter_reservations),
         ),
         (
+            "waiter_notifications_enabled",
+            bool_str(payload.waiter_notifications_enabled),
+        ),
+        (
+            "waiter_sound_enabled",
+            bool_str(payload.waiter_sound_enabled),
+        ),
+        ("waiter_sound_preset", waiter_sound_preset),
+        ("waiter_custom_sound", waiter_custom_sound),
+        ("waiter_custom_sound_name", waiter_custom_sound_name),
+        (
             "numeral_system",
             normalize_numeral_system(&payload.numeral_system),
         ),
     ];
 
     let mut tx = pool.begin().await?;
-    for (key, value) in entries {
+    let override_keys: Vec<&str> = entries.iter().map(|(k, _)| *k).collect();
+    for (key, value) in &entries {
         sqlx::query(
             "INSERT INTO system_settings (setting_key, setting_value, updated_at)
              VALUES ($1, $2, NOW())
@@ -4254,6 +4366,11 @@ pub async fn update_owner_settings(
         .execute(&mut *tx)
         .await?;
     }
+    // Owner global save takes precedence across all branches by clearing stale branch overrides.
+    sqlx::query("DELETE FROM branch_settings WHERE setting_key = ANY($1)")
+        .bind(&override_keys)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
 
     get_owner_settings(pool).await
@@ -4310,6 +4427,11 @@ pub async fn get_branch_settings(
         barista_sound_preset: global.barista_sound_preset,
         barista_custom_sound: global.barista_custom_sound,
         barista_custom_sound_name: global.barista_custom_sound_name,
+        waiter_notifications_enabled: global.waiter_notifications_enabled,
+        waiter_sound_enabled: global.waiter_sound_enabled,
+        waiter_sound_preset: global.waiter_sound_preset,
+        waiter_custom_sound: global.waiter_custom_sound,
+        waiter_custom_sound_name: global.waiter_custom_sound_name,
         numeral_system: global.numeral_system,
         has_overrides,
     };
@@ -4390,6 +4512,22 @@ pub async fn get_branch_settings(
             }
             "barista_custom_sound" => payload.barista_custom_sound = val,
             "barista_custom_sound_name" => payload.barista_custom_sound_name = val,
+            "waiter_notifications_enabled" => {
+                payload.waiter_notifications_enabled = val == "1" || val == "true";
+            }
+            "waiter_sound_enabled" => {
+                payload.waiter_sound_enabled = val == "1" || val == "true";
+            }
+            "waiter_sound_preset"
+                if matches!(
+                    val.as_str(),
+                    "chime" | "bell" | "soft" | "urgent" | "custom"
+                ) =>
+            {
+                payload.waiter_sound_preset = val;
+            }
+            "waiter_custom_sound" => payload.waiter_custom_sound = val,
+            "waiter_custom_sound_name" => payload.waiter_custom_sound_name = val,
             "numeral_system" => payload.numeral_system = normalize_numeral_system(&val),
             _ => {}
         }
@@ -4397,6 +4535,9 @@ pub async fn get_branch_settings(
 
     if payload.barista_sound_preset == "custom" && payload.barista_custom_sound.is_empty() {
         payload.barista_sound_preset = default_barista_sound_preset();
+    }
+    if payload.waiter_sound_preset == "custom" && payload.waiter_custom_sound.is_empty() {
+        payload.waiter_sound_preset = default_barista_sound_preset();
     }
 
     Ok(payload)
@@ -4445,6 +4586,13 @@ pub async fn update_branch_settings(
         &payload.barista_custom_sound,
         &payload.barista_custom_sound_name,
     )?;
+    let (waiter_sound_preset, waiter_custom_sound, waiter_custom_sound_name) =
+        validate_notification_sound(
+            &payload.waiter_sound_preset,
+            &payload.waiter_custom_sound,
+            &payload.waiter_custom_sound_name,
+            "النادل",
+        )?;
 
     let entries = [
         ("cafe_name", cafe_name.to_string()),
@@ -4527,6 +4675,17 @@ pub async fn update_branch_settings(
         ("barista_sound_preset", sound_preset),
         ("barista_custom_sound", custom_sound),
         ("barista_custom_sound_name", custom_sound_name),
+        (
+            "waiter_notifications_enabled",
+            bool_str(payload.waiter_notifications_enabled),
+        ),
+        (
+            "waiter_sound_enabled",
+            bool_str(payload.waiter_sound_enabled),
+        ),
+        ("waiter_sound_preset", waiter_sound_preset),
+        ("waiter_custom_sound", waiter_custom_sound),
+        ("waiter_custom_sound_name", waiter_custom_sound_name),
         (
             "numeral_system",
             normalize_numeral_system(&payload.numeral_system),
@@ -4664,7 +4823,14 @@ pub async fn update_print_settings_for_branch(
         ("receipt_footer", payload.receipt_footer.trim().to_string()),
         ("cafe_logo", cafe_logo),
         ("logo_size", logo_size),
-        ("qr_code_url", payload.qr_code_url.trim().to_string()),
+        (
+            "qr_code_url",
+            if payload.qr_code_url.trim().is_empty() {
+                default_qr_code_url()
+            } else {
+                payload.qr_code_url.trim().to_string()
+            },
+        ),
         ("print_template_config", template_json),
     ];
 
@@ -4721,7 +4887,8 @@ pub async fn update_print_settings_for_branch(
             .await?;
         }
     } else {
-        for (key, value) in workflow_entries {
+        let wf_keys: Vec<&str> = workflow_entries.iter().map(|(k, _)| *k).collect();
+        for (key, value) in &workflow_entries {
             sqlx::query(
                 "INSERT INTO system_settings (setting_key, setting_value, updated_at)
                  VALUES ($1, $2, NOW())
@@ -4733,6 +4900,10 @@ pub async fn update_print_settings_for_branch(
             .execute(&mut *tx)
             .await?;
         }
+        sqlx::query("DELETE FROM branch_settings WHERE setting_key = ANY($1)")
+            .bind(&wf_keys)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
 
@@ -6066,7 +6237,7 @@ pub async fn reset_database_full(
         ("cafe_name", "injezly cafe", "اسم المقهى"),
         ("receipt_footer", "شكراً لزيارتكم", "تذييل الإيصال"),
         ("cafe_logo", "", "مسار شعار المقهى"),
-        ("qr_code_url", "", "رابط رمز الاستجابة السريعة"),
+        ("qr_code_url", "https://injezly.com/", "رابط رمز الاستجابة السريعة"),
         ("timezone", "Africa/Cairo", "المنطقة الزمنية"),
         ("time_format", "12", "تنسيق الوقت (12/24)"),
         ("show_kitchen_buttons", "1", "إظهار أزرار المطبخ"),

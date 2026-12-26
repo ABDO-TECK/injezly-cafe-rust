@@ -116,7 +116,7 @@ async fn stage26_numerals_manager_settings_auto_backup_excel_and_creds() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.31",
+        "0.2.0-beta.32",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

@@ -5,6 +5,7 @@ import {
   Button,
   Dialog,
   Input,
+  MultiSelect,
   Select,
   Surface,
   Switch,
@@ -396,51 +397,31 @@ export function ModifiersManagerSection({
             </div>
 
             {categories.length > 0 && (
-              <div>
-                <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                  {t('تطبيق على فئات كاملة (اختياري)', 'Attach to Whole Categories (Optional)')}
-                </div>
-                <div className="own-branch-checks">
-                  {categories.map((c) => (
-                    <label key={c.id} className="own-check-pill">
-                      <input
-                        type="checkbox"
-                        checked={linkedCats.includes(c.id)}
-                        onChange={(e) =>
-                          setLinkedCats((prev) =>
-                            e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
-                          )
-                        }
-                      />
-                      <span>{c.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
+              <MultiSelect
+                label={t('تطبيق على فئات كاملة (اختياري)', 'Attach to Whole Categories (Optional)')}
+                placeholder={t('اضغط للبحث واختيار الفئات...', 'Click to search & select categories...')}
+                options={categories.map((c) => ({
+                  value: c.id,
+                  label: c.name,
+                }))}
+                selected={linkedCats}
+                onChange={setLinkedCats}
+              />
             )}
 
             {products.length > 0 && (
-              <div>
-                <div className="ids-field-label" style={{ marginBottom: 6 }}>
-                  {t('أو تطبيق على أصناف محددة (اختياري)', 'Or Attach to Specific Products (Optional)')}
-                </div>
-                <div className="own-branch-checks" style={{ maxHeight: 150, overflowY: 'auto' }}>
-                  {products.map((p) => (
-                    <label key={p.id} className="own-check-pill">
-                      <input
-                        type="checkbox"
-                        checked={linkedProds.includes(p.id)}
-                        onChange={(e) =>
-                          setLinkedProds((prev) =>
-                            e.target.checked ? [...prev, p.id] : prev.filter((id) => id !== p.id),
-                          )
-                        }
-                      />
-                      <span>{p.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
+              <MultiSelect
+                label={t('أو تطبيق على أصناف محددة (اختياري)', 'Or Attach to Specific Products (Optional)')}
+                placeholder={t('اضغط للبحث واختيار الأصناف...', 'Click to search & select products...')}
+                options={products.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  group: p.category_name || t('بدون فئة', 'Uncategorized'),
+                }))}
+                selected={linkedProds}
+                onChange={setLinkedProds}
+                maxListHeight={220}
+              />
             )}
           </div>
 

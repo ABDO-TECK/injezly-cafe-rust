@@ -124,6 +124,7 @@ const DEFAULT_PRINT_TEMPLATE: PrintTemplateSettings = {
     show_unit_price: true,
     show_line_total: true,
     show_item_notes: true,
+    modifiers_display_mode: 'all',
     show_payment_method: true,
     show_amount_paid: true,
     show_change_amount: true,
@@ -1129,7 +1130,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                       label={t('رابط رمز الاستجابة السريعة', 'QR Code URL (Optional)')}
                       dir="ltr"
                       mono
-                      placeholder="https://..."
+                      placeholder="https://injezly.com/"
                       value={printSettings.qr_code_url}
                       onChange={(e) =>
                         setPrintSettings({ ...printSettings, qr_code_url: e.target.value })
@@ -1504,6 +1505,26 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
                   <div>
                     <div className="ids-label" style={{ marginBottom: 8 }}>
                       {t('أعمدة جدول فاتورة العميل', 'Customer Receipt Table Columns')}
+                    </div>
+                    <div style={{ marginBottom: 12, maxWidth: 420 }}>
+                      <Select
+                        label={t('إظهار الإضافات (الـ Add-ons) في فاتورة العميل', 'Customer Receipt Add-ons Display')}
+                        value={tmpl.receipt_columns.modifiers_display_mode ?? 'all'}
+                        options={[
+                          { value: 'all', label: t('إظهار جميع الإضافات دائماً (المدفوعة والمجانية)', 'Always Show All Add-ons (Paid & Free)') },
+                          { value: 'paid_only', label: t('إظهار الإضافات المدفوعة فقط', 'Show Paid Add-ons Only') },
+                          { value: 'none', label: t('إخفاء الإضافات تماماً من فاتورة العميل', 'Hide All Add-ons') },
+                        ]}
+                        onChange={(e) =>
+                          updateTemplate((prev) => ({
+                            ...prev,
+                            receipt_columns: {
+                              ...prev.receipt_columns,
+                              modifiers_display_mode: e.target.value as 'all' | 'paid_only' | 'none',
+                            },
+                          }))
+                        }
+                      />
                     </div>
                     <div className="prn-switch-grid">
                       {(
@@ -2461,6 +2482,7 @@ export function PrintersWorkspaceView({ branchId, userRole }: PrintersWorkspaceV
       <Dialog
         open={Boolean(previewDispatch)}
         onClose={() => setPreviewDispatch(null)}
+        size="lg"
         title={previewDispatch ? `${previewDispatch.printer_name} · ${previewDispatch.job.job_type}` : ''}
         footer={
           <Button variant="primary" onClick={() => setPreviewDispatch(null)}>

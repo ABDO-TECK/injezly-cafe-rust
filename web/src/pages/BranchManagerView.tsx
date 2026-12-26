@@ -204,6 +204,32 @@ export function BranchManagerView({
   const [deleteTableTarget, setDeleteTableTarget] = useState<FloorTableSummary | null>(null);
   const [tableSubmitting, setTableSubmitting] = useState(false);
 
+  async function handleExportCsv() {
+    try {
+      await apiClient.downloadManagerReportCsv({
+        startDate: reportStartDate,
+        endDate: reportEndDate,
+        branchId,
+      });
+      pushToast(t('تم تصدير التقرير بصيغة CSV بنجاح', 'Report CSV exported successfully'), 'good');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تصدير ملف CSV', 'CSV export failed'), 'bad');
+    }
+  }
+
+  async function handleExportExcel() {
+    try {
+      await apiClient.downloadManagerReportExcel({
+        startDate: reportStartDate,
+        endDate: reportEndDate,
+        branchId,
+      });
+      pushToast(t('تم تصدير التقرير بصيغة Excel بنجاح', 'Excel report exported successfully'), 'good');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : t('تعذر تصدير ملف Excel', 'Excel export failed'), 'bad');
+    }
+  }
+
   const loadData = useCallback(async () => {
     if (!branchId) return;
     setLoading(true);
@@ -993,26 +1019,14 @@ export function BranchManagerView({
               <Button
                 variant="secondary"
                 icon="download"
-                onClick={() =>
-                  void apiClient.downloadManagerReportCsv({
-                    startDate: reportStartDate,
-                    endDate: reportEndDate,
-                    branchId,
-                  })
-                }
+                onClick={() => void handleExportCsv()}
               >
                 {t('CSV', 'CSV')}
               </Button>
               <Button
                 variant="secondary"
                 icon="download"
-                onClick={() =>
-                  void apiClient.downloadManagerReportExcel({
-                    startDate: reportStartDate,
-                    endDate: reportEndDate,
-                    branchId,
-                  })
-                }
+                onClick={() => void handleExportExcel()}
               >
                 {t('Excel', 'Excel')}
               </Button>
@@ -1674,20 +1688,8 @@ export function BranchManagerView({
           onChangeStartDate={setReportStartDate}
           onChangeEndDate={setReportEndDate}
           onReload={() => void loadData()}
-          onExportCsv={() =>
-            void apiClient.downloadManagerReportCsv({
-              startDate: reportStartDate,
-              endDate: reportEndDate,
-              branchId,
-            })
-          }
-          onExportExcel={() =>
-            void apiClient.downloadManagerReportExcel({
-              startDate: reportStartDate,
-              endDate: reportEndDate,
-              branchId,
-            })
-          }
+          onExportCsv={() => void handleExportCsv()}
+          onExportExcel={() => void handleExportExcel()}
           onExportPdf={() => {
             if (!report) return;
             exportFinancialReportPdf(report, {

@@ -6,6 +6,7 @@ import {
   DataTable,
   Dialog,
   Input,
+  MultiSelect,
   Select,
   StatCard,
   Surface,
@@ -153,7 +154,6 @@ export function InventoryWorkspacePanel({
   const [linkMode, setLinkMode] = useState<'link' | 'unlink'>('link');
   const [linkQty, setLinkQty] = useState('1');
   const [linkUnit, setLinkUnit] = useState('piece');
-  const [linkSearch, setLinkSearch] = useState('');
   const [linkSelected, setLinkSelected] = useState<Set<number>>(new Set());
   const [linkBusy, setLinkBusy] = useState(false);
 
@@ -586,25 +586,6 @@ export function InventoryWorkspacePanel({
     });
   }, [inventory]);
 
-  const filteredLinkGroups = useMemo(() => {
-    const q = linkSearch.trim().toLowerCase();
-    const groups = new Map<string, InventoryItem[]>();
-    for (const row of linkCandidates) {
-      if (q) {
-        const hay = `${row.product_name} ${row.size} ${row.category_name ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) continue;
-      }
-      const catLabel = row.category_name?.trim() || t('بدون فئة', 'Uncategorized');
-      const list = groups.get(catLabel);
-      if (list) {
-        list.push(row);
-      } else {
-        groups.set(catLabel, [row]);
-      }
-    }
-    return Array.from(groups.entries());
-  }, [linkCandidates, linkSearch, t]);
-
   const linkCompatibleUnitOptions = useMemo(
     () =>
       compatibleUnits(linkMatTarget?.unit).map((u) => ({
@@ -636,12 +617,38 @@ export function InventoryWorkspacePanel({
     return { directToRecipe, revertToDirect };
   }, [linkCandidates, linkMatTarget, linkSelected]);
 
+  const linkMultiSelectOptions = useMemo(
+    () =>
+      linkCandidates.map((r) => {
+        const linkedComp = linkMatTarget
+          ? r.recipe_components.find((c) => c.material_id === linkMatTarget.material_id)
+          : undefined;
+        return {
+          value: r.variant_id,
+          label: `${r.product_name} — ${r.size}`,
+          group: r.category_name?.trim() || t('بدون فئة', 'Uncategorized'),
+          badge: linkedComp
+            ? `${t('مرتبط', 'Linked')} (${formatQty(linkedComp.required_qty)} ${unitShortLabel(linkedComp.required_unit, isAr)})`
+            : r.has_recipe
+              ? t('وصفة', 'Recipe')
+              : !r.track_inventory
+                ? t('بدون تتبع', 'No Tracking')
+                : t('رصيد مباشر', 'Direct Stock'),
+          badgeTone: (linkedComp
+            ? 'info'
+            : r.has_recipe || !r.track_inventory
+              ? 'neutral'
+              : 'warn') as 'info' | 'neutral' | 'warn',
+        };
+      }),
+    [linkCandidates, linkMatTarget, isAr, t],
+  );
+
   function openLinkMaterialDialog(m: MaterialStockItem) {
     setLinkMatTarget(m);
     setLinkMode('link');
     setLinkQty('1');
     setLinkUnit(m.unit);
-    setLinkSearch('');
     const preselected = new Set<number>();
     for (const row of linkCandidates) {
       if (row.recipe_components.some((c) => c.material_id === m.material_id)) {
@@ -649,33 +656,6 @@ export function InventoryWorkspacePanel({
       }
     }
     setLinkSelected(preselected);
-  }
-
-  function toggleLinkVariant(variantId: number) {
-    setLinkSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(variantId)) {
-        next.delete(variantId);
-      } else {
-        next.add(variantId);
-      }
-      return next;
-    });
-  }
-
-  function toggleLinkCategory(items: InventoryItem[]) {
-    setLinkSelected((prev) => {
-      const next = new Set(prev);
-      const allSelected = items.every((item) => next.has(item.variant_id));
-      for (const item of items) {
-        if (allSelected) {
-          next.delete(item.variant_id);
-        } else {
-          next.add(item.variant_id);
-        }
-      }
-      return next;
-    });
   }
 
   async function handleApplyLinkMaterial() {
@@ -1698,14 +1678,6 @@ export function InventoryWorkspacePanel({
               </div>
             )}
 
-            <Input
-              label={t('بحث عن صنف أو فئة', 'Filter Products or Category')}
-              placeholder={t('اسم الصنف، الحجم، أو الفئة...', 'Product, size, or category...')}
-              leadingIcon="search"
-              value={linkSearch}
-              onChange={(e) => setLinkSearch(e.target.value)}
-            />
-
             {linkMode === 'link' && linkConversionStats.directToRecipe > 0 && (
               <Alert tone="warn">
                 {t(
@@ -1724,114 +1696,15 @@ export function InventoryWorkspacePanel({
               </Alert>
             )}
 
-            <div
-              style={{
-                maxHeight: 360,
-                overflowY: 'auto',
-                border: '1px solid var(--ids-border)',
-                borderRadius: 10,
-                padding: 10,
-                display: 'grid',
-                gap: 12,
-              }}
-            >
-              {filteredLinkGroups.length === 0 ? (
-                <div className="ids-muted" style={{ padding: 12, textAlign: 'center' }}>
-                  {t('لا توجد أصناف مطابقة للبحث', 'No matching products found')}
-                </div>
-              ) : (
-                filteredLinkGroups.map(([catLabel, items]) => {
-                  const allCatSelected =
-                    items.length > 0 && items.every((item) => linkSelected.has(item.variant_id));
-                  return (
-                    <div
-                      key={catLabel}
-                      style={{
-                        display: 'grid',
-                        gap: 6,
-                        paddingBottom: 10,
-                        borderBottom: '1px solid var(--ids-border)',
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 8,
-                        }}
-                      >
-                        <strong style={{ fontSize: 13 }}>{catLabel}</strong>
-                        <label
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            fontSize: 12.5,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={allCatSelected}
-                            onChange={() => toggleLinkCategory(items)}
-                          />
-                          <span>{t('تحديد الكل', 'Select All')}</span>
-                        </label>
-                      </div>
-
-                      <div style={{ display: 'grid', gap: 6 }}>
-                        {items.map((r) => {
-                          const linkedComp = r.recipe_components.find(
-                            (c) => c.material_id === linkMatTarget.material_id,
-                          );
-                          return (
-                            <label
-                              key={r.variant_id}
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: 10,
-                                padding: '6px 8px',
-                                borderRadius: 8,
-                                background: linkSelected.has(r.variant_id)
-                                  ? 'var(--ids-raised)'
-                                  : 'transparent',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={linkSelected.has(r.variant_id)}
-                                  onChange={() => toggleLinkVariant(r.variant_id)}
-                                />
-                                <span>
-                                  {r.product_name} — {r.size}
-                                </span>
-                              </span>
-                              {linkedComp ? (
-                                <Badge tone="info">
-                                  {t('مرتبط', 'Linked')} ({formatQty(linkedComp.required_qty)}{' '}
-                                  {unitShortLabel(linkedComp.required_unit, isAr)})
-                                </Badge>
-                              ) : r.has_recipe ? (
-                                <Badge tone="neutral">{t('وصفة', 'Recipe')}</Badge>
-                              ) : !r.track_inventory ? (
-                                <Badge tone="neutral">{t('بدون تتبع', 'No Tracking')}</Badge>
-                              ) : (
-                                <Badge tone="warn">{t('رصيد مباشر', 'Direct Stock')}</Badge>
-                              )}
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+            <MultiSelect
+              label={t('الأصناف والأحجام المطلوب تطبيق الربط عليها', 'Products & Variants')}
+              placeholder={t('ابحث عن صنف أو حجم أو فئة...', 'Search product, size, or category...')}
+              options={linkMultiSelectOptions}
+              selected={Array.from(linkSelected)}
+              onChange={(nextIds) => setLinkSelected(new Set(nextIds))}
+              defaultOpen
+              maxListHeight={300}
+            />
           </div>
         )}
       </Dialog>

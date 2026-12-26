@@ -3573,7 +3573,20 @@ export function CashierPosView({
                   variant="secondary"
                   size="compact"
                   icon="download"
-                  onClick={() => exportInvoicesExcel(filteredInvoices, currencySymbol, lang)}
+                  onClick={() => {
+                    try {
+                      exportInvoicesExcel(filteredInvoices, currencySymbol, lang);
+                      pushToast(
+                        t('تم تصدير تقرير الفواتير بصيغة Excel بنجاح', 'Invoices Excel exported successfully'),
+                        'good',
+                      );
+                    } catch (err) {
+                      pushToast(
+                        err instanceof ApiError ? err.message : t('تعذر تصدير ملف Excel', 'Excel export failed'),
+                        'bad',
+                      );
+                    }
+                  }}
                 >
                   {t('Excel', 'Excel')}
                 </Button>
@@ -4360,6 +4373,7 @@ export function CashierPosView({
       <Dialog
         open={Boolean(receipt)}
         onClose={() => setReceipt(null)}
+        size="lg"
         title={receipt ? t(`فاتورة #${receipt.id}`, `Receipt #${receipt.id}`) : ''}
         footer={
           <>
@@ -4559,6 +4573,7 @@ export function CashierPosView({
       <Dialog
         open={Boolean(orderDetailsTarget)}
         onClose={() => setOrderDetailsTarget(null)}
+        size="lg"
         title={
           orderDetailsTarget
             ? t(
@@ -4676,6 +4691,7 @@ export function CashierPosView({
       <Dialog
         open={Boolean(kitchenPreview)}
         onClose={() => setKitchenPreview(null)}
+        size="lg"
         title={
           kitchenPreview
             ? t(`بون المطبخ ${kitchenPreview.label}`, `Kitchen Ticket ${kitchenPreview.label}`)

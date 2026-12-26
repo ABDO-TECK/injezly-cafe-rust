@@ -520,7 +520,10 @@ pub async fn get_qr_code_url(pool: &PgPool) -> Result<String, PosRepoError> {
     .fetch_optional(pool)
     .await?
     .flatten();
-    Ok(val.unwrap_or_default())
+    Ok(val
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "https://injezly.com/".to_string()))
 }
 
 pub async fn get_branch_name(pool: &PgPool, branch_id: i64) -> Result<String, PosRepoError> {

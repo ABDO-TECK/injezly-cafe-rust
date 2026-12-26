@@ -7,6 +7,7 @@ import {
   Dialog,
   Icon,
   Input,
+  MultiSelect,
   Select,
   StatCard,
   Surface,
@@ -1452,6 +1453,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
       <Dialog
         open={inspectedOrder !== null}
         onClose={() => !busy && setInspectedOrder(null)}
+        size="lg"
         title={
           inspectedOrder
             ? t(
@@ -1792,38 +1794,28 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
         }
       >
         <form onSubmit={(e) => void handleCreateMergedReservation(e)} style={{ display: 'grid', gap: 12 }}>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-              {t('اختر الطاولات المطلوب دمجها (طاولتان على الأقل):', 'Select tables to merge (min 2):')}
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {tables
+          {tables.filter((tb) => tb.status === 'available').length < 2 ? (
+            <Alert tone="warn">
+              {t('يلزم وجود طاولتين متاحتين على الأقل لإجراء حجز مدمج.', 'At least 2 available tables are required.')}
+            </Alert>
+          ) : (
+            <MultiSelect
+              label={t('الطاولات المطلوب دمجها (طاولتان على الأقل)', 'Tables to merge (min 2)')}
+              placeholder={t('ابحث واختر الطاولات المتاحة...', 'Search & select available tables...')}
+              options={tables
                 .filter((tb) => tb.status === 'available')
-                .map((tb) => {
-                  const checked = mergeTableIds.includes(tb.id);
-                  return (
-                    <Button
-                      key={tb.id}
-                      type="button"
-                      size="compact"
-                      variant={checked ? 'primary' : 'secondary'}
-                      onClick={() =>
-                        setMergeTableIds((prev) =>
-                          prev.includes(tb.id) ? prev.filter((id) => id !== tb.id) : [...prev, tb.id],
-                        )
-                      }
-                    >
-                      {t(`طاولة ${tb.number}`, `T${tb.number}`)} ({tb.capacity})
-                    </Button>
-                  );
-                })}
-              {tables.filter((tb) => tb.status === 'available').length < 2 && (
-                <Alert tone="warn">
-                  {t('يلزم وجود طاولتين متاحتين على الأقل لإجراء حجز مدمج.', 'At least 2 available tables are required.')}
-                </Alert>
-              )}
-            </div>
-          </div>
+                .map((tb) => ({
+                  value: tb.id,
+                  label: t(`طاولة ${tb.number}`, `Table ${tb.number}`),
+                  subtitle: `${tb.capacity} ${t('مقاعد', 'seats')}${tb.location ? ` · ${tb.location}` : ''}`,
+                  group: tb.location || t('الصالة الرئيسية', 'Main Hall'),
+                }))}
+              selected={mergeTableIds}
+              onChange={setMergeTableIds}
+              defaultOpen
+              maxListHeight={200}
+            />
+          )}
           <div className="ids-form-2">
             <Input
               label={t('اسم العميل', 'Guest Name')}

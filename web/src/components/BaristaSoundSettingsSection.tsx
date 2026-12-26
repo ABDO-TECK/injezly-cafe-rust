@@ -19,6 +19,9 @@ export interface BaristaSoundSettingsSectionProps {
   customSound: string;
   customSoundName: string;
   onChange: (next: BaristaSoundSettingsValue) => void;
+  title?: string;
+  subtitle?: string;
+  selectLabel?: string;
 }
 
 export function BaristaSoundSettingsSection({
@@ -26,6 +29,9 @@ export function BaristaSoundSettingsSection({
   customSound,
   customSoundName,
   onChange,
+  title,
+  subtitle,
+  selectLabel,
 }: BaristaSoundSettingsSectionProps) {
   const { isAr, t } = useI18n();
   const { pushToast } = useToast();
@@ -144,13 +150,14 @@ export function BaristaSoundSettingsSection({
     >
       <div style={{ display: 'grid', gap: 4 }}>
         <strong style={{ fontSize: 13 }}>
-          {t('صوت إشعارات شاشة الباريستا', 'Barista Notification Sound')}
+          {title ?? t('صوت إشعارات شاشة الباريستا', 'Barista Notification Sound')}
         </strong>
         <span className="ids-muted" style={{ fontSize: 12 }}>
-          {t(
-            'اختر نغمة ضيافة مدمجة أو ارفع ملفك الصوتي الخاص بصيغ MP3 / WAV / OGG / M4A / AAC / WEBM / FLAC (حتى 1.5 ميجابايت).',
-            'Choose a built-in chime or upload your own audio file (MP3, WAV, OGG, M4A, AAC, WEBM, FLAC up to 1.5 MB).',
-          )}
+          {subtitle ??
+            t(
+              'اختر نغمة ضيافة مدمجة أو ارفع ملفك الصوتي الخاص بصيغ MP3 / WAV / OGG / M4A / AAC / WEBM / FLAC (حتى 1.5 ميجابايت).',
+              'Choose a built-in chime or upload your own audio file (MP3, WAV, OGG, M4A, AAC, WEBM, FLAC up to 1.5 MB).',
+            )}
         </span>
       </div>
 
@@ -163,7 +170,7 @@ export function BaristaSoundSettingsSection({
         }}
       >
         <Select
-          label={t('نغمة التنبيه عند وصول طلب جديد', 'Incoming Order Alert Tone')}
+          label={selectLabel ?? t('نغمة التنبيه عند وصول طلب جديد', 'Incoming Order Alert Tone')}
           value={effectivePreset}
           onChange={(e) =>
             onChange({

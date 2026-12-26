@@ -350,7 +350,7 @@ pub struct ProductPayload {
     pub requires_barista: bool,
     #[serde(default = "default_piece_unit")]
     pub stock_unit: String,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub track_inventory: bool,
     #[serde(default = "default_false")]
     pub sell_by_weight: bool,

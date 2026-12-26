@@ -168,7 +168,7 @@ async fn stage25_hardware_trial_timed_license_and_clock_guard() {
     let (sk, pk) = generate_ed25519_keypair();
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.31",
+        "0.2.0-beta.32",
         "INJEZLY_CAFE_2024".to_string(),
         true,
     )

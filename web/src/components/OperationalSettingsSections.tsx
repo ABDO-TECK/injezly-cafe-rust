@@ -23,6 +23,11 @@ export interface OperationalSettingsValues {
   show_kitchen_buttons?: boolean;
   allow_waiter_table_requests: boolean;
   allow_waiter_reservations: boolean;
+  waiter_notifications_enabled?: boolean;
+  waiter_sound_enabled?: boolean;
+  waiter_sound_preset?: string;
+  waiter_custom_sound?: string;
+  waiter_custom_sound_name?: string;
 }
 
 export interface OperationalSettingsSectionsProps {
@@ -233,7 +238,7 @@ export function OperationalSettingsSections({
       {/* Waiter & Floor Controls */}
       <div style={SECTION_BOX_STYLE}>
         <strong style={{ fontSize: 13 }}>
-          {t('إعدادات النادل والصالة', 'Waiter & Floor Controls')}
+          {t('إعدادات النادل والصالة والإشعارات', 'Waiter, Floor & Notifications')}
         </strong>
         <Switch
           checked={values.allow_waiter_table_requests}
@@ -251,6 +256,43 @@ export function OperationalSettingsSections({
           )}
           onChange={(v) => onChange({ allow_waiter_reservations: v })}
         />
+        <Switch
+          checked={values.waiter_notifications_enabled !== false}
+          label={t(
+            'إرسال إشعار للنادل عند تسليم/جاهزية الطلب من الباريستا',
+            'Notify Waiter When Barista Marks Order Ready',
+          )}
+          onChange={(v) => onChange({ waiter_notifications_enabled: v })}
+        />
+        <Switch
+          checked={values.waiter_sound_enabled !== false}
+          disabled={values.waiter_notifications_enabled === false}
+          label={t(
+            'تشغيل صوت تنبيه لدى النادل عند جاهزية الطلب',
+            'Play Sound Alert for Waiter on Ready Orders',
+          )}
+          onChange={(v) => onChange({ waiter_sound_enabled: v })}
+        />
+        {values.waiter_notifications_enabled !== false && values.waiter_sound_enabled !== false && (
+          <BaristaSoundSettingsSection
+            title={t('صوت إشعارات النادل', 'Waiter Ready Notification Sound')}
+            subtitle={t(
+              'يُشغَّل هذا الصوت في شاشة النادل بمجرد قيام الباريستا بتسليم/إنهاء تحضير الطلب.',
+              'Played on the Waiter device when the Barista finishes or delivers an order.',
+            )}
+            selectLabel={t('نغمة التنبيه للنادل عند جاهزية الطلب', 'Ready Order Alert Tone')}
+            preset={values.waiter_sound_preset || 'chime'}
+            customSound={values.waiter_custom_sound || ''}
+            customSoundName={values.waiter_custom_sound_name || ''}
+            onChange={(sound) =>
+              onChange({
+                waiter_sound_preset: sound.barista_sound_preset,
+                waiter_custom_sound: sound.barista_custom_sound,
+                waiter_custom_sound_name: sound.barista_custom_sound_name,
+              })
+            }
+          />
+        )}
       </div>
     </div>
   );

@@ -626,7 +626,7 @@ async fn load_pos_config_for_branch_conn(
     let mut receipt_footer = "شكراً لزيارتكم".to_string();
     let mut cafe_logo = String::new();
     let mut logo_size = "medium".to_string();
-    let mut qr_code_url = String::new();
+    let mut qr_code_url = "https://injezly.com/".to_string();
     let mut time_format = "12".to_string();
     let mut barista_workflow_mode = "ticket_only".to_string();
     let mut auto_print_customer_receipt = true;
@@ -666,7 +666,9 @@ async fn load_pos_config_for_branch_conn(
                 }
             }
             "qr_code_url" => {
-                qr_code_url = val.unwrap_or_default();
+                if let Some(v) = val.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                    qr_code_url = v;
+                }
             }
             "time_format" => {
                 if let Some(v) = val.filter(|s| matches!(s.as_str(), "12" | "24")) {
@@ -2092,12 +2094,7 @@ async fn load_invoice_receipt_conn(
     };
 
     let qr_payload = if config.qr_code_url.trim().is_empty() {
-        format!(
-            "Invoice:{}|Date:{}|Amount:{:.2}",
-            summary.id,
-            summary.created_at.format("%Y-%m-%d"),
-            summary.final_amount
-        )
+        "https://injezly.com/".to_string()
     } else {
         config.qr_code_url.clone()
     };
