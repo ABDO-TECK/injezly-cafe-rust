@@ -742,13 +742,13 @@ impl PrintTemplateSettings {
         }
 
         let mut receipt_columns = self.receipt_columns.clone();
-        receipt_columns.modifiers_display_mode =
-            match receipt_columns.modifiers_display_mode.trim() {
-                "all" | "paid_only" | "none" => {
-                    receipt_columns.modifiers_display_mode.trim().to_string()
-                }
-                _ => "all".to_string(),
-            };
+        receipt_columns.modifiers_display_mode = match receipt_columns.modifiers_display_mode.trim()
+        {
+            "all" | "paid_only" | "none" => {
+                receipt_columns.modifiers_display_mode.trim().to_string()
+            }
+            _ => "all".to_string(),
+        };
         if !receipt_columns.show_index
             && !receipt_columns.show_product
             && !receipt_columns.show_quantity

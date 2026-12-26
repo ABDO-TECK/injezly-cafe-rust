@@ -6237,7 +6237,11 @@ pub async fn reset_database_full(
         ("cafe_name", "injezly cafe", "اسم المقهى"),
         ("receipt_footer", "شكراً لزيارتكم", "تذييل الإيصال"),
         ("cafe_logo", "", "مسار شعار المقهى"),
-        ("qr_code_url", "https://injezly.com/", "رابط رمز الاستجابة السريعة"),
+        (
+            "qr_code_url",
+            "https://injezly.com/",
+            "رابط رمز الاستجابة السريعة",
+        ),
         ("timezone", "Africa/Cairo", "المنطقة الزمنية"),
         ("time_format", "12", "تنسيق الوقت (12/24)"),
         ("show_kitchen_buttons", "1", "إظهار أزرار المطبخ"),

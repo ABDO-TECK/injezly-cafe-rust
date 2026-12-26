@@ -590,7 +590,8 @@ mod tests {
                 ..PrintTemplateSettings::default()
             },
         };
-        let escpos = build_receipt_escpos(&doc, &PrinterProfile::default_for_width("POS", 80), None);
+        let escpos =
+            build_receipt_escpos(&doc, &PrinterProfile::default_for_width("POS", 80), None);
         assert!(escpos.preview_text.contains("[QR: https://injezly.com/]"));
         assert!(escpos.preview_text.contains("Extra shot (+10.00)"));
         assert!(!escpos.preview_text.contains("Less ice"));
