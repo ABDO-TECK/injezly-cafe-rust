@@ -17,6 +17,8 @@ jobs:
     runs-on: windows-latest
     env:
       INJEZLY_LICENSE_PUBLIC_KEY_HEX: ${{ secrets.INJEZLY_LICENSE_PUBLIC_KEY_HEX }}
+      INJEZLY_AI_PROXY_URL: ${{ secrets.INJEZLY_AI_PROXY_URL }}
+      INJEZLY_AI_PROXY_TOKEN: ${{ secrets.INJEZLY_AI_PROXY_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,6 +63,22 @@ jobs:
             Write-Host "Custom Ed25519 license public key configured (64 hex chars)."
           } else {
             Write-Warning "INJEZLY_LICENSE_PUBLIC_KEY_HEX not configured (len=$($pk.Length)); falling back to default beta key."
+          }
+
+      - name: Verify Injezly AI Proxy build configuration
+        shell: pwsh
+        run: |
+          $proxyUrl = "$env:INJEZLY_AI_PROXY_URL".Trim()
+          $proxyTok = "$env:INJEZLY_AI_PROXY_TOKEN".Trim()
+          if ($proxyUrl -match '^https?://') {
+            Write-Host "Injezly AI Proxy URL configured for compile-time embedding ($proxyUrl)."
+          } else {
+            Write-Host "INJEZLY_AI_PROXY_URL not set; clients can configure their own Gemini key or proxy URL in Settings."
+          }
+          if ($proxyTok.Length -gt 0) {
+            Write-Host "Optional INJEZLY_AI_PROXY_TOKEN secret is configured (value hidden)."
+          } else {
+            Write-Host "No optional INJEZLY_AI_PROXY_TOKEN set (open fair-quota mode)."
           }
 
       - name: Build standalone LAN server binary

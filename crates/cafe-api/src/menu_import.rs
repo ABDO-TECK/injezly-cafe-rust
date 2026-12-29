@@ -39,11 +39,33 @@ fn loc(en: bool, ar: &str, en_msg: &str) -> String {
 }
 
 fn env_proxy_url() -> String {
-    std::env::var("INJEZLY_AI_PROXY_URL")
-        .ok()
-        .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-        .unwrap_or_default()
+    let runtime = std::env::var("INJEZLY_AI_PROXY_URL").ok();
+    let candidate = runtime
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| option_env!("INJEZLY_AI_PROXY_URL").map(str::trim))
+        .unwrap_or("");
+    let cleaned = candidate.trim_end_matches('/');
+    if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
+        cleaned.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn env_proxy_token() -> Option<String> {
+    let runtime = std::env::var("INJEZLY_AI_PROXY_TOKEN").ok();
+    runtime
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            option_env!("INJEZLY_AI_PROXY_TOKEN")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .map(ToString::to_string)
 }
 
 fn format_provider_http_error(
@@ -220,12 +242,23 @@ impl Default for StoredAiConfig {
 
 async fn load_stored_ai_config(pool: &sqlx::PgPool) -> Result<StoredAiConfig, ApiError> {
     let raw = get_system_setting_value(pool, AI_SETTINGS_KEY).await?;
-    match raw.as_deref() {
+    let mut cfg = match raw.as_deref() {
         Some(text) if !text.trim().is_empty() => {
-            Ok(serde_json::from_str::<StoredAiConfig>(text).unwrap_or_default())
+            serde_json::from_str::<StoredAiConfig>(text).unwrap_or_default()
         }
-        _ => Ok(StoredAiConfig::default()),
+        _ => StoredAiConfig::default(),
+    };
+    let has_key = cfg
+        .api_key_encrypted
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let default_proxy = env_proxy_url();
+    if cfg.enabled && cfg.provider == "gemini" && !has_key && !default_proxy.is_empty() {
+        cfg.provider = "injezly_proxy".to_string();
+        cfg.model = "default".to_string();
+        cfg.base_url = default_proxy;
     }
+    Ok(cfg)
 }
 
 fn resolve_decrypted_key(cfg: &StoredAiConfig, state: &AppState) -> Option<String> {
@@ -514,7 +547,7 @@ pub async fn post_test_owner_ai_settings(
                 .header("X-Injezly-Lang", if en { "en" } else { "ar" })
                 .header("X-Injezly-Machine-Code", hw.machine_code)
                 .json(&json!({ "ping": true, "ui_lang": if en { "en" } else { "ar" } }));
-            if let Some(k) = api_key {
+            if let Some(k) = api_key.or_else(env_proxy_token) {
                 req = req.bearer_auth(k);
             }
             req.send().await
@@ -1789,7 +1822,7 @@ pub async fn post_analyze_menu(
                     "raw_text": raw_text_trimmed,
                     "language_hint": payload.language_hint
                 }));
-            if let Some(k) = api_key {
+            if let Some(k) = api_key.or_else(env_proxy_token) {
                 req = req.bearer_auth(k);
             }
             let resp = req.send().await.map_err(|e| {

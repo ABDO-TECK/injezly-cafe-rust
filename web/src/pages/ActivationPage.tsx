@@ -252,7 +252,7 @@ export function ActivationPage() {
 
           <footer className="ids-auth-footer">
             <span>{t('حماية وترخيص جهاز العمل (Ed25519)', 'Hardware License Verification (Ed25519)')}</span>
-            <span className="ids-num">v0.2.0-beta.36</span>
+            <span className="ids-num">v0.2.0-beta.37</span>
           </footer>
         </section>
       </main>

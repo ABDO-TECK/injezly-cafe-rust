@@ -105,7 +105,7 @@ async fn stage32_branch_edit_lang_and_proxy() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.36",
+        "0.2.0-beta.37",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -403,7 +403,7 @@ async fn stage32_branch_edit_lang_and_proxy() {
     let recorded = seen_headers.lock().unwrap().clone();
     assert_eq!(recorded.len(), 1);
     assert!(!recorded[0].0.is_empty(), "machine code header required");
-    assert_eq!(recorded[0].1, "0.2.0-beta.36");
+    assert_eq!(recorded[0].1, "0.2.0-beta.37");
     assert_eq!(recorded[0].2, "ar");
 
     *return_429.lock().unwrap() = true;

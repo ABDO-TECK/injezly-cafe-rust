@@ -752,8 +752,17 @@ export function MenuImportModal({
           {status && status.ready_for_vision && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Badge tone="good">
-                {t('المزوّد النشط:', 'Active AI:')}{' '}
-                <span dir="ltr">{`${status.provider} · ${status.model}`}</span>
+                {status.provider === 'injezly_proxy' ? (
+                  t(
+                    'خدمة إنجزلي السحابية جاهزة (تلقائياً بدون مفتاح)',
+                    'Injezly Cloud AI Ready (Zero Setup)',
+                  )
+                ) : (
+                  <>
+                    {t('المزوّد النشط:', 'Active AI:')}{' '}
+                    <span dir="ltr">{`${status.provider} · ${status.model}`}</span>
+                  </>
+                )}
               </Badge>
               {status.supports_direct_pdf && (
                 <Badge tone="info">{t('يدعم PDF مباشرةً', 'Direct PDF Ready')}</Badge>
