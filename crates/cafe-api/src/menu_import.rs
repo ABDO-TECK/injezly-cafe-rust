@@ -1150,7 +1150,7 @@ fn parse_offline_text_menu(raw_text: &str, hints: &ExistingCatalogHints) -> Menu
     let mut current_cat_temp: Option<String> = None;
     let mut current_cat_name: Option<String> = None;
 
-    let mut ensure_cat = |name: &str,
+    let ensure_cat = |name: &str,
                           cats: &mut Vec<MenuImportDraftCategory>,
                           map: &mut HashMap<String, String>|
      -> (String, String) {
