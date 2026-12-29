@@ -29,7 +29,10 @@ fn derive_secret_key(master: &str) -> [u8; 32] {
     key
 }
 
-pub fn encrypt_secret_string(plaintext: &str, master_secret: &str) -> Result<String, SecurityError> {
+pub fn encrypt_secret_string(
+    plaintext: &str,
+    master_secret: &str,
+) -> Result<String, SecurityError> {
     let key = derive_secret_key(master_secret);
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| SecurityError::BackupCrypto(format!("cipher init failed: {e}")))?;
@@ -49,9 +52,10 @@ pub fn encrypt_secret_string(plaintext: &str, master_secret: &str) -> Result<Str
 }
 
 pub fn decrypt_secret_string(encoded: &str, master_secret: &str) -> Result<String, SecurityError> {
-    let hex_body = encoded.trim().strip_prefix(SECRET_PREFIX).ok_or_else(|| {
-        SecurityError::BackupCrypto("ترويسة السر المشفّر غير صالحة".to_string())
-    })?;
+    let hex_body = encoded
+        .trim()
+        .strip_prefix(SECRET_PREFIX)
+        .ok_or_else(|| SecurityError::BackupCrypto("ترويسة السر المشفّر غير صالحة".to_string()))?;
     let raw = hex::decode(hex_body)
         .map_err(|_| SecurityError::BackupCrypto("تعذر فك ترميز السر المشفّر".to_string()))?;
     if raw.len() <= NONCE_LEN {

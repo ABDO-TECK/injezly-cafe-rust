@@ -95,7 +95,11 @@ async fn create_user(
         })),
     )
     .await;
-    assert_eq!(r.status(), StatusCode::CREATED, "failed creating {username}");
+    assert_eq!(
+        r.status(),
+        StatusCode::CREATED,
+        "failed creating {username}"
+    );
 }
 
 #[tokio::test]
@@ -144,12 +148,10 @@ async fn stage31_ai_menu_import_and_security() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query(
-        "DELETE FROM product_categories WHERE name IN ('قهوة س31', 'مشروبات AI س31')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("DELETE FROM product_categories WHERE name IN ('قهوة س31', 'مشروبات AI س31')")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM modifier_groups WHERE name IN ('إضافات المنيو', 'إضافات AI س31')")
         .execute(&pool)
         .await
@@ -178,8 +180,22 @@ async fn stage31_ai_menu_import_and_security() {
     assert_eq!(branch2_resp.status(), StatusCode::CREATED);
     let branch2_id = body_json(branch2_resp).await["id"].as_i64().unwrap();
 
-    create_user(&state, &owner_token, "s31_mgr1", "branch_manager", branch_id).await;
-    create_user(&state, &owner_token, "s31_mgr2", "branch_manager", branch2_id).await;
+    create_user(
+        &state,
+        &owner_token,
+        "s31_mgr1",
+        "branch_manager",
+        branch_id,
+    )
+    .await;
+    create_user(
+        &state,
+        &owner_token,
+        "s31_mgr2",
+        "branch_manager",
+        branch2_id,
+    )
+    .await;
     create_user(&state, &owner_token, "s31_cashier", "cashier", branch_id).await;
     create_user(&state, &owner_token, "s31_waiter", "waiter", branch_id).await;
 
@@ -196,7 +212,14 @@ async fn stage31_ai_menu_import_and_security() {
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
     }
     for tok in [&cashier_token, &waiter_token] {
-        let r = api_call(&state, "GET", "/api/v1/catalog/menu-import/status", tok, None).await;
+        let r = api_call(
+            &state,
+            "GET",
+            "/api/v1/catalog/menu-import/status",
+            tok,
+            None,
+        )
+        .await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
         let r2 = api_call(
             &state,
@@ -293,7 +316,10 @@ async fn stage31_ai_menu_import_and_security() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(!track_inv, "imported items must default to track_inventory = false");
+    assert!(
+        !track_inv,
+        "imported items must default to track_inventory = false"
+    );
 
     // Re-commit with skip policy -> no duplicates
     let commit_skip = api_call(

@@ -262,7 +262,10 @@ pub async fn post_owner_ai_settings(
     )
     .await?;
 
-    let details = format!("تحديث مزوّد الذكاء الاصطناعي: {} / {}", cfg.provider, cfg.model);
+    let details = format!(
+        "تحديث مزوّد الذكاء الاصطناعي: {} / {}",
+        cfg.provider, cfg.model
+    );
     let _ = log_activity(
         pool,
         auth.0.id,
@@ -1132,7 +1135,10 @@ fn sanitize_ai_json_to_draft(
     }
 }
 
-fn parse_offline_text_menu(raw_text: &str, hints: &ExistingCatalogHints) -> MenuImportDraftResponse {
+fn parse_offline_text_menu(
+    raw_text: &str,
+    hints: &ExistingCatalogHints,
+) -> MenuImportDraftResponse {
     let mut existing_cat_lookup: HashMap<String, i64> = HashMap::new();
     for c in &hints.categories {
         existing_cat_lookup.insert(c.name.trim().to_lowercase(), c.id);
@@ -1151,8 +1157,8 @@ fn parse_offline_text_menu(raw_text: &str, hints: &ExistingCatalogHints) -> Menu
     let mut current_cat_name: Option<String> = None;
 
     let ensure_cat = |name: &str,
-                          cats: &mut Vec<MenuImportDraftCategory>,
-                          map: &mut HashMap<String, String>|
+                      cats: &mut Vec<MenuImportDraftCategory>,
+                      map: &mut HashMap<String, String>|
      -> (String, String) {
         let trimmed = name.trim();
         let key = trimmed.to_lowercase();
@@ -1403,7 +1409,8 @@ pub async fn post_analyze_menu(
         ));
     }
 
-    let prompt = build_extraction_prompt(&hints, raw_text_trimmed, payload.language_hint.as_deref());
+    let prompt =
+        build_extraction_prompt(&hints, raw_text_trimmed, payload.language_hint.as_deref());
     let schema = menu_extraction_schema();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(90))
@@ -1592,9 +1599,7 @@ pub async fn post_analyze_menu(
 
     let cleaned = strip_code_fences(&raw_json_text);
     let parsed: Value = serde_json::from_str(cleaned).map_err(|e| {
-        ApiError::Internal(format!(
-            "تعذر تحليل مخرجات JSON من الذكاء الاصطناعي: {e}"
-        ))
+        ApiError::Internal(format!("تعذر تحليل مخرجات JSON من الذكاء الاصطناعي: {e}"))
     })?;
 
     Ok(Json(sanitize_ai_json_to_draft(

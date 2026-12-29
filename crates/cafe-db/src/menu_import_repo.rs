@@ -210,9 +210,7 @@ pub async fn commit_menu_import(
                         .fetch_optional(&mut *tx)
                         .await?;
                 if exists.is_none() {
-                    return Err(PosRepoError::NotFound(format!(
-                        "الفرع رقم {bid} غير موجود"
-                    )));
+                    return Err(PosRepoError::NotFound(format!("الفرع رقم {bid} غير موجود")));
                 }
                 out.push(*bid);
             }
@@ -382,26 +380,27 @@ pub async fn commit_menu_import(
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        let clean_variants: Vec<(String, Decimal)> = if prod.use_variants && !prod.variants.is_empty()
-        {
-            let mut seen_sizes = HashSet::new();
-            let mut list = Vec::new();
-            for v in &prod.variants {
-                let s = v.size.trim();
-                if s.is_empty() {
-                    continue;
+        let clean_variants: Vec<(String, Decimal)> =
+            if prod.use_variants && !prod.variants.is_empty() {
+                let mut seen_sizes = HashSet::new();
+                let mut list = Vec::new();
+                for v in &prod.variants {
+                    let s = v.size.trim();
+                    if s.is_empty() {
+                        continue;
+                    }
+                    let sk = normalize_key(s);
+                    if seen_sizes.insert(sk) {
+                        list.push((s.to_string(), normalize_price(v.price)));
+                    }
                 }
-                let sk = normalize_key(s);
-                if seen_sizes.insert(sk) {
-                    list.push((s.to_string(), normalize_price(v.price)));
-                }
-            }
-            list
-        } else {
-            Vec::new()
-        };
+                list
+            } else {
+                Vec::new()
+            };
 
-        let use_variants = clean_variants.len() > 1 || (prod.use_variants && !clean_variants.is_empty());
+        let use_variants =
+            clean_variants.len() > 1 || (prod.use_variants && !clean_variants.is_empty());
         let final_variants: Vec<(String, Decimal)> = if clean_variants.is_empty() {
             vec![("قياسي".to_string(), normalize_price(prod.price))]
         } else {
@@ -595,12 +594,11 @@ pub async fn commit_menu_import(
             new_gid
         };
 
-        let existing_opt_names: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM modifier_options WHERE group_id = $1",
-        )
-        .bind(group_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let existing_opt_names: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM modifier_options WHERE group_id = $1")
+                .bind(group_id)
+                .fetch_all(&mut *tx)
+                .await?;
         let mut opt_seen: HashSet<String> = existing_opt_names
             .into_iter()
             .map(|n| normalize_key(&n))
@@ -644,7 +642,10 @@ pub async fn commit_menu_import(
 
         for pname in &grp.product_names {
             let pk = normalize_key(pname);
-            if let Some(&pid) = imported_prod_by_name.get(&pk).or_else(|| prod_by_name.get(&pk)) {
+            if let Some(&pid) = imported_prod_by_name
+                .get(&pk)
+                .or_else(|| prod_by_name.get(&pk))
+            {
                 sqlx::query(
                     "INSERT INTO product_modifier_groups (product_id, modifier_group_id)
                      VALUES ($1, $2)
