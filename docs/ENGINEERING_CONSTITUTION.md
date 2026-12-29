@@ -14,7 +14,7 @@
    - **يُمنع** استخدام ماكرو `sqlx::query!` أو `sqlx::query_as!` حتى يبقى البناء والاختبار قابلين للعمل دون قاعدة بيانات وقت الترجمة.
 3. **لا وسم ولا إصدار قبل نجاح `CI` بنسبة 100%:**
    - لأن بيئة التطوير على Windows قد لا تحتوي على `rustc`/`cargo` محلياً، يُعد GitHub Actions [`CI`](../.github/workflows/ci.yml) هو بوابة التحقق الحتمية للكود المكتوب بلغة Rust.
-   - لا يُنشأ أي Tag إلا بعد دفع التعديلات على `main` والتحقق من نجاح الوظائف الثلاث (`Frontend`, `Tauri v2 Desktop Check`, `Rust Workspace + PostgreSQL Tests`).
+   - لا يُنشأ أي Tag إلا بعد دفع التعديلات على `main` والتحقق من نجاح الوظائف الأربع (`Frontend`, `Tauri v2 Desktop Check`, `Rust Workspace + PostgreSQL Tests`, `Security & Dependency Audit`).
 4. **قاعدة Beta أولاً دائماً (`Beta-First Always`):**
    - كل إصلاح عطل أو إضافة ميزة جديدة **يجب** أن يصدر أولاً على قناة **`beta`** (`vX.Y.Z-beta.N`) — **حتى بعد إطلاق النسخة المستقرة (`v1.0.0+`) وتشغيلها لدى العملاء**.
    - كل إصدار (`beta` أو `stable`) يجب أن يتضمن مخرجات التحديث التفاضلي **إضافةً إلى مُثبّت `Windows-x64-Setup.exe` الكامل** لمن لا يملك نسخة مثبّتة مسبقاً.
@@ -25,10 +25,34 @@
 6. **الصدق الهندسي والتوثيق الحي:**
    - لا تدّعِ نجاح أي اختبار أو بناء ما لم ترَ نتيجته المباشرة بعد آخر تعديل.
    - حدّث [`PROGRESS.md`](PROGRESS.md) وحافظ على تطابق `main` المحلي مع `origin/main` دائماً قبل إنهاء المهمة.
+7. **ضمان عدم الكسر (`Zero-Regression Guarantee`):**
+   - **يُمنع** أن يؤدي أي إصلاح عطل أو إضافة ميزة جديدة إلى كسر أي ميزة أو سلوك عامل حالياً في النظام (واجهات API، رموز حالة HTTP مثل `422` مقابل `403`، ترحيلات قاعدة البيانات والقوالب المحفوظة، صلاحيات الأدوار الخمسة، `RTL`/`LTR`، وضعي `Dark`/`Light`، الطباعة، أو بدء/إغلاق سطح المكتب والمحدّث).
+   - يجب تنفيذ فحص نطاق التأثير (`Blast-Radius Check`) قبل التعديل ومصفوفة عدم الكسر بعد التعديل وفق مهارة [`non-regression-verification`](../.agents/skills/non-regression-verification/SKILL.md).
+8. **بوابة الأمان واختبار الضغط والتوازي (`Security-First & Concurrency Stress Gate`):**
+   - كل تعديل يمس المصادقة، الصلاحيات (`RBAC`)، عزل `branch_id`، نقاط البيع والدفع، الموافقات اللحظية، الطباعة، التحديثات، الترخيص (`Ed25519`)، أو الترحيلات يخضع لمراجعة أمنية تفاضلية (`security-audit`) وفحص اعتماديات (`npm audit` + `cargo audit`).
+   - كل مسار عالي التنافس (تحصيل، طلبات، مخزون، موافقات، تقارير ثقيلة) يخضع لاختبارات توازي عبر `tokio::task::JoinSet` (مثل `stage30`) واختبارات حمل عبر `k6` (`tests/load/pos_stress.js`) وفق مهارة [`stress-and-concurrency-testing`](../.agents/skills/stress-and-concurrency-testing/SKILL.md).
+9. **مواكبة أحدث تغييرات التقنيات (`Tech Currency`):**
+   - قبل استخدام API جديد أو معالجة سلوك مرتبط بإصدار مكتبة أو ترقية اعتمادية، تحقق من أحدث توثيق رسمي متوافق مع الإصدارات المثبّتة في `Cargo.toml` و`web/package.json` عبر **Context7** وفق مهارة [`tech-currency-and-docs`](../.agents/skills/tech-currency-and-docs/SKILL.md).
 
 ---
 
-## 2. خريطة معمارية المشروع (`Workspace Architecture`)
+## 2. دليل المهارات الهندسية المدمجة (`.agents/skills/`)
+
+يحتوي المستودع على **7 مهارات متخصصة (`SKILL.md`)** يكتشفها Antigravity تلقائياً بنظام التحميل التدريجي (`Progressive Disclosure`) وتُعد ملزمة أثناء التنفيذ:
+
+| المهارة | المسار | المصدر المرجعي | متى تُفعَّل في دورة العمل |
+|---|---|---|---|
+| `security-audit` | [`.agents/skills/security-audit/SKILL.md`](../.agents/skills/security-audit/SKILL.md) | `trailofbits/skills` + `semgrep/skills` + `affaan-m/ECC` | الخطوات 1، 2، 4، 5 — تدقيق `RBAC`/IDOR/SQL/XSS/الأسرار/الاعتماديات |
+| `stress-and-concurrency-testing` | [`.agents/skills/stress-and-concurrency-testing/SKILL.md`](../.agents/skills/stress-and-concurrency-testing/SKILL.md) | `sickn33/agentic-awesome-skills` (`k6-load-testing`) + `trailofbits/skills` | الخطوتان 4 و5 — اختبارات `tokio::JoinSet` وسكربت `k6` (`tests/load/pos_stress.js`) |
+| `non-regression-verification` | [`.agents/skills/non-regression-verification/SKILL.md`](../.agents/skills/non-regression-verification/SKILL.md) | `obra/superpowers` + `trailofbits/skills` + `garrytan/gstack` | الخطوات 2، 4، 5، 8 — منع الكسر وإثبات التحقق بالأدلة قبل الإغلاق |
+| `rust-axum-sqlx-stack` | [`.agents/skills/rust-axum-sqlx-stack/SKILL.md`](../.agents/skills/rust-axum-sqlx-stack/SKILL.md) | `leonardomso/rust-skills` (مكيّف مع Runtime SQLx) | الخطوة 4 — أي تعديل على `.rs` أو `Cargo.toml` أو Axum/SQLx |
+| `postgres-performance` | [`.agents/skills/postgres-performance/SKILL.md`](../.agents/skills/postgres-performance/SKILL.md) | `supabase/agent-skills` | الخطوتان 2 و4 — الترحيلات الآمنة، الفهارس، الأقفال، وأداء PostgreSQL 16 |
+| `tauri-react-ui-quality` | [`.agents/skills/tauri-react-ui-quality/SKILL.md`](../.agents/skills/tauri-react-ui-quality/SKILL.md) | `full-stack-skills/tauri-skills` + `vercel-labs/agent-skills` | الخطوة 4 — تعديلات `web/` و`cafe-desktop` (`Tauri v2` و`React 19` و`Dark/Light` و`RTL/LTR`) |
+| `tech-currency-and-docs` | [`.agents/skills/tech-currency-and-docs/SKILL.md`](../.agents/skills/tech-currency-and-docs/SKILL.md) | `upstash/context7` (MCP) | الخطوتان 1 و4 — جلب أحدث توثيق رسمي حسب الإصدار الدقيق للمكتبات |
+
+---
+
+## 3. خريطة معمارية المشروع (`Workspace Architecture`)
 
 | المكون / المسار | الدور الهندسي |
 |---|---|
@@ -43,7 +67,7 @@
 
 ---
 
-## 3. دورة التطوير الإلزامية من 8 خطوات (Mandatory 8-Step Workflow)
+## 4. دورة التطوير الإلزامية من 8 خطوات (Mandatory 8-Step Workflow)
 
 سواء كنت تعالج خطأً ظاهراً لدى المستخدم أو تضيف ميزة جديدة من خارطة الطريق، اتبع هذا التسلسل بالترتيب:
 
@@ -73,36 +97,39 @@
 - **في الخادم (`Rust`):**
   - استعمل `rust_decimal::Decimal` لأي مبالغ أو ضرائب أو خصومات.
   - استعمل `sqlx::query` / `query_as` / `query_scalar` فقط.
-  - أضف أو حدّث اختبارات التكامل في `crates/cafe-api/tests/` واختبارات الوحدة عند إضافة منطق جديد.
+  - فعّل قوائم التحقق للمهارات المناسبة (`rust-axum-sqlx-stack`, `postgres-performance`, `security-audit`, `stress-and-concurrency-testing`).
+  - أضف أو حدّث اختبارات التكامل في `crates/cafe-api/tests/` (شاملة اختبارات عدم الكسر والأمان والتوازي عند المساس بمسار حساس مثل `stage30`).
 - **في الواجهة (`React + CSS`):**
-  - التزم بمكونات `web/src/components/iids/` وأنماط `base.css`.
+  - التزم بمكونات `web/src/components/iids/` وأنماط `base.css` ومهارة `tauri-react-ui-quality`.
   - **ممنوع** وضع `.ids-num` أو `display: inline-block` على `<td>` أو `<th>` مباشرة (يجب إبقاء `display: table-cell` وتغليف الرقم داخلياً بـ `<span className="ids-num">`).
-  - ادعم العربية (`RTL`) والإنجليزية (`LTR`) لكل نص جديد عبر `t(ar, en)`.
+  - ادعم العربية (`RTL`) والإنجليزية (`LTR`) لكل نص جديد عبر `t(ar, en)` وكذلك وضعي `Dark` و`Light`.
 - **في السكربتات والمثبّت (`PowerShell` / `Inno Setup`):**
   - على PowerShell 5.1 استعمل `;` وفحص `$LASTEXITCODE` (تجنب `&&` و`||`).
   - تجنب تمرير أنابيب إخراج مفتوحة لعمليات خلفية طويلة مثل `postgres.exe`.
 
 ### الخطوة 5 — التحقق المحلي ونجاح `CI` الكامل (`Local Build + Green CI`)
-1. اختبر الواجهة محلياً داخل `web/`:
+1. اختبر الواجهة وأمان اعتمادياتها محلياً داخل `web/`:
    ```powershell
    Set-Location c:\xampp\htdocs\injezly_cafe_rust\web
    npm run typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    npm run build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+   npm audit --omit=dev --audit-level=high; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    ```
-2. ارفع رقم الإصدار إلى النسخة الـ `beta` التالية (`vX.Y.Z-beta.N`) في جميع ملفات الإصدار الـ 18 المحددة في [`UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md).
-3. التزم بالتعديل وادفعه إلى `main`:
+2. راجع مصفوفة عدم الكسر (`non-regression-verification`) وملخص الأمان (`security-audit`). وعند المساس بمسار ثقيل أو عالي الضغط، شغّل `k6 run tests/load/pos_stress.js` على بيئة محلية/تجريبية.
+3. ارفع رقم الإصدار إلى النسخة الـ `beta` التالية (`vX.Y.Z-beta.N`) في جميع ملفات الإصدار المحددة في [`UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md) (للتغييرات البرمجية التي تشحن إصداراً جديداً للعملاء).
+4. التزم بالتعديل وادفعه إلى `main`:
    ```powershell
    Set-Location c:\xampp\htdocs\injezly_cafe_rust
    git add -A
    git commit -m "fix(scope): concise description (#issue)"
    git push origin main
    ```
-4. راقب خط `CI` وتأكد من نجاحه بنسبة 100% (`exit code 0`):
+5. راقب خط `CI` وتأكد من نجاح الوظائف الأربع بنسبة 100% (`exit code 0`):
    ```powershell
    $run = (gh run list --workflow=ci.yml --limit 1 --json databaseId | ConvertFrom-Json)[0].databaseId
    gh run watch $run --exit-status
    ```
-   - يتحقق `CI` تلقائياً من: `npm run typecheck`, `npm run build`, `cargo check -p cafe-desktop`, `cargo clippy --workspace --exclude cafe-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude cafe-desktop`, و`cargo fmt --all -- --check`.
+   - يتحقق `CI` تلقائياً من: `npm run typecheck`, `npm run build`, `cargo check -p cafe-desktop`, `cargo clippy --workspace --exclude cafe-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude cafe-desktop` (شاملة `stage1`–`stage30`+), `cargo fmt --all -- --check`, و`Security & Dependency Audit` (`npm audit --omit=dev --audit-level=high` + `cargo audit`).
 
 ### الخطوة 6 — إصدار نسخة `Beta` التحققية أولاً (`Publish Beta Release Always`)
 - بعد خضار `CI` فقط، أنشئ وادفع الوسم (Tag):
@@ -137,7 +164,7 @@
 
 ---
 
-## 4. دروس وعقبات تاريخية يجب عدم تكرارها (`Lessons Learned`)
+## 5. دروس وعقبات تاريخية يجب عدم تكرارها (`Lessons Learned`)
 
 1. **تشغيل PostgreSQL 16 على Windows (`embedded_pg.rs`):**
    - تشغيل `postgres.exe` مباشرة تحت حساب مدير (`Administrator`) يفشل؛ استعمل `pg_ctl.exe -w -t 25 start` دائماً (ينشئ Restricted Token تلقائياً).
@@ -153,10 +180,11 @@
 
 ---
 
-## 5. بروتوكول التشغيل لنماذج الذكاء الاصطناعي (`AI Agent Protocol`)
+## 6. بروتوكول التشغيل لنماذج الذكاء الاصطناعي (`AI Agent Protocol`)
 
 عند تكليف أي نموذج ذكاء اصطناعي جديد بمهمة في هذا المشروع، يجب عليه:
 1. قراءة [`AGENTS.md`](../AGENTS.md) و[`PROGRESS.md`](PROGRESS.md) و[`UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md) في أول جولة.
-2. فحص الكود والملفات ذات الصلة أولاً قبل اقتراح أو تنفيذ تعديل.
-3. اتباع الخطوات الـ 8 دون تجاوز `GitHub Issue` أو `CI` أو قاعدة `Beta-First`.
-4. الإبلاغ بدقة عما تم التحقق منه فعلياً فقط، وإرفاق روابط الملفات والأرقام الحقيقية من مخرجات الأدوات.
+2. فحص الكود والملفات ذات الصلة وتحديد نطاق التأثير (`non-regression-verification`) أولاً قبل اقتراح أو تنفيذ تعديل.
+3. تفعيل المهارات المناسبة من `.agents/skills/` واستشارة `Context7` عند التعامل مع APIs أو ترقيات مكتبات.
+4. اتباع الخطوات الـ 8 دون تجاوز `GitHub Issue` أو بوابة الأمان/الضغط أو `CI` الرباعي أو قاعدة `Beta-First`.
+5. الإبلاغ بدقة عما تم التحقق منه فعلياً فقط، وإرفاق روابط الملفات والأرقام الحقيقية من مخرجات الأدوات.
