@@ -33,6 +33,7 @@ import {
   unitShortLabel,
 } from '../lib/units';
 import { ModifiersManagerSection } from './ModifiersManagerSection';
+import { MenuImportModal } from './MenuImportModal';
 
 export interface CatalogManagerPanelProps {
   mode: 'owner' | 'manager';
@@ -126,6 +127,7 @@ export function CatalogManagerPanel({
   const [savingProd, setSavingProd] = useState(false);
   const [deleteProdTarget, setDeleteProdTarget] = useState<OwnerProduct | null>(null);
   const [deletingProd, setDeletingProd] = useState(false);
+  const [menuImportOpen, setMenuImportOpen] = useState(false);
 
   // Inline Quick Raw Material Creator (inside Product Modal so ingredients are frictionless)
   const [quickMatOpen, setQuickMatOpen] = useState(false);
@@ -726,6 +728,15 @@ export function CatalogManagerPanel({
           onClick={() => setCatalogSubTab('modifiers')}
         >
           {t('الإضافات الاختيارية', 'Add-ons & Modifiers')} ({modifierGroups.length})
+        </Button>
+        <Button
+          size="compact"
+          variant="primary"
+          icon="sparkles"
+          onClick={() => setMenuImportOpen(true)}
+          style={{ marginInlineStart: 'auto' }}
+        >
+          {t('استيراد منيو ذكي (صورة / PDF / كاميرا)', 'Smart Menu Import (Photo / PDF / Camera)')}
         </Button>
       </div>
 
@@ -1837,6 +1848,15 @@ export function CatalogManagerPanel({
           </Alert>
         )}
       </Dialog>
+
+      <MenuImportModal
+        open={menuImportOpen}
+        onClose={() => setMenuImportOpen(false)}
+        mode={mode}
+        branchId={branchId}
+        branches={branches}
+        onCommitted={handleReloadAll}
+      />
     </div>
   );
 }

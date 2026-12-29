@@ -2,6 +2,7 @@ pub mod approval_repo;
 pub mod auth_repo;
 pub mod diagnostics_repo;
 pub mod manager_repo;
+pub mod menu_import_repo;
 pub mod modifier_repo;
 pub mod ops_repo;
 pub mod owner_repo;

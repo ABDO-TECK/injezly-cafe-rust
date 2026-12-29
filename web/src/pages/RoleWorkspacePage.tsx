@@ -391,7 +391,7 @@ export function RoleWorkspacePage() {
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="info" mono>
-              {health?.version ?? 'v0.2.0-beta.34'}
+              {health?.version ?? 'v0.2.0-beta.35'}
             </Badge>
           </div>
         </div>

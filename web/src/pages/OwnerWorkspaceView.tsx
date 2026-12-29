@@ -20,6 +20,7 @@ import { ErrorReportsSettingsSection } from '../components/ErrorReportsSettingsS
 import { OperationalSettingsSections } from '../components/OperationalSettingsSections';
 import { RemoteAccessSettingsSection } from '../components/RemoteAccessSettingsSection';
 import { FinancialReportView } from '../components/FinancialReportView';
+import { AiMenuSettingsCard } from '../components/AiMenuSettingsCard';
 import { UpdatesWorkspaceView } from './UpdatesWorkspaceView';
 import {
   apiClient,
@@ -211,7 +212,7 @@ export function OwnerWorkspaceView({
   const [submitting, setSubmitting] = useState(false);
   const [backupBusyId, setBackupBusyId] = useState<number | null>(null);
   const [settingsSubTab, setSettingsSubTab] = useState<
-    'general' | 'operations' | 'license' | 'remote' | 'backups' | 'updates' | 'diagnostics'
+    'general' | 'operations' | 'ai' | 'license' | 'remote' | 'backups' | 'updates' | 'diagnostics'
   >('general');
   const [licenseInfo, setLicenseInfo] = useState<ActivationStatusPayload | null>(null);
   const [renewSerial, setRenewSerial] = useState('');
@@ -1616,6 +1617,7 @@ export function OwnerWorkspaceView({
               [
                 ['general', 'settings', t('عام وضرائب وعملات', 'General & Currency')],
                 ['operations', 'kitchen', t('التشغيل والباريستا', 'Operations & Barista')],
+                ['ai', 'sparkles', t('الذكاء الاصطناعي والمنيو', 'AI & Menu Import')],
                 ['license', 'key', t('الترخيص والاشتراك', 'License & Plan')],
                 ['remote', 'globe', t('الوصول عن بُعد', 'Remote Access')],
                 ['backups', 'shield', t('النسخ وإعادة التهيئة', 'Backups & Reset')],
@@ -2208,6 +2210,8 @@ export function OwnerWorkspaceView({
           )}
 
           {settingsSubTab === 'updates' && <UpdatesWorkspaceView />}
+
+          {settingsSubTab === 'ai' && <AiMenuSettingsCard />}
 
           {settingsSubTab === 'diagnostics' && (
             <>

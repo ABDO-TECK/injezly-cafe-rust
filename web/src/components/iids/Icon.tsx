@@ -47,7 +47,9 @@ export type IconName =
   | 'edit'
   | 'sun'
   | 'moon'
-  | 'bell';
+  | 'bell'
+  | 'camera'
+  | 'sparkles';
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   pos: (
@@ -277,6 +279,18 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   bell: (
     <>
       <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" />
+    </>
+  ),
+  camera: (
+    <>
+      <path d="M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </>
+  ),
+  sparkles: (
+    <>
+      <path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+      <path d="M19 3v4M17 5h4M5 17v4M3 19h4" />
     </>
   ),
 };

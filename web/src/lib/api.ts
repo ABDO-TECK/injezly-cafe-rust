@@ -3443,6 +3443,28 @@ export const apiClient = {
     apiFetch<ApprovalRequestRecord>(`/api/v1/approvals/${id}/cancel`, {
       method: 'POST',
     }),
+  getOwnerAiSettings: () => apiFetch<OwnerAiSettings>('/api/v1/owner/ai-settings'),
+  saveOwnerAiSettings: (payload: UpdateOwnerAiSettingsInput) =>
+    apiFetch<OwnerAiSettings>('/api/v1/owner/ai-settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testOwnerAiSettings: (payload?: UpdateOwnerAiSettingsInput) =>
+    apiFetch<AiConnectionTestResult>('/api/v1/owner/ai-settings/test', {
+      method: 'POST',
+      body: payload ? JSON.stringify(payload) : undefined,
+    }),
+  getMenuImportStatus: () => apiFetch<MenuImportStatus>('/api/v1/catalog/menu-import/status'),
+  analyzeMenuImport: (payload: AnalyzeMenuRequestPayload) =>
+    apiFetch<MenuImportDraft>('/api/v1/catalog/menu-import/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  commitMenuImport: (payload: MenuImportCommitPayload) =>
+    apiFetch<MenuImportCommitResult>('/api/v1/catalog/menu-import/commit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   openCashDrawer: (payload: PrintActionPayload = {}) =>
     apiFetch<PrintDispatchPayload>('/api/v1/print/cash-drawer', {
       method: 'POST',
@@ -3817,4 +3839,154 @@ export interface CreateErrorReportPayload {
   endpoint?: string;
   http_status?: number;
   client_info?: string;
+}
+
+export type AiMenuProvider = 'gemini' | 'openai_compatible' | 'ollama' | 'injezly_proxy';
+
+export interface OwnerAiSettings {
+  enabled: boolean;
+  provider: AiMenuProvider;
+  model: string;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_masked: string | null;
+  ready_for_vision: boolean;
+  supports_direct_pdf: boolean;
+}
+
+export interface UpdateOwnerAiSettingsInput {
+  enabled: boolean;
+  provider: AiMenuProvider;
+  model?: string;
+  base_url?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  latency_ms: number;
+  provider: string;
+  model: string;
+  message_ar: string;
+  message_en: string;
+}
+
+export interface MenuImportStatus {
+  enabled: boolean;
+  provider: AiMenuProvider;
+  model: string;
+  ready_for_vision: boolean;
+  supports_direct_pdf: boolean;
+  offline_text_supported: boolean;
+}
+
+export interface MenuImportFileInput {
+  mime_type: string;
+  data_base64: string;
+  filename?: string;
+}
+
+export interface AnalyzeMenuRequestPayload {
+  files: MenuImportFileInput[];
+  raw_text?: string;
+  language_hint?: string;
+  use_ai_for_text?: boolean;
+  branch_id?: number | null;
+}
+
+export interface MenuImportDraftCategory {
+  temp_id: string;
+  name: string;
+  name_ar: string | null;
+  name_en: string | null;
+  description: string | null;
+  existing_category_id: number | null;
+}
+
+export interface MenuImportDraftVariant {
+  size: string;
+  price: string;
+}
+
+export interface MenuImportDraftProduct {
+  name: string;
+  description: string | null;
+  category_temp_id: string | null;
+  category_name: string | null;
+  price: string;
+  use_variants: boolean;
+  variants: MenuImportDraftVariant[];
+  requires_barista: boolean;
+  existing_product_id: number | null;
+  warning: string | null;
+}
+
+export interface MenuImportDraftModifierOption {
+  name: string;
+  price: string;
+}
+
+export interface MenuImportDraftModifierGroup {
+  name: string;
+  selection_mode: 'single' | 'multiple';
+  is_required: boolean;
+  options: MenuImportDraftModifierOption[];
+  category_temp_ids: string[];
+  product_names: string[];
+}
+
+export interface MenuImportDraft {
+  source_mode: string;
+  provider_used: string;
+  model_used: string;
+  categories: MenuImportDraftCategory[];
+  products: MenuImportDraftProduct[];
+  modifier_groups: MenuImportDraftModifierGroup[];
+  warnings: string[];
+}
+
+export interface MenuImportCommitPayload {
+  branch_ids: number[];
+  duplicate_policy: 'skip' | 'update_existing' | 'create_new';
+  categories: Array<{
+    temp_id: string;
+    name: string;
+    name_ar?: string | null;
+    name_en?: string | null;
+    description?: string | null;
+    existing_category_id?: number | null;
+  }>;
+  products: Array<{
+    name: string;
+    description?: string | null;
+    category_temp_id?: string | null;
+    category_id?: number | null;
+    price: string;
+    use_variants: boolean;
+    variants: Array<{ size: string; price: string }>;
+    requires_barista: boolean;
+    existing_product_id?: number | null;
+  }>;
+  modifier_groups: Array<{
+    name: string;
+    selection_mode: 'single' | 'multiple';
+    is_required: boolean;
+    options: Array<{ name: string; price: string }>;
+    category_temp_ids: string[];
+    product_names: string[];
+  }>;
+}
+
+export interface MenuImportCommitResult {
+  categories_created: number;
+  categories_reused: number;
+  products_created: number;
+  products_updated: number;
+  products_skipped: number;
+  variants_saved: number;
+  modifier_groups_created: number;
+  modifier_groups_reused: number;
+  modifier_options_created: number;
+  branch_ids: number[];
 }
