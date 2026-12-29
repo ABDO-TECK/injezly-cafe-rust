@@ -1,15 +1,47 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.34` (`Pre-release` منشور على GitHub عبر `Release Build` Run `51953861927` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.35` (`Pre-release` منشور على GitHub عبر `Release Build` Run `52479714350` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 36 (`v0.2.0-beta.34` — Issue `#28`) مكتملة ومنشورة — إصلاح التمرير العمودي في شاشة الكاشير على ويندوز 10 مع ظهور شريط الفترة التجريبية (`viewportFit` في `AppShell` + `.ids-shell-banners` المدمجة)، ضبط افتراضيات جدول الإجماليات والـ QR Code (`28mm`) حسب لقطة الشاشة المعتمدة، فصل `table_or_waiter` إلى عنصرين مستقلين (`table_number` عمود يسار/يمين و`waiter_name` عمود يمين/يمين) مع ترحيل تلقائي للقوالب القديمة، إضافة ثيم الوضع الفاتح الكامل (`Light Mode`) مع زر تبديل في الشريط العلوي وصفحات الدخول والتفعيل وحالة الاتصال، استكمال دعم اللغة الإنجليزية في الواجهة وكافة المستندات المطبوعة (`dir="ltr" lang="en"` وأرقام غربية وسهم `↳` وتسميات `label_en`)، ونظام طلبات الموافقة اللحظية للمالك ومدير الفرع بجانب كلمة المرور مع قسم «طلبات الموافقة» (`pending` / `history`) ورمز استهلاك أحادي الاستخدام
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.34` ميدانياً (شاشة الكاشير على ويندوز 10 أثناء الفترة التجريبية، افتراضيات جدول الإجماليات والـ QR `28mm`، فصل الطاولة عن النادل في الفاتورة، الوضع الفاتح والداكن في جميع الصفحات والنوافذ والإشعارات، التبديل للإنجليزية وطباعة فاتورة وبون وتقرير وردية بالإنجليزية، وسير عمل طلبات الموافقة اللحظية قبولاً ورفضاً وإلغاءً)
+- **المرحلة الحالية:** المرحلة 37 (`v0.2.0-beta.35` — Issue `#30`) مكتملة ومنشورة — **استيراد المنيو الذكي** (رفع صور وملفات `PDF` + تصوير مباشر بالكاميرا + لصق نص/`CSV` أوفلاين + مراجعة وتعديل تفاعلي شامل للفئات والأصناف والأوصاف والأحجام ومجموعات الإضافات + سياسات معالجة التكرار + حفظ ذري في معاملة PostgreSQL واحدة + إعدادات متعدد المزودين `Gemini` / `OpenAI-Compatible` / `Ollama` محلي / `Injezly Proxy` بمفتاح مشفّر `AES-256-GCM`) مدمجةً مع الإصلاحات الأمنية (`approvals.rs` + ترقية `zip 9.x` وتصفير 6 ثغرات فعلية)
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.35` ميدانياً (إعداد مفتاح Gemini أو Ollama من المالك ← الإعدادات ← الذكاء الاصطناعي والمنيو، تجربة استيراد منيو من صورة/PDF/كاميرا ومن النص الأوفلاين ومراجعة الفئات والأحجام والإضافات وسياسات التكرار، والتأكد من عمل جميع المسارات السابقة بلا أي تراجع)
 
 ---
 
 ## سجل المراحل
+
+### استيراد المنيو الذكي (`Camera / Images / PDF / Text`) بإعدادات متعددة المزودين مشفّرة `AES-256-GCM` مع دمج الإصلاحات الأمنية (`v0.2.0-beta.35` · Issue `#30`) ✅
+- **ما تم تنفيذه:**
+  - **تشفير مفاتيح الذكاء الاصطناعي (`crates/cafe-security/src/backup.rs`):**
+    - إضافة `encrypt_secret_string` و`decrypt_secret_string` (بادئة `INJZSEC1:` بمفتاح مشتق منفصل `SHA-256(master || "|injezly-secret-v1")` عبر `AES-256-GCM` وnonce عشوائي لكل عملية) و`mask_secret_preview` مع اختبارات وحدة كاملة.
+  - **الحفظ الذري في معاملة PostgreSQL واحدة (`crates/cafe-db/src/menu_import_repo.rs`):**
+    - إنشاء `commit_menu_import` و`load_existing_catalog_hints` لدعم مطابقة/إنشاء الفئات (`product_categories` + `category_branches`)، والأصناف والأحجام (`products` باقتراض `track_inventory = false` + `product_variants` + `product_branches` + `inventory`)، ومجموعات الإضافات وخياراتها وربطها (`modifier_groups` + `modifier_options` + `category_modifier_groups` + `product_modifier_groups`)، مع سياسات التكرار (`skip` / `update_existing` / `create_new`).
+  - **محرك التحليل متعدد المزودين (`crates/cafe-api/src/menu_import.rs` + `lib.rs`):**
+    - إضافة 6 مسارات: `/api/v1/owner/ai-settings` (`GET`/`POST`)، `/api/v1/owner/ai-settings/test` (`POST`) للمالك فقط، و`/api/v1/catalog/menu-import/{status,analyze,commit}` للمالك ومدير الفرع (مع فرض `resolve_branch_scope` لمنع التعديل عبر الفروع).
+    - دعم 4 مزودين: **`Google Gemini API`** (عبر `v1beta/interactions` بدعم `PDF` والصور مباشرةً و`Structured Output JSON Schema`)، **`OpenAI-Compatible`**، **`Ollama`** محلياً بدون إنترنت، وبوابة **`Injezly AI Proxy`** الاختيارية، مع محلل نص/`CSV` مدمج يعمل **أوفلاين 100%** بدون مفتاح أو إنترنت.
+  - **واجهة المستخدم (`AiMenuSettingsCard.tsx`, `MenuImportModal.tsx`, `OwnerWorkspaceView.tsx`, `CatalogManagerPanel.tsx`, `Icon.tsx`, `owner.css`, `api.ts`):**
+    - إضافة تبويب **`الذكاء الاصطناعي والمنيو`** داخل إعدادات المالك مع اختيار المزود والموديل ورابط الخادم وشارة التشفير واختبار الاتصال الفوري.
+    - إضافة نافذة **«استيراد منيو ذكي»** داخل **القائمة والوحدات** للمالك ومدير الفرع بـ 3 خطوات: الإدخال (رفع حتى 8 صور/`PDF` مع ضغط تلقائي، كاميرا مباشرة، لصق نص/`CSV`) ← المراجعة والتعديل التفاعلي (تعديل الفئات والأصناف والأسعار والأحجام ومجموعات الإضافات وتنبيهات الثقة واختيار الفروع وسياسة التكرار) ← ملخص النتائج.
+    - دعم كامل للثيمين (`Dark` / `Light`) واللغتين (`RTL` / `LTR`).
+  - **مدمج مع الإصلاحات الأمنية من Issue `#29`:**
+    - إصلاح عزل الفروع في `list_approvals` (`crates/cafe-api/src/approvals.rs` -> `403` عند طلب فرع آخر).
+    - ترقية `zip` من `2` إلى `9` (`Cargo.toml` + `crates/cafe-updater/src/patch.rs`) للقضاء على **6 ثغرات فعلية في `zip 2.6.1`** أبرزها ثغرة حرجة `9.1`.
+  - **اختبار التكامل (`stage31_ai_menu_import_integration.rs`):**
+    - التحقق من صلاحيات `RBAC` وتشفير المفتاح `INJZSEC1:` في قاعدة البيانات وعدم تسريبه، دورة النص الأوفلاين كاملة (`commit` + `skip` + `update_existing` + `track_inventory == false`)، خادم محاكاة `Gemini Interactions` لـ `PNG + PDF` وتمرير `x-goog-api-key`، ومنع اختراق الفروع (`403 IDOR`).
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `52478919632` (على Commit `85c097d`): نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `21s`
+    - `Security & Dependency Audit`: `25s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `3m6s`
+    - `Rust Workspace + PostgreSQL Tests`: `4m52s` (`clippy -- -D warnings`، و`stage1`–`stage31`، و`cargo fmt --all -- --check`)
+  - `Release Build (Alpha / Beta / Stable)` Run `52479714350` للوسم `v0.2.0-beta.35`: نجح (`16m17s`) مع تأكيد تضمين المفتاح العام المخصص (`Custom Ed25519 license public key configured (64 hex chars).`) ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.35`:
+    - `Injezly-Cafe-delta-0.2.0-beta.34-to-0.2.0-beta.35.injzpatch` (`6,373,953` بايت)
+    - `Injezly-Cafe-0.2.0-beta.35-app-files.zip` (`20,517,563` بايت)
+    - `Injezly-Cafe-0.2.0-beta.35-Windows-x64-Setup.exe` (`52,745,941` بايت)
+    - `update-manifest.json` (`3,731` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#30` مغلقة بالإصدار `v0.2.0-beta.35`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### ترقية الدستور الهندسي، إضافة 7 مهارات عمل، بوابة عدم الكسر، فحص الأمان والتوازي `stage30`، وحزمة `k6` (Governance & Security · Issue `#29`) ✅
 - **ما تم تنفيذه:**
