@@ -1,15 +1,47 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.35` (`Pre-release` منشور على GitHub عبر `Release Build` Run `52479714350` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.36` (`Pre-release` منشور على GitHub عبر `Release Build` Run `52491628374` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 37 (`v0.2.0-beta.35` — Issue `#30`) مكتملة ومنشورة — **استيراد المنيو الذكي** (رفع صور وملفات `PDF` + تصوير مباشر بالكاميرا + لصق نص/`CSV` أوفلاين + مراجعة وتعديل تفاعلي شامل للفئات والأصناف والأوصاف والأحجام ومجموعات الإضافات + سياسات معالجة التكرار + حفظ ذري في معاملة PostgreSQL واحدة + إعدادات متعدد المزودين `Gemini` / `OpenAI-Compatible` / `Ollama` محلي / `Injezly Proxy` بمفتاح مشفّر `AES-256-GCM`) مدمجةً مع الإصلاحات الأمنية (`approvals.rs` + ترقية `zip 9.x` وتصفير 6 ثغرات فعلية)
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.35` ميدانياً (إعداد مفتاح Gemini أو Ollama من المالك ← الإعدادات ← الذكاء الاصطناعي والمنيو، تجربة استيراد منيو من صورة/PDF/كاميرا ومن النص الأوفلاين ومراجعة الفئات والأحجام والإضافات وسياسات التكرار، والتأكد من عمل جميع المسارات السابقة بلا أي تراجع)
+- **المرحلة الحالية:** المرحلة 38 (`v0.2.0-beta.36` — Issue `#31`) مكتملة ومنشورة — **بوابة `Injezly AI Proxy` الرسمية (Cloudflare Worker) + التفعيل السريع في 30 ثانية لمفتاح Gemini + إصلاح تكرار الفرع الرئيسي عند التعديل + إصلاح انقطاع `WebSocket` عند رفع عدة صور + إصلاح تلاشي الفئات وانكماش البحث في الكاشير + نظام `Pagination` موحّد عبر كل الصفحات + تعريب/إنجليزي صارم لملاحظات وأخطاء استيراد المنيو + إعادة تصميم نافذة مراجعة المنيو بشكل أفقي عريض**
+- **الخطوة القادمة:** اختبار `v0.2.0-beta.36` ميدانياً (ونشر `services/injezly-ai-proxy/` على Cloudflare Workers عند الرغبة في تفعيل الخدمة المركزية لكل العملاء بدون مفاتيح API خاصة)
 
 ---
 
 ## سجل المراحل
+
+### بوابة `Injezly AI Proxy`، إصلاح الفرع الرئيسي، فصل `WebSocket`، تثبيت الكاشير، ترقيم الصفحات الشامل، تعريب المنيو، والواجهة العريضة (`v0.2.0-beta.36` · Issue `#31`) ✅
+- **ما تم تنفيذه:**
+  - **إصلاح تكرار «الفرع الرئيسي» عند التعديل (`crates/cafe-db/src/seed.rs`, `web/src/pages/OwnerWorkspaceView.tsx`):**
+    - تحديث `seed_defaults` للبحث عن أول فرع عبر `ORDER BY id ASC LIMIT 1` بدلاً من البحث بالاسم الثابت `'الفرع الرئيسي'`، وحماية إنشاء حساب `owner` الافتراضي وفحص `tables` عالمياً، مع حراسة الإرسال المزدوج وإعادة ضبط `editingBranch` في الواجهة.
+  - **إصلاح انقطاع `WebSocket` عند تحليل عدة صور للمنيو (`web/src/lib/api.ts`, `crates/cafe-api/src/lib.rs`):**
+    - إضافة `shouldBypassWsRpc` لتجاوز قناة `WebSocket RPC` تلقائياً للمسارات الثقيلة/الطويلة (`/catalog/menu-import/analyze`, `/owner/ai-settings/test`, `/owner/updates/`, `/owner/backups`, `/printers/preview-layout`) وأي جسم نصي يتجاوز `256 KB`، مع رفع حد `DefaultBodyLimit` إلى `32 MB` وتعريب/ترجمة أخطاء انقطاع الاتصال.
+  - **إصلاح اختفاء الفئات وانكماش البحث في الكاشير (`web/src/styles/pos.css`, `web/src/styles/ops.css`):**
+    - إضافة `flex-shrink: 0` وحدود `min-height` صريحة لعناصر `.pos-catalog > *` و`.pos-search` و`.pos-categories` وعناصر شاشة طلبات النادل `.wo-menu-pane > *`.
+  - **مكوّن ترقيم الصفحات القابل لإعادة الاستخدام وتفعيله عبر النظام (`web/src/components/iids/Pagination.tsx`, `index.ts`, `base.css`):**
+    - دمج `<Pagination />` مع إعادة ضبط الصفحة إلى `1` عند البحث/التصفية في: `CashierPosView`، `WaiterOrderEditorView`، `CatalogManagerPanel` (الفئات والمنتجات)، `WaiterFloorView`، `ModifiersManagerSection`، `ApprovalsWorkspacePanel`، `CashierReservationsPanel`، ومراجعة `MenuImportModal` (مع تصحيح تباين `.ids-page-btn.is-active` إلى `var(--ids-on-accent)`).
+  - **تعريب/إنجليزية صارمة في استيراد المنيو + الخيار #3 (`crates/cafe-api/src/menu_import.rs`, `services/injezly-ai-proxy/`, `AiMenuSettingsCard.tsx`):**
+    - تمرير `ui_lang` (`ar`/`en`) وإلزام نموذج الذكاء الاصطناعي بكتابة جميع `warnings` بلغة الواجهة فقط، وترجمة جميع أخطاء HTTP/الشبكة/المزوّد/JSON/الأوفلاين بدون تسريب رسائل إنجليزية خام في الوضع العربي.
+    - إنشاء مشروع Cloudflare Worker مستقل وجاهز للنشر في [`services/injezly-ai-proxy/`](../services/injezly-ai-proxy/) يستخدم Gemini Interactions API الرسمي (`gemini-helium` مع fallback تلقائي إلى `gemini-3.5-flash-lite`) وحصة يومية عادلة لكل جهاز (`X-Injezly-Machine-Code`) ودعم `INJEZLY_AI_PROXY_URL` وترويسات `X-Injezly-*`.
+    - إضافة بطاقة **تفعيل سريع في 30 ثانية عبر Google Gemini** مباشرةً داخل نافذة استيراد المنيو للمالك.
+  - **إعادة تصميم نافذة مراجعة المنيو بشكل أفقي عريض (`web/src/components/MenuImportModal.tsx`, `web/src/styles/owner.css`):**
+    - استخدام `size="xl"` (`mi-dialog-wide` بعرض حتى `1320px`) بتخطيط من عمودين: شريط تحكم علوي أفقي للمؤشرات والفروع وسياسة التكرار، قائمة جانبية للتنقل والبحث والتصفية حسب الفئة والتحذيرات، وجدول أفقي عريض للأصناف مع توسعة تعديل الأحجام أسفل الصف، وتبويب الفئات ومجموعات الإضافات.
+  - **اختبار التكامل (`stage32_branch_edit_lang_and_proxy_integration.rs`):**
+    - التحقق من عدم تكرار الفرع الرئيسي بعد إعادة التسمية وتشغيل `seed_defaults` مجدداً، والتحقق من تعريب/ترجمة تحذيرات النص الأوفلاين وأخطاء نقص المفتاح (`ar`/`en`)، وتجربة خادم محاكاة `injezly_proxy` لترويسات الجهاز واستجابات `HTTP 429` المترجمة.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `52490762361` (على Commit `9539b38`): نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `17s`
+    - `Security & Dependency Audit`: `17s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `3m16s`
+    - `Rust Workspace + PostgreSQL Tests`: `4m59s` (`clippy -- -D warnings`، و`stage1`–`stage32`، و`cargo fmt --all -- --check`)
+  - `Release Build (Alpha / Beta / Stable)` Run `52491628374` للوسم `v0.2.0-beta.36`: نجح (`18m14s`) مع تمرير سر `INJEZLY_LICENSE_PUBLIC_KEY_HEX` ونشر الإصدار على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.36`:
+    - `Injezly-Cafe-delta-0.2.0-beta.35-to-0.2.0-beta.36.injzpatch` (`4,446,082` بايت)
+    - `Injezly-Cafe-0.2.0-beta.36-app-files.zip` (`20,522,834` بايت)
+    - `Injezly-Cafe-0.2.0-beta.36-Windows-x64-Setup.exe` (`52,737,250` بايت)
+    - `update-manifest.json` (`3,670` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#31` مغلقة بالإصدار `v0.2.0-beta.36`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### استيراد المنيو الذكي (`Camera / Images / PDF / Text`) بإعدادات متعددة المزودين مشفّرة `AES-256-GCM` مع دمج الإصلاحات الأمنية (`v0.2.0-beta.35` · Issue `#30`) ✅
 - **ما تم تنفيذه:**
