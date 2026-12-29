@@ -488,9 +488,14 @@
   padding-inline-end: 2px;
 }
 
+.wo-menu-pane > * {
+  flex-shrink: 0;
+}
+
 .wo-menu-controls {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 10px;
   padding: 12px;
   border-radius: var(--ids-radius-card);
@@ -501,6 +506,7 @@
 .wo-search-box {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
   min-height: 42px;
   padding-inline: 12px;
@@ -526,6 +532,9 @@
 
 .wo-cat-strip {
   display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 40px;
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;

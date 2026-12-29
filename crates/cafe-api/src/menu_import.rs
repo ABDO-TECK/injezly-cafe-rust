@@ -29,6 +29,101 @@ const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-mini";
 const OLLAMA_DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434";
 const OLLAMA_DEFAULT_MODEL: &str = "qwen2.5vl";
 
+fn is_english_ui(ui_lang: Option<&str>) -> bool {
+    let raw = ui_lang.unwrap_or("ar").trim().to_ascii_lowercase();
+    raw == "en" || raw.starts_with("en-") || raw.starts_with("en_")
+}
+
+fn loc(en: bool, ar: &str, en_msg: &str) -> String {
+    if en { en_msg } else { ar }.to_string()
+}
+
+fn env_proxy_url() -> String {
+    std::env::var("INJEZLY_AI_PROXY_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .unwrap_or_default()
+}
+
+fn format_provider_http_error(
+    en: bool,
+    provider_label: &str,
+    status: reqwest::StatusCode,
+    body_text: &str,
+) -> String {
+    if let Ok(val) = serde_json::from_str::<Value>(body_text) {
+        let key = if en { "message_en" } else { "message_ar" };
+        if let Some(msg) = val
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return msg.to_string();
+        }
+    }
+    match status.as_u16() {
+        400 => loc(
+            en,
+            &format!("رفض {provider_label} الطلب (HTTP 400) — تحقق من اسم الموديل وصيغة الصور المرفوعة"),
+            &format!("{provider_label} rejected the request (HTTP 400) — check the model name and uploaded files"),
+        ),
+        401 | 403 => loc(
+            en,
+            &format!("مفتاح API غير صالح أو غير مصرح به لدى {provider_label} (HTTP {})", status.as_u16()),
+            &format!("Invalid or unauthorized API key for {provider_label} (HTTP {})", status.as_u16()),
+        ),
+        404 => loc(
+            en,
+            &format!("الموديل أو الرابط غير موجود لدى {provider_label} (HTTP 404) — راجع إعدادات المزوّد"),
+            &format!("Model or endpoint not found on {provider_label} (HTTP 404) — check provider settings"),
+        ),
+        413 => loc(
+            en,
+            "حجم الصور المرفوعة أكبر من الحد المسموح — قلّل عدد الصور في المرة الواحدة",
+            "Uploaded files are too large — reduce the number of pages per analysis",
+        ),
+        429 => loc(
+            en,
+            &format!("تم تجاوز حد الطلبات المؤقت لدى {provider_label} (HTTP 429) — انتظر دقيقة أو جرّب موديل gemini-3.5-flash-lite"),
+            &format!("Rate limit or quota reached on {provider_label} (HTTP 429) — wait a minute or try gemini-3.5-flash-lite"),
+        ),
+        500 | 502 | 503 | 504 => loc(
+            en,
+            &format!("خدمة {provider_label} غير متاحة مؤقتاً (HTTP {}) — أعد المحاولة بعد قليل", status.as_u16()),
+            &format!("{provider_label} is temporarily unavailable (HTTP {}) — please retry shortly", status.as_u16()),
+        ),
+        code => loc(
+            en,
+            &format!("فشل تحليل المنيو لدى {provider_label} (HTTP {code}) — تحقق من الإعدادات أو أعد المحاولة"),
+            &format!("{provider_label} failed to analyze menu (HTTP {code}) — check settings or retry"),
+        ),
+    }
+}
+
+fn format_reqwest_error(en: bool, provider_label: &str, err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        loc(
+            en,
+            &format!("انتهت مهلة الاتصال بـ {provider_label} — جرّب تقليل عدد الصور في المرة الواحدة أو التأكد من سرعة الإنترنت"),
+            &format!("Connection to {provider_label} timed out — try analyzing fewer pages at once or check internet speed"),
+        )
+    } else if err.is_connect() {
+        loc(
+            en,
+            &format!("تعذر الاتصال بخادم {provider_label} — تحقق من الإنترنت أو رابط المزوّد"),
+            &format!("Unable to connect to {provider_label} — verify internet connection or provider URL"),
+        )
+    } else {
+        loc(
+            en,
+            &format!("حدث خطأ في الشبكة أثناء الاتصال بـ {provider_label} — أعد المحاولة"),
+            &format!("Network error while contacting {provider_label} — please retry"),
+        )
+    }
+}
+
 fn require_owner_or_manager(auth: &AuthenticatedUser) -> Result<(), ApiError> {
     match auth.0.role {
         UserRole::Owner | UserRole::BranchManager => Ok(()),
@@ -54,12 +149,12 @@ fn normalize_provider(raw: &str) -> String {
     }
 }
 
-fn default_base_url_for(provider: &str) -> &'static str {
+fn default_base_url_for(provider: &str) -> String {
     match provider {
-        "openai_compatible" => OPENAI_DEFAULT_BASE_URL,
-        "ollama" => OLLAMA_DEFAULT_BASE_URL,
-        "injezly_proxy" => "",
-        _ => GEMINI_DEFAULT_BASE_URL,
+        "openai_compatible" => OPENAI_DEFAULT_BASE_URL.to_string(),
+        "ollama" => OLLAMA_DEFAULT_BASE_URL.to_string(),
+        "injezly_proxy" => env_proxy_url(),
+        _ => GEMINI_DEFAULT_BASE_URL.to_string(),
     }
 }
 
@@ -101,6 +196,17 @@ struct StoredAiConfig {
 
 impl Default for StoredAiConfig {
     fn default() -> Self {
+        let proxy_url = env_proxy_url();
+        if !proxy_url.is_empty() {
+            return Self {
+                enabled: true,
+                provider: "injezly_proxy".to_string(),
+                model: "default".to_string(),
+                base_url: proxy_url,
+                api_key_encrypted: None,
+                api_key_masked: None,
+            };
+        }
         Self {
             enabled: true,
             provider: "gemini".to_string(),
@@ -189,6 +295,8 @@ pub struct UpdateOwnerAiSettingsPayload {
     pub api_key: Option<String>,
     #[serde(default)]
     pub clear_api_key: bool,
+    #[serde(default)]
+    pub ui_lang: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -228,8 +336,9 @@ pub async fn post_owner_ai_settings(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
         .unwrap_or_else(|| default_base_url_for(&provider));
-    let base_url = validate_base_url(raw_url)?;
+    let base_url = validate_base_url(&raw_url)?;
 
     cfg.enabled = payload.enabled;
     cfg.provider = provider;
@@ -297,7 +406,8 @@ pub async fn post_test_owner_ai_settings(
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let stored = load_stored_ai_config(pool).await?;
 
-    let (provider, model, base_url, api_key) = if let Some(Json(p)) = body {
+    let (en, provider, model, base_url, api_key) = if let Some(Json(p)) = body {
+        let is_en = is_english_ui(p.ui_lang.as_deref());
         let prov = normalize_provider(&p.provider);
         let mdl = p
             .model
@@ -311,8 +421,9 @@ pub async fn post_test_owner_ai_settings(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
             .unwrap_or_else(|| default_base_url_for(&prov));
-        let url = validate_base_url(raw_url)?;
+        let url = validate_base_url(&raw_url)?;
         let key = p
             .api_key
             .as_deref()
@@ -326,10 +437,10 @@ pub async fn post_test_owner_ai_settings(
                     resolve_decrypted_key(&stored, &state)
                 }
             });
-        (prov, mdl, url, key)
+        (is_en, prov, mdl, url, key)
     } else {
         let key = resolve_decrypted_key(&stored, &state);
-        (stored.provider, stored.model, stored.base_url, key)
+        (false, stored.provider, stored.model, stored.base_url, key)
     };
 
     if base_url.trim().is_empty() {
@@ -396,7 +507,13 @@ pub async fn post_test_owner_ai_settings(
             client.get(&endpoint).send().await
         }
         _ => {
-            let mut req = client.post(&base_url).json(&json!({ "ping": true }));
+            let hw = cafe_security::activation::read_hardware_fingerprint();
+            let mut req = client
+                .post(&base_url)
+                .header("X-Injezly-App-Version", state.version)
+                .header("X-Injezly-Lang", if en { "en" } else { "ar" })
+                .header("X-Injezly-Machine-Code", hw.machine_code)
+                .json(&json!({ "ping": true, "ui_lang": if en { "en" } else { "ar" } }));
             if let Some(k) = api_key {
                 req = req.bearer_auth(k);
             }
@@ -405,6 +522,12 @@ pub async fn post_test_owner_ai_settings(
     };
 
     let elapsed = start.elapsed().as_millis() as u64;
+    let provider_label = match provider.as_str() {
+        "gemini" => "Gemini",
+        "openai_compatible" => "OpenAI",
+        "ollama" => "Ollama",
+        _ => "Injezly AI Proxy",
+    };
     match res {
         Ok(resp) if resp.status().is_success() => Ok(Json(AiConnectionTestResponse {
             ok: true,
@@ -416,15 +539,14 @@ pub async fn post_test_owner_ai_settings(
         })),
         Ok(resp) => {
             let code = resp.status();
+            let body_txt = resp.text().await.unwrap_or_default();
             Ok(Json(AiConnectionTestResponse {
                 ok: false,
                 latency_ms: elapsed,
                 provider,
                 model,
-                message_ar: format!("رفض المزوّد الاتصال (HTTP {code}) — تحقق من المفتاح والموديل"),
-                message_en: format!(
-                    "Provider returned HTTP {code} — verify API key, URL, and model"
-                ),
+                message_ar: format_provider_http_error(false, provider_label, code, &body_txt),
+                message_en: format_provider_http_error(true, provider_label, code, &body_txt),
             }))
         }
         Err(err) => Ok(Json(AiConnectionTestResponse {
@@ -432,8 +554,8 @@ pub async fn post_test_owner_ai_settings(
             latency_ms: elapsed,
             provider,
             model,
-            message_ar: format!("تعذر الوصول للمزوّد: {err}"),
-            message_en: format!("Failed to reach provider: {err}"),
+            message_ar: format_reqwest_error(false, provider_label, &err),
+            message_en: format_reqwest_error(true, provider_label, &err),
         })),
     }
 }
@@ -485,6 +607,8 @@ pub struct AnalyzeMenuRequest {
     pub raw_text: Option<String>,
     #[serde(default)]
     pub language_hint: Option<String>,
+    #[serde(default)]
+    pub ui_lang: Option<String>,
     #[serde(default)]
     pub use_ai_for_text: bool,
     #[serde(default)]
@@ -567,10 +691,12 @@ pub struct MenuImportDraftResponse {
     pub warnings: Vec<String>,
 }
 
-fn validate_uploaded_files(files: &[MenuImportFileInput]) -> Result<(), ApiError> {
+fn validate_uploaded_files(files: &[MenuImportFileInput], en: bool) -> Result<(), ApiError> {
     if files.len() > MAX_UPLOAD_FILES {
-        return Err(ApiError::Unprocessable(format!(
-            "الحد الأقصى هو {MAX_UPLOAD_FILES} ملفات في المرة الواحدة"
+        return Err(ApiError::Unprocessable(loc(
+            en,
+            &format!("الحد الأقصى هو {MAX_UPLOAD_FILES} ملفات في المرة الواحدة"),
+            &format!("Maximum {MAX_UPLOAD_FILES} files are allowed per analysis"),
         )));
     }
     for f in files {
@@ -580,23 +706,29 @@ fn validate_uploaded_files(files: &[MenuImportFileInput]) -> Result<(), ApiError
             "image/jpeg" | "image/png" | "image/webp" | "application/pdf"
         );
         if !allowed {
-            return Err(ApiError::Unprocessable(format!(
-                "نوع الملف غير مدعوم: {mime} (المدعوم: JPG / PNG / WebP / PDF)"
+            return Err(ApiError::Unprocessable(loc(
+                en,
+                &format!("نوع الملف غير مدعوم: {mime} (المدعوم: JPG / PNG / WebP / PDF)"),
+                &format!("Unsupported file type: {mime} (Allowed: JPG / PNG / WebP / PDF)"),
             )));
         }
         let b64 = f.data_base64.trim();
         if b64.is_empty() || b64.len() > MAX_FILE_BASE64_BYTES {
-            return Err(ApiError::Unprocessable(
-                "حجم أحد الملفات غير صالح أو يتجاوز الحد المسموح (10 ميجابايت)".to_string(),
-            ));
+            return Err(ApiError::Unprocessable(loc(
+                en,
+                "حجم أحد الملفات غير صالح أو يتجاوز الحد المسموح (10 ميجابايت)",
+                "One of the files is invalid or exceeds the maximum size (10 MB)",
+            )));
         }
         if !b64
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'\n' | b'\r'))
         {
-            return Err(ApiError::Unprocessable(
-                "ترميز الملف base64 غير صالح".to_string(),
-            ));
+            return Err(ApiError::Unprocessable(loc(
+                en,
+                "ترميز الملف غير صالح",
+                "Invalid base64 file encoding",
+            )));
         }
     }
     Ok(())
@@ -690,6 +822,7 @@ fn build_extraction_prompt(
     hints: &ExistingCatalogHints,
     raw_text: Option<&str>,
     language_hint: Option<&str>,
+    en: bool,
 ) -> String {
     let existing_cats: Vec<String> = hints.categories.iter().map(|c| c.name.clone()).collect();
     let cats_note = if existing_cats.is_empty() {
@@ -698,6 +831,11 @@ fn build_extraction_prompt(
         existing_cats.join(" | ")
     };
     let lang = language_hint.unwrap_or("ar/en");
+    let warning_lang_rule = if en {
+        "7. MANDATORY LANGUAGE RULE: Write EVERY string inside 'warnings' and EVERY per-product 'warning' strictly in clear English."
+    } else {
+        "7. MANDATORY LANGUAGE RULE: Write EVERY string inside 'warnings' and EVERY per-product 'warning' strictly in natural Arabic (العربية). Never write English explanations or notes."
+    };
     let extra_text = raw_text
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -720,6 +858,7 @@ fn build_extraction_prompt(
          4. Convert Arabic-Indic digits (٠١٢٣٤٥٦٧٨٩) to Western numeric prices.\n\
          5. Set requires_barista=true for drinks/prepared items and false for packaged/ready goods.\n\
          6. Never invent items or prices. If a price is missing or blurry, use 0 and add a short warning.\n\
+         {warning_lang_rule}\n\
          {extra_text}"
     )
 }
@@ -832,6 +971,7 @@ fn sanitize_ai_json_to_draft(
     source_mode: &str,
     provider_used: &str,
     model_used: &str,
+    en: bool,
 ) -> MenuImportDraftResponse {
     let mut existing_cat_lookup: HashMap<String, i64> = HashMap::new();
     for c in &hints.categories {
@@ -1013,7 +1153,11 @@ fn sanitize_ai_json_to_draft(
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string);
             if price == Decimal::ZERO && warning.is_none() {
-                warning = Some("يرجى مراجعة السعر (0.00)".to_string());
+                warning = Some(loc(
+                    en,
+                    "يرجى مراجعة السعر (0.00)",
+                    "Please review price (0.00)",
+                ));
             }
 
             let existing_product_id = existing_prod_lookup.get(&name.to_lowercase()).copied();
@@ -1121,7 +1265,11 @@ fn sanitize_ai_json_to_draft(
     }
 
     if products.is_empty() && warnings.is_empty() {
-        warnings.push("لم يتم العثور على أصناف واضحة — جرّب صورة أوضح أو النص المباشر".to_string());
+        warnings.push(loc(
+            en,
+            "لم يتم العثور على أصناف واضحة — جرّب صورة أوضح أو النص المباشر",
+            "No clear items detected — try a sharper photo or direct text input",
+        ));
     }
 
     MenuImportDraftResponse {
@@ -1138,6 +1286,7 @@ fn sanitize_ai_json_to_draft(
 fn parse_offline_text_menu(
     raw_text: &str,
     hints: &ExistingCatalogHints,
+    en: bool,
 ) -> MenuImportDraftResponse {
     let mut existing_cat_lookup: HashMap<String, i64> = HashMap::new();
     for c in &hints.categories {
@@ -1234,7 +1383,11 @@ fn parse_offline_text_menu(
                     let existing_product_id =
                         existing_prod_lookup.get(&pname.to_lowercase()).copied();
                     let warning = if price == Decimal::ZERO {
-                        Some("يرجى مراجعة السعر (0.00)".to_string())
+                        Some(loc(
+                            en,
+                            "يرجى مراجعة السعر (0.00)",
+                            "Please review price (0.00)",
+                        ))
                     } else {
                         None
                     };
@@ -1298,7 +1451,11 @@ fn parse_offline_text_menu(
         if !pname.is_empty() {
             let existing_product_id = existing_prod_lookup.get(&pname.to_lowercase()).copied();
             let warning = if price == Decimal::ZERO {
-                Some("يرجى مراجعة السعر (0.00)".to_string())
+                Some(loc(
+                    en,
+                    "يرجى مراجعة السعر (0.00)",
+                    "Please review price (0.00)",
+                ))
             } else {
                 None
             };
@@ -1321,7 +1478,7 @@ fn parse_offline_text_menu(
         Vec::new()
     } else {
         vec![MenuImportDraftModifierGroup {
-            name: "إضافات المنيو".to_string(),
+            name: loc(en, "إضافات المنيو", "Menu Add-ons"),
             selection_mode: "multiple".to_string(),
             is_required: false,
             options: modifiers,
@@ -1331,7 +1488,11 @@ fn parse_offline_text_menu(
     };
 
     if products.is_empty() {
-        warnings.push("لم يتم التعرف على أصناف — استخدم صيغة 'اسم الصنف - السعر'".to_string());
+        warnings.push(loc(
+            en,
+            "لم يتم التعرف على أصناف — استخدم صيغة 'اسم الصنف - السعر'",
+            "No items recognized — use the format 'Item Name - Price'",
+        ));
     }
 
     MenuImportDraftResponse {
@@ -1379,7 +1540,8 @@ pub async fn post_analyze_menu(
         let _ = resolve_branch_scope(&auth, Some(bid))?;
     }
 
-    validate_uploaded_files(&payload.files)?;
+    let en = is_english_ui(payload.ui_lang.as_deref());
+    validate_uploaded_files(&payload.files, en)?;
     let hints = load_existing_catalog_hints(pool).await?;
     let raw_text_trimmed = payload
         .raw_text
@@ -1388,14 +1550,16 @@ pub async fn post_analyze_menu(
         .filter(|s| !s.is_empty());
 
     if payload.files.is_empty() && raw_text_trimmed.is_none() {
-        return Err(ApiError::Unprocessable(
-            "يرجى رفع صورة/PDF للمنيو أو لصق نص القائمة أولاً".to_string(),
-        ));
+        return Err(ApiError::Unprocessable(loc(
+            en,
+            "يرجى رفع صورة/PDF للمنيو أو لصق نص القائمة أولاً",
+            "Please upload a menu image/PDF or paste menu text first",
+        )));
     }
 
     // Mode A: Offline text/CSV parser
     if payload.files.is_empty() && !payload.use_ai_for_text {
-        let draft = parse_offline_text_menu(raw_text_trimmed.unwrap_or(""), &hints);
+        let draft = parse_offline_text_menu(raw_text_trimmed.unwrap_or(""), &hints, en);
         return Ok(Json(draft));
     }
 
@@ -1403,19 +1567,30 @@ pub async fn post_analyze_menu(
     let cfg = load_stored_ai_config(pool).await?;
     let api_key = resolve_decrypted_key(&cfg, &state);
     if !is_config_ready_for_vision(&cfg, api_key.is_some()) {
-        return Err(ApiError::Unprocessable(
-            "مزوّد الذكاء الاصطناعي غير مفعّل أو ينقصه مفتاح API — أضفه من إعدادات المالك ← الذكاء الاصطناعي، أو استخدم تبويب النص/CSV بدون إنترنت"
-                .to_string(),
-        ));
+        return Err(ApiError::Unprocessable(loc(
+            en,
+            "مزوّد الذكاء الاصطناعي غير مفعّل أو ينقصه مفتاح API — أضفه مباشرة من هذه النافذة أو من إعدادات المالك، أو استخدم تبويب النص/CSV بدون إنترنت",
+            "Vision AI is not configured or missing an API key — add it right inside this modal or in Owner Settings, or use the offline Text/CSV tab",
+        )));
     }
 
-    let prompt =
-        build_extraction_prompt(&hints, raw_text_trimmed, payload.language_hint.as_deref());
+    let prompt = build_extraction_prompt(
+        &hints,
+        raw_text_trimmed,
+        payload.language_hint.as_deref(),
+        en,
+    );
     let schema = menu_extraction_schema();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(90))
         .build()
-        .map_err(|e| ApiError::Internal(format!("HTTP client error: {e}")))?;
+        .map_err(|_| {
+            ApiError::Internal(loc(
+                en,
+                "تعذر تهيئة عميل الاتصال بالإنترنت",
+                "Failed to initialize HTTP client",
+            ))
+        })?;
 
     let raw_json_text = match cfg.provider.as_str() {
         "gemini" => {
@@ -1453,22 +1628,28 @@ pub async fn post_analyze_menu(
                 .json(&req_body)
                 .send()
                 .await
-                .map_err(|e| ApiError::Internal(format!("تعذر الاتصال بـ Gemini: {e}")))?;
+                .map_err(|e| ApiError::Internal(format_reqwest_error(en, "Gemini", &e)))?;
 
             if !resp.status().is_success() {
                 let status = resp.status();
                 let err_text = resp.text().await.unwrap_or_default();
-                let snippet: String = err_text.chars().take(240).collect();
-                return Err(ApiError::Internal(format!(
-                    "رفض Gemini الطلب (HTTP {status}): {snippet}"
+                return Err(ApiError::Internal(format_provider_http_error(
+                    en, "Gemini", status, &err_text,
                 )));
             }
-            let body_val: Value = resp
-                .json()
-                .await
-                .map_err(|e| ApiError::Internal(format!("تعذر قراءة رد Gemini: {e}")))?;
+            let body_val: Value = resp.json().await.map_err(|_| {
+                ApiError::Internal(loc(
+                    en,
+                    "تعذر قراءة رد Gemini — أعد المحاولة",
+                    "Failed to read Gemini response — please retry",
+                ))
+            })?;
             extract_gemini_text(&body_val).ok_or_else(|| {
-                ApiError::Internal("لم يرجع Gemini نص JSON صالحاً لتحليل المنيو".to_string())
+                ApiError::Internal(loc(
+                    en,
+                    "لم يرجع Gemini بيانات JSON صالحة لتحليل المنيو",
+                    "Gemini did not return valid menu JSON",
+                ))
             })?
         }
         "openai_compatible" => {
@@ -1477,10 +1658,11 @@ pub async fn post_analyze_menu(
                 .iter()
                 .any(|f| f.mime_type.trim().eq_ignore_ascii_case("application/pdf"))
             {
-                return Err(ApiError::Unprocessable(
-                    "هذا المزوّد يقبل الصور فقط (JPG/PNG/WebP) — حوّل ملف PDF إلى صور أو استخدم Gemini لدعم PDF المباشر"
-                        .to_string(),
-                ));
+                return Err(ApiError::Unprocessable(loc(
+                    en,
+                    "هذا المزوّد يقبل الصور فقط (JPG/PNG/WebP) — حوّل ملف PDF إلى صور أو استخدم Gemini لدعم PDF المباشر",
+                    "This provider accepts images only (JPG/PNG/WebP) — convert PDF to images or switch to Gemini for direct PDF support",
+                )));
             }
             let mut content_parts: Vec<Value> = vec![json!({ "type": "text", "text": prompt })];
             for f in &payload.files {
@@ -1503,21 +1685,31 @@ pub async fn post_analyze_menu(
                 .json(&req_body)
                 .send()
                 .await
-                .map_err(|e| ApiError::Internal(format!("تعذر الاتصال بالمزوّد: {e}")))?;
+                .map_err(|e| ApiError::Internal(format_reqwest_error(en, "OpenAI", &e)))?;
             if !resp.status().is_success() {
                 let status = resp.status();
-                return Err(ApiError::Internal(format!(
-                    "رفض المزوّد الطلب (HTTP {status})"
+                let err_text = resp.text().await.unwrap_or_default();
+                return Err(ApiError::Internal(format_provider_http_error(
+                    en, "OpenAI", status, &err_text,
                 )));
             }
-            let body_val: Value = resp
-                .json()
-                .await
-                .map_err(|e| ApiError::Internal(format!("تعذر قراءة رد المزوّد: {e}")))?;
+            let body_val: Value = resp.json().await.map_err(|_| {
+                ApiError::Internal(loc(
+                    en,
+                    "تعذر قراءة رد المزوّد — أعد المحاولة",
+                    "Failed to read provider response — please retry",
+                ))
+            })?;
             body_val["choices"][0]["message"]["content"]
                 .as_str()
                 .map(ToString::to_string)
-                .ok_or_else(|| ApiError::Internal("رد المزوّد فارغ".to_string()))?
+                .ok_or_else(|| {
+                    ApiError::Internal(loc(
+                        en,
+                        "أرجع المزوّد رداً فارغاً",
+                        "Provider returned an empty response",
+                    ))
+                })?
         }
         "ollama" => {
             if payload
@@ -1525,10 +1717,11 @@ pub async fn post_analyze_menu(
                 .iter()
                 .any(|f| f.mime_type.trim().eq_ignore_ascii_case("application/pdf"))
             {
-                return Err(ApiError::Unprocessable(
-                    "Ollama المحلي يقبل الصور فقط — التقط صورة للمنيو أو استخدم Gemini لملفات PDF"
-                        .to_string(),
-                ));
+                return Err(ApiError::Unprocessable(loc(
+                    en,
+                    "Ollama المحلي يقبل الصور فقط — التقط صورة للمنيو أو استخدم Gemini لملفات PDF",
+                    "Local Ollama accepts images only — capture a photo or use Gemini for PDF files",
+                )));
             }
             let images: Vec<String> = payload
                 .files
@@ -1551,55 +1744,95 @@ pub async fn post_analyze_menu(
                 .json(&req_body)
                 .send()
                 .await
-                .map_err(|e| ApiError::Internal(format!("تعذر الاتصال بـ Ollama المحلي: {e}")))?;
+                .map_err(|e| ApiError::Internal(format_reqwest_error(en, "Ollama", &e)))?;
             if !resp.status().is_success() {
                 let status = resp.status();
-                return Err(ApiError::Internal(format!(
-                    "رفض Ollama الطلب (HTTP {status})"
+                let err_text = resp.text().await.unwrap_or_default();
+                return Err(ApiError::Internal(format_provider_http_error(
+                    en, "Ollama", status, &err_text,
                 )));
             }
-            let body_val: Value = resp
-                .json()
-                .await
-                .map_err(|e| ApiError::Internal(format!("تعذر قراءة رد Ollama: {e}")))?;
+            let body_val: Value = resp.json().await.map_err(|_| {
+                ApiError::Internal(loc(
+                    en,
+                    "تعذر قراءة رد Ollama المحلي",
+                    "Failed to read local Ollama response",
+                ))
+            })?;
             body_val["message"]["content"]
                 .as_str()
                 .map(ToString::to_string)
-                .ok_or_else(|| ApiError::Internal("رد Ollama فارغ".to_string()))?
+                .ok_or_else(|| {
+                    ApiError::Internal(loc(
+                        en,
+                        "أرجع Ollama رداً فارغاً",
+                        "Ollama returned an empty response",
+                    ))
+                })?
         }
         _ => {
-            let mut req = client.post(&cfg.base_url).json(&json!({
-                "prompt": prompt,
-                "files": payload.files.iter().map(|f| json!({
-                    "mime_type": f.mime_type,
-                    "data_base64": f.data_base64,
-                    "filename": f.filename
-                })).collect::<Vec<_>>(),
-                "raw_text": raw_text_trimmed,
-                "language_hint": payload.language_hint
-            }));
+            let hw = cafe_security::activation::read_hardware_fingerprint();
+            let mut req = client
+                .post(&cfg.base_url)
+                .header("X-Injezly-App-Version", state.version)
+                .header("X-Injezly-Lang", if en { "en" } else { "ar" })
+                .header("X-Injezly-Machine-Code", hw.machine_code)
+                .json(&json!({
+                    "prompt": prompt,
+                    "schema": schema,
+                    "ui_lang": if en { "en" } else { "ar" },
+                    "files": payload.files.iter().map(|f| json!({
+                        "mime_type": f.mime_type,
+                        "data_base64": f.data_base64,
+                        "filename": f.filename
+                    })).collect::<Vec<_>>(),
+                    "raw_text": raw_text_trimmed,
+                    "language_hint": payload.language_hint
+                }));
             if let Some(k) = api_key {
                 req = req.bearer_auth(k);
             }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| ApiError::Internal(format!("تعذر الاتصال بـ AI Proxy: {e}")))?;
+            let resp = req.send().await.map_err(|e| {
+                ApiError::Internal(format_reqwest_error(en, "Injezly AI Proxy", &e))
+            })?;
             if !resp.status().is_success() {
                 let status = resp.status();
-                return Err(ApiError::Internal(format!(
-                    "رفض AI Proxy الطلب (HTTP {status})"
+                let err_text = resp.text().await.unwrap_or_default();
+                return Err(ApiError::Internal(format_provider_http_error(
+                    en,
+                    "Injezly AI Proxy",
+                    status,
+                    &err_text,
                 )));
             }
-            resp.text()
-                .await
-                .map_err(|e| ApiError::Internal(format!("تعذر قراءة رد AI Proxy: {e}")))?
+            let text_body = resp.text().await.map_err(|_| {
+                ApiError::Internal(loc(
+                    en,
+                    "تعذر قراءة رد بوابة Injezly AI Proxy",
+                    "Failed to read Injezly AI Proxy response",
+                ))
+            })?;
+            if let Ok(wrapped) = serde_json::from_str::<Value>(&text_body) {
+                if let Some(inner_text) = wrapped.get("text").and_then(Value::as_str) {
+                    inner_text.to_string()
+                } else if let Some(inner_data) = wrapped.get("data") {
+                    inner_data.to_string()
+                } else {
+                    text_body
+                }
+            } else {
+                text_body
+            }
         }
     };
 
     let cleaned = strip_code_fences(&raw_json_text);
-    let parsed: Value = serde_json::from_str(cleaned).map_err(|e| {
-        ApiError::Internal(format!("تعذر تحليل مخرجات JSON من الذكاء الاصطناعي: {e}"))
+    let parsed: Value = serde_json::from_str(cleaned).map_err(|_| {
+        ApiError::Internal(loc(
+            en,
+            "تعذر قراءة البيانات المستخرجة من الذكاء الاصطناعي — جرّب صورة أوضح أو أعد المحاولة",
+            "Could not parse structured JSON returned by the AI model — try a clearer image or retry",
+        ))
     })?;
 
     Ok(Json(sanitize_ai_json_to_draft(
@@ -1608,6 +1841,7 @@ pub async fn post_analyze_menu(
         "vision_ai",
         &cfg.provider,
         &cfg.model,
+        en,
     )))
 }
 

@@ -159,7 +159,7 @@ async fn stage31_ai_menu_import_and_security() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.35",
+        "0.2.0-beta.36",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

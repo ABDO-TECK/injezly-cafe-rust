@@ -42,7 +42,7 @@ const PROVIDER_DEFAULTS: Record<AiMenuProvider, { url: string; model: string; pr
 };
 
 export function AiMenuSettingsCard() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { pushToast } = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -137,6 +137,7 @@ export function AiMenuSettingsCard() {
         base_url: baseUrl.trim(),
         api_key: apiKeyInput.trim() || undefined,
         clear_api_key: clearKeyFlag,
+        ui_lang: lang,
       });
       setTestResult(result);
       pushToast(t(result.message_ar, result.message_en), result.ok ? 'good' : 'warn');
@@ -264,27 +265,51 @@ export function AiMenuSettingsCard() {
             label={t('رابط الخادم (Base URL)', 'Provider Base URL')}
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder={PROVIDER_DEFAULTS[provider].url || 'https://your-proxy.example.com/analyze'}
+            placeholder={PROVIDER_DEFAULTS[provider].url || 'https://injezly-ai-proxy.<account>.workers.dev'}
             dir="ltr"
           />
 
+          {provider === 'injezly_proxy' && (
+            <Alert tone="info">
+              {t(
+                'بوابة Injezly AI Proxy الرسمية (Cloudflare Worker) تحمي مفتاح Gemini على الخادم وتطبّق حصة عادلة لكل جهاز. حقل المفتاح اختياري إلا إذا فعّلت PROXY_CLIENT_TOKEN على الخادم.',
+                'The official Injezly AI Proxy (Cloudflare Worker) keeps the Gemini API key server-side with fair per-device quotas. The API key field is optional unless PROXY_CLIENT_TOKEN is enabled.',
+              )}
+            </Alert>
+          )}
+
           {!keyOptional && (
             <div style={{ display: 'grid', gap: 8 }}>
-              <Input
-                type="password"
-                label={t('مفتاح API (مشفّر عند الحفظ)', 'API Key (Encrypted on Save)')}
-                value={apiKeyInput}
-                onChange={(e) => {
-                  setApiKeyInput(e.target.value);
-                  if (e.target.value.trim()) setClearKeyFlag(false);
-                }}
-                placeholder={
-                  settings?.has_api_key && !clearKeyFlag
-                    ? t('اتركه فارغاً للإبقاء على المفتاح المحفوظ', 'Leave blank to keep saved key')
-                    : 'AIza... / sk-...'
-                }
-                dir="ltr"
-              />
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+                  <Input
+                    type="password"
+                    label={t('مفتاح API (مشفّر عند الحفظ)', 'API Key (Encrypted on Save)')}
+                    value={apiKeyInput}
+                    onChange={(e) => {
+                      setApiKeyInput(e.target.value);
+                      if (e.target.value.trim()) setClearKeyFlag(false);
+                    }}
+                    placeholder={
+                      settings?.has_api_key && !clearKeyFlag
+                        ? t('اتركه فارغاً للإبقاء على المفتاح المحفوظ', 'Leave blank to keep saved key')
+                        : 'AIza... / sk-...'
+                    }
+                    dir="ltr"
+                  />
+                </div>
+                {provider === 'gemini' && (
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ids-btn ids-btn-secondary"
+                    style={{ textDecoration: 'none', whiteSpace: 'nowrap' }}
+                  >
+                    {t('احصل على مفتاح مجاني ↗', 'Get Free API Key ↗')}
+                  </a>
+                )}
+              </div>
               {settings?.has_api_key && !clearKeyFlag && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <Badge tone="good">

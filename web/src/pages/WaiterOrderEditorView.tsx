@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Alert, Badge, Button, Dialog, Icon, Input, useToast } from '../components/iids';
+import { Alert, Badge, Button, Dialog, Icon, Input, Pagination, useToast } from '../components/iids';
 import {
   apiClient,
   ApiError,
@@ -117,6 +117,8 @@ export function WaiterOrderEditorView({
   );
   const [search, setSearch] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'all'>('all');
+  const [menuPage, setMenuPage] = useState(1);
+  const [menuPageSize, setMenuPageSize] = useState(12);
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [mobilePane, setMobilePane] = useState<'menu' | 'ticket'>('menu');
   const [submitting, setSubmitting] = useState(false);
@@ -202,6 +204,15 @@ export function WaiterOrderEditorView({
       );
     });
   }, [catalog.products, selectedCategoryId, search]);
+
+  useEffect(() => {
+    setMenuPage(1);
+  }, [search, selectedCategoryId]);
+
+  const paginatedProducts = useMemo(() => {
+    const start = (menuPage - 1) * menuPageSize;
+    return filteredProducts.slice(start, start + menuPageSize);
+  }, [filteredProducts, menuPage, menuPageSize]);
 
   const productQtyMap = useMemo(() => {
     const map = new Map<number, number>();
@@ -509,8 +520,9 @@ export function WaiterOrderEditorView({
               <Alert tone="info">{t('لا توجد أصناف مطابقة للبحث.', 'No matching menu items.')}</Alert>
             </div>
           ) : (
+            <>
             <div className="wo-product-grid">
-              {filteredProducts.map((prod) => {
+              {paginatedProducts.map((prod) => {
                 const isUnavailable = prod.is_available === false;
                 const variants = prod.variants.filter((v) => v.is_available);
                 const singleMode = variants.length <= 1;
@@ -637,6 +649,16 @@ export function WaiterOrderEditorView({
                 );
               })}
             </div>
+            <Pagination
+              totalItems={filteredProducts.length}
+              page={menuPage}
+              pageSize={menuPageSize}
+              pageSizeOptions={[12, 24, 36]}
+              compact
+              onPageChange={setMenuPage}
+              onPageSizeChange={setMenuPageSize}
+            />
+            </>
           )}
         </section>
 

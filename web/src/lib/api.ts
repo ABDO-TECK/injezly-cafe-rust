@@ -1733,6 +1733,22 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+function shouldBypassWsRpc(path: string, body: BodyInit | null | undefined): boolean {
+  if (
+    path.startsWith('/api/v1/catalog/menu-import/analyze') ||
+    path.startsWith('/api/v1/owner/ai-settings/test') ||
+    path.startsWith('/api/v1/owner/updates/') ||
+    path.startsWith('/api/v1/owner/backups') ||
+    path.startsWith('/api/v1/printers/preview-layout')
+  ) {
+    return true;
+  }
+  if (typeof body === 'string' && body.length > 256_000) {
+    return true;
+  }
+  return false;
+}
+
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const token = getStoredToken();
@@ -1741,11 +1757,13 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     path === '/api/v1/system/activation' ||
     path === '/api/v1/auth/login';
   const hasStringOrEmptyBody = init.body === undefined || typeof init.body === 'string';
+  const bypassWsRpc = shouldBypassWsRpc(path, init.body);
 
   if (
     path.startsWith('/api/v1/') &&
     !isBootstrapPublicPath &&
     !ipcFallbackActive &&
+    !bypassWsRpc &&
     hasStringOrEmptyBody &&
     appRealtime.isLive()
   ) {
@@ -1780,10 +1798,14 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
       }
       if (err instanceof WsTransportError) {
         if (err.stage !== 'not_open' && method !== 'GET') {
+          const isEn =
+            typeof document !== 'undefined' && document.documentElement.lang.startsWith('en');
           throw new ApiError(
             0,
             'ws_disconnected',
-            'انقطع اتصال WebSocket أثناء تنفيذ العملية، يرجى التحقق من السجل قبل إعادة المحاولة.',
+            isEn
+              ? 'WebSocket disconnected while executing this action. Please check the log before retrying.'
+              : 'انقطع اتصال WebSocket أثناء تنفيذ العملية، يرجى التحقق من السجل قبل إعادة المحاولة.',
           );
         }
         // Safe HTTP fallback for GETs or if WS closed cleanly before send
@@ -1859,10 +1881,13 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     const detail = fetchError instanceof Error && fetchError.message ? fetchError.message : '';
     const displayTarget = baseUrl || window.location.origin;
     const suffix = detail ? ` — ${detail}` : '';
+    const isEn = typeof document !== 'undefined' && document.documentElement.lang.startsWith('en');
     throw new ApiError(
       0,
       'network_error',
-      `تعذر الاتصال بخادم Rust المحلي (${displayTarget}${suffix})`,
+      isEn
+        ? `Unable to reach local server (${displayTarget}${suffix})`
+        : `تعذر الاتصال بخادم Rust المحلي (${displayTarget}${suffix})`,
     );
   }
 
@@ -3861,6 +3886,7 @@ export interface UpdateOwnerAiSettingsInput {
   base_url?: string;
   api_key?: string;
   clear_api_key?: boolean;
+  ui_lang?: 'ar' | 'en';
 }
 
 export interface AiConnectionTestResult {
@@ -3891,6 +3917,7 @@ export interface AnalyzeMenuRequestPayload {
   files: MenuImportFileInput[];
   raw_text?: string;
   language_hint?: string;
+  ui_lang?: 'ar' | 'en';
   use_ai_for_text?: boolean;
   branch_id?: number | null;
 }

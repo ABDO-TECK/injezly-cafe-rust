@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -6,6 +6,7 @@ import {
   Dialog,
   Input,
   MultiSelect,
+  Pagination,
   Select,
   Switch,
   useToast,
@@ -105,7 +106,9 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-async function compressImageIfNeeded(file: File): Promise<{ mime: string; base64: string; preview: string }> {
+async function compressImageIfNeeded(
+  file: File,
+): Promise<{ mime: string; base64: string; preview: string }> {
   const dataUrl = await readFileAsDataUrl(file);
   if (file.type === 'application/pdf') {
     const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
@@ -153,7 +156,7 @@ export function MenuImportModal({
   branches = [],
   onCommitted,
 }: MenuImportModalProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { pushToast } = useToast();
 
   const [step, setStep] = useState<'input' | 'review' | 'done'>('input');
@@ -165,6 +168,10 @@ export function MenuImportModal({
   const [analyzing, setAnalyzing] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+
+  // Quick 30-second Gemini setup state (Owner only)
+  const [quickKey, setQuickKey] = useState('');
+  const [savingQuickKey, setSavingQuickKey] = useState(false);
 
   // Camera state
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -182,6 +189,15 @@ export function MenuImportModal({
   const [providerUsed, setProviderUsed] = useState('');
   const [commitResult, setCommitResult] = useState<MenuImportCommitResult | null>(null);
 
+  // Wide Landscape Review UI State
+  const [reviewTab, setReviewTab] = useState<'products' | 'categories' | 'modifiers'>('products');
+  const [reviewCategoryFilter, setReviewCategoryFilter] = useState<string>('all');
+  const [reviewSearch, setReviewSearch] = useState('');
+  const [onlyWarnings, setOnlyWarnings] = useState(false);
+  const [reviewPage, setReviewPage] = useState(1);
+  const [reviewPageSize, setReviewPageSize] = useState(15);
+  const [expandedVariantProductId, setExpandedVariantProductId] = useState<string | null>(null);
+
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((tr) => tr.stop());
@@ -193,6 +209,15 @@ export function MenuImportModal({
     setCameraActive(false);
   }, []);
 
+  const refreshStatus = useCallback(async () => {
+    try {
+      const st = await apiClient.getMenuImportStatus();
+      setStatus(st);
+    } catch {
+      setStatus(null);
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) {
       stopCamera();
@@ -201,16 +226,18 @@ export function MenuImportModal({
     setStep('input');
     setCommitResult(null);
     setCameraError(null);
+    setQuickKey('');
     if (mode === 'owner') {
       setTargetBranchIds(branches.map((b) => b.id));
     } else if (branchId) {
       setTargetBranchIds([branchId]);
     }
-    void apiClient
-      .getMenuImportStatus()
-      .then((st) => setStatus(st))
-      .catch(() => setStatus(null));
-  }, [open, mode, branchId, branches, stopCamera]);
+    void refreshStatus();
+  }, [open, mode, branchId, branches, stopCamera, refreshStatus]);
+
+  useEffect(() => {
+    setReviewPage(1);
+  }, [reviewCategoryFilter, reviewSearch, onlyWarnings, reviewTab]);
 
   useEffect(() => {
     if (inputTab !== 'camera' || !open || step !== 'input') {
@@ -258,6 +285,43 @@ export function MenuImportModal({
       stopCamera();
     };
   }, [inputTab, open, step, stopCamera, t]);
+
+  const handleQuickSaveGemini = async () => {
+    const trimmed = quickKey.trim();
+    if (!trimmed) {
+      pushToast(t('ألصق مفتاح Gemini API أولاً', 'Paste your Gemini API key first'), 'warn');
+      return;
+    }
+    setSavingQuickKey(true);
+    try {
+      await apiClient.saveOwnerAiSettings({
+        enabled: true,
+        provider: 'gemini',
+        model: 'gemini-helium',
+        base_url: 'https://generativelanguage.googleapis.com',
+        api_key: trimmed,
+        clear_api_key: false,
+      });
+      setQuickKey('');
+      await refreshStatus();
+      pushToast(
+        t(
+          'تم تفعيل Google Gemini بنجاح وتشفير المفتاح — يمكنك تحليل المنيو الآن!',
+          'Google Gemini activated & key encrypted — you can analyze your menu now!',
+        ),
+        'good',
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof ApiError
+          ? err.message
+          : t('تعذر حفظ المفتاح', 'Failed to save API key'),
+        'bad',
+      );
+    } finally {
+      setSavingQuickKey(false);
+    }
+  };
 
   const handleAddFiles = async (list: FileList | File[]) => {
     const incoming = Array.from(list);
@@ -356,6 +420,7 @@ export function MenuImportModal({
         raw_text: isTextMode ? rawText : undefined,
         use_ai_for_text: isTextMode && useAiForText,
         language_hint: 'ar/en',
+        ui_lang: lang,
         branch_id: mode === 'manager' ? branchId : null,
       });
 
@@ -399,13 +464,22 @@ export function MenuImportModal({
           product_names: g.product_names || [],
         })),
       );
+      setReviewTab('products');
+      setReviewCategoryFilter('all');
+      setReviewSearch('');
+      setOnlyWarnings(false);
+      setReviewPage(1);
+      setExpandedVariantProductId(null);
       stopCamera();
       setStep('review');
     } catch (err) {
       pushToast(
         err instanceof ApiError
           ? err.message
-          : t('فشل تحليل المنيو — تحقق من الملف أو إعدادات المزوّد', 'Menu analysis failed'),
+          : t(
+              'فشل تحليل المنيو — تحقق من الملف أو إعدادات المزوّد',
+              'Menu analysis failed — check file or provider settings',
+            ),
         'bad',
       );
     } finally {
@@ -420,9 +494,61 @@ export function MenuImportModal({
       .filter((p) => p.selected && p.use_variants)
       .reduce((acc, p) => acc + p.variants.length, 0);
     const mods = modifierGroups.filter((g) => g.selected).length;
-    const warnCount = products.filter((p) => p.selected && (p.warning || Number(p.price) === 0)).length;
+    const warnCount = products.filter(
+      (p) => p.selected && (p.warning || Number(p.price) === 0),
+    ).length;
     return { cats, prods, vars, mods, warnCount };
   }, [categories, products, modifierGroups]);
+
+  const productCountByCat = useMemo(() => {
+    const counts = new Map<string, number>();
+    let uncategorized = 0;
+    for (const p of products) {
+      if (!p.category_temp_id) {
+        uncategorized++;
+      } else {
+        counts.set(p.category_temp_id, (counts.get(p.category_temp_id) ?? 0) + 1);
+      }
+    }
+    return { counts, uncategorized };
+  }, [products]);
+
+  const filteredReviewProducts = useMemo(() => {
+    const q = reviewSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (reviewCategoryFilter === '__uncategorized__' && p.category_temp_id) return false;
+      if (
+        reviewCategoryFilter !== 'all' &&
+        reviewCategoryFilter !== '__uncategorized__' &&
+        p.category_temp_id !== reviewCategoryFilter
+      ) {
+        return false;
+      }
+      if (onlyWarnings && !p.warning && Number(p.price) !== 0) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        p.variants.some((v) => v.size.toLowerCase().includes(q))
+      );
+    });
+  }, [products, reviewCategoryFilter, reviewSearch, onlyWarnings]);
+
+  const paginatedReviewProducts = useMemo(() => {
+    const start = (reviewPage - 1) * reviewPageSize;
+    return filteredReviewProducts.slice(start, start + reviewPageSize);
+  }, [filteredReviewProducts, reviewPage, reviewPageSize]);
+
+  const allVisibleProductsSelected =
+    filteredReviewProducts.length > 0 && filteredReviewProducts.every((p) => p.selected);
+
+  const handleToggleVisibleProducts = () => {
+    const visibleIds = new Set(filteredReviewProducts.map((p) => p.id));
+    const nextVal = !allVisibleProductsSelected;
+    setProducts((prev) =>
+      prev.map((p) => (visibleIds.has(p.id) ? { ...p, selected: nextVal } : p)),
+    );
+  };
 
   const handleCommit = async () => {
     const finalBranches =
@@ -461,7 +587,9 @@ export function MenuImportModal({
             price: p.price.trim() || '0',
             use_variants: p.use_variants && p.variants.length > 0,
             variants: p.use_variants
-              ? p.variants.filter((v) => v.size.trim()).map((v) => ({ size: v.size.trim(), price: v.price.trim() || '0' }))
+              ? p.variants
+                  .filter((v) => v.size.trim())
+                  .map((v) => ({ size: v.size.trim(), price: v.price.trim() || '0' }))
               : [],
             requires_barista: p.requires_barista,
             existing_product_id: p.existing_product_id,
@@ -512,8 +640,12 @@ export function MenuImportModal({
     <Dialog
       open={open}
       onClose={resetAndClose}
-      size="lg"
-      title={t('استيراد المنيو الذكي (صورة / كاميرا / PDF / نص)', 'Smart Menu Import (Photo / Camera / PDF / Text)')}
+      size={step === 'review' ? 'xl' : 'lg'}
+      className={step === 'review' ? 'mi-dialog-wide' : undefined}
+      title={t(
+        'استيراد المنيو الذكي (صورة / كاميرا / PDF / نص)',
+        'Smart Menu Import (Photo / Camera / PDF / Text)',
+      )}
       footer={
         step === 'input' ? (
           <>
@@ -532,13 +664,15 @@ export function MenuImportModal({
         ) : step === 'review' ? (
           <>
             <Button variant="secondary" onClick={() => setStep('input')}>
-              {t('رجوع للملفات', 'Back')}
+              {t('رجوع للملفات', 'Back to Files')}
             </Button>
             <Button
               variant="primary"
               icon="check"
               loading={committing}
-              disabled={selectedCounts.cats === 0 && selectedCounts.prods === 0 && selectedCounts.mods === 0}
+              disabled={
+                selectedCounts.cats === 0 && selectedCounts.prods === 0 && selectedCounts.mods === 0
+              }
               onClick={() => void handleCommit()}
             >
               {t(
@@ -557,13 +691,64 @@ export function MenuImportModal({
       {step === 'input' && (
         <div className="mi-root">
           {status && !status.ready_for_vision && inputTab !== 'text' && (
-            <Alert tone="warn">
-              {t(
-                'مزوّد الذكاء الاصطناعي غير مضبوط بعد — يمكن للمالك تفعيله من (الإعدادات ← الذكاء الاصطناعي والمنيو). يمكنك الآن أيضاً استخدام تبويب «لصق نص / CSV» مجاناً بدون إنترنت.',
-                'Vision AI is not configured yet — Owner can set it up in (Settings → AI & Menu Import). You can also use "Paste Text / CSV" offline right now.',
-              )}
-            </Alert>
+            mode === 'owner' ? (
+              <div className="mi-quick-setup">
+                <div className="mi-quick-setup-head">
+                  <div>
+                    <strong style={{ fontSize: 13.5 }}>
+                      {t(
+                        'تفعيل سريع في 30 ثانية عبر Google Gemini (مجاني للبدء)',
+                        '30-Second Quick Setup with Google Gemini (Free Tier)',
+                      )}
+                    </strong>
+                    <div className="ids-muted" style={{ fontSize: 12 }}>
+                      {t(
+                        'أضف مفتاح Gemini API مباشرة هنا ليُحفظ مشفراً بـ AES-256-GCM، أو استخدم تبويب النص/CSV بدون إنترنت.',
+                        'Paste a Gemini API key here (encrypted with AES-256-GCM), or use the offline Text/CSV tab.',
+                      )}
+                    </div>
+                  </div>
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ids-btn ids-btn-secondary ids-btn-compact"
+                    style={{ textDecoration: 'none', whiteSpace: 'nowrap' }}
+                  >
+                    {t('1. احصل على مفتاح مجاناً ↗', '1. Get Free Key ↗')}
+                  </a>
+                </div>
+                <div className="mi-quick-setup-row">
+                  <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                    <Input
+                      type="password"
+                      dir="ltr"
+                      label={t('مفتاح Gemini API', 'Gemini API Key')}
+                      placeholder="AIza..."
+                      value={quickKey}
+                      onChange={(e) => setQuickKey(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    variant="primary"
+                    icon="check"
+                    loading={savingQuickKey}
+                    onClick={() => void handleQuickSaveGemini()}
+                  >
+                    {t('2. حفظ وتفعيل فوراً', '2. Save & Activate')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Alert tone="warn">
+                {t(
+                  'مزوّد الذكاء الاصطناعي غير مضبوط بعد — يمكن للمالك تفعيله من (الإعدادات ← الذكاء الاصطناعي والمنيو). يمكنك الآن استخدام تبويب «لصق نص / CSV» مجاناً بدون إنترنت.',
+                  'Vision AI is not configured yet — Owner can set it up in (Settings → AI & Menu Import). You can also use "Paste Text / CSV" offline right now.',
+                )}
+              </Alert>
+            )
           )}
+
           {status && status.ready_for_vision && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Badge tone="good">
@@ -670,7 +855,15 @@ export function MenuImportModal({
 
           {inputTab === 'text' && (
             <div style={{ display: 'grid', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
                 <span style={{ fontSize: 12, color: 'var(--ids-muted)' }}>
                   {t(
                     'يدعم العناوين (# فئة)، الأحجام (وسط 75 / كبير 95)، الإضافات (+ شوت إضافي - 15)، وملفات CSV',
@@ -690,7 +883,10 @@ export function MenuImportModal({
               />
               {status?.ready_for_vision && (
                 <Switch
-                  label={t('استخدام الذكاء الاصطناعي لفهم النص الحر بدقة أعلى', 'Use Vision AI for smarter free-text parsing')}
+                  label={t(
+                    'استخدام الذكاء الاصطناعي لفهم النص الحر بدقة أعلى',
+                    'Use Vision AI for smarter free-text parsing',
+                  )}
                   checked={useAiForText}
                   onChange={setUseAiForText}
                 />
@@ -728,409 +924,608 @@ export function MenuImportModal({
       )}
 
       {step === 'review' && (
-        <div className="mi-root">
-          <div className="mi-summary-bar">
-            <Badge tone="info">{`${t('الفئات:', 'Categories:')} ${selectedCounts.cats}`}</Badge>
-            <Badge tone="good">{`${t('الأصناف:', 'Products:')} ${selectedCounts.prods}`}</Badge>
-            <Badge tone="info">{`${t('الأحجام:', 'Variants:')} ${selectedCounts.vars}`}</Badge>
-            <Badge tone="info">{`${t('الإضافات:', 'Modifiers:')} ${selectedCounts.mods}`}</Badge>
-            {selectedCounts.warnCount > 0 && (
-              <Badge tone="warn">{`${t('تحتاج مراجعة:', 'Warnings:')} ${selectedCounts.warnCount}`}</Badge>
-            )}
-            {providerUsed && <Badge tone="neutral">{providerUsed}</Badge>}
+        <div className="mi-review-root">
+          {/* Sticky Top Horizontal Bar */}
+          <div className="mi-review-toolbar">
+            <div className="mi-summary-bar">
+              <Badge tone="info">{`${t('الفئات:', 'Categories:')} ${selectedCounts.cats}`}</Badge>
+              <Badge tone="good">{`${t('الأصناف:', 'Products:')} ${selectedCounts.prods}`}</Badge>
+              <Badge tone="info">{`${t('الأحجام:', 'Variants:')} ${selectedCounts.vars}`}</Badge>
+              <Badge tone="info">{`${t('الإضافات:', 'Modifiers:')} ${selectedCounts.mods}`}</Badge>
+              {selectedCounts.warnCount > 0 && (
+                <Badge tone="warn">{`${t('تحتاج مراجعة:', 'Warnings:')} ${selectedCounts.warnCount}`}</Badge>
+              )}
+              {providerUsed && <Badge tone="neutral">{providerUsed}</Badge>}
+            </div>
+
+            <div className="mi-review-controls">
+              <Select
+                label={t('سياسة الأصناف المكررة', 'Duplicate Policy')}
+                value={duplicatePolicy}
+                onChange={(e) =>
+                  setDuplicatePolicy(e.target.value as 'skip' | 'update_existing' | 'create_new')
+                }
+                options={[
+                  { value: 'skip', label: t('تخطي المكرر (الأكثر أماناً)', 'Skip Duplicates (Safest)') },
+                  {
+                    value: 'update_existing',
+                    label: t('تحديث الأسعار للموجود', 'Update Existing Prices'),
+                  },
+                  { value: 'create_new', label: t('إنشاء أصناف جديدة', 'Always Create New') },
+                ]}
+              />
+              {mode === 'owner' && branches.length > 0 ? (
+                <MultiSelect
+                  label={t('الفروع المستهدفة', 'Target Branches')}
+                  options={branches.map((b) => ({ value: b.id, label: b.name }))}
+                  selected={targetBranchIds}
+                  onChange={setTargetBranchIds}
+                />
+              ) : (
+                <Badge tone="info">{t('استيراد لفرعك الحالي فقط', 'Current branch only')}</Badge>
+              )}
+            </div>
           </div>
 
           {warnings.length > 0 && (
             <Alert tone="warn">
-              <div style={{ display: 'grid', gap: 4 }}>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
                 {warnings.map((w, i) => (
-                  <div key={i}>• {w}</div>
+                  <span key={i}>• {w}</span>
                 ))}
               </div>
             </Alert>
           )}
 
-          <div className="own-form-2">
-            <Select
-              label={t('سياسة الأصناف الموجودة مسبقاً', 'Duplicate Item Policy')}
-              value={duplicatePolicy}
-              onChange={(e) =>
-                setDuplicatePolicy(e.target.value as 'skip' | 'update_existing' | 'create_new')
-              }
-              options={[
-                { value: 'skip', label: t('تخطي الأصناف المكررة (الأكثر أماناً)', 'Skip Duplicates (Safest)') },
-                { value: 'update_existing', label: t('تحديث الأسعار والأحجام للموجود', 'Update Existing Prices & Sizes') },
-                { value: 'create_new', label: t('إنشاء كأصناف جديدة منفصلة', 'Always Create New Items') },
-              ]}
-            />
-            {mode === 'owner' && branches.length > 0 ? (
-              <MultiSelect
-                label={t('الفروع المستهدفة للاستيراد', 'Target Branches')}
-                options={branches.map((b) => ({ value: b.id, label: b.name }))}
-                selected={targetBranchIds}
-                onChange={setTargetBranchIds}
-              />
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-                <Badge tone="info">{t('سيتم الاستيراد لفرعك الحالي فقط', 'Importing into your branch only')}</Badge>
+          {/* Horizontal Split Landscape Workspace */}
+          <div className="mi-review-workspace">
+            <aside className="mi-review-sidebar">
+              <div className="mi-nav-group">
+                <button
+                  type="button"
+                  className={`mi-nav-btn${reviewTab === 'products' ? ' is-active' : ''}`}
+                  onClick={() => setReviewTab('products')}
+                >
+                  <span>{t('الأصناف والأسعار', 'Products & Prices')}</span>
+                  <Badge tone="good">{products.length}</Badge>
+                </button>
+                <button
+                  type="button"
+                  className={`mi-nav-btn${reviewTab === 'categories' ? ' is-active' : ''}`}
+                  onClick={() => setReviewTab('categories')}
+                >
+                  <span>{t('الفئات', 'Categories')}</span>
+                  <Badge tone="info">{categories.length}</Badge>
+                </button>
+                <button
+                  type="button"
+                  className={`mi-nav-btn${reviewTab === 'modifiers' ? ' is-active' : ''}`}
+                  onClick={() => setReviewTab('modifiers')}
+                >
+                  <span>{t('مجموعات الإضافات', 'Modifier Groups')}</span>
+                  <Badge tone="info">{modifierGroups.length}</Badge>
+                </button>
               </div>
-            )}
-          </div>
 
-          {/* Categories Review */}
-          <div className="mi-section">
-            <div className="mi-section-head">
-              <strong>{t('1. الفئات المستخرجة', '1. Extracted Categories')}</strong>
-              <Button
-                size="compact"
-                variant="secondary"
-                onClick={() => {
-                  const allOn = categories.every((c) => c.selected);
-                  setCategories((prev) => prev.map((c) => ({ ...c, selected: !allOn })));
-                }}
-              >
-                {t('تبديل الكل', 'Toggle All')}
-              </Button>
-            </div>
-            <div className="mi-list">
-              {categories.map((cat, idx) => (
-                <div key={cat.temp_id} className="mi-row">
+              {reviewTab === 'products' && (
+                <>
+                  <Input
+                    label={t('بحث سريع', 'Quick Search')}
+                    placeholder={t('اسم الصنف...', 'Item name...')}
+                    value={reviewSearch}
+                    onChange={(e) => setReviewSearch(e.target.value)}
+                  />
                   <Switch
-                    label={t('استيراد', 'Import')}
-                    checked={cat.selected}
-                    onChange={(v) =>
-                      setCategories((prev) => prev.map((c, i) => (i === idx ? { ...c, selected: v } : c)))
-                    }
+                    label={t('تحذيرات فقط', 'Warnings only')}
+                    checked={onlyWarnings}
+                    onChange={setOnlyWarnings}
                   />
-                  <Input
-                    label={t('اسم الفئة', 'Category')}
-                    value={cat.name}
-                    onChange={(e) =>
-                      setCategories((prev) =>
-                        prev.map((c, i) => (i === idx ? { ...c, name: e.target.value } : c)),
-                      )
-                    }
-                    placeholder={t('اسم الفئة', 'Category name')}
-                  />
-                  <Input
-                    label={t('بالإنجليزية', 'English')}
-                    value={cat.name_en}
-                    onChange={(e) =>
-                      setCategories((prev) =>
-                        prev.map((c, i) => (i === idx ? { ...c, name_en: e.target.value } : c)),
-                      )
-                    }
-                    placeholder={t('الاسم الإنجليزي (اختياري)', 'English name (optional)')}
-                    dir="ltr"
-                  />
-                  {cat.existing_category_id && (
-                    <Badge tone="good">{t('موجودة — ربط تلقائي', 'Matches Existing')}</Badge>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Products Review */}
-          <div className="mi-section">
-            <div className="mi-section-head">
-              <strong>{t('2. الأصناف والأسعار والأحجام', '2. Products, Prices & Variants')}</strong>
-              <Button
-                size="compact"
-                variant="secondary"
-                onClick={() => {
-                  const allOn = products.every((p) => p.selected);
-                  setProducts((prev) => prev.map((p) => ({ ...p, selected: !allOn })));
-                }}
-              >
-                {t('تبديل الكل', 'Toggle All')}
-              </Button>
-            </div>
-            <div className="mi-list">
-              {products.map((prod, idx) => (
-                <div key={prod.id} className="mi-product-card">
-                  <div className="mi-row">
-                    <Switch
-                      label={t('استيراد', 'Import')}
-                      checked={prod.selected}
-                      onChange={(v) =>
-                        setProducts((prev) => prev.map((p, i) => (i === idx ? { ...p, selected: v } : p)))
-                      }
-                    />
-                    <Input
-                      label={t('اسم الصنف', 'Product')}
-                      value={prod.name}
-                      onChange={(e) =>
-                        setProducts((prev) =>
-                          prev.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p)),
-                        )
-                      }
-                      placeholder={t('اسم الصنف', 'Product name')}
-                    />
-                    <Select
-                      label={t('الفئة', 'Category')}
-                      value={prod.category_temp_id}
-                      onChange={(e) =>
-                        setProducts((prev) =>
-                          prev.map((p, i) => (i === idx ? { ...p, category_temp_id: e.target.value } : p)),
-                        )
-                      }
-                      options={categoryOptions}
-                    />
-                    {!prod.use_variants && (
-                      <Input
-                        label={t('السعر', 'Price')}
-                        value={prod.price}
-                        onChange={(e) =>
-                          setProducts((prev) =>
-                            prev.map((p, i) => (i === idx ? { ...p, price: e.target.value } : p)),
-                          )
-                        }
-                        placeholder={t('السعر', 'Price')}
-                        dir="ltr"
-                      />
+                  <div className="mi-cat-filter-list">
+                    <div className="ids-muted" style={{ fontSize: 11, fontWeight: 700, paddingInline: 4 }}>
+                      {t('تصفية حسب الفئة', 'Filter by Category')}
+                    </div>
+                    <button
+                      type="button"
+                      className={`mi-cat-filter-item${reviewCategoryFilter === 'all' ? ' is-active' : ''}`}
+                      onClick={() => setReviewCategoryFilter('all')}
+                    >
+                      <span className="mi-cat-filter-name">{t('كل الفئات', 'All Categories')}</span>
+                      <span className="ids-num ids-muted">{products.length}</span>
+                    </button>
+                    {categories.map((cat) => (
+                      <button
+                        key={cat.temp_id}
+                        type="button"
+                        className={`mi-cat-filter-item${reviewCategoryFilter === cat.temp_id ? ' is-active' : ''}`}
+                        onClick={() => setReviewCategoryFilter(cat.temp_id)}
+                      >
+                        <span className="mi-cat-filter-name">{cat.name || cat.temp_id}</span>
+                        <span className="ids-num ids-muted">
+                          {productCountByCat.counts.get(cat.temp_id) ?? 0}
+                        </span>
+                      </button>
+                    ))}
+                    {productCountByCat.uncategorized > 0 && (
+                      <button
+                        type="button"
+                        className={`mi-cat-filter-item${reviewCategoryFilter === '__uncategorized__' ? ' is-active' : ''}`}
+                        onClick={() => setReviewCategoryFilter('__uncategorized__')}
+                      >
+                        <span className="mi-cat-filter-name">{t('بدون فئة', 'Uncategorized')}</span>
+                        <span className="ids-num ids-muted">{productCountByCat.uncategorized}</span>
+                      </button>
                     )}
                   </div>
-                  <div className="mi-prod-meta">
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                      {prod.existing_product_id && (
-                        <Badge tone="warn">{t('صنف موجود مسبقاً', 'Existing Item')}</Badge>
-                      )}
-                      {prod.warning && <Badge tone="warn">{prod.warning}</Badge>}
-                      <Button
-                        size="compact"
-                        variant="secondary"
-                        onClick={() =>
-                          setProducts((prev) =>
-                            prev.map((p, i) =>
-                              i === idx
-                                ? {
-                                    ...p,
-                                    use_variants: !p.use_variants,
-                                    variants:
-                                      !p.use_variants && p.variants.length === 0
-                                        ? [{ size: t('وسط', 'Medium'), price: p.price || '0' }]
-                                        : p.variants,
-                                  }
-                                : p,
-                            ),
-                          )
-                        }
-                      >
-                        {prod.use_variants ? t('سعر واحد', 'Single Price') : t('تفعيل الأحجام', 'Use Sizes')}
-                      </Button>
-                    </div>
-                    <Switch
-                      label={t('تحضير باريستا', 'Barista')}
-                      checked={prod.requires_barista}
-                      onChange={(v) =>
-                        setProducts((prev) =>
-                          prev.map((p, i) => (i === idx ? { ...p, requires_barista: v } : p)),
-                        )
-                      }
-                    />
+                </>
+              )}
+            </aside>
+
+            <main className="mi-review-main">
+              {reviewTab === 'products' && (
+                <>
+                  <div className="mi-table-scroll">
+                    <table className="mi-review-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 70 }}>
+                            <input
+                              type="checkbox"
+                              checked={allVisibleProductsSelected}
+                              onChange={handleToggleVisibleProducts}
+                              aria-label={t('تحديد الكل', 'Select all')}
+                            />{' '}
+                            {t('نعم', 'Use')}
+                          </th>
+                          <th style={{ minWidth: 230 }}>{t('اسم الصنف', 'Product Name')}</th>
+                          <th style={{ width: 190 }}>{t('الفئة', 'Category')}</th>
+                          <th style={{ minWidth: 250 }}>{t('السعر / الأحجام', 'Price / Sizes')}</th>
+                          <th style={{ width: 92 }}>{t('باريستا', 'Barista')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paginatedReviewProducts.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} style={{ textAlign: 'center', padding: 24, color: 'var(--ids-muted)' }}>
+                              {t('لا توجد أصناف مطابقة للفلتر الحالي.', 'No products match the current filter.')}
+                            </td>
+                          </tr>
+                        ) : (
+                          paginatedReviewProducts.map((prod) => {
+                            const isExpanded = expandedVariantProductId === prod.id && prod.use_variants;
+                            const updateProd = (fn: (p: EditableProduct) => EditableProduct) =>
+                              setProducts((prev) => prev.map((p) => (p.id === prod.id ? fn(p) : p)));
+                            return (
+                              <Fragment key={prod.id}>
+                                <tr className={prod.selected ? undefined : 'is-dimmed'}>
+                                  <td>
+                                    <input
+                                      type="checkbox"
+                                      checked={prod.selected}
+                                      onChange={(e) =>
+                                        updateProd((p) => ({ ...p, selected: e.target.checked }))
+                                      }
+                                      aria-label={prod.name}
+                                    />
+                                  </td>
+                                  <td>
+                                    <input
+                                      className="mi-inline-input"
+                                      value={prod.name}
+                                      onChange={(e) =>
+                                        updateProd((p) => ({ ...p, name: e.target.value }))
+                                      }
+                                      placeholder={t('اسم الصنف', 'Product name')}
+                                    />
+                                    {(prod.existing_product_id || prod.warning) && (
+                                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                                        {prod.existing_product_id && (
+                                          <Badge tone="warn">{t('موجود مسبقاً', 'Existing')}</Badge>
+                                        )}
+                                        {prod.warning && <Badge tone="warn">{prod.warning}</Badge>}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <select
+                                      className="mi-inline-select"
+                                      value={prod.category_temp_id}
+                                      onChange={(e) =>
+                                        updateProd((p) => ({
+                                          ...p,
+                                          category_temp_id: e.target.value,
+                                        }))
+                                      }
+                                    >
+                                      {categoryOptions.map((opt) => (
+                                        <option key={opt.value} value={opt.value}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td>
+                                    {!prod.use_variants ? (
+                                      <div className="mi-price-cell">
+                                        <input
+                                          className="mi-inline-input mi-price-input ids-num"
+                                          dir="ltr"
+                                          value={prod.price}
+                                          onChange={(e) =>
+                                            updateProd((p) => ({ ...p, price: e.target.value }))
+                                          }
+                                          placeholder="0.00"
+                                        />
+                                        <Button
+                                          size="compact"
+                                          variant="ghost"
+                                          onClick={() => {
+                                            updateProd((p) => ({
+                                              ...p,
+                                              use_variants: true,
+                                              variants:
+                                                p.variants.length > 0
+                                                  ? p.variants
+                                                  : [{ size: t('وسط', 'Medium'), price: p.price || '0' }],
+                                            }));
+                                            setExpandedVariantProductId(prod.id);
+                                          }}
+                                        >
+                                          {t('+ أحجام', '+ Sizes')}
+                                        </Button>
+                                      </div>
+                                    ) : (
+                                      <div className="mi-variant-pills">
+                                        {prod.variants.map((v, vIdx) => (
+                                          <Badge key={vIdx} tone="info">
+                                            {`${v.size}: ${v.price}`}
+                                          </Badge>
+                                        ))}
+                                        <Button
+                                          size="compact"
+                                          variant="secondary"
+                                          onClick={() =>
+                                            setExpandedVariantProductId(isExpanded ? null : prod.id)
+                                          }
+                                        >
+                                          {isExpanded ? t('إخفاء', 'Hide') : t('تعديل', 'Edit')}
+                                        </Button>
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <Switch
+                                      label=""
+                                      checked={prod.requires_barista}
+                                      onChange={(v) =>
+                                        updateProd((p) => ({ ...p, requires_barista: v }))
+                                      }
+                                    />
+                                  </td>
+                                </tr>
+                                {isExpanded && (
+                                  <tr className="mi-variant-expand-row">
+                                    <td colSpan={5}>
+                                      <div className="mi-variant-grid-inline">
+                                        {prod.variants.map((vr, vIdx) => (
+                                          <div key={vIdx} className="mi-variant-chip-editor">
+                                            <input
+                                              className="mi-inline-input"
+                                              style={{ width: 95, minWidth: 80 }}
+                                              value={vr.size}
+                                              onChange={(e) =>
+                                                updateProd((p) => ({
+                                                  ...p,
+                                                  variants: p.variants.map((x, xi) =>
+                                                    xi === vIdx ? { ...x, size: e.target.value } : x,
+                                                  ),
+                                                }))
+                                              }
+                                              placeholder={t('الحجم', 'Size')}
+                                            />
+                                            <input
+                                              className="mi-inline-input ids-num"
+                                              style={{ width: 78, minWidth: 68 }}
+                                              dir="ltr"
+                                              value={vr.price}
+                                              onChange={(e) =>
+                                                updateProd((p) => ({
+                                                  ...p,
+                                                  variants: p.variants.map((x, xi) =>
+                                                    xi === vIdx ? { ...x, price: e.target.value } : x,
+                                                  ),
+                                                }))
+                                              }
+                                              placeholder="0.00"
+                                            />
+                                            <Button
+                                              size="compact"
+                                              variant="danger"
+                                              icon="trash"
+                                              aria-label={t('حذف الحجم', 'Remove size')}
+                                              onClick={() =>
+                                                updateProd((p) => ({
+                                                  ...p,
+                                                  variants: p.variants.filter((_, xi) => xi !== vIdx),
+                                                }))
+                                              }
+                                            >
+                                              ×
+                                            </Button>
+                                          </div>
+                                        ))}
+                                        <Button
+                                          size="compact"
+                                          variant="secondary"
+                                          icon="plus"
+                                          onClick={() =>
+                                            updateProd((p) => ({
+                                              ...p,
+                                              variants: [...p.variants, { size: '', price: '0' }],
+                                            }))
+                                          }
+                                        >
+                                          {t('إضافة حجم', 'Add Size')}
+                                        </Button>
+                                        <Button
+                                          size="compact"
+                                          variant="ghost"
+                                          onClick={() => {
+                                            updateProd((p) => ({ ...p, use_variants: false }));
+                                            setExpandedVariantProductId(null);
+                                          }}
+                                        >
+                                          {t('التحويل لسعر واحد', 'Single Price')}
+                                        </Button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </Fragment>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
                   </div>
-                  {prod.use_variants && (
-                    <div className="mi-variants">
-                      {prod.variants.map((vr, vIdx) => (
-                        <div key={vIdx} className="mi-variant-row">
-                          <Input
-                            label={t('الحجم', 'Size')}
-                            value={vr.size}
-                            onChange={(e) =>
-                              setProducts((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx
-                                    ? {
-                                        ...p,
-                                        variants: p.variants.map((x, xi) =>
-                                          xi === vIdx ? { ...x, size: e.target.value } : x,
-                                        ),
-                                      }
-                                    : p,
-                                ),
-                              )
-                            }
-                            placeholder={t('الحجم', 'Size')}
-                          />
-                          <Input
-                            label={t('السعر', 'Price')}
-                            value={vr.price}
-                            onChange={(e) =>
-                              setProducts((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx
-                                    ? {
-                                        ...p,
-                                        variants: p.variants.map((x, xi) =>
-                                          xi === vIdx ? { ...x, price: e.target.value } : x,
-                                        ),
-                                      }
-                                    : p,
-                                ),
-                              )
-                            }
-                            placeholder={t('السعر', 'Price')}
-                            dir="ltr"
-                          />
-                          <Button
-                            size="compact"
-                            variant="danger"
-                            icon="trash"
-                            onClick={() =>
-                              setProducts((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx
-                                    ? { ...p, variants: p.variants.filter((_, xi) => xi !== vIdx) }
-                                    : p,
-                                ),
-                              )
-                            }
-                          >
-                            {t('حذف', 'Remove')}
-                          </Button>
+                  <Pagination
+                    totalItems={filteredReviewProducts.length}
+                    page={reviewPage}
+                    pageSize={reviewPageSize}
+                    pageSizeOptions={[15, 30, 50]}
+                    compact
+                    onPageChange={setReviewPage}
+                    onPageSizeChange={setReviewPageSize}
+                  />
+                </>
+              )}
+
+              {reviewTab === 'categories' && (
+                <div className="mi-table-scroll">
+                  <table className="mi-review-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 70 }}>
+                          <input
+                            type="checkbox"
+                            checked={categories.length > 0 && categories.every((c) => c.selected)}
+                            onChange={() => {
+                              const allOn = categories.every((c) => c.selected);
+                              setCategories((prev) => prev.map((c) => ({ ...c, selected: !allOn })));
+                            }}
+                          />{' '}
+                          {t('نعم', 'Use')}
+                        </th>
+                        <th>{t('اسم الفئة', 'Category Name')}</th>
+                        <th>{t('الاسم بالإنجليزية', 'English Name')}</th>
+                        <th style={{ width: 100 }}>{t('الأصناف', 'Items')}</th>
+                        <th style={{ width: 170 }}>{t('الحالة', 'Match Status')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {categories.map((cat, idx) => (
+                        <tr key={cat.temp_id} className={cat.selected ? undefined : 'is-dimmed'}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={cat.selected}
+                              onChange={(e) =>
+                                setCategories((prev) =>
+                                  prev.map((c, i) =>
+                                    i === idx ? { ...c, selected: e.target.checked } : c,
+                                  ),
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              className="mi-inline-input"
+                              value={cat.name}
+                              onChange={(e) =>
+                                setCategories((prev) =>
+                                  prev.map((c, i) =>
+                                    i === idx ? { ...c, name: e.target.value } : c,
+                                  ),
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              className="mi-inline-input"
+                              dir="ltr"
+                              value={cat.name_en}
+                              onChange={(e) =>
+                                setCategories((prev) =>
+                                  prev.map((c, i) =>
+                                    i === idx ? { ...c, name_en: e.target.value } : c,
+                                  ),
+                                )
+                              }
+                              placeholder={t('اختياري', 'Optional')}
+                            />
+                          </td>
+                          <td className="ids-num">{productCountByCat.counts.get(cat.temp_id) ?? 0}</td>
+                          <td>
+                            {cat.existing_category_id ? (
+                              <Badge tone="good">{t('موجودة — ربط تلقائي', 'Matches Existing')}</Badge>
+                            ) : (
+                              <Badge tone="info">{t('فئة جديدة', 'New Category')}</Badge>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {reviewTab === 'modifiers' && (
+                <div className="mi-table-scroll">
+                  {modifierGroups.length === 0 ? (
+                    <div style={{ padding: 24, textAlign: 'center', color: 'var(--ids-muted)' }}>
+                      {t('لم يتم استخراج مجموعات إضافات من هذا المنيو.', 'No modifier groups extracted from this menu.')}
+                    </div>
+                  ) : (
+                    <div className="mi-mod-grid">
+                      {modifierGroups.map((grp, gIdx) => (
+                        <div key={grp.id} className="mi-product-card">
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <Switch
+                              label={t('استيراد', 'Import')}
+                              checked={grp.selected}
+                              onChange={(v) =>
+                                setModifierGroups((prev) =>
+                                  prev.map((g, i) => (i === gIdx ? { ...g, selected: v } : g)),
+                                )
+                              }
+                            />
+                            <div style={{ flex: '1 1 140px', minWidth: 0 }}>
+                              <input
+                                className="mi-inline-input"
+                                value={grp.name}
+                                onChange={(e) =>
+                                  setModifierGroups((prev) =>
+                                    prev.map((g, i) =>
+                                      i === gIdx ? { ...g, name: e.target.value } : g,
+                                    ),
+                                  )
+                                }
+                              />
+                            </div>
+                            <select
+                              className="mi-inline-select"
+                              style={{ width: 120 }}
+                              value={grp.selection_mode}
+                              onChange={(e) =>
+                                setModifierGroups((prev) =>
+                                  prev.map((g, i) =>
+                                    i === gIdx
+                                      ? { ...g, selection_mode: e.target.value as 'single' | 'multiple' }
+                                      : g,
+                                  ),
+                                )
+                              }
+                            >
+                              <option value="multiple">{t('متعدد', 'Multiple')}</option>
+                              <option value="single">{t('واحد فقط', 'Single')}</option>
+                            </select>
+                          </div>
+                          <div className="mi-variants">
+                            {grp.options.map((opt, oIdx) => (
+                              <div key={oIdx} className="mi-variant-row">
+                                <input
+                                  className="mi-inline-input"
+                                  value={opt.name}
+                                  onChange={(e) =>
+                                    setModifierGroups((prev) =>
+                                      prev.map((g, i) =>
+                                        i === gIdx
+                                          ? {
+                                              ...g,
+                                              options: g.options.map((x, xi) =>
+                                                xi === oIdx ? { ...x, name: e.target.value } : x,
+                                              ),
+                                            }
+                                          : g,
+                                      ),
+                                    )
+                                  }
+                                />
+                                <input
+                                  className="mi-inline-input ids-num"
+                                  dir="ltr"
+                                  value={opt.price}
+                                  onChange={(e) =>
+                                    setModifierGroups((prev) =>
+                                      prev.map((g, i) =>
+                                        i === gIdx
+                                          ? {
+                                              ...g,
+                                              options: g.options.map((x, xi) =>
+                                                xi === oIdx ? { ...x, price: e.target.value } : x,
+                                              ),
+                                            }
+                                          : g,
+                                      ),
+                                    )
+                                  }
+                                />
+                                <Button
+                                  size="compact"
+                                  variant="danger"
+                                  icon="trash"
+                                  onClick={() =>
+                                    setModifierGroups((prev) =>
+                                      prev.map((g, i) =>
+                                        i === gIdx
+                                          ? { ...g, options: g.options.filter((_, xi) => xi !== oIdx) }
+                                          : g,
+                                      ),
+                                    )
+                                  }
+                                >
+                                  ×
+                                </Button>
+                              </div>
+                            ))}
+                            <Button
+                              size="compact"
+                              variant="secondary"
+                              icon="plus"
+                              onClick={() =>
+                                setModifierGroups((prev) =>
+                                  prev.map((g, i) =>
+                                    i === gIdx
+                                      ? { ...g, options: [...g.options, { name: '', price: '0' }] }
+                                      : g,
+                                  ),
+                                )
+                              }
+                            >
+                              {t('إضافة خيار', 'Add Option')}
+                            </Button>
+                          </div>
                         </div>
                       ))}
-                      <Button
-                        size="compact"
-                        variant="secondary"
-                        icon="plus"
-                        onClick={() =>
-                          setProducts((prev) =>
-                            prev.map((p, i) =>
-                              i === idx
-                                ? { ...p, variants: [...p.variants, { size: '', price: '0' }] }
-                                : p,
-                            ),
-                          )
-                        }
-                      >
-                        {t('إضافة حجم', 'Add Size')}
-                      </Button>
                     </div>
                   )}
                 </div>
-              ))}
-            </div>
+              )}
+            </main>
           </div>
-
-          {/* Modifier Groups Review */}
-          {modifierGroups.length > 0 && (
-            <div className="mi-section">
-              <div className="mi-section-head">
-                <strong>{t('3. مجموعات الإضافات (Modifiers)', '3. Modifier Groups')}</strong>
-              </div>
-              <div className="mi-list">
-                {modifierGroups.map((grp, gIdx) => (
-                  <div key={grp.id} className="mi-product-card">
-                    <div className="mi-row">
-                      <Switch
-                        label={t('استيراد', 'Import')}
-                        checked={grp.selected}
-                        onChange={(v) =>
-                          setModifierGroups((prev) =>
-                            prev.map((g, i) => (i === gIdx ? { ...g, selected: v } : g)),
-                          )
-                        }
-                      />
-                      <Input
-                        label={t('اسم المجموعة', 'Group Name')}
-                        value={grp.name}
-                        onChange={(e) =>
-                          setModifierGroups((prev) =>
-                            prev.map((g, i) => (i === gIdx ? { ...g, name: e.target.value } : g)),
-                          )
-                        }
-                      />
-                      <Select
-                        label={t('نوع الاختيار', 'Selection Mode')}
-                        value={grp.selection_mode}
-                        onChange={(e) =>
-                          setModifierGroups((prev) =>
-                            prev.map((g, i) =>
-                              i === gIdx
-                                ? { ...g, selection_mode: e.target.value as 'single' | 'multiple' }
-                                : g,
-                            ),
-                          )
-                        }
-                        options={[
-                          { value: 'multiple', label: t('اختيار متعدد', 'Multiple') },
-                          { value: 'single', label: t('اختيار واحد', 'Single') },
-                        ]}
-                      />
-                    </div>
-                    <div className="mi-variants">
-                      {grp.options.map((opt, oIdx) => (
-                        <div key={oIdx} className="mi-variant-row">
-                          <Input
-                            label={t('الإضافة', 'Option')}
-                            value={opt.name}
-                            onChange={(e) =>
-                              setModifierGroups((prev) =>
-                                prev.map((g, i) =>
-                                  i === gIdx
-                                    ? {
-                                        ...g,
-                                        options: g.options.map((x, xi) =>
-                                          xi === oIdx ? { ...x, name: e.target.value } : x,
-                                        ),
-                                      }
-                                    : g,
-                                ),
-                              )
-                            }
-                          />
-                          <Input
-                            label={t('السعر', 'Price')}
-                            value={opt.price}
-                            onChange={(e) =>
-                              setModifierGroups((prev) =>
-                                prev.map((g, i) =>
-                                  i === gIdx
-                                    ? {
-                                        ...g,
-                                        options: g.options.map((x, xi) =>
-                                          xi === oIdx ? { ...x, price: e.target.value } : x,
-                                        ),
-                                      }
-                                    : g,
-                                ),
-                              )
-                            }
-                            dir="ltr"
-                          />
-                          <Button
-                            size="compact"
-                            variant="danger"
-                            icon="trash"
-                            onClick={() =>
-                              setModifierGroups((prev) =>
-                                prev.map((g, i) =>
-                                  i === gIdx
-                                    ? { ...g, options: g.options.filter((_, xi) => xi !== oIdx) }
-                                    : g,
-                                ),
-                              )
-                            }
-                          >
-                            {t('حذف', 'Remove')}
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
       {step === 'done' && commitResult && (
         <div className="mi-root">
           <Alert tone="good">
-            <strong>{t('تم حفظ المنيو المستورد بنجاح داخل قاعدة البيانات!', 'Imported menu committed atomically!')}</strong>
+            <strong>
+              {t(
+                'تم حفظ المنيو المستورد بنجاح داخل قاعدة البيانات!',
+                'Imported menu committed atomically!',
+              )}
+            </strong>
           </Alert>
           <div className="mi-done-grid">
             <div className="mi-done-stat">

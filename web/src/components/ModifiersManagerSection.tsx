@@ -6,6 +6,7 @@ import {
   Dialog,
   Input,
   MultiSelect,
+  Pagination,
   Select,
   Surface,
   Switch,
@@ -67,6 +68,13 @@ export function ModifiersManagerSection({
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ModifierGroup | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [modPage, setModPage] = useState(1);
+  const [modPageSize, setModPageSize] = useState(10);
+
+  const paginatedGroups = useMemo(() => {
+    const start = (modPage - 1) * modPageSize;
+    return groups.slice(start, start + modPageSize);
+  }, [groups, modPage, modPageSize]);
 
   const uniqueMaterials = useMemo(() => {
     const map = new Map<number, MaterialStockItem>();
@@ -250,8 +258,9 @@ export function ModifiersManagerSection({
             {t('لا توجد إضافات مسجلة بعد.', 'No add-on groups yet.')}
           </div>
         ) : (
+          <>
           <div className="mgr-prod-grid">
-            {groups.map((g) => {
+            {paginatedGroups.map((g) => {
               const isCentralReadonly = mode === 'manager' && g.branch_id == null;
               return (
                 <div key={g.id} className={`mgr-prod-card ${!g.is_active ? 'is-disabled' : ''}`}>
@@ -324,6 +333,15 @@ export function ModifiersManagerSection({
               );
             })}
           </div>
+          <Pagination
+            totalItems={groups.length}
+            page={modPage}
+            pageSize={modPageSize}
+            pageSizeOptions={[10, 20, 40]}
+            onPageChange={setModPage}
+            onPageSizeChange={setModPageSize}
+          />
+          </>
         )}
       </Surface>
 

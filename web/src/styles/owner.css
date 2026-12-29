@@ -421,6 +421,290 @@
   align-items: center;
 }
 
+/* Inline 30-second Quick Gemini Setup */
+.mi-quick-setup {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--ids-radius-card);
+  border: 1px solid var(--ids-accent-border);
+  background: var(--ids-accent-subtle);
+}
+
+.mi-quick-setup-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mi-quick-setup-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+/* Wide Landscape Review Modal */
+.mi-dialog-wide.ids-dialog--xl {
+  width: min(1320px, calc(100vw - 24px));
+  height: min(86vh, 820px);
+  max-height: min(90vh, 860px);
+}
+
+.mi-dialog-wide .ids-dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 14px 18px;
+}
+
+.mi-review-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+
+.mi-review-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--ids-radius-card);
+  border: 1px solid var(--ids-border);
+  background: var(--ids-raised);
+  flex-shrink: 0;
+}
+
+.mi-review-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mi-review-controls > * {
+  min-width: 210px;
+}
+
+.mi-review-workspace {
+  display: grid;
+  grid-template-columns: 235px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+
+.mi-review-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: var(--ids-radius-card);
+  border: 1px solid var(--ids-border);
+  background: var(--ids-raised);
+}
+
+.mi-nav-group {
+  display: grid;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.mi-nav-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--ids-radius-control);
+  border: 1px solid var(--ids-border);
+  background: var(--ids-panel);
+  color: var(--ids-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: start;
+  transition: border-color var(--ids-motion-fast), background var(--ids-motion-fast);
+}
+
+.mi-nav-btn:hover {
+  background: var(--ids-hover);
+  border-color: var(--ids-border-strong);
+}
+
+.mi-nav-btn.is-active {
+  background: var(--ids-accent-subtle);
+  border-color: var(--ids-accent);
+  color: var(--ids-accent);
+}
+
+.mi-cat-filter-list {
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ids-border);
+}
+
+.mi-cat-filter-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ids-text);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: start;
+}
+
+.mi-cat-filter-item:hover {
+  background: var(--ids-hover);
+}
+
+.mi-cat-filter-item.is-active {
+  background: var(--ids-panel);
+  border-color: var(--ids-accent-border);
+  color: var(--ids-accent);
+  font-weight: 700;
+}
+
+.mi-cat-filter-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mi-review-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mi-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-card);
+  background: var(--ids-panel);
+}
+
+.mi-review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.mi-review-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 9px 10px;
+  text-align: start;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ids-muted);
+  background: var(--ids-raised);
+  border-bottom: 1px solid var(--ids-border);
+  white-space: nowrap;
+}
+
+.mi-review-table tbody td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ids-border);
+  vertical-align: middle;
+}
+
+.mi-review-table tbody tr.is-dimmed td {
+  opacity: 0.55;
+}
+
+.mi-review-table tbody tr.mi-variant-expand-row td {
+  background: var(--ids-raised);
+  padding: 10px 14px;
+}
+
+.mi-inline-input,
+.mi-inline-select {
+  width: 100%;
+  min-width: 110px;
+  height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ids-border-strong);
+  background: var(--ids-canvas);
+  color: var(--ids-text);
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+
+.mi-inline-input:focus,
+.mi-inline-select:focus {
+  outline: none;
+  border-color: var(--ids-accent);
+}
+
+.mi-price-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.mi-price-input {
+  width: 92px;
+  min-width: 78px;
+}
+
+.mi-variant-pills {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.mi-variant-grid-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.mi-variant-chip-editor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--ids-border-strong);
+  background: var(--ids-panel);
+}
+
+.mi-mod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 10px;
+  padding: 10px;
+}
+
 .mi-done-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -441,6 +725,25 @@
 .mi-done-stat strong {
   font-size: 20px;
   color: var(--ids-text);
+}
+
+@media (max-width: 960px) {
+  .mi-dialog-wide.ids-dialog--xl {
+    height: auto;
+    max-height: 92vh;
+  }
+  .mi-dialog-wide .ids-dialog-body {
+    overflow-y: auto;
+  }
+  .mi-review-workspace {
+    grid-template-columns: 1fr;
+  }
+  .mi-review-sidebar {
+    max-height: 220px;
+  }
+  .mi-mod-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 768px) {

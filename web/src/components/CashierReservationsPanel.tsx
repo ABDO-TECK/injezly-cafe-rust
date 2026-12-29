@@ -8,6 +8,7 @@ import {
   Icon,
   Input,
   MultiSelect,
+  Pagination,
   StatCard,
   Surface,
   useToast,
@@ -60,6 +61,8 @@ export function CashierReservationsPanel({ branchId, readOnly }: CashierReservat
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [areaFilter, setAreaFilter] = useState<string>('all');
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(16);
 
   // Single Reservation Dialog
   const [resDialogOpen, setResDialogOpen] = useState(false);
@@ -132,6 +135,15 @@ export function CashierReservationsPanel({ branchId, readOnly }: CashierReservat
     if (areaFilter === 'all') return tables;
     return tables.filter((tb) => tb.location === areaFilter);
   }, [tables, areaFilter]);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [areaFilter]);
+
+  const paginatedTables = useMemo(() => {
+    const start = (tablePage - 1) * tablePageSize;
+    return filteredTables.slice(start, start + tablePageSize);
+  }, [filteredTables, tablePage, tablePageSize]);
 
   const counts = useMemo(
     () => ({
@@ -389,7 +401,7 @@ export function CashierReservationsPanel({ branchId, readOnly }: CashierReservat
       )}
 
       <div className="ops-floor-grid-full">
-        {filteredTables.map((tb) => {
+        {paginatedTables.map((tb) => {
           const activeReservation =
             reservations.find(
               (r) => r.table_id === tb.id && (r.status === 'confirmed' || r.status === 'pending'),
@@ -459,6 +471,15 @@ export function CashierReservationsPanel({ branchId, readOnly }: CashierReservat
           );
         })}
       </div>
+
+      <Pagination
+        totalItems={filteredTables.length}
+        page={tablePage}
+        pageSize={tablePageSize}
+        pageSizeOptions={[16, 24, 48]}
+        onPageChange={setTablePage}
+        onPageSizeChange={setTablePageSize}
+      />
 
       <Surface title={t('سجل الحجوزات', 'Reservations Log')} noPadding>
         <DataTable

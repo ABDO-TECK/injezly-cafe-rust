@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Badge, Button, Input, Surface, useToast } from './iids';
+import { Alert, Badge, Button, Input, Pagination, Surface, useToast } from './iids';
 import { apiClient, ApiError, type ApprovalRequestRecord } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useRealtimeReload } from '../lib/realtime';
@@ -19,6 +19,14 @@ export function ApprovalsWorkspacePanel({ branchId }: ApprovalsWorkspacePanelPro
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [notesById, setNotesById] = useState<Record<number, string>>({});
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  useEffect(() => {
+    setPage(1);
+  }, [subTab, branchId]);
+
+  const paginatedItems = items.slice((page - 1) * pageSize, page * pageSize);
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -161,8 +169,9 @@ export function ApprovalsWorkspacePanel({ branchId }: ApprovalsWorkspacePanelPro
             : t('لا يوجد سجل طلبات سابقة حتى الآن.', 'No previous approval requests yet.')}
         </Alert>
       ) : (
+        <>
         <div style={{ display: 'grid', gap: 10 }}>
-          {items.map((req) => (
+          {paginatedItems.map((req) => (
             <div
               key={req.id}
               style={{
@@ -258,6 +267,15 @@ export function ApprovalsWorkspacePanel({ branchId }: ApprovalsWorkspacePanelPro
             </div>
           ))}
         </div>
+        <Pagination
+          totalItems={items.length}
+          page={page}
+          pageSize={pageSize}
+          pageSizeOptions={[10, 20, 40]}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+        </>
       )}
     </Surface>
   );

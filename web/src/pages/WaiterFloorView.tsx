@@ -8,6 +8,7 @@ import {
   Icon,
   Input,
   MultiSelect,
+  Pagination,
   Select,
   StatCard,
   Surface,
@@ -112,6 +113,8 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
   const [error, setError] = useState<string | null>(null);
 
   const [areaFilter, setAreaFilter] = useState<string>('all');
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(16);
   const [busy, setBusy] = useState(false);
 
   // Orders tab filters & detail modal
@@ -239,6 +242,15 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
     if (areaFilter === 'all') return tables;
     return tables.filter((tb) => tb.location === areaFilter);
   }, [tables, areaFilter]);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [areaFilter]);
+
+  const paginatedTables = useMemo(() => {
+    const start = (tablePage - 1) * tablePageSize;
+    return filteredTables.slice(start, start + tablePageSize);
+  }, [filteredTables, tablePage, tablePageSize]);
 
   const isTicketOnly = catalog?.config.barista_workflow_mode === 'ticket_only';
   const canApproveRequests = userRole === 'owner' || userRole === 'branch_manager';
@@ -1147,7 +1159,7 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
           </div>
 
           <div className="ops-floor-grid-full">
-            {filteredTables.map((tb) => {
+            {paginatedTables.map((tb) => {
               const orderMeta = tb.active_order_status ? orderStatusMeta(tb.active_order_status, t) : null;
               const activeOrder = tb.active_order_id
                 ? branchOrders.find((o) => o.id === tb.active_order_id) ?? null
@@ -1369,6 +1381,14 @@ export function WaiterFloorView({ tab, branchId, userRole, readOnly, embedded }:
               );
             })}
           </div>
+          <Pagination
+            totalItems={filteredTables.length}
+            page={tablePage}
+            pageSize={tablePageSize}
+            pageSizeOptions={[16, 24, 48]}
+            onPageChange={setTablePage}
+            onPageSizeChange={setTablePageSize}
+          />
         </>
       ) : tab === 'orders' ? (
         <div style={{ display: 'grid', gap: 16 }}>

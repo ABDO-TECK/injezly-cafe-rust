@@ -6,6 +6,7 @@ import {
   Dialog,
   Input,
   MultiSelect,
+  Pagination,
   Select,
   Surface,
   Switch,
@@ -86,6 +87,9 @@ export function CatalogManagerPanel({
   const [localExtraMaterials, setLocalExtraMaterials] = useState<MaterialStockItem[]>([]);
   const [search, setSearch] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'all'>('all');
+  const [catPage, setCatPage] = useState(1);
+  const [prodPage, setProdPage] = useState(1);
+  const [prodPageSize, setProdPageSize] = useState(12);
 
   // Simplified Category Modal state
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -332,6 +336,21 @@ export function CatalogManagerPanel({
       );
     });
   }, [catalog.products, search, selectedCategoryId]);
+
+  useEffect(() => {
+    setProdPage(1);
+  }, [search, selectedCategoryId]);
+
+  const catPageSize = 12;
+  const paginatedCategories = useMemo(() => {
+    const start = (catPage - 1) * catPageSize;
+    return catalog.categories.slice(start, start + catPageSize);
+  }, [catalog.categories, catPage]);
+
+  const paginatedProducts = useMemo(() => {
+    const start = (prodPage - 1) * prodPageSize;
+    return filteredProducts.slice(start, start + prodPageSize);
+  }, [filteredProducts, prodPage, prodPageSize]);
 
   function openCreateCategory() {
     setEditingCategory(null);
@@ -771,6 +790,7 @@ export function CatalogManagerPanel({
             {t('لا توجد فئات مسجلة بعد. اضغط "إضافة فئة" للبدء.', 'No categories yet. Click "Add Category" to start.')}
           </Alert>
         ) : (
+          <>
           <div className="mgr-cat-grid">
             <div
               className="mgr-cat-card"
@@ -791,7 +811,7 @@ export function CatalogManagerPanel({
               </Badge>
             </div>
 
-            {catalog.categories.map((cat) => {
+            {paginatedCategories.map((cat) => {
               const branchAvail = catAvailMap.get(cat.id) ?? cat.availability;
               const isSelected = selectedCategoryId === cat.id;
               return (
@@ -847,6 +867,15 @@ export function CatalogManagerPanel({
               );
             })}
           </div>
+          <Pagination
+            totalItems={catalog.categories.length}
+            page={catPage}
+            pageSize={catPageSize}
+            pageSizeOptions={[12]}
+            compact
+            onPageChange={setCatPage}
+          />
+          </>
         )}
       </Surface>
 
@@ -890,8 +919,9 @@ export function CatalogManagerPanel({
             {t('لا توجد منتجات مطابقة لخيارات البحث الحالية.', 'No products match the current filter.')}
           </Alert>
         ) : (
+          <>
           <div className="mgr-prod-grid">
-            {filteredProducts.map((prod) => {
+            {paginatedProducts.map((prod) => {
               const mgrAvailInfo = prodAvailMap.get(prod.id);
               const isAvail = mgrAvailInfo?.is_available ?? prod.availability;
               const unitShort = unitShortLabel(prod.stock_unit, isAr);
@@ -1008,6 +1038,15 @@ export function CatalogManagerPanel({
               );
             })}
           </div>
+          <Pagination
+            totalItems={filteredProducts.length}
+            page={prodPage}
+            pageSize={prodPageSize}
+            pageSizeOptions={[12, 24, 48]}
+            onPageChange={setProdPage}
+            onPageSizeChange={setProdPageSize}
+          />
+          </>
         )}
       </Surface>
         </>

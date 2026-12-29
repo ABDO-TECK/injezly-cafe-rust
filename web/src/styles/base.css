@@ -1002,8 +1002,21 @@ select.ids-input option,
 .ids-page-btn.is-active {
   background: var(--ids-accent);
   border-color: var(--ids-accent);
-  color: #111;
+  color: var(--ids-on-accent);
   font-weight: 700;
+}
+
+.ids-pagination--card {
+  margin-top: 10px;
+  border: 1px solid var(--ids-border);
+  border-radius: var(--ids-radius-control);
+  background: var(--ids-panel);
+  flex-shrink: 0;
+}
+
+.ids-pagination--card.is-compact {
+  margin-top: 8px;
+  padding: 7px 10px;
 }
 
 /* ---------- Dialog & Toast ---------- */

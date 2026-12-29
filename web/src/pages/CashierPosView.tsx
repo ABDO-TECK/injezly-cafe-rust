@@ -7,6 +7,7 @@ import {
   Dialog,
   Icon,
   Input,
+  Pagination,
   StatCard,
   Surface,
   Switch,
@@ -192,6 +193,8 @@ export function CashierPosView({
 
   const [search, setSearch] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'all'>('all');
+  const [posPage, setPosPage] = useState(1);
+  const [posPageSize, setPosPageSize] = useState(12);
 
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [orderType, setOrderType] = useState<OrderType>('takeaway');
@@ -626,6 +629,15 @@ export function CashierPosView({
         .includes(q);
     });
   }, [catalog, selectedCategoryId, search]);
+
+  useEffect(() => {
+    setPosPage(1);
+  }, [search, selectedCategoryId]);
+
+  const paginatedProducts = useMemo(() => {
+    const start = (posPage - 1) * posPageSize;
+    return filteredProducts.slice(start, start + posPageSize);
+  }, [filteredProducts, posPage, posPageSize]);
 
   const enforceStockLimits =
     (catalog?.config.inventory_enabled ?? true) &&
@@ -2747,8 +2759,9 @@ export function CashierPosView({
                 </div>
               </Surface>
             ) : (
-              <div className="pos-products">
-                {filteredProducts.map((product) => {
+              <>
+                <div className="pos-products">
+                {paginatedProducts.map((product) => {
                   const tone = CATEGORY_TONES[product.category ?? 'Coffee'] ?? CATEGORY_TONES.Coffee;
                   const qtyInCart = cart
                     .filter((item) => item.productId === product.id)
@@ -2864,6 +2877,16 @@ export function CashierPosView({
                   );
                 })}
               </div>
+                <Pagination
+                  totalItems={filteredProducts.length}
+                  page={posPage}
+                  pageSize={posPageSize}
+                  pageSizeOptions={[12, 24, 36, 48]}
+                  compact
+                  onPageChange={setPosPage}
+                  onPageSizeChange={setPosPageSize}
+                />
+              </>
             )}
           </section>
 

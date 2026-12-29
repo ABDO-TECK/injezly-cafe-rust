@@ -91,8 +91,7 @@ pub async fn seed_defaults(
     }
 
     let branch_id: i64 =
-        match sqlx::query_scalar::<_, i64>("SELECT id FROM branches WHERE name = $1 LIMIT 1")
-            .bind("الفرع الرئيسي")
+        match sqlx::query_scalar::<_, i64>("SELECT id FROM branches ORDER BY id ASC LIMIT 1")
             .fetch_optional(&mut *tx)
             .await?
         {
@@ -116,20 +115,28 @@ pub async fn seed_defaults(
     .await?
     {
         Some(id) => id,
-        None => {
-            sqlx::query_scalar::<_, i64>(
-                "INSERT INTO users (username, password, role, branch_id, name, email)
-                 VALUES ($1, $2, 'owner', $3, $4, $5)
-                 RETURNING id",
-            )
-            .bind("admin")
-            .bind(admin_password_hash)
-            .bind(branch_id)
-            .bind("مدير النظام")
-            .bind("admin@example.com")
-            .fetch_one(&mut *tx)
-            .await?
-        }
+        None => match sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM users WHERE role = 'owner' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1",
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            Some(id) => id,
+            None => {
+                sqlx::query_scalar::<_, i64>(
+                    "INSERT INTO users (username, password, role, branch_id, name, email)
+                     VALUES ($1, $2, 'owner', $3, $4, $5)
+                     RETURNING id",
+                )
+                .bind("admin")
+                .bind(admin_password_hash)
+                .bind(branch_id)
+                .bind("مدير النظام")
+                .bind("admin@example.com")
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        },
     };
 
     sqlx::query("UPDATE branches SET manager_id = $1 WHERE id = $2 AND manager_id IS NULL")
@@ -138,11 +145,9 @@ pub async fn seed_defaults(
         .execute(&mut *tx)
         .await?;
 
-    let existing_tables: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM tables WHERE branch_id = $1")
-            .bind(branch_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let existing_tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tables")
+        .fetch_one(&mut *tx)
+        .await?;
 
     if existing_tables == 0 {
         let tables = [

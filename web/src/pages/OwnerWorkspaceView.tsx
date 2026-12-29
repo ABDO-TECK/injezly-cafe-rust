@@ -518,9 +518,16 @@ export function OwnerWorkspaceView({
     setBranchDialogOpen(true);
   }
 
+  function closeBranchDialog() {
+    setBranchDialogOpen(false);
+    setEditingBranch(null);
+  }
+
   async function handleSaveBranch(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
+    const targetBranchId = editingBranch?.id ?? null;
     try {
       const payload = {
         name: brName.trim(),
@@ -528,14 +535,14 @@ export function OwnerWorkspaceView({
         phone: brPhone.trim() || undefined,
         manager_id: brManagerId ? Number(brManagerId) : null,
       };
-      if (editingBranch) {
-        await apiClient.updateOwnerBranch(editingBranch.id, payload);
+      if (targetBranchId !== null) {
+        await apiClient.updateOwnerBranch(targetBranchId, payload);
         pushToast(t('تم تحديث بيانات الفرع', 'Branch updated'), 'good');
       } else {
         await apiClient.createOwnerBranch(payload);
         pushToast(t('تم إنشاء الفرع بنجاح', 'Branch created'), 'good');
       }
-      setBranchDialogOpen(false);
+      closeBranchDialog();
       onBranchesUpdated?.();
       await loadData();
     } catch (err) {
@@ -2295,11 +2302,11 @@ export function OwnerWorkspaceView({
       {/* Branch Dialog */}
       <Dialog
         open={branchDialogOpen}
-        onClose={() => setBranchDialogOpen(false)}
+        onClose={closeBranchDialog}
         title={editingBranch ? t('تعديل بيانات الفرع', 'Edit Branch') : t('إضافة فرع جديد', 'Add Branch')}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setBranchDialogOpen(false)}>
+            <Button variant="secondary" onClick={closeBranchDialog}>
               {t('إلغاء', 'Cancel')}
             </Button>
             <Button type="submit" form="owner-branch-form" variant="primary" loading={submitting}>
