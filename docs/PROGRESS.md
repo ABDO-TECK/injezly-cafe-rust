@@ -11,6 +11,29 @@
 
 ## سجل المراحل
 
+### ترقية الدستور الهندسي، إضافة 7 مهارات عمل، بوابة عدم الكسر، فحص الأمان والتوازي `stage30`، وحزمة `k6` (Governance & Security · Issue `#29`) ✅
+- **ما تم تنفيذه:**
+  - **تحديث الدستور الهندسي و`AGENTS.md` ([`AGENTS.md`](../AGENTS.md)، [`ENGINEERING_CONSTITUTION.md`](ENGINEERING_CONSTITUTION.md)):**
+    - إضافة **قاعدة ضمان عدم الكسر (`Zero-Regression Guarantee`)** بفحص نطاق التأثير قبل التعديل ومصفوفة عدم الكسر بعده.
+    - إضافة **بوابة الأمان واختبار الضغط والتوازي (`Security-First & Concurrency Stress Gate`)** و**مواكبة أحدث تغييرات التقنيات عبر `Context7`**.
+    - إضافة جدول دليل المهارات الـ 7 وتحديث دورة التطوير الـ 8 لاعتماد وظائف `CI` الأربع.
+  - **إنشاء 7 مهارات متخصصة داخل `.agents/skills/`:**
+    - `security-audit`، `stress-and-concurrency-testing`، `non-regression-verification`، `rust-axum-sqlx-stack`، `postgres-performance`، `tauri-react-ui-quality`، و`tech-currency-and-docs` (جميعها مكيّفة مع خطوط المشروع الحمراء: `Runtime SQLx`، `rust_decimal`، `Beta-First`، `RTL/LTR`، `Dark/Light`).
+  - **اختبارات الضغط والأمان والتوازي (`tests/load/pos_stress.js` + `stage30`):**
+    - إضافة حزمة `k6` بأربعة أوضاع (`smoke`, `load`, `stress`, `spike`) مع حراسة منع استهداف عناوين خارجية بدون `ALLOW_REMOTE=true` وعتبات `p(95) < 500ms`.
+    - إضافة اختبار التكامل [`stage30_security_concurrency_and_non_regression_integration.rs`](../crates/cafe-api/tests/stage30_security_concurrency_and_non_regression_integration.rs) (401/403 RBAC ومنع الاعتماد الذاتي، عزل الفروع ضد IDOR، أمان SQLi وXSS للفواتير، اندفاع `20` عملية تحصيل متوازية بـ `tokio::JoinSet`، وحماية TOCTOU على `10` متنافسين لطلب موافقة واحد).
+  - **ترقية بوابة `CI` والإصلاحات الأمنية الفورية (`ci.yml`, `approvals.rs`, `Cargo.toml`, `patch.rs`, `.cargo/audit.toml`):**
+    - إضافة الوظيفة الرابعة **`Security & Dependency Audit`** (`npm audit --omit=dev --audit-level=high` + `cargo audit`).
+    - **نتيجة فورية من `stage30`:** اكتشاف وإصلاح تجاهل `branch_id` في `list_approvals` داخل `crates/cafe-api/src/approvals.rs` عبر فرض `resolve_branch_scope` (إرجاع `403` عند محاولة الوصول لفرع آخر).
+    - **نتيجة فورية من `cargo audit`:** الترقية من `zip 2` إلى `zip 9` (مع تحديث `entry.name()?.into_owned()` في `crates/cafe-updater/src/patch.rs`) للقضاء على **6 ثغرات فعلية في `zip 2.6.1`** أبرزها ثغرة حرجة `9.1`، وتوثيق 3 تحذيرات متعدية غير قابلة للوصول/مؤجلة داخل `.cargo/audit.toml`.
+- **نتائج التحقق على GitHub:**
+  - `CI` Run `52473731454` (على Commit `fd09a2e`): نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `16s`
+    - `Security & Dependency Audit`: `11s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `1m58s`
+    - `Rust Workspace + PostgreSQL Tests`: `3m56s` (`clippy -- -D warnings`، و`stage1`–`stage30`، و`cargo fmt --all -- --check`)
+- **الإصدار المشحون للعملاء:** يبقى حالياً عند `v0.2.0-beta.34` (لم يُرفع وسم إصدار جديد لأن هذه المرحلة حوكمة واختبارات وبنية CI؛ إصلاحا `approvals.rs` وترقية `zip 9` جاهزان على `main` للشحن في `v0.2.0-beta.35` متى رغبت).
+
 ### إصلاح شاشة الكاشير على ويندوز 10، افتراضيات الطباعة والـ QR `28mm`، فصل الطاولة والنادل، الوضع الفاتح، الإنجليزية الكاملة، وطلبات الموافقة اللحظية (`v0.2.0-beta.34` · Issue `#28`) ✅
 - **ما تم تنفيذه:**
   - **إصلاح التمرير العمودي في شاشة الكاشير مع ظهور شريط التجربة (`AppShell.tsx`, `tokens.css`, `base.css`, `pos.css`, `CashierPosView.tsx`):**
