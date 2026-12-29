@@ -114,10 +114,9 @@ async fn stage32_branch_edit_lang_and_proxy() {
     // ---------------------------------------------------------
     // 1. Main branch rename + re-seed MUST NOT create duplicate
     // ---------------------------------------------------------
-    let before_branches = body_json(
-        api_call(&state, "GET", "/api/v1/owner/branches", &owner_token, None).await,
-    )
-    .await;
+    let before_branches =
+        body_json(api_call(&state, "GET", "/api/v1/owner/branches", &owner_token, None).await)
+            .await;
     let initial_count = before_branches.as_array().unwrap().len();
     let orig_branch = before_branches
         .as_array()
@@ -152,10 +151,9 @@ async fn stage32_branch_edit_lang_and_proxy() {
         .expect("re-seed defaults after rename");
     assert_eq!(reseed.main_branch_id, main_branch_id);
 
-    let after_branches = body_json(
-        api_call(&state, "GET", "/api/v1/owner/branches", &owner_token, None).await,
-    )
-    .await;
+    let after_branches =
+        body_json(api_call(&state, "GET", "/api/v1/owner/branches", &owner_token, None).await)
+            .await;
     assert_eq!(
         after_branches.as_array().unwrap().len(),
         initial_count,
