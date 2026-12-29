@@ -1,15 +1,43 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.36` (`Pre-release` منشور على GitHub عبر `Release Build` Run `52491628374` بمفتاح `Ed25519` الإنتاجي المخصص من `GitHub Secrets`)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.37` (`Pre-release` منشور على GitHub عبر `Release Build` Run `52507862587` بمفتاح `Ed25519` الإنتاجي وتضمين **`Injezly AI Proxy` الرسمي** تلقائياً داخل ملف التثبيت لكل العملاء)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 38 (`v0.2.0-beta.36` — Issue `#31`) مكتملة ومنشورة — **بوابة `Injezly AI Proxy` الرسمية (Cloudflare Worker) + التفعيل السريع في 30 ثانية لمفتاح Gemini + إصلاح تكرار الفرع الرئيسي عند التعديل + إصلاح انقطاع `WebSocket` عند رفع عدة صور + إصلاح تلاشي الفئات وانكماش البحث في الكاشير + نظام `Pagination` موحّد عبر كل الصفحات + تعريب/إنجليزي صارم لملاحظات وأخطاء استيراد المنيو + إعادة تصميم نافذة مراجعة المنيو بشكل أفقي عريض**
-- **الخطوة القادمة:** اختبار `v0.2.0-beta.36` ميدانياً (ونشر `services/injezly-ai-proxy/` على Cloudflare Workers عند الرغبة في تفعيل الخدمة المركزية لكل العملاء بدون مفاتيح API خاصة)
+- **المرحلة الحالية:** المرحلة 39 (`v0.2.0-beta.37` — Issue `#32`) مكتملة ومنشورة — **نشر وتضمين بوابة `Injezly AI Proxy` الرسمية (`https://injezly-ai-proxy.injezly.workers.dev`) تلقائياً داخل كل نسخ التوزيع للعملاء بدون الحاجة لأي مفتاح API أو إعداد يدوي**
+- **الخطوة القادمة:** تثبيت أو تحديث `v0.2.0-beta.37` لدى العملاء وتجربة «استيراد منيو ذكي» مباشرةً (صورة / كاميرا / PDF) بدون أي إعداد مسبق
 
 ---
 
 ## سجل المراحل
+
+### نشر وتضمين بوابة `Injezly AI Proxy` الرسمية لجميع العملاء تلقائياً (`v0.2.0-beta.37` · Issue `#32`) ✅
+- **ما تم تنفيذه:**
+  - **نشر Cloudflare Worker الرسمي وتشغيله حياً:**
+    - ضبط `workers_dev = true` و`preview_urls = false` في [`services/injezly-ai-proxy/wrangler.toml`](../services/injezly-ai-proxy/wrangler.toml) وحفظ `package-lock.json`، وربط `GEMINI_API_KEY` سراً على Cloudflare، ونشر الخدمة على `https://injezly-ai-proxy.injezly.workers.dev` (إصدار `f6dba09f-71ba-40b3-9772-788fd63433c2`).
+    - التحقق الحي من `/health` (`200 OK`, `configured: true`, `gemini-helium` + fallback `gemini-3.5-flash-lite`) و`ping` (`200 OK`) و`/analyze` (`200 OK` بإرجاع JSON عربي كامل وملاحظات بالعربية).
+  - **تضمين البروكسي تلقائياً في كل نسخ التوزيع (`crates/cafe-api/src/menu_import.rs`, `.github/workflows/release.yml`):**
+    - قراءة `INJEZLY_AI_PROXY_URL` و`INJEZLY_AI_PROXY_TOKEN` الاختياري وقت التشغيل أو **مضمَّنين وقت البناء (`option_env!`)** دون أي تسريب للمتصفح، مع تحويل تلقائي للعملاء المحدَّثين الذين لم يضبطوا مفتاح Gemini خاصاً بهم.
+    - حفظ `INJEZLY_AI_PROXY_URL` في `GitHub Secrets` وإضافة خطوة التحقق داخل `release.yml`.
+  - **تحسين شارة الحالة داخل الواجهة (`web/src/components/MenuImportModal.tsx`):**
+    - عرض شارة واضحة بالعربية والإنجليزية: **`خدمة إنجزلي السحابية جاهزة (تلقائياً بدون مفتاح)`** عند العمل عبر `injezly_proxy`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `52506896516` (على Commit `e5e2571`): نجحت **جميع الوظائف الأربع بنسبة 100%** من أول تشغيل:
+    - `Frontend (React + TypeScript)`: `25s`
+    - `Security & Dependency Audit`: `20s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `2m50s`
+    - `Rust Workspace + PostgreSQL Tests`: `5m19s` (`clippy -- -D warnings`، و`stage1`–`stage32`، و`cargo fmt --all -- --check`)
+  - `Release Build (Alpha / Beta / Stable)` Run `52507862587` للوسم `v0.2.0-beta.37`: نجح (`18m7s`) مع تأكيد السجلين:
+    - `Custom Ed25519 license public key configured (64 hex chars).`
+    - `Injezly AI Proxy URL configured for compile-time embedding (***).`
+    - `No optional INJEZLY_AI_PROXY_TOKEN set (open fair-quota mode).`
+  - **الأصول المنشورة على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.37`:**
+    - `Injezly-Cafe-delta-0.2.0-beta.36-to-0.2.0-beta.37.injzpatch` (`3,768,848` بايت)
+    - `Injezly-Cafe-0.2.0-beta.37-app-files.zip` (`20,560,307` بايت)
+    - `Injezly-Cafe-0.2.0-beta.37-Windows-x64-Setup.exe` (`52,748,278` بايت)
+    - `update-manifest.json` (`3,670` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#32` مغلقة بالإصدار `v0.2.0-beta.37`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### بوابة `Injezly AI Proxy`، إصلاح الفرع الرئيسي، فصل `WebSocket`، تثبيت الكاشير، ترقيم الصفحات الشامل، تعريب المنيو، والواجهة العريضة (`v0.2.0-beta.36` · Issue `#31`) ✅
 - **ما تم تنفيذه:**
