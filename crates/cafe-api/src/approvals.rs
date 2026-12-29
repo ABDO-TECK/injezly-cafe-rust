@@ -138,15 +138,12 @@ pub async fn list_approvals(
     let (branch_filter, requester_filter) = match auth.0.role {
         UserRole::Owner => (query.branch_id, None),
         UserRole::BranchManager => {
-            let bid = auth
-                .0
-                .branch_id
-                .ok_or_else(|| ApiError::Forbidden("لا يوجد فرع معين لهذا الحساب".to_string()))?;
+            let bid = resolve_branch_scope(&auth, query.branch_id)?;
             (Some(bid), None)
         }
         _ => {
-            let bid = auth.0.branch_id;
-            (bid, Some(auth.0.id))
+            let bid = resolve_branch_scope(&auth, query.branch_id)?;
+            (Some(bid), Some(auth.0.id))
         }
     };
 

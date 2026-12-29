@@ -1,0 +1,19 @@
+# Audited RustSec ignore list — Injezly Cafe Rust
+# Only unreachable or non-applicable transitive advisories are listed here.
+# Every entry MUST include reachability rationale and a remediation track.
+
+[advisories]
+ignore = [
+    # libsqlite3-sys 0.30.1 (SQLite CVE): SQLite is unused; project runs exclusively on PostgreSQL 16.
+    # Transitive via sqlx 0.8 ecosystem; review upon sqlx 0.9 upgrade.
+    "RUSTSEC-2026-0459",
+
+    # rsa 0.9.10 (Marvin Attack): RSA is unused; project uses Ed25519, AES-256-GCM, Argon2, and bcrypt.
+    # Transitive via sqlx 0.8 ecosystem; review upon sqlx 0.9 upgrade.
+    "RUSTSEC-2023-0071",
+
+    # curve25519-dalek 4.1.4 (AVX-512 backend scalar mul bug): AVX-512 backend is not enabled in
+    # default release builds (requires explicit unstable simd/avx512 opt-in).
+    # Track ed25519-dalek 3.x migration separately to preserve license compatibility with secrets/injezly-keygen.exe.
+    "RUSTSEC-2026-0620",
+]
