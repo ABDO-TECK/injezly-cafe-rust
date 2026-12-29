@@ -436,7 +436,7 @@ pub fn stage_app_bundle_diff(
         if !entry.is_file() {
             continue;
         }
-        let raw_name = entry.name().to_string();
+        let raw_name = entry.name()?.into_owned();
         if raw_name == "_bundle_files.json" {
             continue;
         }
