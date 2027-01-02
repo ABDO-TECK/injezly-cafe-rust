@@ -17,7 +17,12 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 async fn body_bytes(resp: axum::response::Response) -> Vec<u8> {
-    resp.into_body().collect().await.unwrap().to_bytes().to_vec()
+    resp.into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec()
 }
 
 async fn body_json(resp: axum::response::Response) -> Value {
@@ -112,7 +117,11 @@ async fn create_test_user(
         })),
     )
     .await;
-    assert_eq!(resp.status(), StatusCode::CREATED, "failed to create {username}");
+    assert_eq!(
+        resp.status(),
+        StatusCode::CREATED,
+        "failed to create {username}"
+    );
     body_json(resp).await["id"].as_i64().unwrap()
 }
 
@@ -304,7 +313,11 @@ async fn stage35_print_backup_updater_ai_and_tamper_hardening() {
             None,
         )
         .await;
-        assert_eq!(bundle_resp.status(), StatusCode::OK, "bundle failed for {label}");
+        assert_eq!(
+            bundle_resp.status(),
+            StatusCode::OK,
+            "bundle failed for {label}"
+        );
         let bundle_text = String::from_utf8(body_bytes(bundle_resp).await).unwrap();
         for forbidden in [
             fake_gh_token,

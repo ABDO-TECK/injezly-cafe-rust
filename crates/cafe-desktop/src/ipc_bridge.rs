@@ -126,9 +126,7 @@ fn normalize_api_path(path_and_query: &str) -> Result<String, String> {
         || trimmed.contains('\\')
         || trimmed.contains('\0')
         || trimmed.contains('#')
-        || trimmed
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return Err("IPC path contains forbidden characters".to_string());
     }

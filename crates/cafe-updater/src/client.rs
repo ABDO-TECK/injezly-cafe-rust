@@ -120,10 +120,7 @@ pub fn validate_feed_url(raw: &str) -> Result<String, UpdaterError> {
     if trimmed.is_empty() {
         return Ok(String::new());
     }
-    if trimmed
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control())
-    {
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(UpdaterError::Config(
             "custom_feed_url contains invalid whitespace or control characters".to_string(),
         ));

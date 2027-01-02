@@ -616,10 +616,7 @@ mod security_tests {
 
     #[test]
     fn rejects_zip_slip_and_oversized_patch_target() {
-        let tmp = std::env::temp_dir().join(format!(
-            "injezly_updater_sec_{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("injezly_updater_sec_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
 

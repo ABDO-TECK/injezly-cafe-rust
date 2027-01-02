@@ -388,7 +388,9 @@ pub async fn post_stage_local(
     fs::create_dir_all(&uploads_dir).map_err(|e| ApiError::Internal(e.to_string()))?;
 
     let raw_name = match query.filename.as_deref() {
-        Some(n) if !n.trim().is_empty() => validate_download_filename(n).map_err(map_updater_err)?,
+        Some(n) if !n.trim().is_empty() => {
+            validate_download_filename(n).map_err(map_updater_err)?
+        }
         _ => "local-update.bin",
     };
     let uploaded_path = uploads_dir.join(raw_name);

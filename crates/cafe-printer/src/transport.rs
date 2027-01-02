@@ -219,9 +219,7 @@ pub fn validate_printer_target(
     match conn_type {
         PrinterConnectionType::PreviewOnly => Ok(()),
         PrinterConnectionType::WindowsSpooler => {
-            if trimmed.is_empty()
-                || trimmed.contains('\0')
-                || trimmed.chars().any(char::is_control)
+            if trimmed.is_empty() || trimmed.contains('\0') || trimmed.chars().any(char::is_control)
             {
                 return Err(PrinterError::InvalidTarget(
                     "اسم طابعة ويندوز (Windows Spooler) غير صالح".to_string(),
@@ -232,9 +230,7 @@ pub fn validate_printer_target(
         PrinterConnectionType::NetworkTcp => {
             if trimmed.is_empty()
                 || trimmed.contains("://")
-                || trimmed
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control())
+                || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
             {
                 return Err(PrinterError::InvalidTarget(
                     "عنوان الطابعة الشبكية (IP:Port) غير صالح".to_string(),
@@ -822,10 +818,10 @@ mod security_tests {
                 .is_err()
         );
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/etc/passwd").is_err());
-        assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/tmp/evil.bin").is_err());
         assert!(
-            validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\C:\evil").is_err()
+            validate_printer_target(PrinterConnectionType::RawDevice, "/tmp/evil.bin").is_err()
         );
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\C:\evil").is_err());
         assert!(validate_printer_target(
             PrinterConnectionType::RawDevice,
             r"\\169.254.169.254\share"
@@ -837,19 +833,17 @@ mod security_tests {
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\USB001").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "LPT1").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "COM4").is_ok());
-        assert!(validate_printer_target(
-            PrinterConnectionType::RawDevice,
-            r"\\pos-pc\Thermal80"
-        )
-        .is_ok());
+        assert!(
+            validate_printer_target(PrinterConnectionType::RawDevice, r"\\pos-pc\Thermal80")
+                .is_ok()
+        );
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/dev/usb/lp0").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/dev/ttyUSB0").is_ok());
 
-        assert!(validate_printer_target(
-            PrinterConnectionType::NetworkTcp,
-            "169.254.169.254:80"
-        )
-        .is_err());
+        assert!(
+            validate_printer_target(PrinterConnectionType::NetworkTcp, "169.254.169.254:80")
+                .is_err()
+        );
         assert!(validate_printer_target(
             PrinterConnectionType::NetworkTcp,
             "metadata.google.internal"
