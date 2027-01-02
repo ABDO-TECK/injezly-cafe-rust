@@ -353,7 +353,10 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     }
     assert_eq!(ok_cnt, 5);
     assert_eq!(reject_cnt, 15);
-    assert_eq!(get_variant_stock(&pool, b1, limited_var).await, Decimal::ZERO);
+    assert_eq!(
+        get_variant_stock(&pool, b1, limited_var).await,
+        Decimal::ZERO
+    );
     let hist_sum: Decimal = sqlx::query_scalar(
         "SELECT COALESCE(SUM(change_amount), 0)
          FROM inventory_history
@@ -500,7 +503,10 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
         });
     }
     while let Some(res) = dl_set.join_next().await {
-        assert_eq!(res.expect("deadlock stress task panicked"), StatusCode::CREATED);
+        assert_eq!(
+            res.expect("deadlock stress task panicked"),
+            StatusCode::CREATED
+        );
     }
     assert_eq!(get_variant_stock(&pool, b1, var_a).await, Decimal::from(30));
     assert_eq!(get_variant_stock(&pool, b1, var_b).await, Decimal::from(30));
@@ -546,8 +552,14 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     while let Some(res) = tr_set.join_next().await {
         assert_eq!(res.expect("transfer task panicked"), StatusCode::OK);
     }
-    assert_eq!(get_variant_stock(&pool, b1, tr_var).await, Decimal::from(90));
-    assert_eq!(get_variant_stock(&pool, b2, tr_var).await, Decimal::from(110));
+    assert_eq!(
+        get_variant_stock(&pool, b1, tr_var).await,
+        Decimal::from(90)
+    );
+    assert_eq!(
+        get_variant_stock(&pool, b2, tr_var).await,
+        Decimal::from(110)
+    );
 
     let tr_mat_resp = api_call(
         &state,
@@ -566,7 +578,9 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     )
     .await;
     assert_eq!(tr_mat_resp.status(), StatusCode::CREATED);
-    let tr_mat_id = body_json(tr_mat_resp).await["material_id"].as_i64().unwrap();
+    let tr_mat_id = body_json(tr_mat_resp).await["material_id"]
+        .as_i64()
+        .unwrap();
     for br in [b1, b2] {
         let r = api_call(
             &state,
@@ -608,10 +622,19 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
         });
     }
     while let Some(res) = trm_set.join_next().await {
-        assert_eq!(res.expect("material transfer task panicked"), StatusCode::OK);
+        assert_eq!(
+            res.expect("material transfer task panicked"),
+            StatusCode::OK
+        );
     }
-    assert_eq!(get_material_stock(&pool, b1, tr_mat_id).await, Decimal::from(90));
-    assert_eq!(get_material_stock(&pool, b2, tr_mat_id).await, Decimal::from(110));
+    assert_eq!(
+        get_material_stock(&pool, b1, tr_mat_id).await,
+        Decimal::from(90)
+    );
+    assert_eq!(
+        get_material_stock(&pool, b2, tr_mat_id).await,
+        Decimal::from(110)
+    );
 
     // -------------------------------------------------------------------------
     // 4) Double-Pay, Double-Cancel & cancel_order vs cancel_invoice Races

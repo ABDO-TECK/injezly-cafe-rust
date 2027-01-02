@@ -4701,8 +4701,7 @@ pub async fn open_cashier_shift(
     .map_err(|err| match &err {
         sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505") => {
             PosRepoError::Conflict(
-                "لديك وردية مفتوحة بالفعل في هذا الفرع؛ أغلقها أولاً قبل فتح وردية جديدة"
-                    .to_string(),
+                "لديك وردية مفتوحة بالفعل في هذا الفرع؛ أغلقها أولاً قبل فتح وردية جديدة".to_string(),
             )
         }
         _ => PosRepoError::Database(err),
