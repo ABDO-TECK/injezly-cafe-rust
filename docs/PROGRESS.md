@@ -1,15 +1,50 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.37` (`Pre-release` منشور على GitHub عبر `Release Build` Run `52507862587` بمفتاح `Ed25519` الإنتاجي وتضمين **`Injezly AI Proxy` الرسمي** تلقائياً داخل ملف التثبيت لكل العملاء)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.38` (`Pre-release` منشور على GitHub عبر `Release Build` Run `53255311202` بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة، ومع اكتمال **الموجة 1 من تحصين ما قبل Stable** — الأقسام 1 + 2 + 6)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 39 (`v0.2.0-beta.37` — Issue `#32`) مكتملة ومنشورة — **نشر وتضمين بوابة `Injezly AI Proxy` الرسمية (`https://injezly-ai-proxy.injezly.workers.dev`) تلقائياً داخل كل نسخ التوزيع للعملاء بدون الحاجة لأي مفتاح API أو إعداد يدوي**
-- **الخطوة القادمة:** تثبيت أو تحديث `v0.2.0-beta.37` لدى العملاء وتجربة «استيراد منيو ذكي» مباشرةً (صورة / كاميرا / PDF) بدون أي إعداد مسبق
+- **المرحلة الحالية:** المرحلة 40 (`v0.2.0-beta.38` — Issue `#33`) مكتملة ومنشورة — **الموجة 1: التدقيق الأمني العميق للمصادقة ومصفوفة الصلاحيات (`RBAC`/`IDOR`)، حماية التراخيص ضد التلاعب المباشر بقاعدة البيانات، تقييد `LoginRateLimiter`، نقل `Argon2id` لـ `spawn_blocking`، إلغاء الجلسات الفوري، وتحصين `WebSocket RPC`**
+- **الخطوة القادمة:** **الموجة 2 (`v0.2.0-beta.39`)** — اختبارات القوة والتوازي والسباقات المالية والمخزنية وقاعدة البيانات (`POS`, `Approvals`, `Shifts`, `KDS/Floor`, `Inventory/Materials`, `PgPool` والفهارس)
 
 ---
 
 ## سجل المراحل
+
+### الموجة 1 لتحصين ما قبل Stable: حماية التراخيص، تقييد معدل المحاولات، إلغاء الجلسات الفوري، وتحصين `WebSocket` (`v0.2.0-beta.38` · Issue `#33`) ✅
+- **ما تم تنفيذه:**
+  - **حماية التراخيص ضد التلاعب المباشر بقاعدة البيانات (`crates/cafe-db/src/system_repo.rs`, `crates/cafe-api/src/auth.rs`):**
+    - تمرير `license_public_key: &[u8; 32]` إلى `evaluate_or_provision_license` لإعادة التحقق التشفيري بـ `Ed25519` لكل سجل تفعيل مدفوع/`lifetime` في `system_activations` ومطابقة `plan_code` و`license_mode` وحساب السقف الزمني للتجديدات المتراكمة (مع إزالة التكرار عبر `key_id`)، ومنع تقديم `started_at` للفترة التجريبية، وإلغاء تفعيل أي سجل متلاعب به فوراً بحالة `license_mode: "tampered"`.
+  - **تقييد `LoginRateLimiter` ونقل التشفير خارج خيوط `Tokio` (`crates/cafe-api/src/rate_limit.rs`, `auth.rs`, `pos.rs`, `owner.rs`, `manager.rs`):**
+    - إضافة سقف أقصى للمفاتيح (`DEFAULT_MAX_TRACKED_KEYS = 8192`) مع تنظيف المحاولات المنتهية وطرد المفتاح الأقدم لمنع تضخم الذاكرة، وإضافة اختبارَي وحدة جديدَين.
+    - إضافة `verify_password_async` و`hash_password_async` (`tokio::task::spawn_blocking`) وتعميمهما على `login` و`post_change_password` و`verify_manager_credentials` و`post_create_user` و`post_reset_user_password` و`post_reset_database` و`post_create_staff` و`post_reset_staff_password`.
+    - إضافة حماية ضد التخمين (`429`) وفحص الوصول عن بُعد (`403`) على `verify-manager` (مع الحفاظ على `422` لبيانات المدير الفارغة في `cancel_invoice`) و`change-password` و`database/reset` و`system/activation` و`clock/recheck`.
+  - **إلغاء الجلسات الفوري وأقل صلاحية لـ `get_node_info` (`crates/cafe-db/src/auth_repo.rs`, `auth.rs`, `owner.rs`, `manager.rs`, `printing.rs`):**
+    - إضافة `delete_other_user_sessions` و`is_session_token_valid`.
+    - إلغاء الجلسات الأخرى عند `change-password` (مع إبقاء الجلسة الحالية)، وإلغاء جميع الجلسات عند إعادة تعيين كلمة المرور أو حذف المستخدم أو تغيير الدور/الفرع، وبث حدث `session_revoked` عالمياً (بما في ذلك `logout` وإنهاء الجلسات من المالك).
+    - إخفاء المسار المحلي `backup_dir` عن غير المالك ومدير الفرع داخل `GET /api/v1/system/node-info`.
+  - **تحصين `WebSocket` و`WS RPC` (`crates/cafe-api/src/realtime.rs`):**
+    - تفعيل `max_message_size` و`max_frame_size`، وتشديد فحص المسار لرفض `..` و`#` و`\` و`\0` والمسافات (`400 invalid_ws_rpc`)، وإضافة `Semaphore(16)` لكل اتصال (`429 ws_rpc_rate_limited`)، والفصل الفوري لاتصالات `/ws/branch` و`/ws/app` عند وصول `session_revoked` أو `remote_access_updated` إضافةً لفحص دوري مع كل `Ping`.
+  - **تحديث ملفَي المثبّت المتأخرَين (`installer/injezly-cafe.iss`, `installer/prepare-bundle.ps1`):** رفعهما من `0.2.0-beta.35` إلى `0.2.0-beta.38`.
+  - **اختبار التكامل الشامل (`stage33_deep_security_rbac_ws_and_auth_audit_integration.rs`):**
+    - مصفوفة صلاحيات الأدوار الخمسة، عزل الفروع `IDOR` عبر HTTP وWS، إخفاء `backup_dir`، 3 سيناريوهات تلاعب مباشر بالتراخيص داخل PostgreSQL (`lifetime` مزيف، تضخيم `expires_at`، إتلاف التوقيع)، حدود التخمين (`429`) وحظر التفعيل عن بُعد (`403`)، دورة حياة سحب الجلسات وبث `session_revoked`، رفض مسارات التسلل عبر `WS RPC`، واندفاع `20` عملية دخول متوازية بـ `JoinSet`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `53254829166` (على Commit `f13d1b2`): نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `23s`
+    - `Security & Dependency Audit`: `14s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `2m15s`
+    - `Rust Workspace + PostgreSQL Tests`: `4m29s` (`clippy -- -D warnings`، و`stage1`–`stage33` وجميع اختبارات الوحدة، و`cargo fmt --all -- --check`)
+  - `Release Build (Alpha / Beta / Stable)` Run `53255311202` للوسم `v0.2.0-beta.38`: نجح (`17m2s`) مع تأكيد السجلين:
+    - `Custom Ed25519 license public key configured (64 hex chars).`
+    - `Injezly AI Proxy URL configured for compile-time embedding (***).`
+    - `No optional INJEZLY_AI_PROXY_TOKEN set (open fair-quota mode).`
+  - **الأصول المنشورة على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.38`:**
+    - `Injezly-Cafe-delta-0.2.0-beta.37-to-0.2.0-beta.38.injzpatch` (`5,882,916` بايت)
+    - `Injezly-Cafe-0.2.0-beta.38-app-files.zip` (`20,752,301` بايت)
+    - `Injezly-Cafe-0.2.0-beta.38-Windows-x64-Setup.exe` (`52,839,724` بايت)
+    - `update-manifest.json` (`3,613` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#33` مغلقة بالإصدار `v0.2.0-beta.38`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### نشر وتضمين بوابة `Injezly AI Proxy` الرسمية لجميع العملاء تلقائياً (`v0.2.0-beta.37` · Issue `#32`) ✅
 - **ما تم تنفيذه:**
