@@ -4,12 +4,32 @@
 - **الإصدار المنشور حالياً:** **`v1.0.0` (`Latest` / `Stable`)** — منشور رسمياً على GitHub عبر `Release Build` Run `53277657754` (`isPrerelease: false`, `isDraft: false`) بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 44 (`v1.0.0 Stable` — Issue `#37`) مكتملة ومنشورة — **إطلاق النسخة المستقرة الأولى بعد إتمام الموجات الأربع للتدقيق الأمني والأداء والتوازي واختبارات `k6` الحية (`docs/PRE_STABLE_READINESS_REPORT.md` — حالة `GO`)**
+- **المرحلة الحالية:** المرحلة 45 (`docs/governance` — Issue `#38`) مكتملة وموثّقة — **تحديث الدستور الهندسي (قواعد قنوات `Beta`/`Stable` بعد `v1.0.0`، والاختبارات الدائمة للأداء والضغط والأمان والتحصين الإلزامي) وتوسيع مكتبة المهارات إلى 10 مهارات محلية مراجَعة أمنياً** (آخر إصدار ثنائي منشور: **`v1.0.0 Stable`**)
 - **قاعدة التحديثات القادمة بعد `v1.0.0`:** وفق [`docs/UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md)، أي إصلاح أو ميزة قادمة تبدأ دائماً بإصدار **`beta`** (`v1.0.1-beta.1` أو `v1.1.0-beta.1`) مع `Setup.exe` + `delta.injzpatch`، ثم تُرقّى إلى `Stable` بعد التحقق
 
 ---
 
 ## سجل المراحل
+
+### المرحلة 45: تحديث الدستور الهندسي وتوسيع مكتبة المهارات إلى 10 مهارات (`Issue #38` · بدون تغيير رقم الإصدار) ✅
+- **ما تم تنفيذه:**
+  - **تحديث الدستور الهندسي ([`docs/ENGINEERING_CONSTITUTION.md`](ENGINEERING_CONSTITUTION.md)) و[`AGENTS.md`](../AGENTS.md) و[`docs/UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md):**
+    - توثيق آلية التحويل بين قناتي `Beta` و`Stable` ومنع الرجوع العكسي التلقائي (`candidate > current` في `crates/cafe-updater/src/client.rs::resolve_channel_manifests`) لحماية ترحيلات `PostgreSQL`، وقاعدة الترقيم الإلزامية بعد `v1.0.0` (`v1.0.1-beta.1` للإصلاحات و`v1.1.0-beta.1` للميزات، مع شريط `stable_migration_available` بضغطة واحدة).
+    - تشديد دورة العمل الإلزامية: فتح GitHub Issue مفصّلة بخطة التنفيذ خطوة بخطوة قبل أي كود، وإضافة **اختبارات دائمة غير مؤقتة** تشمل (1) الصلابة والحدود والثوابت المالية (`Decimal`)، (2) الأداء والضغط والتوازي (`tokio::task::JoinSet` + `k6` `pos_stress.js` + `load-test.yml`)، و(3) اختبارات الحماية واكتشاف الثغرات (`STRIDE` + السلبية) **مع إلزامية إصلاح وتحصين أي ثغرة بأفضل حل هندسي جذري**.
+  - **إضافة 3 مهارات جديدة محلية ونظيفة (دون أي سكربتات تثبيت خارجية غير موثوقة) ليرتفع الإجمالي من 7 إلى 10 مهارات:**
+    - [`frontend-design-system`](../.agents/skills/frontend-design-system/SKILL.md) (هوية `IIDS v1.0`، التسلسل البصري، `WCAG AA` في `Dark`/`Light`، `RTL`/`LTR`، راحة `POS`، وحالات `Loading/Empty/Error/Offline`).
+    - [`adversarial-security-testing`](../.agents/skills/adversarial-security-testing/SKILL.md) (نمذجة تهديدات `STRIDE`، صيد الثغرات هجومياً، اختبارات الاستغلال السلبية الدائمة، وأمان سلسلة التوريد).
+    - [`resilience-and-property-testing`](../.agents/skills/resilience-and-property-testing/SKILL.md) (ثوابت المال `Decimal`، القيم الحدية والتالفة، الانتقالات غير القانونية، مقاومة التكرار والأعطال، واختبارات `E2E` المرنة).
+  - **ترقية 3 مهارات قائمة:** [`security-audit`](../.agents/skills/security-audit/SKILL.md) (تغطية `csv_cell` و`raw_device` و`Zip-Slip`/`Zip-Bomb` وتنقيح التشخيص و`SSRF` وقاعدة التحصين الإلزامي)، و[`stress-and-concurrency-testing`](../.agents/skills/stress-and-concurrency-testing/SKILL.md) (توزيع الأدوار الخمسة في `pos_stress.js` وسير عمل `load-test.yml` وخط أساس `v1.0.0`)، و[`tech-currency-and-docs`](../.agents/skills/tech-currency-and-docs/SKILL.md) (تحديث خط الأساس لإصدار `v1.0.0` وقواعد نظافة سلسلة التوريد).
+- **نتائج التحقق على GitHub:**
+  - `Commit`: `4f51fa5` (مرتبط بـ `#38`)
+  - `CI` Run `53337449600`: نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `13s`
+    - `Security & Dependency Audit`: `14s`
+    - `Tauri v2 Desktop Check (Windows)`: `3m15s`
+    - `Rust Workspace + PostgreSQL Tests`: `6m32s`
+- **أين توقفنا:**
+  - التذكرة `#38` مغلقة، والدستور ومكتبة المهارات الـ 10 جاهزة لاستقبال أول إصلاح/ميزة جديدة على قناة `beta` (`v1.0.1-beta.1` أو `v1.1.0-beta.1`).
 
 ### إطلاق الإصدار المستقر الرسمي الأول (`v1.0.0 Stable` · Issue `#37`) 🎉
 - **ما تم تنفيذه:**
