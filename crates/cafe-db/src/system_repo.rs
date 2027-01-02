@@ -2,11 +2,13 @@ use cafe_security::anchors::LocalLicenseAnchor;
 use cafe_security::clock::{evaluate_clock, ClockVerdict};
 use cafe_security::hardware::HardwareFingerprint;
 use cafe_security::license::{
-    plan_labels_from_code, unix_to_utc, utc_to_day_index, LicensePlan, VerifiedLicense,
+    plan_labels_from_code, unix_to_utc, utc_to_day_index, verify_signed_license, LicensePlan,
+    VerifiedLicense,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
+use std::collections::HashSet;
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,6 +275,7 @@ pub async fn evaluate_or_provision_license(
     external_anchor: Option<&LocalLicenseAnchor>,
     now_utc: DateTime<Utc>,
     constant_time_cmp: fn(&str, &str) -> bool,
+    license_public_key: &[u8; 32],
 ) -> Result<LicenseEvaluation, sqlx::Error> {
     let mut eval = LicenseEvaluation::from_fp(fp);
     eval.used_key_ids = load_used_key_ids(pool).await?;
@@ -359,9 +362,108 @@ pub async fn evaluate_or_provision_license(
                 return Ok(eval);
             }
 
+            // Cryptographically re-verify paid/lifetime activation rows against Ed25519
+            // public key to detect direct SQL tampering in system_activations.
+            if row.machine_code.is_some() && row.license_mode != "trial" {
+                let verified_opt =
+                    verify_signed_license(&row.serial_key, &fp.machine_code, license_public_key)
+                        .ok();
+                let mut tampered = false;
+                match verified_opt {
+                    None => tampered = true,
+                    Some(ref v) => {
+                        if v.plan == LicensePlan::ClockUnlockOnce
+                            || row.plan_code != v.plan.plan_code()
+                        {
+                            tampered = true;
+                        } else if v.plan == LicensePlan::Lifetime {
+                            if row.license_mode != "lifetime" || row.expires_at.is_some() {
+                                tampered = true;
+                            }
+                        } else if row.license_mode == "lifetime" || row.expires_at.is_none() {
+                            tampered = true;
+                        } else if let Some(actual_exp) = row.expires_at {
+                            #[derive(FromRow)]
+                            struct PaidHistoryRow {
+                                serial_key: String,
+                                started_at: DateTime<Utc>,
+                            }
+                            let history = sqlx::query_as::<_, PaidHistoryRow>(
+                                "SELECT serial_key, started_at
+                                 FROM system_activations
+                                 WHERE machine_code = $1
+                                   AND license_mode NOT IN ('trial', 'legacy')
+                                 ORDER BY id ASC",
+                            )
+                            .bind(&fp.machine_code)
+                            .fetch_all(pool)
+                            .await?;
+
+                            let mut seen_keys = HashSet::new();
+                            let mut running_exp: Option<DateTime<Utc>> = earliest_trial_start
+                                .map(|ts| ts.min(now_utc) + Duration::days(TRIAL_DURATION_DAYS));
+                            for h in history {
+                                if let Ok(hv) = verify_signed_license(
+                                    &h.serial_key,
+                                    &fp.machine_code,
+                                    license_public_key,
+                                ) {
+                                    if hv.plan != LicensePlan::Lifetime
+                                        && hv.plan != LicensePlan::ClockUnlockOnce
+                                        && seen_keys.insert(hv.key_id)
+                                    {
+                                        let eff_start = h.started_at.min(now_utc);
+                                        let base = match running_exp {
+                                            Some(exp) if exp > eff_start => exp,
+                                            _ => eff_start,
+                                        };
+                                        running_exp = Some(
+                                            base + Duration::days(i64::from(
+                                                hv.duration_days.max(1),
+                                            )),
+                                        );
+                                    }
+                                }
+                            }
+                            if let Some(max_exp) = running_exp {
+                                if actual_exp > max_exp + Duration::hours(1) {
+                                    tampered = true;
+                                }
+                            } else {
+                                tampered = true;
+                            }
+                        }
+                    }
+                }
+
+                if tampered {
+                    sqlx::query("UPDATE system_activations SET is_activated = FALSE WHERE id = $1")
+                        .bind(row.id)
+                        .execute(pool)
+                        .await?;
+                    eval.activated = false;
+                    eval.license_mode = "tampered".to_string();
+                    eval.plan_code = row.plan_code;
+                    let (ar, en) = plan_labels_from_code(&eval.plan_code);
+                    eval.plan_label_ar = ar.to_string();
+                    eval.plan_label_en = en.to_string();
+                    eval.lock_reason = Some(
+                        "تم رصد تلاعب في سجل الترخيص بقاعدة البيانات. يرجى إعادة إدخال مفتاح تفعيل رسمي موقّع."
+                            .to_string(),
+                    );
+                    return Ok(eval);
+                }
+            }
+
             // For trial rows, always enforce the earliest trial start across DB + external anchors
+            // and guard against future-dated trial starts written directly to DB.
             let effective_expires = if row.license_mode == "trial" {
-                if let Some(ts) = earliest_trial_start {
+                let clamped_earliest = if row.started_at > now_utc + Duration::minutes(10) {
+                    earliest_trial_start.map(|t| t.min(now_utc))
+                } else {
+                    earliest_trial_start
+                };
+                if let Some(ts) = clamped_earliest {
                     let anchored_exp = ts + Duration::days(TRIAL_DURATION_DAYS);
                     Some(match row.expires_at {
                         Some(exp) => exp.min(anchored_exp),

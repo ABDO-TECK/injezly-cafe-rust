@@ -1,4 +1,4 @@
-use crate::auth::AuthenticatedUser;
+use crate::auth::{hash_password_async, AuthenticatedUser};
 use crate::error::ApiError;
 use crate::owner::{build_financial_report_csv_response, resolve_report_dates, ReportQuery};
 use crate::pos::{resolve_branch_scope, BranchQuery};
@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
-use cafe_db::auth_repo::log_activity;
+use cafe_db::auth_repo::{delete_all_user_sessions, log_activity};
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
     bulk_link_material_to_variants as db_bulk_link_material_to_variants,
@@ -44,7 +44,6 @@ use cafe_db::owner_repo::{
 };
 use cafe_db::pos_repo::PosTable;
 use cafe_domain::{TableStatus, UserRole};
-use cafe_security::password::hash_password;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -632,7 +631,8 @@ pub async fn post_create_staff(
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let password_hash = hash_password(&payload.password)
+    let password_hash = hash_password_async(payload.password)
+        .await
         .map_err(|_| ApiError::Internal("تعذر تشفير كلمة المرور".to_string()))?;
 
     let created = db_create_branch_staff(
@@ -677,6 +677,13 @@ pub async fn post_update_staff(
     ensure_manager_or_owner(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
+    let prev_role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM users WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(staff_id)
+    .bind(branch_id)
+    .fetch_optional(pool)
+    .await?;
 
     let updated = db_update_branch_staff(
         pool,
@@ -690,6 +697,14 @@ pub async fn post_update_staff(
         },
     )
     .await?;
+
+    if prev_role.is_some_and(|old| old != updated.role) && staff_id != auth.0.id {
+        delete_all_user_sessions(pool, staff_id).await?;
+        state
+            .realtime
+            .publish_global("session_revoked", staff_id, Some("role_changed"))
+            .await;
+    }
 
     let details = format!("تحديث بيانات الموظف {} -> {}", updated.name, updated.role);
     let _ = log_activity(pool, auth.0.id, "تحديث بيانات موظف", Some(&details), None).await;
@@ -728,10 +743,12 @@ pub async fn post_reset_staff_password(
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let new_hash = hash_password(&payload.new_password)
+    let new_hash = hash_password_async(payload.new_password)
+        .await
         .map_err(|_| ApiError::Internal("تعذر تشفير كلمة المرور".to_string()))?;
 
     let staff_name = db_reset_staff_password(pool, branch_id, staff_id, &new_hash).await?;
+    delete_all_user_sessions(pool, staff_id).await?;
     let details = format!("إعادة تعيين كلمة المرور للموظف {staff_name}");
     let _ = log_activity(
         pool,
@@ -742,6 +759,10 @@ pub async fn post_reset_staff_password(
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("session_revoked", staff_id, Some("password_reset"))
+        .await;
     state
         .realtime
         .publish(branch_id, "staff_updated", staff_id, Some("password_reset"))
@@ -769,8 +790,13 @@ pub async fn post_delete_staff(
     let branch_id = resolve_branch_scope(&auth, payload.and_then(|Json(p)| p.branch_id))?;
 
     let staff_name = db_delete_branch_staff(pool, branch_id, auth.0.id, staff_id).await?;
+    delete_all_user_sessions(pool, staff_id).await?;
     let details = format!("حذف الموظف {staff_name}");
     let _ = log_activity(pool, auth.0.id, "حذف موظف", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("session_revoked", staff_id, Some("user_deleted"))
+        .await;
     state
         .realtime
         .publish(branch_id, "staff_updated", staff_id, Some("deleted"))

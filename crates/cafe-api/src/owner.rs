@@ -1,4 +1,7 @@
-use crate::auth::{extract_token_from_headers, AuthenticatedUser, ClientIp};
+use crate::auth::{
+    extract_token_from_headers, hash_password_async, verify_password_async, AuthenticatedUser,
+    ClientIp,
+};
 use crate::error::ApiError;
 use crate::pos::BranchQuery;
 use crate::remote_access::{
@@ -12,8 +15,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::{
-    delete_session_by_id, delete_sessions_by_ids, find_active_user_by_username,
-    list_active_sessions, log_activity,
+    delete_all_user_sessions, delete_session_by_id, delete_sessions_by_ids,
+    find_active_user_by_username, list_active_sessions, log_activity,
 };
 use cafe_db::manager_repo::{
     adjust_inventory as db_adjust_inventory, adjust_material_stock as db_adjust_material_stock,
@@ -59,7 +62,6 @@ use cafe_printer::detect_lan_ipv4_addresses;
 use cafe_security::backup::{
     decrypt_backup_payload, encrypt_backup_payload, sha256_hex, verify_sha256_constant_time,
 };
-use cafe_security::password::{hash_password, verify_password};
 use cafe_security::tokens::hash_session_token;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Utc};
 use rust_decimal::Decimal;
@@ -496,7 +498,8 @@ pub async fn post_create_user(
     }
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let password_hash = hash_password(&payload.password)
+    let password_hash = hash_password_async(payload.password)
+        .await
         .map_err(|_| ApiError::Internal("تعذر تشفير كلمة المرور".to_string()))?;
 
     let created = db_create_owner_user(
@@ -545,6 +548,12 @@ pub async fn post_update_user(
 ) -> Result<Json<OwnerUserRow>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
+    let prev_scope: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT role, branch_id FROM users WHERE id = $1 AND deleted_at IS NULL")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+
     let updated = db_update_owner_user(
         pool,
         OwnerUserUpdateInput {
@@ -557,6 +566,17 @@ pub async fn post_update_user(
         },
     )
     .await?;
+
+    let scope_changed = prev_scope.is_some_and(|(old_role, old_branch)| {
+        old_role != updated.role || old_branch != updated.branch_id
+    });
+    if scope_changed && user_id != auth.0.id {
+        delete_all_user_sessions(pool, user_id).await?;
+        state
+            .realtime
+            .publish_global("session_revoked", user_id, Some("role_or_branch_changed"))
+            .await;
+    }
 
     let details = format!("تحديث حساب {} ({})", updated.name, updated.role);
     let _ = log_activity(pool, auth.0.id, "تحديث مستخدم", Some(&details), None).await;
@@ -592,10 +612,12 @@ pub async fn post_reset_user_password(
     }
 
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let new_hash = hash_password(&payload.new_password)
+    let new_hash = hash_password_async(payload.new_password)
+        .await
         .map_err(|_| ApiError::Internal("تعذر تشفير كلمة المرور".to_string()))?;
 
     let name = db_reset_owner_user_password(pool, user_id, &new_hash).await?;
+    delete_all_user_sessions(pool, user_id).await?;
     let details = format!("إعادة تعيين كلمة المرور للمستخدم {name}");
     let _ = log_activity(
         pool,
@@ -606,6 +628,10 @@ pub async fn post_reset_user_password(
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("session_revoked", user_id, Some("password_reset"))
+        .await;
     state
         .realtime
         .publish_global("user_updated", user_id, Some("password_reset"))
@@ -625,8 +651,13 @@ pub async fn post_delete_user(
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let name = db_delete_owner_user(pool, auth.0.id, user_id).await?;
+    delete_all_user_sessions(pool, user_id).await?;
     let details = format!("حذف المستخدم: {name}");
     let _ = log_activity(pool, auth.0.id, "حذف مستخدم", Some(&details), None).await;
+    state
+        .realtime
+        .publish_global("session_revoked", user_id, Some("user_deleted"))
+        .await;
     state
         .realtime
         .publish_global("user_updated", user_id, Some("deleted"))
@@ -1296,17 +1327,28 @@ pub async fn post_reset_database(
         ));
     }
 
+    let rate_key = format!("dbreset:{}", auth.0.id);
+    if state.login_limiter.is_blocked(&rate_key).await {
+        return Err(ApiError::TooManyRequests(
+            "لقد تجاوزت عدد محاولات تأكيد إعادة التهيئة المسموح بها. يرجى الانتظار دقيقة واحدة."
+                .to_string(),
+        ));
+    }
+
     let owner_rec = find_active_user_by_username(pool, &auth.0.username)
         .await?
         .ok_or_else(|| ApiError::Unauthorized("تعذر التحقق من حساب المالك".to_string()))?;
-    let valid_pw = verify_password(&payload.password, &owner_rec.password)
+    let valid_pw = verify_password_async(payload.password.clone(), owner_rec.password)
+        .await
         .map(|o| o.valid)
         .unwrap_or(false);
     if !valid_pw {
+        state.login_limiter.record_failure(&rate_key).await;
         return Err(ApiError::Unauthorized(
             "كلمة مرور المالك غير صحيحة".to_string(),
         ));
     }
+    state.login_limiter.clear(&rate_key).await;
 
     let safety_rec = create_backup_internal(&state, auth.0.id, "injezly-safety-pre-reset").await?;
 
@@ -2237,6 +2279,11 @@ pub async fn post_revoke_session(
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("session_revoked", target.user_id, Some("revoked"))
+        .await;
+
     Ok(Json(OwnerActionResponse {
         success: true,
         id: session_id,
@@ -2269,6 +2316,12 @@ pub async fn post_revoke_remote_sessions(
         .collect();
 
     let revoked_count = delete_sessions_by_ids(pool, &target_ids).await?;
+    if revoked_count > 0 {
+        state
+            .realtime
+            .publish_global("session_revoked", 0, Some("remote_revoked"))
+            .await;
+    }
     let details = format!("إنهاء {revoked_count} جلسة بعيدة");
     let client_ip_str = client_ip.to_string();
     let _ = log_activity(

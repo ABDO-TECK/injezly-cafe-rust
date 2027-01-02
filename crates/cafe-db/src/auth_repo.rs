@@ -233,6 +233,35 @@ pub async fn delete_all_user_sessions(pool: &PgPool, user_id: i64) -> Result<(),
     Ok(())
 }
 
+pub async fn delete_other_user_sessions(
+    pool: &PgPool,
+    user_id: i64,
+    keep_token_hash: &str,
+) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM user_sessions WHERE user_id = $1 AND token_hash <> $2")
+        .bind(user_id)
+        .bind(keep_token_hash)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected())
+}
+
+pub async fn is_session_token_valid(pool: &PgPool, token_hash: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1
+            FROM user_sessions s
+            INNER JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = $1
+              AND s.expires_at > NOW()
+              AND u.deleted_at IS NULL
+        )",
+    )
+    .bind(token_hash)
+    .fetch_one(pool)
+    .await
+}
+
 #[derive(Debug, Clone, FromRow, Serialize)]
 pub struct ActiveSessionDbRow {
     pub id: i64,

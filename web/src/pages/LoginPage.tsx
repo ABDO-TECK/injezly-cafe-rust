@@ -91,7 +91,7 @@ export function LoginPage() {
               <h1 id="login-heading">{t('تسجيل الدخول إلى النظام', 'Sign in to Terminal')}</h1>
             </div>
             <Badge tone="accent" mono>
-              v0.2.0-beta.37
+              v0.2.0-beta.38
             </Badge>
           </header>
 

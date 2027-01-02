@@ -1,5 +1,6 @@
-use crate::auth::AuthenticatedUser;
+use crate::auth::{verify_password_async, AuthenticatedUser};
 use crate::error::ApiError;
+use crate::rate_limit::LoginRateLimiter;
 use crate::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -26,7 +27,6 @@ use cafe_db::pos_repo::{
     ShiftFullReport, ShiftSummary, UpdateOrderItemInput,
 };
 use cafe_domain::{OrderType, ServiceChargeType, UserRole};
-use cafe_security::password::verify_password;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -127,6 +127,8 @@ fn require_cashier_only(auth: &AuthenticatedUser) -> Result<(), ApiError> {
 
 async fn verify_manager_credentials(
     pool: &sqlx::PgPool,
+    limiter: &LoginRateLimiter,
+    caller_user_id: i64,
     branch_id: i64,
     username: &str,
     password: &str,
@@ -138,13 +140,24 @@ async fn verify_manager_credentials(
         ));
     }
 
-    let mgr = find_active_user_by_username(pool, trimmed_user)
-        .await?
-        .ok_or_else(|| {
-            ApiError::Unauthorized("بيانات اعتماد المدير غير صحيحة أو الحساب معطل".to_string())
-        })?;
+    let mgr_rate_key = format!("mgr:{caller_user_id}:{}", trimmed_user.to_ascii_lowercase());
+    let caller_rate_key = format!("mgr_caller:{caller_user_id}");
+    if limiter.is_blocked(&mgr_rate_key).await || limiter.is_blocked(&caller_rate_key).await {
+        return Err(ApiError::TooManyRequests(
+            "تجاوزت عدد محاولات اعتماد المدير المسموح بها. يرجى الانتظار دقيقة واحدة.".to_string(),
+        ));
+    }
 
-    let valid_pw = verify_password(password, &mgr.password)
+    let Some(mgr) = find_active_user_by_username(pool, trimmed_user).await? else {
+        limiter.record_failure(&mgr_rate_key).await;
+        limiter.record_failure(&caller_rate_key).await;
+        return Err(ApiError::Unauthorized(
+            "بيانات اعتماد المدير غير صحيحة أو الحساب معطل".to_string(),
+        ));
+    };
+
+    let valid_pw = verify_password_async(password.to_string(), mgr.password.clone())
+        .await
         .map(|o| o.valid)
         .unwrap_or(false);
     let auth_user = mgr
@@ -157,16 +170,23 @@ async fn verify_manager_credentials(
         _ => false,
     };
     if !allowed_scope {
+        limiter.record_failure(&mgr_rate_key).await;
+        limiter.record_failure(&caller_rate_key).await;
         return Err(ApiError::Forbidden(
             "هذا الحساب لا يملك صلاحية اعتماد مدير لهذا الفرع".to_string(),
         ));
     }
 
     if !valid_pw {
+        limiter.record_failure(&mgr_rate_key).await;
+        limiter.record_failure(&caller_rate_key).await;
         return Err(ApiError::Unauthorized(
             "كلمة مرور المدير غير صحيحة".to_string(),
         ));
     }
+
+    limiter.clear(&mgr_rate_key).await;
+    limiter.clear(&caller_rate_key).await;
 
     Ok((
         auth_user.id,
@@ -232,8 +252,10 @@ fn normalize_payment_method_code(raw: &str) -> Result<String, ApiError> {
     Ok(cleaned)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn authorize_manager_or_approval(
     pool: &sqlx::PgPool,
+    limiter: &LoginRateLimiter,
     branch_id: i64,
     requester_id: i64,
     allowed_actions: &[&str],
@@ -263,7 +285,8 @@ async fn authorize_manager_or_approval(
             "يتطلب اعتماد مدير الفرع أو المالك (كلمة المرور أو طلب موافقة معتمد)".to_string(),
         ));
     }
-    let (mid, mname, role) = verify_manager_credentials(pool, branch_id, u, p).await?;
+    let (mid, mname, role) =
+        verify_manager_credentials(pool, limiter, requester_id, branch_id, u, p).await?;
     Ok((mid, mname, role))
 }
 
@@ -560,6 +583,7 @@ pub async fn pay_order(
     if let Some(req_id) = payload.approval_request_id {
         let (_, mgr_name, _) = authorize_manager_or_approval(
             pool,
+            &state.login_limiter,
             branch_id,
             auth.0.id,
             &["discount"],
@@ -722,6 +746,7 @@ pub async fn cancel_order(
         }
         let (_, mgr_name, _) = authorize_manager_or_approval(
             pool,
+            &state.login_limiter,
             branch_id,
             auth.0.id,
             &["cancel_order", "waiter_cancel_order"],
@@ -735,6 +760,7 @@ pub async fn cancel_order(
     } else if let Some(req_id) = payload.approval_request_id {
         let (_, mgr_name, _) = authorize_manager_or_approval(
             pool,
+            &state.login_limiter,
             branch_id,
             auth.0.id,
             &["cancel_order", "waiter_cancel_order"],
@@ -798,6 +824,7 @@ pub async fn direct_checkout(
     if let Some(req_id) = payload.approval_request_id {
         let (_, mgr_name, _) = authorize_manager_or_approval(
             pool,
+            &state.login_limiter,
             branch_id,
             auth.0.id,
             &["discount"],
@@ -943,6 +970,7 @@ pub async fn edit_order(
         }
         let (_, mgr_name, _) = authorize_manager_or_approval(
             pool,
+            &state.login_limiter,
             branch_id,
             auth.0.id,
             &["edit_completed_order"],
@@ -1095,8 +1123,15 @@ pub async fn verify_manager_authorization(
     require_pos_operator(&auth)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
-    let (manager_id, manager_name, role) =
-        verify_manager_credentials(pool, branch_id, &payload.username, &payload.password).await?;
+    let (manager_id, manager_name, role) = verify_manager_credentials(
+        pool,
+        &state.login_limiter,
+        auth.0.id,
+        branch_id,
+        &payload.username,
+        &payload.password,
+    )
+    .await?;
 
     let details = format!(
         "تفويض بواسطة {} ({}) للإجراء: {}",
@@ -1129,6 +1164,7 @@ pub async fn cancel_invoice(
         let (_, mgr_name, _) = if payload.approval_request_id.is_some() {
             authorize_manager_or_approval(
                 pool,
+                &state.login_limiter,
                 branch_id,
                 auth.0.id,
                 &["cancel_invoice"],
@@ -1140,7 +1176,15 @@ pub async fn cancel_invoice(
         } else {
             let mgr_user = payload.manager_username.as_deref().unwrap_or("");
             let mgr_pass = payload.manager_password.as_deref().unwrap_or("");
-            verify_manager_credentials(pool, branch_id, mgr_user, mgr_pass).await?
+            verify_manager_credentials(
+                pool,
+                &state.login_limiter,
+                auth.0.id,
+                branch_id,
+                mgr_user,
+                mgr_pass,
+            )
+            .await?
         };
         approver_note = format!(" | باعتماد: {mgr_name}");
     }

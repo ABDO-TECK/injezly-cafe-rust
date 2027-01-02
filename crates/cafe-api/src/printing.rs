@@ -665,7 +665,7 @@ async fn dispatch_and_log(
 
 pub async fn get_node_info(
     State(state): State<AppState>,
-    _auth: AuthenticatedUser,
+    auth: AuthenticatedUser,
 ) -> Result<Json<NodeInfoResponse>, ApiError> {
     let mut lan_urls: Vec<String> = detect_lan_ipv4_addresses()
         .into_iter()
@@ -683,6 +683,12 @@ pub async fn get_node_info(
         .map(|b| b.backend_name())
         .unwrap_or("none");
     let html_print_available = state.html_printer.is_some();
+    let backup_dir = match auth.0.role {
+        UserRole::Owner | UserRole::BranchManager => {
+            state.backup_dir.to_string_lossy().to_string()
+        }
+        _ => String::new(),
+    };
     Ok(Json(NodeInfoResponse {
         version: state.version,
         node_mode: state.node_mode,
@@ -691,7 +697,7 @@ pub async fn get_node_info(
         bind_port: state.bind_port,
         preferred_port: state.preferred_port,
         lan_urls,
-        backup_dir: state.backup_dir.to_string_lossy().to_string(),
+        backup_dir,
         uptime_seconds,
         html_print_engine,
         html_print_available,

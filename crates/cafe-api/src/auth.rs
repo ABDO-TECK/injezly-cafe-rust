@@ -10,10 +10,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use cafe_db::auth_repo::{
-    check_email_taken_by_other, create_session, delete_session, find_active_user_by_username,
-    find_session_user, find_user_password_hash, get_user_profile, list_branches_for_user,
-    log_activity, update_user_password, update_user_profile_info, AuthUser, BranchSummary,
-    UserProfilePayload,
+    check_email_taken_by_other, create_session, delete_all_user_sessions,
+    delete_other_user_sessions, delete_session, find_active_user_by_username, find_session_user,
+    find_user_password_hash, get_user_profile, list_branches_for_user, log_activity,
+    update_user_password, update_user_profile_info, AuthUser, BranchSummary, UserProfilePayload,
 };
 use cafe_db::system_repo::{
     activate_system, apply_clock_unlock_key, apply_signed_license, check_and_update_clock_v2,
@@ -50,6 +50,23 @@ pub fn role_redirect_path(role: UserRole) -> &'static str {
         UserRole::Waiter => "/waiter",
         UserRole::Employee => "/employee",
     }
+}
+
+pub(crate) async fn verify_password_async(
+    plain: String,
+    stored_hash: String,
+) -> Result<cafe_security::password::VerifyOutcome, ApiError> {
+    tokio::task::spawn_blocking(move || verify_password(&plain, &stored_hash))
+        .await
+        .map_err(|e| ApiError::Internal(format!("password verification task failed: {e}")))?
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+pub(crate) async fn hash_password_async(plain: String) -> Result<String, ApiError> {
+    tokio::task::spawn_blocking(move || hash_password(&plain))
+        .await
+        .map_err(|e| ApiError::Internal(format!("password hashing task failed: {e}")))?
+        .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
 pub(crate) fn extract_token_from_headers(headers: &HeaderMap) -> Option<String> {
@@ -202,6 +219,7 @@ pub async fn enforce_license_and_clock(
         anchor.as_ref(),
         now_utc,
         verify_serial_constant_time,
+        &state.license_public_key,
     )
     .await?;
 
@@ -256,6 +274,7 @@ pub async fn bootstrap_license_and_watchdog(state: AppState) {
             anchor.as_ref(),
             unix_to_utc(now_unix),
             verify_serial_constant_time,
+            &state.license_public_key,
         )
         .await
         {
@@ -306,6 +325,7 @@ pub fn spawn_security_watchdog(state: AppState) {
                 anchor.as_ref(),
                 unix_to_utc(now_unix),
                 verify_serial_constant_time,
+                &state.license_public_key,
             )
             .await
             {
@@ -455,8 +475,7 @@ pub async fn login(
         ));
     };
 
-    let verification = verify_password(&payload.password, &record.password)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let verification = verify_password_async(payload.password.clone(), record.password).await?;
 
     if !verification.valid {
         state.login_limiter.record_failure(&ip_rate_key).await;
@@ -467,7 +486,7 @@ pub async fn login(
     }
 
     if verification.needs_rehash {
-        if let Ok(upgraded) = hash_password(&payload.password) {
+        if let Ok(upgraded) = hash_password_async(payload.password.clone()).await {
             let _ = update_user_password(pool, record.id, &upgraded).await;
         }
     }
@@ -563,7 +582,7 @@ pub async fn logout(
     let client_ip_str = client_ip.to_string();
     if let Some(raw_token) = extract_token_from_headers(&headers) {
         let token_hash = hash_session_token(&raw_token);
-        if let Ok(Some(user)) = find_session_user(pool, &token_hash).await {
+        let revoked_user_id = if let Ok(Some(user)) = find_session_user(pool, &token_hash).await {
             let _ = log_activity(
                 pool,
                 user.id,
@@ -572,8 +591,17 @@ pub async fn logout(
                 Some(&client_ip_str),
             )
             .await;
-        }
+            Some(user.id)
+        } else {
+            None
+        };
         delete_session(pool, &token_hash).await?;
+        if let Some(uid) = revoked_user_id {
+            state
+                .realtime
+                .publish_global("session_revoked", uid, Some("logout"))
+                .await;
+        }
     }
 
     let mut resp_headers = HeaderMap::new();
@@ -689,6 +717,7 @@ pub async fn get_activation_status(
         anchor.as_ref(),
         unix_to_utc(now_unix),
         verify_serial_constant_time,
+        &state.license_public_key,
     )
     .await?;
 
@@ -790,18 +819,53 @@ async fn apply_serial_for_machine(
         None,
         now_utc,
         verify_serial_constant_time,
+        &state.license_public_key,
     )
     .await?;
     Ok(build_activation_response(eval, &ClockVerdict::Valid))
 }
 
+async fn enforce_remote_license_write_allowed(
+    state: &AppState,
+    client_ip: IpAddr,
+) -> Result<(), ApiError> {
+    let policy = load_remote_policy(state).await?;
+    let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
+    if origin.is_remote()
+        && (!policy.settings.remote_access_enabled || policy.settings.remote_read_only)
+    {
+        return Err(ApiError::Forbidden(
+            "لا يُسمح بتعديل التفعيل أو الوقت عن بُعد في الوضع الحالي".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn post_activate(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<ActivateRequest>,
 ) -> Result<Json<ActivationStatusResponse>, ApiError> {
+    enforce_remote_license_write_allowed(&state, client_ip).await?;
+    let rate_key = format!("act:{client_ip}");
+    if state.login_limiter.is_blocked(&rate_key).await {
+        return Err(ApiError::TooManyRequests(
+            "تم تجاوز عدد محاولات التفعيل المسموح بها. يرجى الانتظار دقيقة واحدة.".to_string(),
+        ));
+    }
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let resp = apply_serial_for_machine(&state, pool, &payload.serial_key).await?;
-    Ok(Json(resp))
+    match apply_serial_for_machine(&state, pool, &payload.serial_key).await {
+        Ok(resp) => {
+            state.login_limiter.clear(&rate_key).await;
+            Ok(Json(resp))
+        }
+        Err(err) => {
+            if matches!(err, ApiError::Unprocessable(_) | ApiError::Conflict(_)) {
+                state.login_limiter.record_failure(&rate_key).await;
+            }
+            Err(err)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -812,6 +876,7 @@ pub struct ClockRecheckRequest {
 
 pub async fn post_clock_recheck(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     body: Option<Json<ClockRecheckRequest>>,
 ) -> Result<Json<ActivationStatusResponse>, ApiError> {
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
@@ -827,11 +892,27 @@ pub async fn post_clock_recheck(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
     {
-        let verified = verify_signed_license(&code, &fp.machine_code, &state.license_public_key)
-            .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
-        apply_clock_unlock_key(pool, &fp, &verified, now_unix)
-            .await
-            .map_err(map_apply_err)?;
+        enforce_remote_license_write_allowed(&state, client_ip).await?;
+        let rate_key = format!("clk:{client_ip}");
+        if state.login_limiter.is_blocked(&rate_key).await {
+            return Err(ApiError::TooManyRequests(
+                "تم تجاوز عدد محاولات فك قفل الوقت المسموح بها. يرجى الانتظار دقيقة واحدة."
+                    .to_string(),
+            ));
+        }
+        let verified = match verify_signed_license(&code, &fp.machine_code, &state.license_public_key)
+        {
+            Ok(v) => v,
+            Err(e) => {
+                state.login_limiter.record_failure(&rate_key).await;
+                return Err(ApiError::Unprocessable(e.to_string()));
+            }
+        };
+        if let Err(e) = apply_clock_unlock_key(pool, &fp, &verified, now_unix).await {
+            state.login_limiter.record_failure(&rate_key).await;
+            return Err(map_apply_err(e));
+        }
+        state.login_limiter.clear(&rate_key).await;
         if state.use_external_anchors {
             reset_external_anchors_clock(&state.data_dir, &fp, now_unix, verified.key_id);
         }
@@ -1028,8 +1109,17 @@ pub async fn post_change_password(
     State(state): State<AppState>,
     ClientIp(client_ip): ClientIp,
     auth: AuthenticatedUser,
+    headers: HeaderMap,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<Json<ChangePasswordResponse>, ApiError> {
+    let rate_key = format!("chpw:{}", auth.0.id);
+    if state.login_limiter.is_blocked(&rate_key).await {
+        return Err(ApiError::TooManyRequests(
+            "لقد تجاوزت عدد محاولات تغيير كلمة المرور المسموح بها. يرجى الانتظار دقيقة واحدة."
+                .to_string(),
+        ));
+    }
+
     if payload.new_password.len() < 4 {
         return Err(ApiError::Unprocessable(
             "كلمة المرور الجديدة يجب أن تتكون من 4 أحرف أو أرقام على الأقل".to_string(),
@@ -1041,28 +1131,39 @@ pub async fn post_change_password(
         .await?
         .ok_or_else(|| ApiError::Unauthorized("الحساب غير موجود أو غير نشط".to_string()))?;
 
-    let ok = verify_password(&payload.current_password, &current_hash)
-        .map_err(|_| ApiError::Internal("تعذر التحقق من كلمة المرور الحالية".to_string()))?;
+    let ok = verify_password_async(payload.current_password, current_hash).await?;
     if !ok.valid {
+        state.login_limiter.record_failure(&rate_key).await;
         return Err(ApiError::Unprocessable(
             "كلمة المرور الحالية غير صحيحة".to_string(),
         ));
     }
+    state.login_limiter.clear(&rate_key).await;
 
-    let new_hash = hash_password(&payload.new_password)
-        .map_err(|_| ApiError::Internal("تعذر تشفير كلمة المرور الجديدة".to_string()))?;
+    let new_hash = hash_password_async(payload.new_password).await?;
     update_user_password(pool, auth.0.id, &new_hash).await?;
+
+    if let Some(raw_token) = extract_token_from_headers(&headers) {
+        let keep_hash = hash_session_token(&raw_token);
+        let _ = delete_other_user_sessions(pool, auth.0.id, &keep_hash).await?;
+    } else {
+        let _ = delete_all_user_sessions(pool, auth.0.id).await?;
+    }
 
     let client_ip_str = client_ip.to_string();
     let _ = log_activity(
         pool,
         auth.0.id,
         "تغيير كلمة المرور",
-        Some("تم تغيير كلمة المرور من الملف الشخصي"),
+        Some("تم تغيير كلمة المرور من الملف الشخصي وإنهاء الجلسات الأخرى"),
         Some(&client_ip_str),
     )
     .await;
 
+    state
+        .realtime
+        .publish_global("session_revoked", auth.0.id, Some("password_changed"))
+        .await;
     state
         .realtime
         .publish_global("profile_updated", auth.0.id, Some("password_changed"))

@@ -13,7 +13,7 @@ use axum::http::request::Parts;
 use axum::http::{Method, Request};
 use axum::response::Response;
 use axum::Router;
-use cafe_db::auth_repo::{find_session_user, AuthUser};
+use cafe_db::auth_repo::{find_session_user, is_session_token_valid, AuthUser};
 use cafe_domain::UserRole;
 use cafe_security::tokens::hash_session_token;
 use chrono::{DateTime, Utc};
@@ -22,10 +22,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use tokio::sync::{broadcast, mpsc, RwLock};
+use std::sync::Arc;
+use tokio::sync::{broadcast, mpsc, RwLock, Semaphore};
 use tower::ServiceExt;
 
 const MAX_WS_RPC_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_WS_FRAME_BYTES: usize = MAX_WS_RPC_BODY_BYTES + 65_536;
+const MAX_CONCURRENT_WS_RPCS: usize = 16;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RealtimeEvent {
@@ -171,7 +174,10 @@ async fn authenticate_ws_parts(
 pub struct WsBranchAuth {
     pub user_id: i64,
     pub role: String,
+    pub user_role: UserRole,
     pub branch_id: i64,
+    pub token_hash: String,
+    pub client_ip: IpAddr,
 }
 
 impl FromRequestParts<AppState> for WsBranchAuth {
@@ -181,12 +187,16 @@ impl FromRequestParts<AppState> for WsBranchAuth {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let (query, _raw_token, user, _client_ip) = authenticate_ws_parts(parts, state).await?;
+        let (query, raw_token, user, client_ip) = authenticate_ws_parts(parts, state).await?;
         let branch_id = resolve_branch_scope_user(&user, query.branch_id)?;
+        let token_hash = hash_session_token(&raw_token);
         Ok(Self {
             user_id: user.id,
             role: user.role.as_str().to_string(),
+            user_role: user.role,
             branch_id,
+            token_hash,
+            client_ip,
         })
     }
 }
@@ -194,9 +204,11 @@ impl FromRequestParts<AppState> for WsBranchAuth {
 pub struct WsAppAuth {
     pub user_id: i64,
     pub role: String,
+    pub user_role: UserRole,
     pub is_owner: bool,
     pub initial_branch_id: Option<i64>,
     pub raw_token: String,
+    pub token_hash: String,
     pub client_ip: IpAddr,
 }
 
@@ -214,16 +226,38 @@ impl FromRequestParts<AppState> for WsAppAuth {
         } else {
             Some(resolve_branch_scope_user(&user, query.branch_id)?)
         };
+        let token_hash = hash_session_token(&raw_token);
 
         Ok(Self {
             user_id: user.id,
             role: user.role.as_str().to_string(),
+            user_role: user.role,
             is_owner,
             initial_branch_id,
             raw_token,
+            token_hash,
             client_ip,
         })
     }
+}
+
+async fn is_ws_session_still_allowed(
+    state: &AppState,
+    token_hash: &str,
+    role: UserRole,
+    client_ip: IpAddr,
+) -> bool {
+    let Some(pool) = state.db.as_ref() else {
+        return false;
+    };
+    if !matches!(is_session_token_valid(pool, token_hash).await, Ok(true)) {
+        return false;
+    }
+    let Ok(policy) = load_remote_policy(state).await else {
+        return false;
+    };
+    let origin = classify_client_ip(client_ip, &policy.custom_cidrs);
+    enforce_remote_access_for_role(origin, &policy, role, &Method::GET, "/ws/app").is_ok()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -313,10 +347,15 @@ pub async fn execute_ws_rpc_with_ip(
     client_ip: Option<IpAddr>,
 ) -> WsRpcResponse {
     let path = req.path.trim();
+    let path_only = path.split('?').next().unwrap_or(path);
     if !path.starts_with("/api/v1/")
         || path.contains('\r')
         || path.contains('\n')
-        || path.split('?').next().is_some_and(|p| p.contains(' '))
+        || path.contains('\0')
+        || path.contains('#')
+        || path.contains('\\')
+        || path_only.contains("..")
+        || path_only.chars().any(char::is_whitespace)
     {
         return rpc_error(
             req.id,
@@ -437,23 +476,25 @@ pub async fn ws_branch_handler(
     ws: WebSocketUpgrade,
 ) -> Response {
     let rx = state.realtime.subscribe(auth.branch_id).await;
-    ws.on_upgrade(move |socket| async move {
-        handle_branch_socket(socket, rx, auth.branch_id, auth.user_id, auth.role).await;
-    })
+    ws.max_message_size(MAX_WS_FRAME_BYTES)
+        .max_frame_size(MAX_WS_FRAME_BYTES)
+        .on_upgrade(move |socket| async move {
+            handle_branch_socket(socket, state, rx, auth).await;
+        })
 }
 
 async fn handle_branch_socket(
     mut socket: WebSocket,
+    state: AppState,
     mut rx: broadcast::Receiver<RealtimeEvent>,
-    branch_id: i64,
-    user_id: i64,
-    role: String,
+    auth: WsBranchAuth,
 ) {
+    let mut global_rx = state.realtime.subscribe_global();
     let connected = RealtimeEvent {
         event: "connected".to_string(),
-        branch_id,
-        entity_id: user_id,
-        status: Some(role),
+        branch_id: auth.branch_id,
+        entity_id: auth.user_id,
+        status: Some(auth.role),
         timestamp: Utc::now(),
     };
     if let Ok(json) = serde_json::to_string(&connected) {
@@ -462,11 +503,44 @@ async fn handle_branch_socket(
         }
     }
 
+    let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(30));
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ping_interval.tick().await;
+
     loop {
         tokio::select! {
+            _ = ping_interval.tick() => {
+                if !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await {
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
+            grev = global_rx.recv() => {
+                match grev {
+                    Ok(ev) => {
+                        let should_recheck = (ev.event == "session_revoked"
+                            && (ev.entity_id == 0 || ev.entity_id == auth.user_id))
+                            || ev.event == "remote_access_updated";
+                        if should_recheck
+                            && !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await
+                        {
+                            let _ = socket.send(Message::Close(None)).await;
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
             recv = rx.recv() => {
                 match recv {
                     Ok(ev) => {
+                        if ev.event == "session_revoked" {
+                            continue;
+                        }
                         if let Ok(json) = serde_json::to_string(&ev) {
                             if socket.send(Message::Text(json.into())).await.is_err() {
                                 break;
@@ -497,9 +571,11 @@ pub async fn ws_app_handler(
     auth: WsAppAuth,
     ws: WebSocketUpgrade,
 ) -> Response {
-    ws.on_upgrade(move |socket| async move {
-        handle_app_socket(socket, state, auth).await;
-    })
+    ws.max_message_size(MAX_WS_FRAME_BYTES)
+        .max_frame_size(MAX_WS_FRAME_BYTES)
+        .on_upgrade(move |socket| async move {
+            handle_app_socket(socket, state, auth).await;
+        })
 }
 
 async fn subscribe_scope(
@@ -518,6 +594,7 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
     let mut global_rx = state.realtime.subscribe_global();
     let mut scope_rx = subscribe_scope(&state.realtime, active_branch_id).await;
     let (out_tx, mut out_rx) = mpsc::channel::<String>(256);
+    let rpc_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_WS_RPCS));
 
     let connected = WsServerFrame::Connected {
         user_id: auth.user_id,
@@ -538,6 +615,10 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
     loop {
         tokio::select! {
             _ = ping_interval.tick() => {
+                if !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await {
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
                 if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break;
                 }
@@ -555,6 +636,21 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
             recv = global_rx.recv() => {
                 match recv {
                     Ok(ev) => {
+                        if ev.event == "session_revoked" {
+                            if (ev.entity_id == 0 || ev.entity_id == auth.user_id)
+                                && !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await
+                            {
+                                let _ = socket.send(Message::Close(None)).await;
+                                break;
+                            }
+                            continue;
+                        }
+                        if ev.event == "remote_access_updated"
+                            && !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await
+                        {
+                            let _ = socket.send(Message::Close(None)).await;
+                            break;
+                        }
                         let frame = WsServerFrame::Event {
                             event: ev.event,
                             branch_id: ev.branch_id,
@@ -624,11 +720,26 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
                                 }
                             }
                             WsClientFrame::RpcReq { id, method, path, body } => {
+                                let Ok(permit) = rpc_sem.clone().try_acquire_owned() else {
+                                    let frame = WsServerFrame::RpcRes {
+                                        id,
+                                        status: 429,
+                                        body: json!({
+                                            "error": "ws_rpc_rate_limited",
+                                            "message": "عدد الطلبات المتزامنة عبر WebSocket تجاوز الحد المسموح"
+                                        }),
+                                    };
+                                    if let Ok(json) = serde_json::to_string(&frame) {
+                                        let _ = out_tx.try_send(json);
+                                    }
+                                    continue;
+                                };
                                 let router = api_router.clone();
                                 let token = auth.raw_token.clone();
                                 let client_ip = auth.client_ip;
                                 let tx = out_tx.clone();
                                 tokio::spawn(async move {
+                                    let _permit = permit;
                                     let res = execute_ws_rpc_with_ip(
                                         router,
                                         &token,

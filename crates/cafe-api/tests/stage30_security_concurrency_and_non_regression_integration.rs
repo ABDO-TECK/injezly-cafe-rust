@@ -158,7 +158,7 @@ async fn stage30_security_concurrency_and_non_regression() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.37",
+        "0.2.0-beta.38",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
