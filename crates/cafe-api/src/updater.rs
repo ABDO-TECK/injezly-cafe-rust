@@ -17,8 +17,7 @@ use cafe_updater::manifest::{
     default_channel_for_version, StagedUpdateInfo, UpdateChannel, UpdateCheckResult,
 };
 use cafe_updater::patch::{
-    apply_delta_patch_to_staging, read_patch_metadata, stage_app_bundle_diff,
-    validate_version_segment,
+    apply_delta_patch_to_staging, stage_app_bundle_diff, validate_version_segment,
 };
 use cafe_updater::UpdaterError;
 use serde::{Deserialize, Serialize};
@@ -38,9 +37,24 @@ const KEY_LAST_CHECKED_AT: &str = "update_last_checked_at";
 
 fn map_updater_err(err: UpdaterError) -> ApiError {
     match err {
-        UpdaterError::Config(msg) | UpdaterError::InvalidPath(msg) => ApiError::Unprocessable(msg),
+        UpdaterError::Config(msg) | UpdaterError::InvalidPath(msg) | UpdaterError::Patch(msg) => {
+            ApiError::Unprocessable(msg)
+        }
         other => ApiError::Internal(other.to_string()),
     }
+}
+
+fn is_delta_patch_archive(path: &Path, raw_name: &str) -> bool {
+    if raw_name.to_ascii_lowercase().ends_with(".injzpatch") {
+        return true;
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+    zip.by_name("patch-meta.json").is_ok()
 }
 
 #[derive(Serialize)]
@@ -378,7 +392,7 @@ pub async fn post_stage_local(
     let uploaded_path = uploads_dir.join(raw_name);
     fs::write(&uploaded_path, &body).map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    let staged = if read_patch_metadata(&uploaded_path).is_ok() {
+    let staged = if is_delta_patch_archive(&uploaded_path, raw_name) {
         apply_delta_patch_to_staging(&state.install_dir, &uploaded_path, &staging_dir)
             .map_err(map_updater_err)?
     } else {

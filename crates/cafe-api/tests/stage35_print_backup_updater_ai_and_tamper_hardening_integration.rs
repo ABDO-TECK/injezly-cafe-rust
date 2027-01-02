@@ -5,6 +5,7 @@ use axum::http::{
 };
 use cafe_api::{build_router, AppState};
 use cafe_db::{run_migrations, seed::seed_defaults};
+use cafe_security::password::hash_password;
 use cafe_updater::patch::PATCH_FORMAT_TAG;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -145,7 +146,8 @@ async fn stage35_print_backup_updater_ai_and_tamper_hardening() {
     };
 
     run_migrations(&pool).await.expect("migrations");
-    seed_defaults(&pool, None).await.expect("seed");
+    let admin_hash = hash_password("admin123").expect("hash");
+    seed_defaults(&pool, &admin_hash).await.expect("seed");
 
     let tmp_root = std::env::temp_dir().join(format!(
         "injezly_stage35_{}_{}",
@@ -422,14 +424,16 @@ async fn stage35_print_backup_updater_ai_and_tamper_hardening() {
             "category_id": cat_id,
             "name": "=CMD|' /C calc'!A0",
             "price": 25.0,
-            "is_active": true,
-            "use_variants": false
+            "use_variants": false,
+            "availability": true,
+            "requires_barista": false,
+            "branch_ids": [branch_id]
         })),
     )
     .await;
     assert_eq!(prod_resp.status(), StatusCode::CREATED);
     let prod_json = body_json(prod_resp).await;
-    let variant_id = prod_json["variants"][0]["id"].as_i64().unwrap();
+    let prod_id = prod_json["id"].as_i64().unwrap();
 
     let shift_resp = api_call(
         &state,
@@ -451,18 +455,34 @@ async fn stage35_print_backup_updater_ai_and_tamper_hardening() {
         Some(&cashier_token),
         "10.0.35.12",
         Some(json!({
+            "branch_id": branch_id,
             "order_type": "takeaway",
-            "payment_method": "cash",
-            "items": [{ "variant_id": variant_id, "quantity": 1 }]
+            "items": [{ "product_id": prod_id, "quantity": 1 }]
         })),
     )
     .await;
     assert_eq!(order_resp.status(), StatusCode::CREATED);
+    let order_id = body_json(order_resp).await["id"].as_i64().unwrap();
+
+    let pay_resp = api_call(
+        &state,
+        "POST",
+        &format!("/api/v1/pos/orders/{order_id}/pay"),
+        Some(&cashier_token),
+        "10.0.35.12",
+        Some(json!({
+            "branch_id": branch_id,
+            "payment_method": "cash",
+            "amount_paid": 30.0
+        })),
+    )
+    .await;
+    assert_eq!(pay_resp.status(), StatusCode::OK);
 
     let csv_resp = api_call(
         &state,
         "GET",
-        "/api/v1/owner/reports/financial/export?format=csv",
+        "/api/v1/owner/reports/export.csv",
         Some(&owner_token),
         "10.0.35.10",
         None,
