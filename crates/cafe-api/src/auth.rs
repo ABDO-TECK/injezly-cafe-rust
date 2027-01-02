@@ -1148,7 +1148,7 @@ pub async fn post_change_password(
         let keep_hash = hash_session_token(&raw_token);
         let _ = delete_other_user_sessions(pool, auth.0.id, &keep_hash).await?;
     } else {
-        let _ = delete_all_user_sessions(pool, auth.0.id).await?;
+        delete_all_user_sessions(pool, auth.0.id).await?;
     }
 
     let client_ip_str = client_ip.to_string();
