@@ -1,15 +1,38 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.40` (`Pre-release` منشور على GitHub عبر `Release Build` Run `53269968168` بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة)
+- **الإصدار المنشور حالياً:** **`v1.0.0` (`Latest` / `Stable`)** — منشور رسمياً على GitHub عبر `Release Build` Run `53277657754` (`isPrerelease: false`, `isDraft: false`) بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 43 (**الموجة 4 — Issue `#36`**) مكتملة — **اجتياز اختبارات الضغط الحية `k6` متعددة الأدوار (`41,777` طلب · `0.00%` خطأ · `0` deadlocks · مطابقة `3,911` فاتورة = `175,995.00`) واختبار الذروة `stage36` وإعداد تقرير الجاهزية النهائي [`docs/PRE_STABLE_READINESS_REPORT.md`](PRE_STABLE_READINESS_REPORT.md) بحالة `GO`**
-- **الخطوة القادمة:** **إطلاق الإصدار المستقر `v1.0.0 (Stable)`** فور موافقة المالك النهائية (رفع الإصدار من `0.2.0-beta.40` إلى `1.0.0` + CI 4/4 + Tag `v1.0.0` + Release Build)
+- **المرحلة الحالية:** المرحلة 44 (`v1.0.0 Stable` — Issue `#37`) مكتملة ومنشورة — **إطلاق النسخة المستقرة الأولى بعد إتمام الموجات الأربع للتدقيق الأمني والأداء والتوازي واختبارات `k6` الحية (`docs/PRE_STABLE_READINESS_REPORT.md` — حالة `GO`)**
+- **قاعدة التحديثات القادمة بعد `v1.0.0`:** وفق [`docs/UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md)، أي إصلاح أو ميزة قادمة تبدأ دائماً بإصدار **`beta`** (`v1.0.1-beta.1` أو `v1.1.0-beta.1`) مع `Setup.exe` + `delta.injzpatch`، ثم تُرقّى إلى `Stable` بعد التحقق
 
 ---
 
 ## سجل المراحل
+
+### إطلاق الإصدار المستقر الرسمي الأول (`v1.0.0 Stable` · Issue `#37`) 🎉
+- **ما تم تنفيذه:**
+  - رفع رقم الإصدار في جميع الملفات الـ **32** النشطة (الكود، الاختبارات، الواجهة، `tauri.conf.json`، `web/package.json`، `installer/injezly-cafe.iss`، `installer/prepare-bundle.ps1`) من `0.2.0-beta.40` إلى **`1.0.0`** (مع إبقاء عينة `"0.2.0-beta.40"` داخل اختبار وحدة `crates/cafe-updater/src/patch.rs` لاختبار صيغ ما قبل الإطلاق).
+  - تطبيق تنسيق `rustfmt` للأسطر السبعة في `crates/cafe-api/src/lib.rs` بعد قِصَر طول السلسلة `"1.0.0"`.
+  - التحقق المحلي من بناء الواجهة (`injezly-cafe-web@1.0.0`: `tsc --noEmit` + `vite build` خلال `1.21s`).
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `53276958137` (على Commit `ec07705`): نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `20s`
+    - `Security & Dependency Audit`: `14s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `3m04s`
+    - `Rust Workspace + PostgreSQL Tests`: `6m03s` (`clippy -- -D warnings` بلا تحذيرات، و`stage1`–`stage36` وجميع اختبارات الوحدة، و`cargo fmt --all -- --check`)
+  - `Release Build (Alpha / Beta / Stable)` Run `53277657754` للوسم الرسمي **`v1.0.0`**: نجح (`11m24s`) بتأكيد السجلين:
+    - `Custom Ed25519 license public key configured (64 hex chars).`
+    - `Injezly AI Proxy URL configured for compile-time embedding (***).`
+    - `No optional INJEZLY_AI_PROXY_TOKEN set (open fair-quota mode).`
+  - **الأصول المنشورة على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v1.0.0` (`Latest` · `Stable`):**
+    - `Injezly-Cafe-delta-0.2.0-beta.40-to-1.0.0.injzpatch` (`2,020,797` بايت — `~1.93 MB`)
+    - `Injezly-Cafe-1.0.0-app-files.zip` (`20,893,015` بايت)
+    - `Injezly-Cafe-1.0.0-Windows-x64-Setup.exe` (`52,893,532` بايت)
+    - `update-manifest.json` (`3,557` بايت) و`SHA256SUMS.txt` (`415` بايت)
+- **أين توقفنا:**
+  - التذكرة `#37` مغلقة بنشر **`v1.0.0` (`Latest` / `Stable`)**، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`. *(اختيارياً: إعادة نشر `services/injezly-ai-proxy` على Cloudflare عبر `wrangler deploy` لتفعيل التحسينات السحابية المحدّثة.)*
 
 ### الموجة 4 لتحصين ما قبل Stable: اختبارات الضغط الحية `k6` متعددة الأدوار، معيار `stage36`، وتقرير الجاهزية `Go / No-Go` (`Issue #36`) ✅
 - **ما تم تنفيذه:**
