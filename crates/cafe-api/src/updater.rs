@@ -55,6 +55,7 @@ fn is_delta_patch_archive(path: &Path, raw_name: &str) -> bool {
         return false;
     };
     let found = zip.by_name("patch-meta.json").is_ok();
+    drop(zip);
     found
 }
 
