@@ -54,7 +54,8 @@ fn is_delta_patch_archive(path: &Path, raw_name: &str) -> bool {
     let Ok(mut zip) = zip::ZipArchive::new(file) else {
         return false;
     };
-    zip.by_name("patch-meta.json").is_ok()
+    let found = zip.by_name("patch-meta.json").is_ok();
+    found
 }
 
 #[derive(Serialize)]
