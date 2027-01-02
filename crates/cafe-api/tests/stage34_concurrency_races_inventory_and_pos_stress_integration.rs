@@ -10,7 +10,6 @@ use cafe_security::password::hash_password;
 use chrono::{Duration, Utc};
 use http_body_util::BodyExt;
 use rust_decimal::Decimal;
-use rust_decimal_macros::dec;
 use serde_json::{json, Value};
 use tokio::task::JoinSet;
 use tower::ServiceExt;
@@ -354,7 +353,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     }
     assert_eq!(ok_cnt, 5);
     assert_eq!(reject_cnt, 15);
-    assert_eq!(get_variant_stock(&pool, b1, limited_var).await, dec!(0));
+    assert_eq!(get_variant_stock(&pool, b1, limited_var).await, Decimal::ZERO);
     let hist_sum: Decimal = sqlx::query_scalar(
         "SELECT COALESCE(SUM(change_amount), 0)
          FROM inventory_history
@@ -365,7 +364,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(hist_sum.round_dp(3), dec!(-5));
+    assert_eq!(hist_sum.round_dp(3), Decimal::from(-5));
 
     // Shared raw material race: 500 ml milk, 100 ml per latte, 15 parallel buyers -> 5 succeed.
     let (latte_prod, latte_var) =
@@ -454,7 +453,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     }
     assert_eq!(mat_ok, 5);
     assert_eq!(mat_rej, 10);
-    assert_eq!(get_material_stock(&pool, b1, milk_id).await, dec!(0));
+    assert_eq!(get_material_stock(&pool, b1, milk_id).await, Decimal::ZERO);
 
     // -------------------------------------------------------------------------
     // 2) Cross-Order Multi-Item Deadlock Stress (20 Parallel [A,B] vs [B,A])
@@ -503,8 +502,8 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     while let Some(res) = dl_set.join_next().await {
         assert_eq!(res.expect("deadlock stress task panicked"), StatusCode::CREATED);
     }
-    assert_eq!(get_variant_stock(&pool, b1, var_a).await, dec!(30));
-    assert_eq!(get_variant_stock(&pool, b1, var_b).await, dec!(30));
+    assert_eq!(get_variant_stock(&pool, b1, var_a).await, Decimal::from(30));
+    assert_eq!(get_variant_stock(&pool, b1, var_b).await, Decimal::from(30));
 
     // -------------------------------------------------------------------------
     // 3) Bidirectional Branch Inventory & Material Transfer Stress
@@ -547,8 +546,8 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     while let Some(res) = tr_set.join_next().await {
         assert_eq!(res.expect("transfer task panicked"), StatusCode::OK);
     }
-    assert_eq!(get_variant_stock(&pool, b1, tr_var).await, dec!(90));
-    assert_eq!(get_variant_stock(&pool, b2, tr_var).await, dec!(110));
+    assert_eq!(get_variant_stock(&pool, b1, tr_var).await, Decimal::from(90));
+    assert_eq!(get_variant_stock(&pool, b2, tr_var).await, Decimal::from(110));
 
     let tr_mat_resp = api_call(
         &state,
@@ -611,8 +610,8 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     while let Some(res) = trm_set.join_next().await {
         assert_eq!(res.expect("material transfer task panicked"), StatusCode::OK);
     }
-    assert_eq!(get_material_stock(&pool, b1, tr_mat_id).await, dec!(90));
-    assert_eq!(get_material_stock(&pool, b2, tr_mat_id).await, dec!(110));
+    assert_eq!(get_material_stock(&pool, b1, tr_mat_id).await, Decimal::from(90));
+    assert_eq!(get_material_stock(&pool, b2, tr_mat_id).await, Decimal::from(110));
 
     // -------------------------------------------------------------------------
     // 4) Double-Pay, Double-Cancel & cancel_order vs cancel_invoice Races
@@ -632,7 +631,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     .await;
     assert_eq!(ord_resp.status(), StatusCode::CREATED);
     let ord_id = body_json(ord_resp).await["id"].as_i64().unwrap();
-    assert_eq!(get_variant_stock(&pool, b1, var_a).await, dec!(28));
+    assert_eq!(get_variant_stock(&pool, b1, var_a).await, Decimal::from(28));
 
     let mut pay_set = JoinSet::new();
     for i in 0..10 {
@@ -710,7 +709,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     }
     assert_eq!(ci_ok, 1);
     assert_eq!(ci_conflict, 9);
-    assert_eq!(get_variant_stock(&pool, b1, var_a).await, dec!(30));
+    assert_eq!(get_variant_stock(&pool, b1, var_a).await, Decimal::from(30));
 
     // Concurrent cancel_order vs cancel_invoice race on same paid order.
     let paid2_resp = api_call(
@@ -731,7 +730,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     let paid2 = body_json(paid2_resp).await;
     let inv2_id = paid2["id"].as_i64().unwrap();
     let ord2_id = paid2["order_id"].as_i64().unwrap();
-    assert_eq!(get_variant_stock(&pool, b1, var_a).await, dec!(27));
+    assert_eq!(get_variant_stock(&pool, b1, var_a).await, Decimal::from(27));
 
     let mut cross_set = JoinSet::new();
     for i in 0..10 {
@@ -782,7 +781,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
     }
     assert_eq!(cross_ok, 1);
     assert_eq!(cross_rejected, 9);
-    assert_eq!(get_variant_stock(&pool, b1, var_a).await, dec!(30));
+    assert_eq!(get_variant_stock(&pool, b1, var_a).await, Decimal::from(30));
 
     // -------------------------------------------------------------------------
     // 5) Double Shift Open Race (10 Parallel Open Requests)
