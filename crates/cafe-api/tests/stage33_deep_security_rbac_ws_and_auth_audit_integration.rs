@@ -317,8 +317,13 @@ async fn stage33_deep_security_rbac_ws_and_auth_audit() {
             ("GET", "/api/v1/diagnostics/reports"),
             ("GET", "/api/v1/backups/list"),
         ] {
-            let body = if method == "POST" {
-                Some(json!({}))
+            let body = if path == "/api/v1/pos/checkout" {
+                Some(json!({
+                    "branch_id": branch_id,
+                    "order_type": "takeaway",
+                    "payment_method": "cash",
+                    "items": []
+                }))
             } else {
                 None
             };
@@ -351,8 +356,12 @@ async fn stage33_deep_security_rbac_ws_and_auth_audit() {
         ("GET", "/api/v1/owner/backups"),
         ("POST", "/api/v1/owner/database/reset"),
     ] {
-        let body = if method == "POST" {
-            Some(json!({}))
+        let body = if path == "/api/v1/owner/database/reset" {
+            Some(json!({
+                "password": "dummy",
+                "confirmation_text": "RESET",
+                "seed_sample_menu": false
+            }))
         } else {
             None
         };
@@ -1012,10 +1021,13 @@ async fn stage33_deep_security_rbac_ws_and_auth_audit() {
     assert_eq!(tokens.len(), burst_count);
 
     // Clean up Stage 33 users/sessions so sibling tests stay isolated.
-    sqlx::query("DELETE FROM user_sessions WHERE user_id IN (SELECT id FROM users WHERE username LIKE 's33_%')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "DELETE FROM user_sessions
+         WHERE user_id IN (SELECT id FROM users WHERE username LIKE 's33_%')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query(
         "UPDATE users SET deleted_at = NOW()
          WHERE username LIKE 's33_%' AND deleted_at IS NULL",
