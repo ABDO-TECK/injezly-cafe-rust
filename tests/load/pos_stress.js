@@ -122,21 +122,29 @@ export function setup() {
   if (branchesRes.status !== 200) {
     fail(`Setup branches fetch failed (${branchesRes.status}): ${branchesRes.body}`);
   }
-  const branches = branchesRes.json();
-  if (!Array.isArray(branches) || branches.length === 0) {
-    fail('No active branches found for load test');
+  const branchesBody = branchesRes.json();
+  const branches = Array.isArray(branchesBody)
+    ? branchesBody
+    : Array.isArray(branchesBody && branchesBody.branches)
+      ? branchesBody.branches
+      : [];
+  if (branches.length === 0) {
+    fail(`No active branches found for load test: ${branchesRes.body}`);
   }
   const branchId = branches[0].id;
 
   const usersRes = http.get(`${BASE_URL}/api/v1/owner/users`, ownerParams);
   const existingUsernames = new Set();
   if (usersRes.status === 200) {
-    const users = usersRes.json();
-    if (Array.isArray(users)) {
-      for (const u of users) {
-        if (u && u.username) {
-          existingUsernames.add(String(u.username));
-        }
+    const usersBody = usersRes.json();
+    const users = Array.isArray(usersBody)
+      ? usersBody
+      : Array.isArray(usersBody && usersBody.users)
+        ? usersBody.users
+        : [];
+    for (const u of users) {
+      if (u && u.username) {
+        existingUsernames.add(String(u.username));
       }
     }
   }
