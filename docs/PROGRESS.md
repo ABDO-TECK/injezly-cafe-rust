@@ -1,15 +1,58 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.39` (`Pre-release` منشور على GitHub عبر `Release Build` Run `53262885217` بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة، ومع اكتمال **الموجة 2 من تحصين ما قبل Stable** — الأقسام 3 + 4 + 5 + 11)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.40` (`Pre-release` منشور على GitHub عبر `Release Build` Run `53269968168` بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة، ومع اكتمال **الموجة 3 من تحصين ما قبل Stable** — الأقسام 7 + 8 + 9 + 10 + 12)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 41 (`v0.2.0-beta.39` — Issue `#34`) مكتملة ومنشورة — **الموجة 2: توحيد ترتيب الأقفال لمنع الـ `Deadlocks`، حماية سباق فتح الوردية، تشديد حدود المدخلات، ضبط `PgPool`، وفهارس الأداء `0014_performance_indexes.sql`**
-- **الخطوة القادمة:** **الموجة 3 (`v0.2.0-beta.40`)** — أمان الطباعة (`XSS`/`SSRF`)، النسخ الاحتياطي وتصدير `Excel/CSV` (`Formula Injection`)، تقوية `Injezly AI Proxy`، المحدّث (`Zip Slip`)، `Tauri IPC`، التشخيص، وفحص تسرب الذاكرة في الواجهة
+- **المرحلة الحالية:** المرحلة 42 (`v0.2.0-beta.40` — Issue `#35`) مكتملة ومنشورة — **الموجة 3: تحصين الطباعة (`XSS`/`SVG`/`SSRF`)، تنقيح أسرار التشخيص، منع حقن معادلات `CSV`، تحصين المحدّث (`Zip Slip`/`Zip-Bomb`/تشفير `GitHub token`)، حماية `AI Menu Import` و`Injezly AI Proxy` و`Tauri IPC`، وتحسين مراقب الأرقام والتصدير في الواجهة**
+- **الخطوة القادمة:** **الموجة 4 (`v1.0.0 Stable`)** — توسعة اختبارات الضغط متعددة الأدوار `k6` (`tests/load/pos_stress.js`)، تقرير الجاهزية النهائي `Go / No-Go`، ثم الترقية إلى الإصدار المستقر `v1.0.0`
 
 ---
 
 ## سجل المراحل
+
+### الموجة 3 لتحصين ما قبل Stable: أمان الطباعة، التشخيص، `CSV`/النسخ، المحدّث، `Injezly AI Proxy`، `Tauri IPC`، والواجهة (`v0.2.0-beta.40` · Issue `#35`) ✅
+- **ما تم تنفيذه:**
+  - **تنقيح أسرار التشخيص الشامل (`crates/cafe-db/src/diagnostics_repo.rs`, `crates/cafe-api/src/diagnostics.rs`):**
+    - إتاحة `sanitize_diagnostic_text` لتنقيح `Bearer`/`bearer`، والأسرار المشفرة `INJZSEC1:`، ومفاتيح `AIza`/`sk-`/`ghp_`/`github_pat_`/`gho_`، وبيانات اعتماد `postgres://`/`postgresql://`، ومفاتيح `password=`/`token=`/`api_key=`/`x-injezly-proxy-token:`/`authorization:`.
+    - تشديد استعلام `safe_settings` داخل `build_diagnostics_bundle_db_snapshot` لاستبعاد `update_github_token` و`ai_menu_import_config` و`print_template_json` وأي مفتاح يحتوي على `token`/`secret`/`password`/`api_key`/`private`.
+    - تنقيح سجل `error-reports.jsonl` الاحتياطي وحقل `database_error` داخل حزمة التشخيص.
+  - **تحصين الطباعة ضد `XSS` و`SVG` وحقن `CSS` والكتابة على الملفات و`SSRF` (`crates/cafe-printer/src/{html_templates,templates,transport,lib}.rs`, `crates/cafe-api/src/printing.rs`):**
+    - تقييد `sanitize_logo_src` على صيغ الصور النقطية الآمنة فقط مع رفض `data:image/svg+xml` والروابط المنتهية بـ `.svg`/`.svgz` والأحرف الخطرة.
+    - تشديد `sanitize_font_data_url` وإعادة التحقق الدفاعي داخل `format_font_faces` لمنع الخروج من `<style>`.
+    - إضافة `validate_printer_target` (منع المسارات العشوائية في `raw_device` والسماح فقط بمنافذ الطابعات الفعلية مثل `LPT1` و`COM1` و`\\.\USB001` و`/dev/usb/lp0`، ومنع `169.254.169.254`/`metadata.google.internal`/`://` في `network_tcp`)، وتفعيله في `dispatch_escpos` وفي `post_create_printer`/`post_update_printer`، مع الإبقاء على الحارس صارماً وفصل `write_raw_device_bytes` للاختبار الداخلي فقط.
+  - **منع حقن معادلات `CSV` وتحصين مسار النسخ الاحتياطي (`crates/cafe-api/src/owner.rs`):**
+    - تحييد القيم التي تبدأ بـ `=` أو `+` أو `@` أو `\t` أو `\r` (أو `-` غير الرقمية) في `csv_cell` مع الحفاظ على الأرقام السالبة (`-42.50`)، وتغليف أعمدة `modifier`/`shift` المركّبة بـ `csv_cell`.
+    - رفض `\0` و`:` ومحارف التحكم في `safe_backup_path` مع اختبارات وحدة لكلتا الدالتين.
+  - **تحصين المحدّث ضد `Zip Slip` و`Zip-Bomb` وتسرب التوكن (`crates/cafe-updater/src/{patch,applier,client}.rs`, `crates/cafe-api/src/updater.rs`, `installer/scripts/apply-update.ps1`):**
+    - فرض حدود `MAX_SINGLE_ENTRY_BYTES = 128 MiB`، و`MAX_TOTAL_EXTRACTED_BYTES = 256 MiB`، و`MAX_ARCHIVE_ENTRIES = 4096`، ودالة `read_zip_entry_bounded` في `patch.rs`.
+    - إضافة `validate_version_segment` والتحقق من `from_version`/`to_version` داخل `patch.rs` و`applier.rs` و`post_stage_local`، وتصحيح كشف حزم delta عبر `is_delta_patch_archive` حتى ترجع الحزم التالفة `422` مباشرة.
+    - إضافة `validate_github_repo` و`validate_feed_url` (إلزام `https://` باستثناء `localhost`/`127.0.0.1` وحظر عناوين `metadata`) و`validate_download_filename` وحصر إرسال `github_token` على نطاقات GitHub الموثوقة أو مضيف `custom_feed_url` المطابق.
+    - تشفير `update_github_token` بـ `AES-256-GCM` (`INJZSEC1:`) عند الحفظ في `system_settings` مع توافق عكسي لفك القيم القديمة.
+    - إضافة `Test-InsideTargetDir` داخل `installer/scripts/apply-update.ps1` لمنع النسخ أو الحذف خارج مجلد التثبيت.
+  - **حماية `AI Menu Import` و`Injezly AI Proxy` و`Tauri IPC` (`crates/cafe-api/src/menu_import.rs`, `services/injezly-ai-proxy/src/index.ts`, `crates/cafe-desktop/src/ipc_bridge.rs`):**
+    - منع userinfo (`@`) وعناوين `metadata` في `validate_base_url` مع إبقاء `http://127.0.0.1`/`localhost` متاحاً لـ `Ollama`.
+    - ترقية `services/injezly-ai-proxy/src/index.ts`: مقارنة `PROXY_CLIENT_TOKEN` بزمن ثابت (`timingSafeEqualString`)، تشديد التحقق من `x-injezly-machine-code`، فرض حصة يومية مزدوجة لكل جهاز (`DAILY_LIMIT_PER_DEVICE = 25`) ولكل IP (`DAILY_LIMIT_PER_IP = 60`)، سقف حجم فعلي للطلب `18 MiB`، وترويسة `X-Content-Type-Options: nosniff`. تم التحقق بـ `npm run typecheck` (جاهز لإعادة النشر الاختياري عبر `wrangler deploy`).
+    - رفض `..` و`\` و`\0` و`#` والمسافات ومحارف التحكم داخل `ipc_bridge.rs::normalize_api_path`.
+  - **تحسين الواجهة الأمامية (`web/src/lib/numerals.ts`, `web/src/lib/reportExport.ts`):**
+    - تحويل `useGlobalNumeralObserver` لمعالجة العقد المتغيرة فقط عبر `Set<Node>` وإلغاء `cancelAnimationFrame` عند فك التركيب، وتخطي أرقام الإصدارات `v1.0.0`، وفحص سريع لوجود أرقام مستهدفة قبل الاستبدال.
+    - تمرير `startDate`/`endDate`/`date`/`currency_symbol` عبر `escapeHtml` وتصفير `iframe.onload = null` عند تنظيف طباعة PDF.
+  - **اختبار التكامل الشامل (`stage35_print_backup_updater_ai_and_tamper_hardening_integration.rs`):**
+    - تغطية تنقيح أسرار التشخيص للمالك ومدير الفرع و`error-reports.jsonl`، وحظر `raw_device` للنظام و`metadata SSRF` و`SVG`/CSS/XSS في الطباعة، وتحييد معادلات `CSV`، ومقاومة العبث بالنسخ المشفرة، وحماية المحدّث من `Zip Slip` وتجاوز الإصدار وتشفير `github_token`، وحظر `SSRF` في `AI Menu Import` مع استمرار عمل `Ollama` على `127.0.0.1`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `53269430265` (على Commit `78f4c9d`): نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `19s`
+    - `Security & Dependency Audit`: `15s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `PASS`
+    - `Rust Workspace + PostgreSQL Tests`: `PASS` (`clippy -- -D warnings` بلا أي تحذيرات، و`stage1`–`stage35` وجميع اختبارات الوحدة، و`cargo fmt --all -- --check`)
+  - `Release Build (Alpha / Beta / Stable)` Run `53269968168` للوسم `v0.2.0-beta.40`: نجح (`14m17s`) بتضمين مفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy`.
+  - **الأصول المنشورة على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.40`:**
+    - `Injezly-Cafe-delta-0.2.0-beta.39-to-0.2.0-beta.40.injzpatch` (`5,207,117` بايت)
+    - `Injezly-Cafe-0.2.0-beta.40-app-files.zip` (`20,894,358` بايت)
+    - `Injezly-Cafe-0.2.0-beta.40-Windows-x64-Setup.exe` (`52,870,819` بايت)
+    - `update-manifest.json` (`3,644` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#35` مغلقة بالإصدار `v0.2.0-beta.40`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`. (اختيارياً: يمكن إعادة نشر `services/injezly-ai-proxy` على Cloudflare عبر `wrangler deploy` لتفعيل التحسينات السحابية الجديدة.)
 
 ### الموجة 2 لتحصين ما قبل Stable: منع الـ `Deadlocks`، سباقات `POS`/الورديات/المخزون، حدود المدخلات، وفهارس قاعدة البيانات (`v0.2.0-beta.39` · Issue `#34`) ✅
 - **ما تم تنفيذه:**
