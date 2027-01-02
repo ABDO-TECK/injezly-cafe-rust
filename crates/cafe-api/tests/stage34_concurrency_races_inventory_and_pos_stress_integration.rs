@@ -231,7 +231,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.39",
+        "0.2.0-beta.40",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );

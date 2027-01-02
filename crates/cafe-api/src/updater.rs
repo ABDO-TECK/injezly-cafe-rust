@@ -7,13 +7,18 @@ use axum::Json;
 use cafe_db::auth_repo::log_activity;
 use cafe_db::system_repo::{get_system_setting_value, upsert_system_setting_value};
 use cafe_domain::UserRole;
+use cafe_security::backup::{decrypt_secret_string, encrypt_secret_string};
 use cafe_updater::applier::{launch_staged_update, ApplyLaunchResult};
-use cafe_updater::client::{download_and_stage_update, fetch_update_check, UpdateFeedConfig};
+use cafe_updater::client::{
+    download_and_stage_update, fetch_update_check, validate_download_filename, validate_feed_url,
+    validate_github_repo, UpdateFeedConfig,
+};
 use cafe_updater::manifest::{
     default_channel_for_version, StagedUpdateInfo, UpdateChannel, UpdateCheckResult,
 };
 use cafe_updater::patch::{
     apply_delta_patch_to_staging, read_patch_metadata, stage_app_bundle_diff,
+    validate_version_segment,
 };
 use cafe_updater::UpdaterError;
 use serde::{Deserialize, Serialize};
@@ -78,10 +83,18 @@ fn read_staged_info(updates_dir: &Path) -> Option<StagedUpdateInfo> {
     serde_json::from_slice(&bytes).ok()
 }
 
+fn secret_master_key(state: &AppState) -> String {
+    std::env::var("CAFE_SECRET_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| state.activation_salt.clone())
+}
+
 async fn load_feed_config(
     pool: &PgPool,
-    current_version: &str,
+    state: &AppState,
 ) -> Result<(UpdateFeedConfig, Option<String>), ApiError> {
+    let current_version = state.version;
     let ch_raw = get_system_setting_value(pool, KEY_CHANNEL).await?;
     let channel = ch_raw
         .as_deref()
@@ -97,9 +110,14 @@ async fn load_feed_config(
         .await?
         .unwrap_or_default();
 
-    let github_token = get_system_setting_value(pool, KEY_GITHUB_TOKEN)
+    let raw_token = get_system_setting_value(pool, KEY_GITHUB_TOKEN)
         .await?
         .unwrap_or_default();
+    let github_token = if raw_token.trim().starts_with("INJZSEC1:") {
+        decrypt_secret_string(&raw_token, &secret_master_key(state)).unwrap_or_default()
+    } else {
+        raw_token
+    };
 
     let auto_check = get_system_setting_value(pool, KEY_AUTO_CHECK)
         .await?
@@ -145,7 +163,7 @@ pub async fn get_config(
 ) -> Result<Json<UpdateConfigResponse>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let (cfg, last_checked_at) = load_feed_config(pool, state.version).await?;
+    let (cfg, last_checked_at) = load_feed_config(pool, &state).await?;
     Ok(Json(build_config_response(&state, &cfg, last_checked_at)))
 }
 
@@ -156,7 +174,7 @@ pub async fn post_config(
 ) -> Result<Json<UpdateConfigResponse>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let (mut cfg, last_checked_at) = load_feed_config(pool, state.version).await?;
+    let (mut cfg, last_checked_at) = load_feed_config(pool, &state).await?;
 
     if let Some(ch_raw) = payload.channel {
         let parsed = UpdateChannel::parse(&ch_raw).ok_or_else(|| {
@@ -174,15 +192,10 @@ pub async fn post_config(
 
     if let Some(repo) = payload.github_repo {
         let trimmed = repo.trim().to_string();
-        if !trimmed.is_empty() && !trimmed.contains('/') {
-            return Err(ApiError::Unprocessable(
-                "صيغة مستودع GitHub يجب أن تكون owner/repo".into(),
-            ));
-        }
         cfg.github_repo = if trimmed.is_empty() {
             DEFAULT_GITHUB_REPO.to_string()
         } else {
-            trimmed
+            validate_github_repo(&trimmed).map_err(map_updater_err)?
         };
         upsert_system_setting_value(
             pool,
@@ -194,7 +207,7 @@ pub async fn post_config(
     }
 
     if let Some(feed_url) = payload.custom_feed_url {
-        cfg.custom_feed_url = feed_url.trim().to_string();
+        cfg.custom_feed_url = validate_feed_url(&feed_url).map_err(map_updater_err)?;
         upsert_system_setting_value(
             pool,
             KEY_CUSTOM_FEED_URL,
@@ -205,12 +218,19 @@ pub async fn post_config(
     }
 
     if let Some(token) = payload.github_token {
-        cfg.github_token = token.trim().to_string();
+        let trimmed = token.trim().to_string();
+        cfg.github_token = trimmed.clone();
+        let stored_value = if trimmed.is_empty() {
+            String::new()
+        } else {
+            encrypt_secret_string(&trimmed, &secret_master_key(&state))
+                .map_err(|e| ApiError::Internal(format!("فشل تشفير رمز التحديثات: {e}")))?
+        };
         upsert_system_setting_value(
             pool,
             KEY_GITHUB_TOKEN,
-            &cfg.github_token,
-            "رمز وصول القراءة للتحديثات",
+            &stored_value,
+            "رمز وصول القراءة للتحديثات (مشفر AES-256-GCM)",
         )
         .await?;
     }
@@ -253,7 +273,7 @@ pub async fn post_check(
 ) -> Result<Json<UpdateCheckResult>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let (mut cfg, _) = load_feed_config(pool, state.version).await?;
+    let (mut cfg, _) = load_feed_config(pool, &state).await?;
 
     if let Some(Json(payload)) = body {
         if let Some(ref ch_raw) = payload.channel {
@@ -291,7 +311,7 @@ pub async fn post_download(
 ) -> Result<Json<StagedUpdateInfo>, ApiError> {
     auth.require_role(UserRole::Owner)?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
-    let (mut cfg, _) = load_feed_config(pool, state.version).await?;
+    let (mut cfg, _) = load_feed_config(pool, &state).await?;
 
     if let Some(Json(payload)) = body {
         if let Some(ref ch_raw) = payload.channel {
@@ -351,11 +371,10 @@ pub async fn post_stage_local(
     let staging_dir = state.updates_dir.join("staged");
     fs::create_dir_all(&uploads_dir).map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    let raw_name = query
-        .filename
-        .as_deref()
-        .and_then(|n| Path::new(n).file_name().and_then(|f| f.to_str()))
-        .unwrap_or("local-update.bin");
+    let raw_name = match query.filename.as_deref() {
+        Some(n) if !n.trim().is_empty() => validate_download_filename(n).map_err(map_updater_err)?,
+        _ => "local-update.bin",
+    };
     let uploaded_path = uploads_dir.join(raw_name);
     fs::write(&uploaded_path, &body).map_err(|e| ApiError::Internal(e.to_string()))?;
 
@@ -367,11 +386,14 @@ pub async fn post_stage_local(
             .target_version
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "local-bundle".to_string());
-        let (cfg, _) = load_feed_config(pool, state.version).await?;
+        let safe_target_ver = validate_version_segment(&target_ver)
+            .map_err(map_updater_err)?
+            .to_string();
+        let (cfg, _) = load_feed_config(pool, &state).await?;
         stage_app_bundle_diff(
             &state.install_dir,
             &uploaded_path,
-            &target_ver,
+            &safe_target_ver,
             state.version,
             cfg.channel,
             &[],

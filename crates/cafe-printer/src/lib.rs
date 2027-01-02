@@ -27,9 +27,9 @@ pub use templates::{
 };
 pub use transport::{
     detect_lan_ipv4_addresses, discover_system_printers, discover_system_printers_detailed,
-    dispatch_escpos, probe_system_printer_driver_metrics, DispatchOutcome, HtmlPrintBackend,
-    HtmlPrintFuture, HtmlPrintRequest, PdfPreviewFuture, PrinterConnectionType, PrinterError,
-    PrinterPrintMode,
+    dispatch_escpos, probe_system_printer_driver_metrics, validate_printer_target, DispatchOutcome,
+    HtmlPrintBackend, HtmlPrintFuture, HtmlPrintRequest, PdfPreviewFuture, PrinterConnectionType,
+    PrinterError, PrinterPrintMode,
 };
 
 #[cfg(test)]

@@ -127,6 +127,168 @@ pub struct DispatchOutcome {
     pub bytes_sent: usize,
 }
 
+const METADATA_HOSTS: &[&str] = &[
+    "169.254.169.254",
+    "169.254.170.2",
+    "metadata.google.internal",
+    "metadata.goog",
+    "fd00:ec2::254",
+    "0.0.0.0",
+];
+
+fn is_forbidden_metadata_host(host: &str) -> bool {
+    let clean = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    METADATA_HOSTS.contains(&clean.as_str())
+}
+
+fn is_allowed_raw_device_path(path: &str) -> bool {
+    if path.contains("..") || path.contains('\0') || path.chars().any(char::is_control) {
+        return false;
+    }
+    let lower = path.to_ascii_lowercase();
+
+    // Windows extended device paths: \\.\LPT1, \\.\COM3, \\.\USB001, \\?\USB#...
+    if let Some(rest) = lower
+        .strip_prefix(r"\\.\")
+        .or_else(|| lower.strip_prefix(r"\\?\"))
+    {
+        return (rest.starts_with("lpt") && rest.len() > 3 && rest[3..].chars().all(|c| c.is_ascii_digit()))
+            || (rest.starts_with("com") && rest.len() > 3 && rest[3..].chars().all(|c| c.is_ascii_digit()))
+            || rest.starts_with("usb");
+    }
+
+    // Windows short DOS port names: LPT1..LPT9, COM1..COM99
+    if let Some(digits) = lower.strip_prefix("lpt") {
+        if !digits.is_empty() && digits.len() <= 1 && digits.chars().all(|c| c.is_ascii_digit()) {
+            return digits != "0";
+        }
+    }
+    if let Some(digits) = lower.strip_prefix("com") {
+        if !digits.is_empty() && digits.len() <= 2 && digits.chars().all(|c| c.is_ascii_digit()) {
+            return digits != "0" && digits != "00";
+        }
+    }
+
+    // Windows UNC printer share: \\server\share (exactly 2 non-empty segments)
+    if let Some(rest) = path.strip_prefix(r"\\") {
+        let parts: Vec<&str> = rest.split('\\').collect();
+        if parts.len() == 2
+            && !parts[0].is_empty()
+            && !parts[1].is_empty()
+            && !parts[0].contains('/')
+            && !parts[1].contains('/')
+            && !is_forbidden_metadata_host(parts[0])
+        {
+            return true;
+        }
+        return false;
+    }
+
+    // Unix printer/serial device nodes
+    for prefix in [
+        "/dev/usb/lp",
+        "/dev/lp",
+        "/dev/ttyusb",
+        "/dev/ttyacm",
+        "/dev/ttys",
+    ] {
+        if let Some(suffix) = lower.strip_prefix(prefix) {
+            if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+/// Validates printer transport target strings to prevent arbitrary file overwrites, SSRF, and malformed targets.
+pub fn validate_printer_target(
+    conn_type: PrinterConnectionType,
+    target: &str,
+) -> Result<(), PrinterError> {
+    let trimmed = target.trim();
+    match conn_type {
+        PrinterConnectionType::PreviewOnly => Ok(()),
+        PrinterConnectionType::WindowsSpooler => {
+            if trimmed.is_empty()
+                || trimmed.contains('\0')
+                || trimmed.chars().any(char::is_control)
+            {
+                return Err(PrinterError::InvalidTarget(
+                    "اسم طابعة ويندوز (Windows Spooler) غير صالح".to_string(),
+                ));
+            }
+            Ok(())
+        }
+        PrinterConnectionType::NetworkTcp => {
+            if trimmed.is_empty()
+                || trimmed.contains("://")
+                || trimmed
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err(PrinterError::InvalidTarget(
+                    "عنوان الطابعة الشبكية (IP:Port) غير صالح".to_string(),
+                ));
+            }
+            let (host, port_opt) = if let Some(rest) = trimmed.strip_prefix('[') {
+                let Some(end_bracket) = rest.find(']') else {
+                    return Err(PrinterError::InvalidTarget(
+                        "صيغة عنوان IPv6 للطابعة غير صالحة".to_string(),
+                    ));
+                };
+                let h = &rest[..end_bracket];
+                let after = &rest[end_bracket + 1..];
+                if after.is_empty() {
+                    (h, None)
+                } else if let Some(p) = after.strip_prefix(':') {
+                    (h, Some(p))
+                } else {
+                    return Err(PrinterError::InvalidTarget(
+                        "صيغة منفذ الطابعة الشبكية غير صالحة".to_string(),
+                    ));
+                }
+            } else if let Some((h, p)) = trimmed.rsplit_once(':') {
+                (h, Some(p))
+            } else {
+                (trimmed, None)
+            };
+
+            if host.is_empty() || is_forbidden_metadata_host(host) {
+                return Err(PrinterError::InvalidTarget(
+                    "عنوان الطابعة الشبكية مرفوض لأسباب أمنية".to_string(),
+                ));
+            }
+            if let Some(port_str) = port_opt {
+                let Ok(port) = port_str.parse::<u16>() else {
+                    return Err(PrinterError::InvalidTarget(
+                        "رقم منفذ الطابعة الشبكية غير صالح".to_string(),
+                    ));
+                };
+                if port == 0 {
+                    return Err(PrinterError::InvalidTarget(
+                        "رقم منفذ الطابعة الشبكية يجب أن يكون أكبر من 0".to_string(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+        PrinterConnectionType::RawDevice => {
+            if !is_allowed_raw_device_path(trimmed) {
+                return Err(PrinterError::InvalidTarget(
+                    "مسار جهاز الطابعة غير مسموح — يُقبل فقط منفذ طابعة فعلي مثل LPT1 أو COM1 أو \\\\.\\USB001 أو /dev/usb/lp0".to_string(),
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
 fn normalize_tcp_target(raw: &str) -> Result<String, PrinterError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -157,6 +319,7 @@ pub async fn dispatch_escpos(
     bytes: &[u8],
     copies: u8,
 ) -> Result<DispatchOutcome, PrinterError> {
+    validate_printer_target(conn_type, target)?;
     let payload = expand_copies(bytes, copies);
     let total_bytes = payload.len();
 
@@ -632,4 +795,34 @@ pub fn detect_lan_ipv4_addresses() -> Vec<String> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn validates_printer_targets_against_file_overwrite_and_ssrf() {
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"C:\Windows\win.ini").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/etc/passwd").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/tmp/evil.bin").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\C:\evil").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\169.254.169.254\share").is_err());
+
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\LPT1").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\COM3").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\USB001").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, "LPT1").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, "COM4").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\pos-pc\Thermal80").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/dev/usb/lp0").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/dev/ttyUSB0").is_ok());
+
+        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "169.254.169.254:80").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "metadata.google.internal").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "http://192.168.1.50:9100").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50:0").is_err());
+        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50:9100").is_ok());
+        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50").is_ok());
+    }
 }

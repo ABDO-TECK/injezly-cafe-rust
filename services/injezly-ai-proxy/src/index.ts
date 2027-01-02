@@ -4,6 +4,7 @@ export interface Env {
   GEMINI_MODEL?: string;
   GEMINI_FALLBACK_MODEL?: string;
   DAILY_LIMIT_PER_DEVICE?: string;
+  DAILY_LIMIT_PER_IP?: string;
   MAX_PAYLOAD_BYTES?: string;
 }
 
@@ -26,6 +27,20 @@ interface AnalyzePayload {
 const GEMINI_INTERACTIONS_URL =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
 const GEMINI_API_REVISION = '2026-05-20';
+const DEFAULT_MAX_PAYLOAD_BYTES = 18 * 1024 * 1024;
+const SAFE_MACHINE_CODE_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function timingSafeEqualString(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const maxLen = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -33,6 +48,7 @@ function jsonResponse(body: unknown, status = 200): Response {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
     },
   });
 }
@@ -261,7 +277,7 @@ export default {
     if (env.PROXY_CLIENT_TOKEN && env.PROXY_CLIENT_TOKEN.trim()) {
       const authHeader = request.headers.get('authorization') || '';
       const expected = `Bearer ${env.PROXY_CLIENT_TOKEN.trim()}`;
-      if (authHeader !== expected) {
+      if (!timingSafeEqualString(authHeader, expected)) {
         return localizedError(
           401,
           'unauthorized',
@@ -271,7 +287,9 @@ export default {
       }
     }
 
-    const maxBytes = Number.parseInt(env.MAX_PAYLOAD_BYTES || '20971520', 10) || 20971520;
+    const maxBytes =
+      Number.parseInt(env.MAX_PAYLOAD_BYTES || String(DEFAULT_MAX_PAYLOAD_BYTES), 10) ||
+      DEFAULT_MAX_PAYLOAD_BYTES;
     const contentLength = Number.parseInt(request.headers.get('content-length') || '0', 10);
     if (contentLength > maxBytes) {
       return localizedError(
@@ -285,7 +303,8 @@ export default {
     let payload: AnalyzePayload;
     try {
       const rawText = await request.text();
-      if (rawText.length > maxBytes) {
+      const rawByteLength = new TextEncoder().encode(rawText).byteLength;
+      if (rawByteLength > maxBytes) {
         return localizedError(
           413,
           'payload_too_large',
@@ -323,12 +342,26 @@ export default {
       );
     }
 
-    const deviceKey =
-      request.headers.get('x-injezly-machine-code')?.trim() ||
-      request.headers.get('cf-connecting-ip')?.trim() ||
-      'anonymous';
+    const clientIp =
+      request.headers.get('cf-connecting-ip')?.trim() || 'unknown-ip';
+    const rawMachineCode = request.headers.get('x-injezly-machine-code')?.trim() || '';
+    const safeMachineCode = SAFE_MACHINE_CODE_RE.test(rawMachineCode)
+      ? rawMachineCode
+      : clientIp;
     const dailyLimit = Number.parseInt(env.DAILY_LIMIT_PER_DEVICE || '25', 10) || 25;
-    const quota = await checkAndIncrementDailyQuota(deviceKey, dailyLimit, ctx);
+    const dailyIpLimit = Number.parseInt(env.DAILY_LIMIT_PER_IP || '60', 10) || 60;
+
+    const ipQuota = await checkAndIncrementDailyQuota(`ip:${clientIp}`, dailyIpLimit, ctx);
+    if (!ipQuota.allowed) {
+      return localizedError(
+        429,
+        'ip_daily_quota_exceeded',
+        `تم استهلاك الحصة اليومية المسموح بها لهذه الشبكة (${dailyIpLimit} عملية يومياً) — جرّب غداً أو أضف مفتاح Gemini الخاص بك`,
+        `Daily fair-use network quota reached (${dailyIpLimit}/day) — try tomorrow or add your own Gemini API key`,
+      );
+    }
+
+    const quota = await checkAndIncrementDailyQuota(`device:${safeMachineCode}`, dailyLimit, ctx);
     if (!quota.allowed) {
       return localizedError(
         429,
@@ -425,6 +458,7 @@ export default {
       headers: {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
         'x-injezly-quota-used': String(quota.used),
       },
     });

@@ -33,6 +33,12 @@ if ($plan.parent_pid -and ([int]$plan.parent_pid -gt 0)) {
 }
 
 $targetDir = [string]$plan.target_dir
+$normalizedTargetDir = [System.IO.Path]::GetFullPath($targetDir).TrimEnd('\', '/') + '\'
+
+function Test-InsideTargetDir([string]$candidatePath) {
+    $full = [System.IO.Path]::GetFullPath($candidatePath)
+    return $full.StartsWith($normalizedTargetDir, [System.StringComparison]::OrdinalIgnoreCase)
+}
 # Force stop any leftover app executables inside target_dir if still lingering
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.ExecutablePath -and $_.ExecutablePath.StartsWith($targetDir, [System.StringComparison]::OrdinalIgnoreCase)
@@ -94,6 +100,10 @@ try {
     foreach ($f in $stagedFiles) {
         $rel = $f.FullName.Substring($stagedFilesDir.Length).TrimStart('\', '/')
         $dest = Join-Path $targetDir $rel
+        if (-not (Test-InsideTargetDir $dest)) {
+            Write-UpdateLog "WARNING: Refused copy outside target_dir: $rel"
+            continue
+        }
         $destParent = Split-Path -Parent $dest
         if (-not [string]::IsNullOrWhiteSpace($destParent)) {
             New-Item -ItemType Directory -Force -Path $destParent | Out-Null
@@ -118,6 +128,10 @@ try {
         if ([string]::IsNullOrWhiteSpace($rel)) { continue }
         $cleanRel = ($rel -replace '/', '\').TrimStart('\')
         $victim = Join-Path $targetDir $cleanRel
+        if (-not (Test-InsideTargetDir $victim)) {
+            Write-UpdateLog "WARNING: Refused delete outside target_dir: $cleanRel"
+            continue
+        }
         if (Test-Path $victim) {
             Remove-Item -Path $victim -Force -ErrorAction SilentlyContinue
             Write-UpdateLog "Removed obsolete file: $cleanRel"

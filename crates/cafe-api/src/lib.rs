@@ -944,7 +944,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.39",
+                "0.2.0-beta.40",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -979,7 +979,7 @@ mod tests {
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
         let state = AppState::new(
             None,
-            "0.2.0-beta.39",
+            "0.2.0-beta.40",
             "INJEZLY_CAFE_2024".to_string(),
             false,
         );
@@ -1066,7 +1066,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.39",
+                "0.2.0-beta.40",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1096,7 +1096,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.39",
+                "0.2.0-beta.40",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             )
@@ -1134,7 +1134,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.39",
+                "0.2.0-beta.40",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1163,7 +1163,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.39",
+                "0.2.0-beta.40",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),
@@ -1203,7 +1203,7 @@ mod tests {
         let app = build_router(
             AppState::new(
                 None,
-                "0.2.0-beta.39",
+                "0.2.0-beta.40",
                 "INJEZLY_CAFE_2024".to_string(),
                 false,
             ),

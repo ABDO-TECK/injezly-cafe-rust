@@ -83,6 +83,9 @@ fn safe_backup_path(dir: &StdPath, filename: &str) -> Result<PathBuf, ApiError> 
         || filename.contains("..")
         || filename.contains('/')
         || filename.contains('\\')
+        || filename.contains('\0')
+        || filename.contains(':')
+        || filename.chars().any(char::is_control)
     {
         return Err(ApiError::Unprocessable(
             "اسم ملف النسخة غير صالح".to_string(),
@@ -92,10 +95,19 @@ fn safe_backup_path(dir: &StdPath, filename: &str) -> Result<PathBuf, ApiError> 
 }
 
 pub(crate) fn csv_cell(val: &str) -> String {
-    if val.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", val.replace('"', "\"\""))
+    let trimmed = val.trim_start_matches([' ', '\t']);
+    let needs_formula_guard = val.starts_with(['\t', '\r'])
+        || trimmed.starts_with(['=', '+', '@'])
+        || (trimmed.starts_with('-') && val.trim().parse::<f64>().is_err());
+    let safe = if needs_formula_guard {
+        format!("'{val}")
     } else {
         val.to_string()
+    };
+    if safe.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe
     }
 }
 
@@ -809,13 +821,13 @@ pub(crate) fn build_financial_report_csv_response(
         ));
     }
     for m in &report.top_modifiers {
+        let extra = format!("group={};cost={}", m.group_name, m.estimated_cost);
         csv.push_str(&format!(
-            "modifier,{},{},{},group={};cost={}\n",
+            "modifier,{},{},{},{}\n",
             csv_cell(&m.modifier_name),
             m.times_selected,
             m.revenue,
-            csv_cell(&m.group_name),
-            m.estimated_cost
+            csv_cell(&extra)
         ));
     }
     for drv in &report.delivery_drivers {
@@ -829,17 +841,17 @@ pub(crate) fn build_financial_report_csv_response(
         ));
     }
     for sh in &report.shifts_summary.shifts {
+        let label = format!("#{} {}", sh.shift_id, sh.cashier_name);
+        let extra = format!(
+            "branch={};status={};opening={};expected={};variance={}",
+            sh.branch_name, sh.status, sh.opening_cash, sh.expected_cash, sh.cash_variance
+        );
         csv.push_str(&format!(
-            "shift,#{} {},{},{},branch={};status={};opening={};expected={};variance={}\n",
-            sh.shift_id,
-            csv_cell(&sh.cashier_name),
+            "shift,{},{},{},{}\n",
+            csv_cell(&label),
             sh.invoices_count,
             sh.net_sales,
-            csv_cell(&sh.branch_name),
-            sh.status,
-            sh.opening_cash,
-            sh.expected_cash,
-            sh.cash_variance
+            csv_cell(&extra)
         ));
     }
     for st in &report.staff_performance {
@@ -2576,4 +2588,30 @@ pub fn spawn_auto_backup_scheduler(state: AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn csv_cell_neutralizes_formulas_and_preserves_numbers() {
+        assert_eq!(csv_cell("=CMD|' /C calc'!A0"), "'=CMD|' /C calc'!A0");
+        assert_eq!(csv_cell("+1+1"), "'+1+1");
+        assert_eq!(csv_cell("@SUM(1,2)"), "\"'@SUM(1,2)\"");
+        assert_eq!(csv_cell("-2+3+cmd"), "'-2+3+cmd");
+        assert_eq!(csv_cell("-42.50"), "-42.50");
+        assert_eq!(csv_cell("قهوة، وسط"), "\"قهوة، وسط\"");
+    }
+
+    #[test]
+    fn safe_backup_path_rejects_traversal_colons_and_control_chars() {
+        let dir = StdPath::new("backups");
+        assert!(safe_backup_path(dir, "../secret.injzbk").is_err());
+        assert!(safe_backup_path(dir, "sub/file.injzbk").is_err());
+        assert!(safe_backup_path(dir, r"sub\file.injzbk").is_err());
+        assert!(safe_backup_path(dir, "C:evil.injzbk").is_err());
+        assert!(safe_backup_path(dir, "bad\0name.injzbk").is_err());
+        assert!(safe_backup_path(dir, "injezly-backup-2026.injzbk").is_ok());
+    }
 }

@@ -605,10 +605,22 @@ fn sanitize_font_data_url(raw: &str) -> Option<String> {
     if trimmed.len() < 20 || trimmed.len() > 5_500_000 {
         return None;
     }
-    if !trimmed.starts_with("data:") || !trimmed.contains(";base64,") {
+    if trimmed.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '\'' | '"' | '(' | ')' | '<' | '>' | '\\')
+    }) {
         return None;
     }
-    if trimmed.contains(['\'', '"', ')', '(', '\n', '\r']) {
+    let lower = trimmed.to_ascii_lowercase();
+    const ALLOWED_PREFIXES: &[&str] = &[
+        "data:font/",
+        "data:application/font-",
+        "data:application/x-font-",
+        "data:application/vnd.ms-fontobject",
+        "data:application/octet-stream;base64,",
+    ];
+    if !lower.contains(";base64,") || !ALLOWED_PREFIXES.iter().any(|p| lower.starts_with(p)) {
         return None;
     }
     Some(trimmed.to_string())

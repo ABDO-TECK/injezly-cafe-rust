@@ -80,11 +80,11 @@ fn append_fallback_jsonl(state: &AppState, input: &CreateErrorReportInput) {
         "severity": input.severity,
         "source": input.source,
         "module": input.module,
-        "title": input.title,
-        "message": input.message,
-        "technical_details": input.technical_details,
+        "title": cafe_db::diagnostics_repo::sanitize_diagnostic_text(&input.title, 255),
+        "message": cafe_db::diagnostics_repo::sanitize_diagnostic_text(&input.message, 4000),
+        "technical_details": input.technical_details.as_deref().map(|s| cafe_db::diagnostics_repo::sanitize_diagnostic_text(s, 12000)),
         "http_method": input.http_method,
-        "endpoint": input.endpoint,
+        "endpoint": input.endpoint.as_deref().map(|s| cafe_db::diagnostics_repo::sanitize_diagnostic_text(s, 255)),
         "http_status": input.http_status,
         "branch_id": input.branch_id,
         "user_id": input.user_id,
@@ -364,7 +364,10 @@ pub async fn get_diagnostics_bundle(
         "bind_host": state.bind_host,
         "bind_port": state.bind_port,
         "database_source": state.db_source,
-        "database_error": state.db_error,
+        "database_error": state
+            .db_error
+            .as_deref()
+            .map(|s| cafe_db::diagnostics_repo::sanitize_diagnostic_text(s, 2000)),
         "database_error_code": state.db_error_code,
         "requested_by": {
             "user_id": auth.0.id,

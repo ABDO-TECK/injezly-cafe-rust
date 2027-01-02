@@ -201,6 +201,34 @@ fn validate_base_url(url: &str) -> Result<String, ApiError> {
             "رابط المزوّد غير صالح (يجب أن يبدأ بـ http:// أو https://)".to_string(),
         ));
     }
+    let Some((_, after_scheme)) = trimmed.split_once("://") else {
+        return Err(ApiError::Unprocessable("رابط المزوّد غير صالح".to_string()));
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(ApiError::Unprocessable(
+            "رابط المزوّد غير صالح أو يحتوي على بيانات مصادقة غير مسموحة".to_string(),
+        ));
+    }
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    }
+    .to_ascii_lowercase();
+    if matches!(
+        host.as_str(),
+        "169.254.169.254"
+            | "169.254.170.2"
+            | "metadata.google.internal"
+            | "metadata.goog"
+            | "fd00:ec2::254"
+            | "0.0.0.0"
+    ) {
+        return Err(ApiError::Unprocessable(
+            "رابط المزوّد مرفوض لأسباب أمنية".to_string(),
+        ));
+    }
     Ok(trimmed.to_string())
 }
 

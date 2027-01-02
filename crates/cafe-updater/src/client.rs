@@ -51,6 +51,147 @@ fn parse_semver(raw: &str) -> Option<Version> {
     Version::parse(raw.trim().trim_start_matches('v')).ok()
 }
 
+fn extract_url_host(url: &str) -> Option<String> {
+    let (_, after_scheme) = url.split_once("://")?;
+    let authority = after_scheme.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+fn is_forbidden_metadata_host(host: &str) -> bool {
+    matches!(
+        host,
+        "169.254.169.254"
+            | "169.254.170.2"
+            | "metadata.google.internal"
+            | "metadata.goog"
+            | "fd00:ec2::254"
+            | "0.0.0.0"
+    )
+}
+
+pub fn validate_github_repo(raw: &str) -> Result<String, UpdaterError> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split('/');
+    let Some(owner) = parts.next() else {
+        return Err(UpdaterError::Config(
+            "github_repo must be configured as 'owner/repo'".to_string(),
+        ));
+    };
+    let Some(repo) = parts.next() else {
+        return Err(UpdaterError::Config(
+            "github_repo must be configured as 'owner/repo'".to_string(),
+        ));
+    };
+    if parts.next().is_some() {
+        return Err(UpdaterError::Config(
+            "github_repo must be configured as 'owner/repo'".to_string(),
+        ));
+    }
+    let valid_seg = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.len() <= 100
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    };
+    if !valid_seg(owner) || !valid_seg(repo) {
+        return Err(UpdaterError::Config(
+            "github_repo contains invalid characters".to_string(),
+        ));
+    }
+    Ok(format!("{owner}/{repo}"))
+}
+
+pub fn validate_feed_url(raw: &str) -> Result<String, UpdaterError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(UpdaterError::Config(
+            "custom_feed_url contains invalid whitespace or control characters".to_string(),
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let is_https = lower.starts_with("https://");
+    let is_http = lower.starts_with("http://");
+    if !is_https && !is_http {
+        return Err(UpdaterError::Config(
+            "custom_feed_url must use https:// (or http://localhost / http://127.0.0.1 for local testing)".to_string(),
+        ));
+    }
+    let Some(host) = extract_url_host(trimmed) else {
+        return Err(UpdaterError::Config(
+            "custom_feed_url has an invalid host or forbidden userinfo".to_string(),
+        ));
+    };
+    if is_forbidden_metadata_host(&host) {
+        return Err(UpdaterError::Config(
+            "custom_feed_url points to a forbidden metadata host".to_string(),
+        ));
+    }
+    if is_http && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+        return Err(UpdaterError::Config(
+            "custom_feed_url must use https:// except for localhost/127.0.0.1".to_string(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_download_filename(raw: &str) -> Result<&str, UpdaterError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains("..")
+        || trimmed.contains(['/', '\\', ':', '\0'])
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(UpdaterError::InvalidPath(format!(
+            "invalid download filename: {raw}"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn should_send_github_token(url: &str, custom_feed_url: &str) -> bool {
+    let Some(host) = extract_url_host(url) else {
+        return false;
+    };
+    const TRUSTED_GITHUB_HOSTS: &[&str] = &[
+        "api.github.com",
+        "github.com",
+        "objects.githubusercontent.com",
+        "uploads.github.com",
+        "release-assets.githubusercontent.com",
+    ];
+    if TRUSTED_GITHUB_HOSTS.contains(&host.as_str()) {
+        return true;
+    }
+    if !custom_feed_url.trim().is_empty() {
+        if let Some(feed_host) = extract_url_host(custom_feed_url.trim()) {
+            return host == feed_host;
+        }
+    }
+    false
+}
+
 pub fn resolve_channel_manifests(
     current_version: &str,
     cfg: &UpdateFeedConfig,
@@ -279,25 +420,21 @@ pub async fn fetch_update_check(
     let client = build_http_client(current_version)?;
 
     let candidates = if !cfg.custom_feed_url.trim().is_empty() {
-        let mut req = client.get(cfg.custom_feed_url.trim());
+        let feed_url = validate_feed_url(&cfg.custom_feed_url)?;
+        let mut req = client.get(&feed_url);
         req = apply_auth(req, &cfg.github_token);
         let resp = req.send().await?;
         if !resp.status().is_success() {
             return Err(UpdaterError::Feed(format!(
                 "update feed '{}' returned HTTP {}",
-                cfg.custom_feed_url.trim(),
+                feed_url,
                 resp.status()
             )));
         }
         let body = resp.bytes().await?;
         parse_custom_feed_payload(&body)?
     } else {
-        let repo = cfg.github_repo.trim();
-        if repo.is_empty() || !repo.contains('/') {
-            return Err(UpdaterError::Config(
-                "github_repo must be configured as 'owner/repo'".to_string(),
-            ));
-        }
+        let repo = validate_github_repo(&cfg.github_repo)?;
 
         let releases_url = format!("https://api.github.com/repos/{repo}/releases?per_page=15");
         let resp = apply_auth(
@@ -398,9 +535,11 @@ async fn download_verified_file(
     client: &reqwest::Client,
     url: &str,
     token: &str,
+    custom_feed_url: &str,
     dest: &Path,
     expected_sha256: Option<&str>,
 ) -> Result<(), UpdaterError> {
+    validate_feed_url(url)?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -408,7 +547,9 @@ async fn download_verified_file(
     if url.contains("api.github.com") {
         req = req.header("Accept", "application/octet-stream");
     }
-    req = apply_auth(req, token);
+    if should_send_github_token(url, custom_feed_url) {
+        req = apply_auth(req, token);
+    }
 
     let resp = req.send().await?;
     if !resp.status().is_success() {
@@ -462,11 +603,13 @@ pub async fn download_and_stage_update(
 
     if check.transfer_mode == TransferMode::BinaryDelta {
         if let (Some(filename), Some(url)) = (&check.download_filename, &check.download_url) {
-            let patch_path = downloads_dir.join(filename);
+            let safe_filename = validate_download_filename(filename)?;
+            let patch_path = downloads_dir.join(safe_filename);
             download_verified_file(
                 &client,
                 url,
                 &cfg.github_token,
+                &cfg.custom_feed_url,
                 &patch_path,
                 check.download_sha256.as_deref(),
             )
@@ -479,11 +622,13 @@ pub async fn download_and_stage_update(
                     if let (Some(bundle_name), Some(bundle_url)) =
                         (&check.app_bundle_filename, &check.app_bundle_url)
                     {
-                        let bundle_path = downloads_dir.join(bundle_name);
+                        let safe_bundle = validate_download_filename(bundle_name)?;
+                        let bundle_path = downloads_dir.join(safe_bundle);
                         download_verified_file(
                             &client,
                             bundle_url,
                             &cfg.github_token,
+                            &cfg.custom_feed_url,
                             &bundle_path,
                             check.app_bundle_sha256.as_deref(),
                         )
@@ -507,11 +652,13 @@ pub async fn download_and_stage_update(
     if let (Some(bundle_name), Some(bundle_url)) =
         (&check.app_bundle_filename, &check.app_bundle_url)
     {
-        let bundle_path = downloads_dir.join(bundle_name);
+        let safe_bundle = validate_download_filename(bundle_name)?;
+        let bundle_path = downloads_dir.join(safe_bundle);
         download_verified_file(
             &client,
             bundle_url,
             &cfg.github_token,
+            &cfg.custom_feed_url,
             &bundle_path,
             check.app_bundle_sha256.as_deref(),
         )

@@ -122,6 +122,16 @@ fn normalize_api_path(path_and_query: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("IPC path cannot be empty".to_string());
     }
+    if trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.contains('#')
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("IPC path contains forbidden characters".to_string());
+    }
     let with_slash = if trimmed.starts_with('/') {
         trimmed.to_string()
     } else {
@@ -266,5 +276,20 @@ mod tests {
         let raw = decode_base64(&resp.body_base64).expect("decode body");
         let parsed: serde_json::Value = serde_json::from_slice(&raw).expect("valid json");
         assert_eq!(parsed["status"], "ok");
+    }
+
+    #[test]
+    fn normalize_api_path_rejects_traversal_and_control_chars() {
+        assert_eq!(normalize_api_path("/health").unwrap(), "/api/v1/health");
+        assert_eq!(
+            normalize_api_path("/api/v1/pos/config?branch_id=1").unwrap(),
+            "/api/v1/pos/config?branch_id=1"
+        );
+        assert!(normalize_api_path("../etc/passwd").is_err());
+        assert!(normalize_api_path("/api/v1/a/../b").is_err());
+        assert!(normalize_api_path("/api/v1/test\\path").is_err());
+        assert!(normalize_api_path("/api/v1/test#frag").is_err());
+        assert!(normalize_api_path("/api/v1/test\0null").is_err());
+        assert!(normalize_api_path("/api/v1/with space").is_err());
     }
 }

@@ -12,7 +12,42 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 pub const PATCH_FORMAT_TAG: &str = "INJZPATCH1";
+pub const MAX_SINGLE_ENTRY_BYTES: usize = 128 * 1024 * 1024;
+pub const MAX_TOTAL_EXTRACTED_BYTES: usize = 256 * 1024 * 1024;
+pub const MAX_ARCHIVE_ENTRIES: usize = 4096;
 const MIN_BSDIFF_SOURCE_BYTES: usize = 4096;
+
+pub fn validate_version_segment(raw: &str) -> Result<&str, UpdaterError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || trimmed.contains("..")
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err(UpdaterError::InvalidPath(format!(
+            "invalid version segment: {raw}"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn read_zip_entry_bounded(
+    reader: &mut impl Read,
+    max_bytes: usize,
+    label: &str,
+) -> Result<Vec<u8>, UpdaterError> {
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut buf = Vec::new();
+    reader.take(limit).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(UpdaterError::Patch(format!(
+            "archive entry '{label}' exceeds size limit of {max_bytes} bytes"
+        )));
+    }
+    Ok(buf)
+}
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -261,15 +296,16 @@ pub fn read_patch_metadata(patch_path: &Path) -> Result<PatchMetadata, UpdaterEr
     let file = File::open(patch_path)?;
     let mut zip = ZipArchive::new(file)?;
     let mut meta_entry = zip.by_name("patch-meta.json")?;
-    let mut buf = Vec::new();
-    meta_entry.read_to_end(&mut buf)?;
-    let meta: PatchMetadata = serde_json::from_slice(&buf)?;
+    let meta_bytes = read_zip_entry_bounded(&mut meta_entry, 4 * 1024 * 1024, "patch-meta.json")?;
+    let meta: PatchMetadata = serde_json::from_slice(&meta_bytes)?;
     if meta.format != PATCH_FORMAT_TAG {
         return Err(UpdaterError::Patch(format!(
             "unsupported patch format '{}'",
             meta.format
         )));
     }
+    validate_version_segment(&meta.from_version)?;
+    validate_version_segment(&meta.to_version)?;
     Ok(meta)
 }
 
@@ -285,10 +321,19 @@ pub fn apply_delta_patch_to_staging(
     fs::create_dir_all(&staged_files_dir)?;
 
     let meta = read_patch_metadata(patch_path)?;
+    validate_version_segment(&meta.from_version)?;
+    validate_version_segment(&meta.to_version)?;
+    if meta.entries.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(UpdaterError::Patch(format!(
+            "patch contains too many entries ({})",
+            meta.entries.len()
+        )));
+    }
     let file = File::open(patch_path)?;
     let mut zip = ZipArchive::new(file)?;
 
     let mut reconstructed_files = 0usize;
+    let mut total_written = 0usize;
     let mut delete_list = Vec::new();
 
     for entry in &meta.entries {
@@ -302,6 +347,11 @@ pub fn apply_delta_patch_to_staging(
                 delete_list.push(clean_rel);
             }
             PatchOp::Bsdiff => {
+                if entry.target_size > MAX_SINGLE_ENTRY_BYTES as u64 {
+                    return Err(UpdaterError::Patch(format!(
+                        "bsdiff target '{clean_rel}' exceeds maximum entry size"
+                    )));
+                }
                 let source_path = install_dir.join(&clean_rel);
                 if !source_path.is_file() {
                     return Err(UpdaterError::Patch(format!(
@@ -323,11 +373,11 @@ pub fn apply_delta_patch_to_staging(
                 let archive_name = entry.archive_entry.as_deref().ok_or_else(|| {
                     UpdaterError::Patch(format!("missing delta entry name for {clean_rel}"))
                 })?;
-                let mut diff_bytes = Vec::new();
-                {
-                    let mut zf = zip.by_name(archive_name)?;
-                    zf.read_to_end(&mut diff_bytes)?;
-                }
+                let safe_archive_name = normalize_rel_path(archive_name)?;
+                let diff_bytes = {
+                    let mut zf = zip.by_name(&safe_archive_name)?;
+                    read_zip_entry_bounded(&mut zf, MAX_SINGLE_ENTRY_BYTES, &safe_archive_name)?
+                };
 
                 let mut reconstructed = Vec::with_capacity(entry.target_size as usize);
                 let patcher = Bspatch::new(&diff_bytes)
@@ -335,6 +385,18 @@ pub fn apply_delta_patch_to_staging(
                 patcher
                     .apply(&source_bytes, Cursor::new(&mut reconstructed))
                     .map_err(|e| UpdaterError::Patch(format!("bspatch apply {clean_rel}: {e}")))?;
+
+                if reconstructed.len() > MAX_SINGLE_ENTRY_BYTES {
+                    return Err(UpdaterError::Patch(format!(
+                        "reconstructed file '{clean_rel}' exceeds maximum entry size"
+                    )));
+                }
+                total_written = total_written.saturating_add(reconstructed.len());
+                if total_written > MAX_TOTAL_EXTRACTED_BYTES {
+                    return Err(UpdaterError::Patch(
+                        "total extracted update size exceeds maximum limit".to_string(),
+                    ));
+                }
 
                 let actual_target = sha256_hex(&reconstructed);
                 if let Some(ref expected_target) = entry.target_sha256 {
@@ -358,10 +420,16 @@ pub fn apply_delta_patch_to_staging(
                 let archive_name = entry.archive_entry.as_deref().ok_or_else(|| {
                     UpdaterError::Patch(format!("missing replace entry name for {clean_rel}"))
                 })?;
-                let mut new_bytes = Vec::new();
-                {
-                    let mut zf = zip.by_name(archive_name)?;
-                    zf.read_to_end(&mut new_bytes)?;
+                let safe_archive_name = normalize_rel_path(archive_name)?;
+                let new_bytes = {
+                    let mut zf = zip.by_name(&safe_archive_name)?;
+                    read_zip_entry_bounded(&mut zf, MAX_SINGLE_ENTRY_BYTES, &safe_archive_name)?
+                };
+                total_written = total_written.saturating_add(new_bytes.len());
+                if total_written > MAX_TOTAL_EXTRACTED_BYTES {
+                    return Err(UpdaterError::Patch(
+                        "total extracted update size exceeds maximum limit".to_string(),
+                    ));
                 }
                 let actual_target = sha256_hex(&new_bytes);
                 if let Some(ref expected_target) = entry.target_sha256 {
@@ -406,6 +474,81 @@ pub fn apply_delta_patch_to_staging(
     Ok(staged)
 }
 
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn validates_version_segments_and_rejects_traversal() {
+        assert!(validate_version_segment("0.2.0-beta.40").is_ok());
+        assert!(validate_version_segment("1.0.0").is_ok());
+        assert!(validate_version_segment("local-bundle").is_ok());
+        assert!(validate_version_segment("").is_err());
+        assert!(validate_version_segment("../../Windows").is_err());
+        assert!(validate_version_segment("v1/../../evil").is_err());
+        assert!(validate_version_segment("1.0\\evil").is_err());
+    }
+
+    #[test]
+    fn rejects_zip_slip_and_oversized_patch_target() {
+        let tmp = std::env::temp_dir().join(format!(
+            "injezly_updater_sec_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let slip_zip = tmp.join("slip.zip");
+        {
+            let f = File::create(&slip_zip).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            zw.start_file("../escape.exe", opts).unwrap();
+            zw.write_all(b"evil").unwrap();
+            zw.finish().unwrap();
+        }
+        let err = stage_app_bundle_diff(
+            &tmp.join("install"),
+            &slip_zip,
+            "1.0.0",
+            "0.2.0-beta.40",
+            UpdateChannel::Beta,
+            &[],
+            &tmp.join("staged"),
+        );
+        assert!(err.is_err());
+        assert!(!tmp.join("escape.exe").exists());
+
+        let bad_patch = tmp.join("bad.injzpatch");
+        {
+            let f = File::create(&bad_patch).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let meta = serde_json::json!({
+                "format": PATCH_FORMAT_TAG,
+                "from_version": "../../escape",
+                "to_version": "1.0.0",
+                "channel": "beta",
+                "created_at": "2026-01-01T00:00:00Z",
+                "total_target_bytes": 1,
+                "total_payload_bytes": 1,
+                "entries": []
+            });
+            zw.start_file("patch-meta.json", opts).unwrap();
+            zw.write_all(meta.to_string().as_bytes()).unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(apply_delta_patch_to_staging(
+            &tmp.join("install"),
+            &bad_patch,
+            &tmp.join("staged2"),
+        )
+        .is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
 pub fn stage_app_bundle_diff(
     install_dir: &Path,
     bundle_zip: &Path,
@@ -426,10 +569,19 @@ pub fn stage_app_bundle_diff(
         .map(|f| (f.path.clone(), f.sha256.clone()))
         .collect();
 
+    validate_version_segment(target_version)?;
+    validate_version_segment(from_version)?;
     let file = File::open(bundle_zip)?;
     let mut zip = ZipArchive::new(file)?;
+    if zip.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(UpdaterError::Patch(format!(
+            "bundle archive contains too many entries ({})",
+            zip.len()
+        )));
+    }
     let mut present_rel_paths = BTreeSet::new();
     let mut reconstructed_files = 0usize;
+    let mut total_written = 0usize;
 
     for idx in 0..zip.len() {
         let mut entry = zip.by_index(idx)?;
@@ -446,8 +598,13 @@ pub fn stage_app_bundle_diff(
         }
         present_rel_paths.insert(clean_rel.clone());
 
-        let mut new_bytes = Vec::new();
-        entry.read_to_end(&mut new_bytes)?;
+        let new_bytes = read_zip_entry_bounded(&mut entry, MAX_SINGLE_ENTRY_BYTES, &clean_rel)?;
+        total_written = total_written.saturating_add(new_bytes.len());
+        if total_written > MAX_TOTAL_EXTRACTED_BYTES {
+            return Err(UpdaterError::Patch(
+                "total extracted bundle size exceeds maximum limit".to_string(),
+            ));
+        }
         let new_hash = sha256_hex(&new_bytes);
 
         if let Some(expected_hash) = expected_map.get(&clean_rel) {
@@ -515,4 +672,79 @@ pub fn stage_app_bundle_diff(
         serde_json::to_vec_pretty(&staged)?,
     )?;
     Ok(staged)
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn validates_version_segments_and_rejects_traversal() {
+        assert!(validate_version_segment("0.2.0-beta.40").is_ok());
+        assert!(validate_version_segment("1.0.0").is_ok());
+        assert!(validate_version_segment("local-bundle").is_ok());
+        assert!(validate_version_segment("").is_err());
+        assert!(validate_version_segment("../../Windows").is_err());
+        assert!(validate_version_segment("v1/../../evil").is_err());
+        assert!(validate_version_segment("1.0\\evil").is_err());
+    }
+
+    #[test]
+    fn rejects_zip_slip_and_oversized_patch_target() {
+        let tmp = std::env::temp_dir().join(format!(
+            "injezly_updater_sec_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let slip_zip = tmp.join("slip.zip");
+        {
+            let f = File::create(&slip_zip).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            zw.start_file("../escape.exe", opts).unwrap();
+            zw.write_all(b"evil").unwrap();
+            zw.finish().unwrap();
+        }
+        let err = stage_app_bundle_diff(
+            &tmp.join("install"),
+            &slip_zip,
+            "1.0.0",
+            "0.2.0-beta.40",
+            UpdateChannel::Beta,
+            &[],
+            &tmp.join("staged"),
+        );
+        assert!(err.is_err());
+        assert!(!tmp.join("escape.exe").exists());
+
+        let bad_patch = tmp.join("bad.injzpatch");
+        {
+            let f = File::create(&bad_patch).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let meta = serde_json::json!({
+                "format": PATCH_FORMAT_TAG,
+                "from_version": "../../escape",
+                "to_version": "1.0.0",
+                "channel": "beta",
+                "created_at": "2026-01-01T00:00:00Z",
+                "total_target_bytes": 1,
+                "total_payload_bytes": 1,
+                "entries": []
+            });
+            zw.start_file("patch-meta.json", opts).unwrap();
+            zw.write_all(meta.to_string().as_bytes()).unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(apply_delta_patch_to_staging(
+            &tmp.join("install"),
+            &bad_patch,
+            &tmp.join("staged2"),
+        )
+        .is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

@@ -175,7 +175,7 @@ async fn stage33_deep_security_rbac_ws_and_auth_audit() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.39",
+        "0.2.0-beta.40",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
@@ -483,7 +483,7 @@ async fn stage33_deep_security_rbac_ws_and_auth_audit() {
         let (sk, pk) = generate_ed25519_keypair();
         let prod_state = AppState::new(
             Some(pool.clone()),
-            "0.2.0-beta.39",
+            "0.2.0-beta.40",
             "INJEZLY_CAFE_2024".to_string(),
             true,
         )

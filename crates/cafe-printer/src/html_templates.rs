@@ -31,18 +31,42 @@ fn escape_html_nl2br(raw: &str) -> String {
 
 fn sanitize_logo_src(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > 6_000_000 {
         return None;
     }
-    if trimmed.starts_with("data:image/")
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with('/')
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '('))
     {
-        Some(trimmed)
-    } else {
-        None
+        return None;
     }
+    let lower = trimmed.to_ascii_lowercase();
+    const SAFE_DATA_IMAGE_PREFIXES: &[&str] = &[
+        "data:image/png;",
+        "data:image/jpeg;",
+        "data:image/jpg;",
+        "data:image/webp;",
+        "data:image/gif;",
+        "data:image/bmp;",
+        "data:image/x-icon;",
+    ];
+    if lower.starts_with("data:") {
+        if SAFE_DATA_IMAGE_PREFIXES
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
+        {
+            return Some(trimmed);
+        }
+        return None;
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") || trimmed.starts_with('/') {
+        let path_part = lower.split(['?', '#']).next().unwrap_or(&lower);
+        if path_part.ends_with(".svg") || path_part.ends_with(".svgz") {
+            return None;
+        }
+        return Some(trimmed);
+    }
+    None
 }
 
 fn logo_height_mm(logo_size: &str, is_58: bool) -> &'static str {
@@ -185,13 +209,55 @@ fn resolve_font_stack(key: &str, global_stack: &str, custom_fonts: &[ReceiptCust
     builtin_font_stack(trimmed).to_string()
 }
 
+fn is_safe_font_data_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.len() < 20 || trimmed.len() > 5_500_000 {
+        return false;
+    }
+    if trimmed.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '\'' | '"' | '(' | ')' | '<' | '>' | '\\')
+    }) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    const ALLOWED_PREFIXES: &[&str] = &[
+        "data:font/",
+        "data:application/font-",
+        "data:application/x-font-",
+        "data:application/vnd.ms-fontobject",
+        "data:application/octet-stream;base64,",
+    ];
+    lower.contains(";base64,") && ALLOWED_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
 fn format_font_faces(custom_fonts: &[ReceiptCustomFont]) -> String {
     let mut out = String::new();
     for f in custom_fonts {
+        let id = f.id.trim();
+        let valid_id = !id.is_empty()
+            && id.len() <= 48
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !valid_id {
+            continue;
+        }
+        let format = match f.format.trim().to_ascii_lowercase().as_str() {
+            "truetype" => "truetype",
+            "opentype" => "opentype",
+            "woff" => "woff",
+            "woff2" => "woff2",
+            _ => continue,
+        };
+        if !is_safe_font_data_url(&f.data_url) {
+            continue;
+        }
         let _ = writeln!(
             out,
-            "@font-face {{ font-family: 'InjezlyCustom_{}'; src: url('{}') format('{}'); font-display: block; }}",
-            f.id, f.data_url, f.format
+            "@font-face {{ font-family: 'InjezlyCustom_{id}'; src: url('{}') format('{format}'); font-display: block; }}",
+            f.data_url.trim()
         );
     }
     out
@@ -2868,5 +2934,45 @@ mod numeral_tests {
         assert!(out.contains("https://example.com/123"));
         assert!(out.contains("٢٠٢٦-١٢-٢٦"));
         assert_eq!(localize_html_body_numerals(html, "western"), html);
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_svg_data_url_and_css_injection_in_font_face() {
+        assert!(sanitize_logo_src("data:image/svg+xml;base64,PHN2Zy8+").is_none());
+        assert!(sanitize_logo_src("https://example.com/logo.svg").is_none());
+        assert!(sanitize_logo_src("javascript:alert(1)").is_none());
+        assert!(
+            sanitize_logo_src("data:image/png;base64,iVBORw0KGgo=\"onerror=\"alert(1)").is_none()
+        );
+        assert!(sanitize_logo_src("data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==").is_some());
+        assert!(sanitize_logo_src("https://example.com/logo.png").is_some());
+
+        let evil_fonts = vec![
+            ReceiptCustomFont {
+                id: "evil</style><script>".to_string(),
+                name: "Evil".to_string(),
+                format: "woff2".to_string(),
+                data_url: "data:font/woff2;base64,AAAAABBBBBCCCCCDDDDD".to_string(),
+            },
+            ReceiptCustomFont {
+                id: "good_font".to_string(),
+                name: "EvilData".to_string(),
+                format: "woff2".to_string(),
+                data_url: "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==".to_string(),
+            },
+            ReceiptCustomFont {
+                id: "good_font2".to_string(),
+                name: "EvilBreak".to_string(),
+                format: "woff2".to_string(),
+                data_url: "data:font/woff2;base64,AAAA')}</style><script>alert(1)".to_string(),
+            },
+        ];
+        let css = format_font_faces(&evil_fonts);
+        assert!(css.is_empty(), "expected evil fonts rejected, got: {css}");
     }
 }

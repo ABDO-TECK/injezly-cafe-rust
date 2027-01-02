@@ -258,6 +258,7 @@ function printHtmlAsPdf(html: string) {
   document.body.appendChild(iframe);
 
   const cleanup = () => {
+    iframe.onload = null;
     window.setTimeout(() => iframe.remove(), 1200);
   };
   iframe.onload = () => {
@@ -292,8 +293,8 @@ export function exportFinancialReportPdf(
   const { title, startDate, endDate, numeralSystem, lang } = opts;
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
   const sym = report.currency_symbol;
-  const fd = (v: string | number) => formatDigits(v, numeralSystem);
-  const fm = (v: string | number) => fmtMoney(v, sym, numeralSystem);
+  const fd = (v: string | number) => escapeHtml(formatDigits(v, numeralSystem));
+  const fm = (v: string | number) => escapeHtml(fmtMoney(v, sym, numeralSystem));
 
   const dailyRows = report.daily_series
     .map(

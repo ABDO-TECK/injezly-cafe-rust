@@ -80,21 +80,139 @@ fn clamp_str(input: &str, max_chars: usize) -> String {
     }
 }
 
-fn sanitize_text(input: &str, max_chars: usize) -> String {
-    let mut out = clamp_str(input, max_chars);
-    for needle in ["Bearer ", "bearer "] {
-        if let Some(idx) = out.find(needle) {
-            let start = idx + needle.len();
+fn redact_prefix_value(out: &mut String, prefixes: &[&str], stop_at: fn(char) -> bool) {
+    for &needle in prefixes {
+        let mut search_from = 0;
+        while search_from < out.len() {
+            let Some(rel_idx) = out[search_from..].find(needle) else {
+                break;
+            };
+            let start = search_from + rel_idx + needle.len();
             let rest = &out[start..];
-            let end = rest
-                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
-                .unwrap_or(rest.len());
+            let end = rest.find(stop_at).unwrap_or(rest.len());
             if end > 0 {
-                out.replace_range(start..start + end, "[REDACTED]");
+                let replacement = "[REDACTED]";
+                out.replace_range(start..start + end, replacement);
+                search_from = start + replacement.len();
+            } else {
+                search_from = start;
             }
         }
     }
+}
+
+fn redact_token_pattern(out: &mut String, marker: &str, min_tail_len: usize) {
+    let mut search_from = 0;
+    while search_from < out.len() {
+        let Some(rel_idx) = out[search_from..].find(marker) else {
+            break;
+        };
+        let start = search_from + rel_idx;
+        let tail = &out[start + marker.len()..];
+        let tail_len = tail
+            .find(|c: char| {
+                !c.is_ascii_alphanumeric() && c != '_' && c != '-' && c != ':' && c != '.'
+            })
+            .unwrap_or(tail.len());
+        if tail_len >= min_tail_len {
+            let replacement = "[REDACTED]";
+            out.replace_range(start..start + marker.len() + tail_len, replacement);
+            search_from = start + replacement.len();
+        } else {
+            search_from = start + marker.len();
+        }
+    }
+}
+
+fn redact_postgres_credentials(out: &mut String) {
+    for scheme in ["postgres://", "postgresql://"] {
+        let mut search_from = 0;
+        while search_from < out.len() {
+            let Some(rel_idx) = out[search_from..].find(scheme) else {
+                break;
+            };
+            let auth_start = search_from + rel_idx + scheme.len();
+            let rest = &out[auth_start..];
+            let auth_end = rest
+                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
+                .unwrap_or(rest.len());
+            let authority = &rest[..auth_end];
+            if let Some(at_pos) = authority.rfind('@') {
+                if at_pos > 0 {
+                    let replacement = "[REDACTED]";
+                    out.replace_range(auth_start..auth_start + at_pos, replacement);
+                    search_from = auth_start + replacement.len() + 1;
+                    continue;
+                }
+            }
+            search_from = auth_start + auth_end;
+        }
+    }
+}
+
+fn redact_kv_case_insensitive(out: &mut String, keys: &[&str]) {
+    let lower_keys: Vec<String> = keys.iter().map(|k| k.to_ascii_lowercase()).collect();
+    for key in lower_keys {
+        let mut search_from = 0;
+        while search_from < out.len() {
+            let lower = out[search_from..].to_ascii_lowercase();
+            let Some(rel_idx) = lower.find(&key) else {
+                break;
+            };
+            let val_start = search_from + rel_idx + key.len();
+            if val_start >= out.len() {
+                break;
+            }
+            let rest = &out[val_start..];
+            let trimmed_ws = rest
+                .find(|c: char| c != ' ' && c != '\t')
+                .unwrap_or(rest.len());
+            let actual_start = val_start + trimmed_ws;
+            let val_rest = &out[actual_start..];
+            let val_len = val_rest
+                .find(|c: char| {
+                    c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == ';' || c == '&'
+                })
+                .unwrap_or(val_rest.len());
+            if val_len > 0 && &val_rest[..val_len] != "[REDACTED]" {
+                let replacement = "[REDACTED]";
+                out.replace_range(actual_start..actual_start + val_len, replacement);
+                search_from = actual_start + replacement.len();
+            } else {
+                search_from = actual_start + val_len;
+            }
+        }
+    }
+}
+
+/// Redacts bearer tokens, API keys, PATs, encrypted blobs, database credentials, and key-value secrets.
+pub fn sanitize_diagnostic_text(input: &str, max_chars: usize) -> String {
+    let mut out = clamp_str(input, max_chars);
+    redact_postgres_credentials(&mut out);
+    redact_prefix_value(&mut out, &["Bearer ", "bearer "], |c| {
+        c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == ';'
+    });
+    redact_token_pattern(&mut out, "INJZSEC1:", 4);
+    redact_token_pattern(&mut out, "AIza", 10);
+    redact_token_pattern(&mut out, "sk-", 10);
+    redact_token_pattern(&mut out, "ghp_", 10);
+    redact_token_pattern(&mut out, "github_pat_", 10);
+    redact_token_pattern(&mut out, "gho_", 10);
+    redact_kv_case_insensitive(
+        &mut out,
+        &[
+            "password=",
+            "token=",
+            "api_key=",
+            "x-injezly-proxy-token:",
+            "authorization:",
+        ],
+    );
     out
+}
+
+fn sanitize_text(input: &str, max_chars: usize) -> String {
+    sanitize_diagnostic_text(input, max_chars)
 }
 
 fn normalize_severity(raw: Option<&str>) -> &'static str {
@@ -334,8 +452,16 @@ pub async fn build_diagnostics_bundle_db_snapshot(
              'barista_custom_sound_data',
              'cafe_logo',
              'remote_custom_cidrs',
-             'last_valid_time'
+             'last_valid_time',
+             'update_github_token',
+             'ai_menu_import_config',
+             'print_template_json'
          )
+           AND setting_key NOT ILIKE '%token%'
+           AND setting_key NOT ILIKE '%secret%'
+           AND setting_key NOT ILIKE '%password%'
+           AND setting_key NOT ILIKE '%api_key%'
+           AND setting_key NOT ILIKE '%private%'
          ORDER BY setting_key ASC",
     )
     .fetch_all(pool)

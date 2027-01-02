@@ -734,6 +734,10 @@ pub async fn post_create_printer(
     Json(payload): Json<PrinterUpsertRequest>,
 ) -> Result<(StatusCode, Json<PrinterRow>), ApiError> {
     require_printer_admin(&auth)?;
+    let conn = PrinterConnectionType::from_str(&payload.connection_type)
+        .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
+    cafe_printer::validate_printer_target(conn, &payload.target)
+        .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let created = create_branch_printer(pool, branch_id, payload.into()).await?;
@@ -763,6 +767,10 @@ pub async fn post_update_printer(
     Json(payload): Json<PrinterUpsertRequest>,
 ) -> Result<Json<PrinterRow>, ApiError> {
     require_printer_admin(&auth)?;
+    let conn = PrinterConnectionType::from_str(&payload.connection_type)
+        .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
+    cafe_printer::validate_printer_target(conn, &payload.target)
+        .map_err(|e| ApiError::Unprocessable(e.to_string()))?;
     let pool = state.db.as_ref().ok_or(ApiError::DatabaseUnavailable)?;
     let branch_id = resolve_branch_scope(&auth, payload.branch_id)?;
     let updated = update_branch_printer(pool, branch_id, printer_id, payload.into()).await?;

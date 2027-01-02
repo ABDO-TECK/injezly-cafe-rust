@@ -66,6 +66,8 @@ pub fn prepare_apply_plan(
         ));
     }
     let staged: StagedUpdateInfo = serde_json::from_slice(&fs::read(&meta_path)?)?;
+    crate::patch::validate_version_segment(&staged.from_version)?;
+    crate::patch::validate_version_segment(&staged.target_version)?;
     let staged_files_dir = staging_dir.join("files");
     if !staged_files_dir.is_dir() {
         return Err(UpdaterError::Config(

@@ -65,8 +65,7 @@ function shouldSkipText(text: string): boolean {
     t.startsWith('INJ2-') ||
     t.startsWith('CLK2-') ||
     t.startsWith('sha256:') ||
-    t.startsWith('v0.') ||
-    t.startsWith('0.2.')
+    /^v?\d+\.\d+\.\d+/.test(t)
   ) {
     return true;
   }
@@ -86,7 +85,10 @@ function shouldSkipElement(el: Element | null): boolean {
 
 function convertTextNode(node: Text, system: NumeralSystem) {
   const val = node.nodeValue;
-  if (!val || shouldSkipText(val)) return;
+  if (!val) return;
+  const hasTargetDigit =
+    system === 'arabic_indic' ? /[0-9]/.test(val) : /[٠-٩]/.test(val);
+  if (!hasTargetDigit || shouldSkipText(val)) return;
   if (shouldSkipElement(node.parentElement)) return;
   const next = system === 'arabic_indic' ? toArabicIndicDigits(val) : toWesternDigits(val);
   if (next !== val) {
@@ -117,13 +119,28 @@ export function useGlobalNumeralObserver(system: NumeralSystem) {
     document.documentElement.dataset.numeralSystem = system;
     walkAndConvert(root, system);
 
-    let pending = false;
-    const observer = new MutationObserver(() => {
-      if (pending) return;
-      pending = true;
-      window.requestAnimationFrame(() => {
-        pending = false;
-        walkAndConvert(root, system);
+    let rafId: number | null = null;
+    const dirtyNodes = new Set<Node>();
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'characterData') {
+          dirtyNodes.add(record.target);
+        } else if (record.type === 'childList') {
+          record.addedNodes.forEach((node) => {
+            dirtyNodes.add(node);
+          });
+        }
+      }
+      if (dirtyNodes.size === 0 || rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const batch = Array.from(dirtyNodes);
+        dirtyNodes.clear();
+        for (const node of batch) {
+          if (node.isConnected) {
+            walkAndConvert(node, system);
+          }
+        }
       });
     });
 
@@ -133,6 +150,13 @@ export function useGlobalNumeralObserver(system: NumeralSystem) {
       characterData: true,
     });
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      dirtyNodes.clear();
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
   }, [system]);
 }
