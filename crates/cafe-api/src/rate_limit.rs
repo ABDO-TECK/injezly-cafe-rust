@@ -38,7 +38,12 @@ impl LoginRateLimiter {
         });
     }
 
-    fn evict_if_full(map: &mut HashMap<String, Vec<Instant>>, max_keys: usize, now: Instant, window: Duration) {
+    fn evict_if_full(
+        map: &mut HashMap<String, Vec<Instant>>,
+        max_keys: usize,
+        now: Instant,
+        window: Duration,
+    ) {
         if map.len() < max_keys {
             return;
         }

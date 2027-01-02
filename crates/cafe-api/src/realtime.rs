@@ -510,7 +510,14 @@ async fn handle_branch_socket(
     loop {
         tokio::select! {
             _ = ping_interval.tick() => {
-                if !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await {
+                if !is_ws_session_still_allowed(
+                    &state,
+                    &auth.token_hash,
+                    auth.user_role,
+                    auth.client_ip,
+                )
+                .await
+                {
                     let _ = socket.send(Message::Close(None)).await;
                     break;
                 }
@@ -525,7 +532,13 @@ async fn handle_branch_socket(
                             && (ev.entity_id == 0 || ev.entity_id == auth.user_id))
                             || ev.event == "remote_access_updated";
                         if should_recheck
-                            && !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await
+                            && !is_ws_session_still_allowed(
+                                &state,
+                                &auth.token_hash,
+                                auth.user_role,
+                                auth.client_ip,
+                            )
+                            .await
                         {
                             let _ = socket.send(Message::Close(None)).await;
                             break;
@@ -615,7 +628,14 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
     loop {
         tokio::select! {
             _ = ping_interval.tick() => {
-                if !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await {
+                if !is_ws_session_still_allowed(
+                    &state,
+                    &auth.token_hash,
+                    auth.user_role,
+                    auth.client_ip,
+                )
+                .await
+                {
                     let _ = socket.send(Message::Close(None)).await;
                     break;
                 }
@@ -638,7 +658,13 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
                     Ok(ev) => {
                         if ev.event == "session_revoked" {
                             if (ev.entity_id == 0 || ev.entity_id == auth.user_id)
-                                && !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await
+                                && !is_ws_session_still_allowed(
+                                    &state,
+                                    &auth.token_hash,
+                                    auth.user_role,
+                                    auth.client_ip,
+                                )
+                                .await
                             {
                                 let _ = socket.send(Message::Close(None)).await;
                                 break;
@@ -646,7 +672,13 @@ async fn handle_app_socket(mut socket: WebSocket, state: AppState, auth: WsAppAu
                             continue;
                         }
                         if ev.event == "remote_access_updated"
-                            && !is_ws_session_still_allowed(&state, &auth.token_hash, auth.user_role, auth.client_ip).await
+                            && !is_ws_session_still_allowed(
+                                &state,
+                                &auth.token_hash,
+                                auth.user_role,
+                                auth.client_ip,
+                            )
+                            .await
                         {
                             let _ = socket.send(Message::Close(None)).await;
                             break;

@@ -475,7 +475,8 @@ pub async fn login(
         ));
     };
 
-    let verification = verify_password_async(payload.password.clone(), record.password).await?;
+    let verification =
+        verify_password_async(payload.password.clone(), record.password.clone()).await?;
 
     if !verification.valid {
         state.login_limiter.record_failure(&ip_rate_key).await;
@@ -900,14 +901,14 @@ pub async fn post_clock_recheck(
                     .to_string(),
             ));
         }
-        let verified = match verify_signed_license(&code, &fp.machine_code, &state.license_public_key)
-        {
-            Ok(v) => v,
-            Err(e) => {
-                state.login_limiter.record_failure(&rate_key).await;
-                return Err(ApiError::Unprocessable(e.to_string()));
-            }
-        };
+        let verified =
+            match verify_signed_license(&code, &fp.machine_code, &state.license_public_key) {
+                Ok(v) => v,
+                Err(e) => {
+                    state.login_limiter.record_failure(&rate_key).await;
+                    return Err(ApiError::Unprocessable(e.to_string()));
+                }
+            };
         if let Err(e) = apply_clock_unlock_key(pool, &fp, &verified, now_unix).await {
             state.login_limiter.record_failure(&rate_key).await;
             return Err(map_apply_err(e));
