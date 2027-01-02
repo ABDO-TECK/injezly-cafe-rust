@@ -2601,7 +2601,8 @@ mod security_tests {
         assert_eq!(csv_cell("@SUM(1,2)"), "\"'@SUM(1,2)\"");
         assert_eq!(csv_cell("-2+3+cmd"), "'-2+3+cmd");
         assert_eq!(csv_cell("-42.50"), "-42.50");
-        assert_eq!(csv_cell("قهوة، وسط"), "\"قهوة، وسط\"");
+        assert_eq!(csv_cell("قهوة, وسط"), "\"قهوة, وسط\"");
+        assert_eq!(csv_cell("قهوة، وسط"), "قهوة، وسط");
     }
 
     #[test]
