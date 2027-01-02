@@ -942,12 +942,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint_reports_unconfigured_when_no_pool() {
         let app = build_router(
-            AppState::new(
-                None,
-                "1.0.0",
-                "INJEZLY_CAFE_2024".to_string(),
-                false,
-            ),
+            AppState::new(None, "1.0.0", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -977,12 +972,7 @@ mod tests {
 
     #[tokio::test]
     async fn cors_and_pna_headers_present_on_get_and_options_preflight() {
-        let state = AppState::new(
-            None,
-            "1.0.0",
-            "INJEZLY_CAFE_2024".to_string(),
-            false,
-        );
+        let state = AppState::new(None, "1.0.0", "INJEZLY_CAFE_2024".to_string(), false);
         let expected_instance_id = state.instance_id.clone();
         let app = build_router(state, None);
 
@@ -1064,13 +1054,8 @@ mod tests {
     #[tokio::test]
     async fn health_includes_database_error_when_unconfigured() {
         let app = build_router(
-            AppState::new(
-                None,
-                "1.0.0",
-                "INJEZLY_CAFE_2024".to_string(),
-                false,
-            )
-            .with_db_error(Some("initdb exited with code 1".to_string())),
+            AppState::new(None, "1.0.0", "INJEZLY_CAFE_2024".to_string(), false)
+                .with_db_error(Some("initdb exited with code 1".to_string())),
             None,
         );
 
@@ -1094,19 +1079,14 @@ mod tests {
     #[tokio::test]
     async fn health_includes_diagnostic_metadata_when_present() {
         let app = build_router(
-            AppState::new(
-                None,
-                "1.0.0",
-                "INJEZLY_CAFE_2024".to_string(),
-                false,
-            )
-            .with_db_error(Some("pool timed out".to_string()))
-            .with_db_diagnostic(
-                Some("EXTERNAL_DB_UNREACHABLE".to_string()),
-                Some("file:.env".to_string()),
-                Some("احذف DATABASE_URL من .env".to_string()),
-                Some("Remove DATABASE_URL from .env".to_string()),
-            ),
+            AppState::new(None, "1.0.0", "INJEZLY_CAFE_2024".to_string(), false)
+                .with_db_error(Some("pool timed out".to_string()))
+                .with_db_diagnostic(
+                    Some("EXTERNAL_DB_UNREACHABLE".to_string()),
+                    Some("file:.env".to_string()),
+                    Some("احذف DATABASE_URL من .env".to_string()),
+                    Some("Remove DATABASE_URL from .env".to_string()),
+                ),
             None,
         );
 
@@ -1132,12 +1112,7 @@ mod tests {
     #[tokio::test]
     async fn meta_enums_endpoint_exposes_all_roles_and_statuses() {
         let app = build_router(
-            AppState::new(
-                None,
-                "1.0.0",
-                "INJEZLY_CAFE_2024".to_string(),
-                false,
-            ),
+            AppState::new(None, "1.0.0", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -1161,12 +1136,7 @@ mod tests {
     #[tokio::test]
     async fn cors_mirrors_tauri_origin_with_credentials() {
         let app = build_router(
-            AppState::new(
-                None,
-                "1.0.0",
-                "INJEZLY_CAFE_2024".to_string(),
-                false,
-            ),
+            AppState::new(None, "1.0.0", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
@@ -1201,12 +1171,7 @@ mod tests {
     #[tokio::test]
     async fn cors_rejects_public_origin_and_allows_tailscale_origin() {
         let app = build_router(
-            AppState::new(
-                None,
-                "1.0.0",
-                "INJEZLY_CAFE_2024".to_string(),
-                false,
-            ),
+            AppState::new(None, "1.0.0", "INJEZLY_CAFE_2024".to_string(), false),
             None,
         );
 
