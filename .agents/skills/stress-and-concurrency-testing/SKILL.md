@@ -23,10 +23,11 @@ Activate whenever a change touches:
 - Real-time WebSocket broadcasts (`RealtimeHub`), rate limiting, or Excel/PDF/financial reports.
 - Database connection pooling, locks, or hot SQL queries.
 
-## Layer 1 — Automated Concurrency Tests in CI (`tokio::task::JoinSet`)
+## Layer 1 — Automated Concurrency & Soak Tests in CI (`tokio::task::JoinSet`)
 
-For every high-contention flow, add or extend a Rust integration test under
-`crates/cafe-api/tests/` (see `stage30_security_concurrency_and_non_regression_integration.rs`):
+For every high-contention flow, add or extend a **permanent** Rust integration
+test under `crates/cafe-api/tests/` (see `stage30_security_concurrency_and_non_regression_integration.rs`,
+`stage34_*`, and `stage36_peak_load_latency_and_soak_readiness_integration.rs`):
 
 1. **Parallel Burst Test (Throughput & Integrity):**
    - Launch `20+` concurrent requests via `tokio::task::JoinSet`.
@@ -39,7 +40,11 @@ For every high-contention flow, add or extend a Rust integration test under
 
 ## Layer 2 — Live Load / Stress / Spike Testing with `k6`
 
-Use the repository suite at [`tests/load/pos_stress.js`](../../../tests/load/pos_stress.js):
+Use the repository suite at [`tests/load/pos_stress.js`](../../../tests/load/pos_stress.js),
+which simulates a **5-role peak cafe workload** (`Cashier` 45%, `Barista` 20%,
+`Waiter` 15%, `BranchManager` 10%, `Owner` 10%) and tracks 5 custom latency
+`Trend` metrics (`pos_latency`, `kds_latency`, `floor_latency`,
+`reports_latency`, `checkout_latency`).
 
 ### Safety Guardrails (Mandatory)
 - **Confirm target environment first:** Default `BASE_URL` is `http://127.0.0.1:8080`. The script refuses remote URLs unless `ALLOW_REMOTE=true` is explicitly provided.
@@ -65,6 +70,28 @@ k6 run -e K6_MODE=load tests/load/pos_stress.js
 # Stress profile with checkout writes (LOCAL/STAGING DB ONLY!)
 k6 run -e K6_MODE=stress -e K6_WRITE=true tests/load/pos_stress.js
 ```
+
+## Layer 3 — Automated Live Load CI Workflow (`.github/workflows/load-test.yml`)
+
+Run the full multi-role live `k6` workflow in GitHub Actions against a
+disposable `postgres:16-alpine` instance and a `--release` build of
+`cafe-server`:
+
+```powershell
+gh workflow run load-test.yml
+```
+
+- **`v1.0.0` Verified Baseline** (Run `53274137159`, `K6_WRITE=true`):
+  - `41,777` total HTTP requests, **`0.00%` failed**, `100.00%` checks passed.
+  - `smoke p(95)=154.43ms`, `load (25 VUs) p(95)=153.46ms`, `stress (100 VUs) p(95)=562.30ms`, `spike (150 VUs) p(95)=1.34s`.
+  - Exact reconciliation (`3,911` orders == `3,911` invoices), **`0` panics, `0` deadlocks**.
+
+## Permanent Tests Rule
+
+Every performance, concurrency, or load test written for a new feature or bug
+fix MUST be **permanent** — committed inside `crates/cafe-api/tests/` and/or
+`tests/load/pos_stress.js` (never throwaway one-off scripts) so future releases
+cannot regress throughput or latency.
 
 ## Verification
 

@@ -15,9 +15,17 @@
 3. **لا وسم ولا إصدار قبل نجاح `CI` بنسبة 100%:**
    - لأن بيئة التطوير على Windows قد لا تحتوي على `rustc`/`cargo` محلياً، يُعد GitHub Actions [`CI`](../.github/workflows/ci.yml) هو بوابة التحقق الحتمية للكود المكتوب بلغة Rust.
    - لا يُنشأ أي Tag إلا بعد دفع التعديلات على `main` والتحقق من نجاح الوظائف الأربع (`Frontend`, `Tauri v2 Desktop Check`, `Rust Workspace + PostgreSQL Tests`, `Security & Dependency Audit`).
-4. **قاعدة Beta أولاً دائماً (`Beta-First Always`):**
+4. **قاعدة Beta أولاً دائماً والتحويل بين القنوات (`Beta-First Always & Post-Stable Channel Rule`):**
    - كل إصلاح عطل أو إضافة ميزة جديدة **يجب** أن يصدر أولاً على قناة **`beta`** (`vX.Y.Z-beta.N`) — **حتى بعد إطلاق النسخة المستقرة (`v1.0.0+`) وتشغيلها لدى العملاء**.
    - كل إصدار (`beta` أو `stable`) يجب أن يتضمن مخرجات التحديث التفاضلي **إضافةً إلى مُثبّت `Windows-x64-Setup.exe` الكامل** لمن لا يملك نسخة مثبّتة مسبقاً.
+   - **آلية التحويل بين القنوات ومنع الرجوع العكسي (`crates/cafe-updater/src/client.rs::resolve_channel_manifests` و`UpdatesWorkspaceView.tsx`):**
+     - التحويل إلى قناة **`beta`** يعرض أحدث إصدار `beta` (أو `stable` أحدث) بشرط أن يكون رقم `SemVer` **أعلى صراحةً** من المثبّت حالياً (`candidate > current`).
+     - التحويل إلى قناة **`stable`** يعرض أحدث إصدار `stable` أعلى من المثبّت حالياً (`candidate > current`)؛ وعند صدور نسخة `stable` مطابقة/أحدث لمستخدمي `beta` يظهر شريط الترقية بضغطة واحدة عبر `stable_migration_available`.
+     - **منع الرجوع العكسي التلقائي (No Automatic Downgrade):** لا يقوم المحدّث أبداً بالرجوع تلقائياً لإصدار أقدم (`candidate <= current`) لحماية ترحيلات قاعدة البيانات (`PostgreSQL migrations`) وبيانات العميل — لذلك إذا حوّل جهاز يعمل على `v1.0.0` إلى قناة `beta` فلن يرجع إلى `v0.2.0-beta.40` القديمة بل سيبقى محدثاً حتى يصدر `beta` أعلى من `v1.0.0`.
+   - **قاعدة الترقيم الإلزامية بعد الاستقرار (`v1.0.0+`):** كل إصدار اختباري جديد بعد `v1.0.0` يجب أن يحمل رقماً أعلى منها:
+     - **`v1.0.1-beta.1`** لإصلاحات الأخطاء والتحسينات الصغيرة.
+     - **`v1.1.0-beta.1`** للميزات الجديدة.
+     بذلك يستقبل جهاز الاختبار على قناة `beta` الإصدار الجديد فوراً بينما تظل أجهزة العملاء على قناة `stable` محمية على `v1.0.0` حتى يُعتمد ويُنشر `v1.0.1` أو `v1.1.0` المستقر.
    - تفاصيل التسلسل الكاملة موثقة في [`UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md).
 5. **أمان الأسرار وبيانات العملاء:**
    - **يُمنع** رفع ملف `.env` أو أي مفاتيح أو GitHub PATs إلى Git.
@@ -28,9 +36,11 @@
 7. **ضمان عدم الكسر (`Zero-Regression Guarantee`):**
    - **يُمنع** أن يؤدي أي إصلاح عطل أو إضافة ميزة جديدة إلى كسر أي ميزة أو سلوك عامل حالياً في النظام (واجهات API، رموز حالة HTTP مثل `422` مقابل `403`، ترحيلات قاعدة البيانات والقوالب المحفوظة، صلاحيات الأدوار الخمسة، `RTL`/`LTR`، وضعي `Dark`/`Light`، الطباعة، أو بدء/إغلاق سطح المكتب والمحدّث).
    - يجب تنفيذ فحص نطاق التأثير (`Blast-Radius Check`) قبل التعديل ومصفوفة عدم الكسر بعد التعديل وفق مهارة [`non-regression-verification`](../.agents/skills/non-regression-verification/SKILL.md).
-8. **بوابة الأمان واختبار الضغط والتوازي (`Security-First & Concurrency Stress Gate`):**
-   - كل تعديل يمس المصادقة، الصلاحيات (`RBAC`)، عزل `branch_id`، نقاط البيع والدفع، الموافقات اللحظية، الطباعة، التحديثات، الترخيص (`Ed25519`)، أو الترحيلات يخضع لمراجعة أمنية تفاضلية (`security-audit`) وفحص اعتماديات (`npm audit` + `cargo audit`).
-   - كل مسار عالي التنافس (تحصيل، طلبات، مخزون، موافقات، تقارير ثقيلة) يخضع لاختبارات توازي عبر `tokio::task::JoinSet` (مثل `stage30`) واختبارات حمل عبر `k6` (`tests/load/pos_stress.js`) وفق مهارة [`stress-and-concurrency-testing`](../.agents/skills/stress-and-concurrency-testing/SKILL.md).
+8. **بوابة الاختبارات الدائمة: القوة والأداء والضغط والحماية والتحصين الإلزامي (`Permanent Load, Resilience & Security Gate`):**
+   - كل إصلاح عطل أو إضافة ميزة جديدة **يجب** أن يضيف **اختبارات دائمة غير مؤقتة** (`Permanent Tests Only`) تُشغَّل تلقائياً في كل `CI` قادم وتشمل الطبقات الثلاث:
+     1. **اختبارات وظيفية وحدود وصلابة الكود (`stageN` + `resilience-and-property-testing`):** ثوابت مالية دقيقة بـ `rust_decimal`، حالات شاذة ومدخلات تالفة، انتقالات آلة الحالات غير القانونية، ومقاومة التكرار والأعطال دون كسر أي ميزة قائمة.
+     2. **اختبارات الأداء والضغط والتوازي الدائمة (`stress-and-concurrency-testing`):** اختبارات توازي `tokio::task::JoinSet` داخل `crates/cafe-api/tests/` (`stage30`/`stage34`/`stage36`+) وتحديث/تشغيل سيناريو `k6` الحي (`tests/load/pos_stress.js` و`.github/workflows/load-test.yml`) لضمان عمل كل ميزة أو إصلاح بكامل القوة والصلابة دون `deadlocks` أو `panics` أو تدهور زمن الاستجابة `p(95)`.
+     3. **اختبارات الحماية واكتشاف الثغرات الدائمة والتحصين الإلزامي (`security-audit` + `adversarial-security-testing` + `npm audit` + `cargo audit`):** فحص هجومي (`STRIDE` + اختبارات سلبية) لكشف ثغرات `RBAC`/IDOR، حقن SQL و`CSV`، `XSS`/SVG في الطباعة، `SSRF`، `Zip-Slip`/`Zip-Bomb`، التلاعب بالترخيص (`Ed25519`) أو الساعة، وتسريب الأسرار/السجلات — **مع إلزامية إصلاح وتحصين أي ثغرة أو نقطة ضعف أمنية تُكتشف بأفضل حل هندسي جذري** وإضافة اختبار سلبي دائم يثبت انسدادها قبل أي إطلاق.
 9. **مواكبة أحدث تغييرات التقنيات (`Tech Currency`):**
    - قبل استخدام API جديد أو معالجة سلوك مرتبط بإصدار مكتبة أو ترقية اعتمادية، تحقق من أحدث توثيق رسمي متوافق مع الإصدارات المثبّتة في `Cargo.toml` و`web/package.json` عبر **Context7** وفق مهارة [`tech-currency-and-docs`](../.agents/skills/tech-currency-and-docs/SKILL.md).
 
@@ -38,17 +48,20 @@
 
 ## 2. دليل المهارات الهندسية المدمجة (`.agents/skills/`)
 
-يحتوي المستودع على **7 مهارات متخصصة (`SKILL.md`)** يكتشفها Antigravity تلقائياً بنظام التحميل التدريجي (`Progressive Disclosure`) وتُعد ملزمة أثناء التنفيذ:
+يحتوي المستودع على **10 مهارات متخصصة (`SKILL.md`)** محلية ومراجَعة أمنياً (دون أي سكربتات تثبيت خارجية غير موثوقة) يكتشفها Antigravity تلقائياً بنظام التحميل التدريجي (`Progressive Disclosure`) وتُعد ملزمة أثناء التنفيذ:
 
 | المهارة | المسار | المصدر المرجعي | متى تُفعَّل في دورة العمل |
 |---|---|---|---|
-| `security-audit` | [`.agents/skills/security-audit/SKILL.md`](../.agents/skills/security-audit/SKILL.md) | `trailofbits/skills` + `semgrep/skills` + `affaan-m/ECC` | الخطوات 1، 2، 4، 5 — تدقيق `RBAC`/IDOR/SQL/XSS/الأسرار/الاعتماديات |
-| `stress-and-concurrency-testing` | [`.agents/skills/stress-and-concurrency-testing/SKILL.md`](../.agents/skills/stress-and-concurrency-testing/SKILL.md) | `sickn33/agentic-awesome-skills` (`k6-load-testing`) + `trailofbits/skills` | الخطوتان 4 و5 — اختبارات `tokio::JoinSet` وسكربت `k6` (`tests/load/pos_stress.js`) |
+| `security-audit` | [`.agents/skills/security-audit/SKILL.md`](../.agents/skills/security-audit/SKILL.md) | `trailofbits/skills` + `semgrep/skills` + `affaan-m/ECC` | الخطوات 1، 2، 4، 5 — تدقيق `RBAC`/IDOR/SQL/XSS/`CSV`/`raw_device`/الأسرار/الاعتماديات والتحصين الإلزامي |
+| `adversarial-security-testing` | [`.agents/skills/adversarial-security-testing/SKILL.md`](../.agents/skills/adversarial-security-testing/SKILL.md) | `cloudflare/security-audit-skill` + `trailofbits/skills` | الخطوات 2، 4، 5 — نمذجة التهديدات `STRIDE` وصيد الثغرات هجومياً واختبارات الاستغلال السلبية الدائمة |
+| `stress-and-concurrency-testing` | [`.agents/skills/stress-and-concurrency-testing/SKILL.md`](../.agents/skills/stress-and-concurrency-testing/SKILL.md) | `sickn33/agentic-awesome-skills` (`k6-load-testing`) + `trailofbits/skills` | الخطوتان 4 و5 — اختبارات `tokio::JoinSet` (`stage30`/`34`/`36`) و`k6` (`pos_stress.js` + `load-test.yml`) |
+| `resilience-and-property-testing` | [`.agents/skills/resilience-and-property-testing/SKILL.md`](../.agents/skills/resilience-and-property-testing/SKILL.md) | `trailofbits/skills` + `testing-best-practices` + `qaskills.sh` | الخطوتان 4 و5 — ثوابت المال (`Decimal`)، الحدود والشواذ، آلة الحالات، مقاومة التكرار والأعطال، واختبارات `E2E` |
 | `non-regression-verification` | [`.agents/skills/non-regression-verification/SKILL.md`](../.agents/skills/non-regression-verification/SKILL.md) | `obra/superpowers` + `trailofbits/skills` + `garrytan/gstack` | الخطوات 2، 4، 5، 8 — منع الكسر وإثبات التحقق بالأدلة قبل الإغلاق |
 | `rust-axum-sqlx-stack` | [`.agents/skills/rust-axum-sqlx-stack/SKILL.md`](../.agents/skills/rust-axum-sqlx-stack/SKILL.md) | `leonardomso/rust-skills` (مكيّف مع Runtime SQLx) | الخطوة 4 — أي تعديل على `.rs` أو `Cargo.toml` أو Axum/SQLx |
 | `postgres-performance` | [`.agents/skills/postgres-performance/SKILL.md`](../.agents/skills/postgres-performance/SKILL.md) | `supabase/agent-skills` | الخطوتان 2 و4 — الترحيلات الآمنة، الفهارس، الأقفال، وأداء PostgreSQL 16 |
 | `tauri-react-ui-quality` | [`.agents/skills/tauri-react-ui-quality/SKILL.md`](../.agents/skills/tauri-react-ui-quality/SKILL.md) | `full-stack-skills/tauri-skills` + `vercel-labs/agent-skills` | الخطوة 4 — تعديلات `web/` و`cafe-desktop` (`Tauri v2` و`React 19` و`Dark/Light` و`RTL/LTR`) |
-| `tech-currency-and-docs` | [`.agents/skills/tech-currency-and-docs/SKILL.md`](../.agents/skills/tech-currency-and-docs/SKILL.md) | `upstash/context7` (MCP) | الخطوتان 1 و4 — جلب أحدث توثيق رسمي حسب الإصدار الدقيق للمكتبات |
+| `frontend-design-system` | [`.agents/skills/frontend-design-system/SKILL.md`](../.agents/skills/frontend-design-system/SKILL.md) | `anthropics/skills` (`frontend-design`) + `vercel-labs/agent-skills` + `podo/design-agent-skills` | الخطوتان 1 و4 — جودة التصميم البصري، `IIDS v1.0`، `WCAG AA`، راحة `POS`، والحالات الأربع (`Loading/Empty/Error/Offline`) |
+| `tech-currency-and-docs` | [`.agents/skills/tech-currency-and-docs/SKILL.md`](../.agents/skills/tech-currency-and-docs/SKILL.md) | `upstash/context7` (MCP) | الخطوتان 1 و4 — جلب أحدث توثيق رسمي حسب الإصدار الدقيق ونظافة سلسلة التوريد |
 
 ---
 
@@ -82,25 +95,34 @@
 - لا تكتفِ بتغطية الأعراض؛ حدد السبب الجذري بدقة (مثال: `display: inline-block` على عنصر `<td>`، أو تعارض منفذ مع Hyper-V `49152–65535`).
 - تحقق من تأثير الحل على جميع الأدوار (`owner`, `branch_manager`, `cashier`, `waiter`, `kitchen`) وعلى الاتجاهين `RTL` (العربية) و`LTR` (الإنجليزية).
 
-### الخطوة 3 — توثيق المشكلة أو الميزة على GitHub (`Record on GitHub`)
-- افتح Issue على المستودع `ABDO-TECK/injezly-cafe-rust` باستخدام قوالب `.github/ISSUE_TEMPLATE/` قبل بدء التعديل أو مرفقاً بالتشخيص:
+### الخطوة 3 — فتح GitHub Issue مفصّلة بجميع الخطوات (`Record on GitHub`)
+- **إلزامي قبل كتابة أي كود** لكل إصلاح أو ميزة جديدة: افتح Issue على المستودع `ABDO-TECK/injezly-cafe-rust` باستخدام قوالب `.github/ISSUE_TEMPLATE/` وتضمّن فيها **كافة التفاصيل**:
+  - وصف المشكلة أو الهدف من الميزة ونطاق التأثير.
+  - السبب الجذري أو التصميم الهندسي المعتمد.
+  - **خطة التنفيذ خطوة بخطوة** (الملفات المتأثرة، الترحيلات، واجهات API/UI).
+  - معايير القبول (**Acceptance Criteria**).
+  - **خطة الاختبارات الدائمة**: الوظيفية/الحدود، اختبارات الأداء والضغط والتوازي (`JoinSet` / `k6`)، واختبارات الحماية وكشف الثغرات (`STRIDE` / السلبية).
+  - الإصدار الـ `beta` المستهدف (بعد `v1.0.0`: `v1.0.1-beta.N` للإصلاحات أو `v1.1.0-beta.N` للميزات).
   ```powershell
   # مثال لإبلاغ عطل:
-  gh issue create --title "[Bug]: وصف مختصر للمشكلة" --label "bug" --body "الأعراض، السبب الجذري، خطة الحل، والإصدار المستهدف vX.Y.Z-beta.N"
+  gh issue create --title "[Bug]: وصف مختصر للمشكلة" --label "bug" --body "الأعراض، السبب الجذري، خطة التنفيذ خطوة بخطوة، معايير القبول، خطة اختبارات الضغط والأمان الدائمة، والإصدار المستهدف v1.0.1-beta.N"
 
   # مثال لميزة جديدة:
-  gh issue create --title "[Feature]: اسم الميزة الجديدة" --label "enhancement" --body "الهدف، النطاق، معايير القبول، والإصدار المستهدف vX.Y.Z-beta.N"
+  gh issue create --title "[Feature]: اسم الميزة الجديدة" --label "enhancement" --body "الهدف، التصميم، خطة التنفيذ خطوة بخطوة، معايير القبول، خطة اختبارات الضغط والأمان الدائمة، والإصدار المستهدف v1.1.0-beta.N"
   ```
 - اربط رقم الـ Issue في رسالة الـ Commit مثل `fix(ui): ... (#15)` أو `feat(pos): ... (#16)`.
 
-### الخطوة 4 — التنفيذ النظيف وإضافة الاختبارات (`Implement & Test`)
+### الخطوة 4 — التنفيذ النظيف وإضافة الاختبارات الدائمة والتحصين الأمني (`Implement, Harden & Add Permanent Tests`)
 - **في الخادم (`Rust`):**
-  - استعمل `rust_decimal::Decimal` لأي مبالغ أو ضرائب أو خصومات.
-  - استعمل `sqlx::query` / `query_as` / `query_scalar` فقط.
-  - فعّل قوائم التحقق للمهارات المناسبة (`rust-axum-sqlx-stack`, `postgres-performance`, `security-audit`, `stress-and-concurrency-testing`).
-  - أضف أو حدّث اختبارات التكامل في `crates/cafe-api/tests/` (شاملة اختبارات عدم الكسر والأمان والتوازي عند المساس بمسار حساس مثل `stage30`).
+  - استعمل `rust_decimal::Decimal` لأي مبالغ أو ضرائب أو خصومات، واستعمل `sqlx::query` / `query_as` / `query_scalar` فقط.
+  - تحقّق من أحدث توثيق رسمي متوافق مع الإصدارات المثبّتة عبر [`tech-currency-and-docs`](../.agents/skills/tech-currency-and-docs/SKILL.md) (`Context7`).
+  - فعّل قوائم التحقق للمهارات المناسبة (`rust-axum-sqlx-stack`, `postgres-performance`, `security-audit`, `adversarial-security-testing`, `stress-and-concurrency-testing`, `resilience-and-property-testing`).
+  - **أضف اختبارات دائمة (لا مؤقتة) في `crates/cafe-api/tests/` تغطي الثلاثي الإلزامي:**
+    1. **الصلابة والحدود وعدم الكسر** (`resilience-and-property-testing`: ثوابت `Decimal`، قيم حدية/سالبة/تالفة، انتقالات غير قانونية).
+    2. **الأداء والضغط والتوازي** (`stress-and-concurrency-testing`: `tokio::task::JoinSet` وتحديث `tests/load/pos_stress.js` عند المساس بمسار ساخن أو ثقيل).
+    3. **الحماية وكشف الثغرات والتحصين الإلزامي** (`security-audit` + `adversarial-security-testing`: اختبارات سلبية ضد `RBAC`/IDOR/SQLi/XSS/CSV/SSRF/Zip-Slip/Tamper — **وأي ثغرة تُكتشف تُصلَح وتُحصَّن فوراً بأفضل حل هندسي جذري**).
 - **في الواجهة (`React + CSS`):**
-  - التزم بمكونات `web/src/components/iids/` وأنماط `base.css` ومهارة `tauri-react-ui-quality`.
+  - التزم بمكونات `web/src/components/iids/` وأنماط `base.css` ومهارتي `tauri-react-ui-quality` و`frontend-design-system` (`IIDS v1.0`, `WCAG AA`, الحالات الأربع `Loading/Empty/Error/Offline`).
   - **ممنوع** وضع `.ids-num` أو `display: inline-block` على `<td>` أو `<th>` مباشرة (يجب إبقاء `display: table-cell` وتغليف الرقم داخلياً بـ `<span className="ids-num">`).
   - ادعم العربية (`RTL`) والإنجليزية (`LTR`) لكل نص جديد عبر `t(ar, en)` وكذلك وضعي `Dark` و`Light`.
 - **في السكربتات والمثبّت (`PowerShell` / `Inno Setup`):**
@@ -115,8 +137,8 @@
    npm run build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    npm audit --omit=dev --audit-level=high; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    ```
-2. راجع مصفوفة عدم الكسر (`non-regression-verification`) وملخص الأمان (`security-audit`). وعند المساس بمسار ثقيل أو عالي الضغط، شغّل `k6 run tests/load/pos_stress.js` على بيئة محلية/تجريبية.
-3. ارفع رقم الإصدار إلى النسخة الـ `beta` التالية (`vX.Y.Z-beta.N`) في جميع ملفات الإصدار المحددة في [`UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md) (للتغييرات البرمجية التي تشحن إصداراً جديداً للعملاء).
+2. راجع مصفوفة عدم الكسر (`non-regression-verification`) وملخص الأمان (`security-audit` + `adversarial-security-testing`). وعند المساس بمسار ثقيل أو عالي الضغط، شغّل `k6 run tests/load/pos_stress.js` محلياً أو فعّل سير العمل الحي `.github/workflows/load-test.yml` (`gh workflow run load-test.yml`).
+3. ارفع رقم الإصدار إلى النسخة الـ `beta` التالية (`vX.Y.Z-beta.N` — بعد `v1.0.0`: `v1.0.1-beta.1` أو `v1.1.0-beta.1`) في جميع ملفات الإصدار المحددة في [`UPDATES_AND_RELEASES.md`](UPDATES_AND_RELEASES.md) (للتغييرات البرمجية التي تشحن إصداراً جديداً للعملاء).
 4. التزم بالتعديل وادفعه إلى `main`:
    ```powershell
    Set-Location c:\xampp\htdocs\injezly_cafe_rust
@@ -129,7 +151,7 @@
    $run = (gh run list --workflow=ci.yml --limit 1 --json databaseId | ConvertFrom-Json)[0].databaseId
    gh run watch $run --exit-status
    ```
-   - يتحقق `CI` تلقائياً من: `npm run typecheck`, `npm run build`, `cargo check -p cafe-desktop`, `cargo clippy --workspace --exclude cafe-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude cafe-desktop` (شاملة `stage1`–`stage30`+), `cargo fmt --all -- --check`, و`Security & Dependency Audit` (`npm audit --omit=dev --audit-level=high` + `cargo audit`).
+   - يتحقق `CI` تلقائياً من: `npm run typecheck`, `npm run build`, `cargo check -p cafe-desktop`, `cargo clippy --workspace --exclude cafe-desktop --all-targets -- -D warnings`, `cargo test --workspace --exclude cafe-desktop` (شاملة `stage1`–`stage36`+), `cargo fmt --all -- --check`, و`Security & Dependency Audit` (`npm audit --omit=dev --audit-level=high` + `cargo audit`).
 
 ### الخطوة 6 — إصدار نسخة `Beta` التحققية أولاً (`Publish Beta Release Always`)
 - بعد خضار `CI` فقط، أنشئ وادفع الوسم (Tag):

@@ -34,10 +34,14 @@ Activate whenever a change touches:
    - Verify self-approval is blocked (`requester` cannot approve their own approval request).
    - Verify one-time tokens/approvals transition atomically (`approved` -> `consumed`) so reuse and replay fail with `403`.
 
-2. **Injection, XSS & Path Safety:**
+2. **Injection, XSS, Device & Export Safety:**
    - **SQL:** Runtime SQLx parameterized queries ONLY (`sqlx::query` / `query_as` / `query_scalar` with `$1..$N`). Never interpolate user strings into SQL statements and never use `sqlx::query!` macros.
    - **HTML/Print XSS:** Every user-controlled field rendered in `crates/cafe-printer/src/html_templates.rs` (customer name, notes, modifiers, product names, addresses, footer) MUST pass through `escape_html`.
-   - **Path Traversal:** Reject `..` and absolute escapes in updater archives, backup filenames, and file downloads.
+   - **CSV/Excel Formula Injection:** Neutralize cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` via `csv_cell` before exporting.
+   - **Printer `raw_device` Path Safety:** Restrict raw device paths strictly to validated OS printer/device prefixes (`\\.\`, `LPT`, `COM`, `\\host\share`); reject arbitrary filesystem paths or traversal.
+   - **Path Traversal, Zip-Slip & Zip-Bomb:** Reject `..`, absolute escapes, excessive entry counts, and oversized uncompressed payloads in updater archives, backup filenames, and file downloads.
+   - **Diagnostics Redaction:** Strip secrets, `.env` values, PATs, passwords, API keys, and private keys before bundling diagnostic ZIP archives.
+   - **Outbound SSRF & AI Proxy Limits:** Block private/loopback/link-local/metadata IPs on configurable outbound URLs; enforce timeouts, body limits, and proxy quota/rate limits.
    - **Input Bounds:** Enforce size/range limits on pagination (`limit`), discounts, quantities, sound uploads, and request bodies (`DefaultBodyLimit`).
 
 3. **Rust Safety & Error Hygiene (`rust-review`):**
@@ -51,9 +55,10 @@ Activate whenever a change touches:
    - Confirm `.env`, signing keys, `secrets/`, and DB dumps are never tracked or staged in Git.
    - Confirm updater scripts never touch customer state (`pgsql/`, `pgdata/`, `backups/`, `updates/`, `.env`, `unins000.exe`, `unins000.dat`).
 
-5. **Variant Analysis & Post-Patch Validation:**
+5. **Variant Analysis, Mandatory Remediation & Post-Patch Validation:**
    - When fixing any bug or vulnerability, search the entire workspace for sibling patterns (same helper, same query pattern, same UI component, same role route) and fix all confirmed instances together.
-   - Add a negative regression test proving the unauthorized/malicious input is rejected (`401`/`403`/`422`/escaped HTML).
+   - **Mandatory Best-Solution Hardening:** Any vulnerability, bypass, or weak security boundary discovered during review MUST be fixed and hardened at the **root cause** using the strongest engineering solution before release (never UI-only hiding or deferred TODOs). Pair with [`adversarial-security-testing`](../adversarial-security-testing/SKILL.md) for active STRIDE hunting and exploit-first tests.
+   - Add a **permanent** negative regression test proving the unauthorized/malicious input is rejected (`400`/`401`/`403`/`422`/escaped HTML/neutralized CSV).
 
 6. **Supply-Chain & Dependency Audit:**
    - Frontend: run `npm audit --omit=dev --audit-level=high` inside `web/`.
@@ -62,5 +67,9 @@ Activate whenever a change touches:
 
 ## Verification
 
-- All negative security assertions pass in `crates/cafe-api/tests/stage30_security_concurrency_and_non_regression_integration.rs` (and any feature-specific tests).
+- All permanent negative security assertions pass in:
+  - `crates/cafe-api/tests/stage30_security_concurrency_and_non_regression_integration.rs`
+  - `crates/cafe-api/tests/stage33_*` (Wave 1 security hardening, if applicable)
+  - `crates/cafe-api/tests/stage35_print_backup_updater_ai_and_tamper_hardening_integration.rs`
+  - Any new feature/fix-specific `stageN_*.rs` test suites.
 - GitHub Actions `CI` job `Security & Dependency Audit` passes cleanly.
