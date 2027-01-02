@@ -1,15 +1,48 @@
 # سجل تقدم المشروع — Injezly Cafe Rust
 
 ## الحالة الحالية
-- **الإصدار المنشور حالياً:** `v0.2.0-beta.38` (`Pre-release` منشور على GitHub عبر `Release Build` Run `53255311202` بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة، ومع اكتمال **الموجة 1 من تحصين ما قبل Stable** — الأقسام 1 + 2 + 6)
+- **الإصدار المنشور حالياً:** `v0.2.0-beta.39` (`Pre-release` منشور على GitHub عبر `Release Build` Run `53262885217` بمفتاح `Ed25519` الإنتاجي وبوابة `Injezly AI Proxy` المضمّنة، ومع اكتمال **الموجة 2 من تحصين ما قبل Stable** — الأقسام 3 + 4 + 5 + 11)
 - **المستودع العام:** `https://github.com/ABDO-TECK/injezly-cafe-rust`
 - **المسار المحلي المتزامن:** `c:\xampp\htdocs\injezly_cafe_rust`
-- **المرحلة الحالية:** المرحلة 40 (`v0.2.0-beta.38` — Issue `#33`) مكتملة ومنشورة — **الموجة 1: التدقيق الأمني العميق للمصادقة ومصفوفة الصلاحيات (`RBAC`/`IDOR`)، حماية التراخيص ضد التلاعب المباشر بقاعدة البيانات، تقييد `LoginRateLimiter`، نقل `Argon2id` لـ `spawn_blocking`، إلغاء الجلسات الفوري، وتحصين `WebSocket RPC`**
-- **الخطوة القادمة:** **الموجة 2 (`v0.2.0-beta.39`)** — اختبارات القوة والتوازي والسباقات المالية والمخزنية وقاعدة البيانات (`POS`, `Approvals`, `Shifts`, `KDS/Floor`, `Inventory/Materials`, `PgPool` والفهارس)
+- **المرحلة الحالية:** المرحلة 41 (`v0.2.0-beta.39` — Issue `#34`) مكتملة ومنشورة — **الموجة 2: توحيد ترتيب الأقفال لمنع الـ `Deadlocks`، حماية سباق فتح الوردية، تشديد حدود المدخلات، ضبط `PgPool`، وفهارس الأداء `0014_performance_indexes.sql`**
+- **الخطوة القادمة:** **الموجة 3 (`v0.2.0-beta.40`)** — أمان الطباعة (`XSS`/`SSRF`)، النسخ الاحتياطي وتصدير `Excel/CSV` (`Formula Injection`)، تقوية `Injezly AI Proxy`، المحدّث (`Zip Slip`)، `Tauri IPC`، التشخيص، وفحص تسرب الذاكرة في الواجهة
 
 ---
 
 ## سجل المراحل
+
+### الموجة 2 لتحصين ما قبل Stable: منع الـ `Deadlocks`، سباقات `POS`/الورديات/المخزون، حدود المدخلات، وفهارس قاعدة البيانات (`v0.2.0-beta.39` · Issue `#34`) ✅
+- **ما تم تنفيذه:**
+  - **توحيد ترتيب الأقفال لمنع الـ `Deadlocks` (`crates/cafe-db/src/ops_repo.rs`, `crates/cafe-db/src/pos_repo.rs`):**
+    - فرز وإزالة تكرار `table_ids` تصاعدياً قبل `FOR UPDATE` في `create_merged_reservations`.
+    - فرز مؤشرات الأصناف حسب `(variant_id, product_id)` في `resolve_and_deduct_items` مع إبقاء ترتيب العرض الأصلي في الفاتورة، وفرز الإضافات حسب `material_id` في `apply_modifier_stock_delta_conn`.
+    - قراءة `order_id` أولاً في `cancel_invoice` ثم قفل `orders -> invoices` بنفس ترتيب `cancel_order` لمنع أي `AB/BA deadlock` متبادل.
+    - استرجاع مخزون `order_items` بترتيب تصاعدي ثابت `ORDER BY product_variant_id ASC NULLS LAST, id ASC` في `cancel_invoice` و`cancel_order`.
+  - **حماية سباق فتح الوردية وتشديد حدود المدخلات (`crates/cafe-db/src/pos_repo.rs`):**
+    - إضافة `pg_advisory_xact_lock(hashtext('injezly_shift_open:' || branch_id || ':' || cashier_id))` مع تحويل `SQLSTATE 23505` إلى `409 Conflict` داخل `open_cashier_shift`.
+    - فرض حدود `MAX_ORDER_ITEMS = 200`، و`MAX_ITEM_QUANTITY = 10_000`، و`MAX_AMOUNT_PAID = 10_000_000` داخل `resolve_order_items_conn` و`direct_checkout` و`pay_existing_order`.
+  - **ضبط `PgPool` وفهارس المسارات الساخنة (`crates/cafe-db/src/lib.rs`, `crates/cafe-db/migrations/0014_performance_indexes.sql`):**
+    - دعم `CAFE_DB_MAX_CONNECTIONS` (محصور بين `8` و`64`، افتراضياً `32`) مع `min_connections(2)` و`acquire_timeout(8s)`.
+    - إضافة ترحيل `0014_performance_indexes.sql` بخمسة فهارس مستهدفة: `idx_orders_branch_created`، `idx_orders_table_active`، `idx_invoices_branch_status_created`، `idx_activity_log_created_desc`، و`idx_reservations_table_active`.
+  - **اختبار التكامل والتوازي الشامل (`stage34_concurrency_races_inventory_and_pos_stress_integration.rs`):**
+    - سباق آخر وحدة مخزون (`5` من `20` بمطابقة سجل `-5`) والمواد الخام المشتركة (`5` من `15` حليب `500ml`)، وسباق `20` عملية شراء متبادلة `[A,B]` ضد `[B,A]` بلا `deadlocks`، وتحويلات فروع ثنائية الاتجاه للمنتجات والمواد الخام (`90 + 110 = 200`)، وسباقات الدفع المزدوج والإلغاء المزدوج و`cancel_order` ضد `cancel_invoice`، وسباق فتح `10` ورديات متوازية، وسباق `10` حجوزات طاولات مدمجة متعاكسة، وفحوصات حدود المدخلات السلبية، والتحقق من وجود فهارس `0014`.
+- **نتائج الاختبارات والبناء على GitHub:**
+  - `CI` Run `53262201861` (على Commit `a6644de`): نجحت **جميع الوظائف الأربع بنسبة 100%**:
+    - `Frontend (React + TypeScript)`: `13s`
+    - `Security & Dependency Audit`: `16s` (`npm audit`: `0` ثغرات + `cargo audit` نظيف)
+    - `Tauri v2 Desktop Check (Windows)`: `3m18s`
+    - `Rust Workspace + PostgreSQL Tests`: `6m9s` (`clippy -- -D warnings`، و`stage1`–`stage34` وجميع اختبارات الوحدة، و`cargo fmt --all -- --check`)
+  - `Release Build (Alpha / Beta / Stable)` Run `53262885217` للوسم `v0.2.0-beta.39`: نجح (`17m37s`) مع تأكيد السجلين:
+    - `Custom Ed25519 license public key configured (64 hex chars).`
+    - `Injezly AI Proxy URL configured for compile-time embedding (***).`
+    - `No optional INJEZLY_AI_PROXY_TOKEN set (open fair-quota mode).`
+  - **الأصول المنشورة على `https://github.com/ABDO-TECK/injezly-cafe-rust/releases/tag/v0.2.0-beta.39`:**
+    - `Injezly-Cafe-delta-0.2.0-beta.38-to-0.2.0-beta.39.injzpatch` (`3,890,111` بايت)
+    - `Injezly-Cafe-0.2.0-beta.39-app-files.zip` (`20,788,973` بايت)
+    - `Injezly-Cafe-0.2.0-beta.39-Windows-x64-Setup.exe` (`52,850,620` بايت)
+    - `update-manifest.json` (`3,579` بايت) و`SHA256SUMS.txt` (`439` بايت)
+- **أين توقفنا:**
+  - التذكرة `#34` مغلقة بالإصدار `v0.2.0-beta.39`، مع تطابق تام بين [injezly_cafe_rust](file:///c:/xampp/htdocs/injezly_cafe_rust) و`origin/main`.
 
 ### الموجة 1 لتحصين ما قبل Stable: حماية التراخيص، تقييد معدل المحاولات، إلغاء الجلسات الفوري، وتحصين `WebSocket` (`v0.2.0-beta.38` · Issue `#33`) ✅
 - **ما تم تنفيذه:**
