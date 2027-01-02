@@ -199,7 +199,7 @@ async fn stage35_print_backup_updater_ai_and_tamper_hardening() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.40",
+        "1.0.0",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     )

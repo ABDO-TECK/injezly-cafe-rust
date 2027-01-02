@@ -147,7 +147,7 @@ async fn stage36_peak_load_latency_and_soak_readiness() {
 
     let state = AppState::new(
         Some(pool.clone()),
-        "0.2.0-beta.40",
+        "1.0.0",
         "INJEZLY_CAFE_2024".to_string(),
         false,
     );
