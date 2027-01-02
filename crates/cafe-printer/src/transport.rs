@@ -316,6 +316,30 @@ fn expand_copies(bytes: &[u8], copies: u8) -> Vec<u8> {
     payload
 }
 
+pub(crate) async fn write_raw_device_bytes(
+    path: &str,
+    bytes: &[u8],
+    copies: u8,
+) -> Result<DispatchOutcome, PrinterError> {
+    let payload = expand_copies(bytes, copies);
+    let total_bytes = payload.len();
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .await
+        .map_err(|e| PrinterError::Io(format!("{path}: {e}")))?;
+    file.write_all(&payload)
+        .await
+        .map_err(|e| PrinterError::Io(e.to_string()))?;
+    file.flush()
+        .await
+        .map_err(|e| PrinterError::Io(e.to_string()))?;
+    Ok(DispatchOutcome {
+        dispatched_hardware: true,
+        bytes_sent: total_bytes,
+    })
+}
+
 /// Dispatches rendered ESC/POS bytes to the configured printer transport.
 pub async fn dispatch_escpos(
     conn_type: PrinterConnectionType,
@@ -359,21 +383,7 @@ pub async fn dispatch_escpos(
                     "مسار جهاز الطابعة (Device Path) مطلوب".to_string(),
                 ));
             }
-            let mut file = tokio::fs::OpenOptions::new()
-                .write(true)
-                .open(path)
-                .await
-                .map_err(|e| PrinterError::Io(format!("{path}: {e}")))?;
-            file.write_all(&payload)
-                .await
-                .map_err(|e| PrinterError::Io(e.to_string()))?;
-            file.flush()
-                .await
-                .map_err(|e| PrinterError::Io(e.to_string()))?;
-            Ok(DispatchOutcome {
-                dispatched_hardware: true,
-                bytes_sent: total_bytes,
-            })
+            write_raw_device_bytes(path, bytes, copies).await
         }
         PrinterConnectionType::WindowsSpooler => dispatch_windows_spooler(target, payload).await,
     }

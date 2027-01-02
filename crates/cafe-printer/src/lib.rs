@@ -262,14 +262,15 @@ mod tests {
         tokio::fs::write(&temp_path, &[]).await.unwrap();
 
         let payload = b"\x1B\x40TEST\n";
-        let outcome = dispatch_escpos(
-            PrinterConnectionType::RawDevice,
-            &temp_path.to_string_lossy(),
-            payload,
-            2,
-        )
-        .await
-        .unwrap();
+        let path_str = temp_path.to_string_lossy();
+        assert!(
+            dispatch_escpos(PrinterConnectionType::RawDevice, &path_str, payload, 2)
+                .await
+                .is_err()
+        );
+        let outcome = transport::write_raw_device_bytes(&path_str, payload, 2)
+            .await
+            .unwrap();
         assert!(outcome.dispatched_hardware);
         assert_eq!(outcome.bytes_sent, payload.len() * 2);
 
