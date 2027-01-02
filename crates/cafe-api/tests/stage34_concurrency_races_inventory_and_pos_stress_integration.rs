@@ -414,7 +414,7 @@ async fn stage34_concurrency_races_inventory_and_pos_stress() {
             "variant_ids": [latte_var],
             "quantity_required": 100,
             "unit": "ml",
-            "mode": "add"
+            "mode": "link"
         })),
     )
     .await;
