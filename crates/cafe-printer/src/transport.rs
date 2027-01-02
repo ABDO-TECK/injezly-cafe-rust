@@ -156,8 +156,12 @@ fn is_allowed_raw_device_path(path: &str) -> bool {
         .strip_prefix(r"\\.\")
         .or_else(|| lower.strip_prefix(r"\\?\"))
     {
-        return (rest.starts_with("lpt") && rest.len() > 3 && rest[3..].chars().all(|c| c.is_ascii_digit()))
-            || (rest.starts_with("com") && rest.len() > 3 && rest[3..].chars().all(|c| c.is_ascii_digit()))
+        return (rest.starts_with("lpt")
+            && rest.len() > 3
+            && rest[3..].chars().all(|c| c.is_ascii_digit()))
+            || (rest.starts_with("com")
+                && rest.len() > 3
+                && rest[3..].chars().all(|c| c.is_ascii_digit()))
             || rest.starts_with("usb");
     }
 
@@ -803,26 +807,55 @@ mod security_tests {
 
     #[test]
     fn validates_printer_targets_against_file_overwrite_and_ssrf() {
-        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"C:\Windows\win.ini").is_err());
+        assert!(
+            validate_printer_target(PrinterConnectionType::RawDevice, r"C:\Windows\win.ini")
+                .is_err()
+        );
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/etc/passwd").is_err());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/tmp/evil.bin").is_err());
-        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\C:\evil").is_err());
-        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\169.254.169.254\share").is_err());
+        assert!(
+            validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\C:\evil").is_err()
+        );
+        assert!(validate_printer_target(
+            PrinterConnectionType::RawDevice,
+            r"\\169.254.169.254\share"
+        )
+        .is_err());
 
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\LPT1").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\COM3").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\.\USB001").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "LPT1").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "COM4").is_ok());
-        assert!(validate_printer_target(PrinterConnectionType::RawDevice, r"\\pos-pc\Thermal80").is_ok());
+        assert!(validate_printer_target(
+            PrinterConnectionType::RawDevice,
+            r"\\pos-pc\Thermal80"
+        )
+        .is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/dev/usb/lp0").is_ok());
         assert!(validate_printer_target(PrinterConnectionType::RawDevice, "/dev/ttyUSB0").is_ok());
 
-        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "169.254.169.254:80").is_err());
-        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "metadata.google.internal").is_err());
-        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "http://192.168.1.50:9100").is_err());
-        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50:0").is_err());
-        assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50:9100").is_ok());
+        assert!(validate_printer_target(
+            PrinterConnectionType::NetworkTcp,
+            "169.254.169.254:80"
+        )
+        .is_err());
+        assert!(validate_printer_target(
+            PrinterConnectionType::NetworkTcp,
+            "metadata.google.internal"
+        )
+        .is_err());
+        assert!(validate_printer_target(
+            PrinterConnectionType::NetworkTcp,
+            "http://192.168.1.50:9100"
+        )
+        .is_err());
+        assert!(
+            validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50:0").is_err()
+        );
+        assert!(
+            validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50:9100").is_ok()
+        );
         assert!(validate_printer_target(PrinterConnectionType::NetworkTcp, "192.168.1.50").is_ok());
     }
 }
