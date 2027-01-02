@@ -1,0 +1,137 @@
+name: Load & Stress Tests (k6)
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "k6 profile to execute"
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - smoke
+          - load
+          - stress
+          - spike
+      write_enabled:
+        description: "Enable checkout/order write traffic against ephemeral PostgreSQL"
+        required: true
+        type: boolean
+        default: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  k6-benchmark:
+    name: Live k6 Multi-Role Cafe Benchmark
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: injezly_cafe_load
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/injezly_cafe_load
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release cafe-server
+        run: cargo build --release -p cafe-server
+
+      - name: Setup k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run live k6 profiles and verify PostgreSQL integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP_HOST=127.0.0.1 \
+          APP_PORT=8080 \
+          CAFE_DB_MAX_CONNECTIONS=32 \
+          RUST_LOG=warn,cafe_api=warn,cafe_db=warn \
+          ./target/release/cafe-server > /tmp/cafe-server.log 2>&1 &
+          SERVER_PID=$!
+
+          cleanup() {
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          echo "Waiting for cafe-server health..."
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8080/api/v1/health >/dev/null; then
+              echo "cafe-server ready on attempt $i"
+              break
+            fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:8080/api/v1/health
+          echo ""
+
+          WRITE_FLAG="${{ inputs.write_enabled }}"
+          SELECTED="${{ inputs.profile }}"
+
+          if [ "$SELECTED" = "all" ]; then
+            PROFILES=("smoke" "load" "stress" "spike")
+          else
+            PROFILES=("$SELECTED")
+          fi
+
+          for MODE in "${PROFILES[@]}"; do
+            echo "========================================"
+            echo "Running k6 profile: ${MODE} (K6_WRITE=${WRITE_FLAG})"
+            echo "========================================"
+            k6 run \
+              -e BASE_URL=http://127.0.0.1:8080 \
+              -e K6_MODE="${MODE}" \
+              -e K6_WRITE="${WRITE_FLAG}" \
+              tests/load/pos_stress.js
+            sleep 5
+          done
+
+          echo "========================================"
+          echo "Post-load server log & DB integrity check"
+          echo "========================================"
+          if grep -Eiq "panicked|deadlock detected" /tmp/cafe-server.log; then
+            echo "ERROR: Found panic or deadlock in /tmp/cafe-server.log!"
+            cat /tmp/cafe-server.log
+            exit 1
+          fi
+          echo "Server log check: ZERO panics, ZERO deadlocks."
+
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client >/dev/null
+          fi
+
+          echo "--- Invoices Reconciliation ---"
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d injezly_cafe_load \
+            -c "SELECT status, COUNT(*) AS invoice_count, COALESCE(SUM(final_amount), 0) AS total_amount FROM invoices GROUP BY status ORDER BY status;"
+          echo "--- Orders Summary ---"
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d injezly_cafe_load \
+            -c "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY status;"
+          echo "--- PostgreSQL Deadlocks ---"
+          DEADLOCKS=$(PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d injezly_cafe_load -tAc \
+            "SELECT COALESCE(deadlocks, 0) FROM pg_stat_database WHERE datname = 'injezly_cafe_load';")
+          echo "deadlocks=${DEADLOCKS}"
+          if [ "${DEADLOCKS}" -gt 0 ]; then
+            echo "ERROR: PostgreSQL recorded ${DEADLOCKS} deadlock(s)!"
+            exit 1
+          fi
+          echo "All post-load integrity checks passed!"
