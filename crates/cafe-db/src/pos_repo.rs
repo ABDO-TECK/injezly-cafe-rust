@@ -1194,6 +1194,10 @@ async fn resolve_item_modifiers_conn(
     Ok((selected, total_mod_price.round_dp(2)))
 }
 
+const MAX_ORDER_ITEMS: usize = 200;
+const MAX_ITEM_QUANTITY: i64 = 10_000;
+const MAX_AMOUNT_PAID: i64 = 10_000_000;
+
 async fn resolve_order_items_conn(
     tx: &mut PgConnection,
     branch_id: i64,
@@ -1204,6 +1208,11 @@ async fn resolve_order_items_conn(
             "يجب إضافة صنف واحد على الأقل إلى الطلب".to_string(),
         ));
     }
+    if items.len() > MAX_ORDER_ITEMS {
+        return Err(PosRepoError::Validation(
+            "تجاوز الطلب الحد الأقصى لعدد الأصناف المسموح به في الطلب الواحد (200 صنف)".to_string(),
+        ));
+    }
 
     let mut resolved = Vec::with_capacity(items.len());
     let mut subtotal = Decimal::ZERO;
@@ -1212,6 +1221,11 @@ async fn resolve_order_items_conn(
         if item.quantity <= Decimal::ZERO {
             return Err(PosRepoError::Validation(
                 "كمية كل صنف يجب أن تكون أكبر من صفر".to_string(),
+            ));
+        }
+        if item.quantity > Decimal::from(MAX_ITEM_QUANTITY) {
+            return Err(PosRepoError::Validation(
+                "كمية الصنف تتجاوز الحد الأقصى المسموح به".to_string(),
             ));
         }
 
@@ -1576,7 +1590,10 @@ async fn apply_modifier_stock_delta_conn(
         return Ok(());
     }
 
-    for spec in specs {
+    let mut sorted_specs: Vec<&ModifierStockDeltaSpec<'_>> = specs.iter().collect();
+    sorted_specs.sort_by_key(|s| s.material_id);
+
+    for spec in sorted_specs {
         if spec.deduct_quantity <= Decimal::ZERO {
             continue;
         }
@@ -1795,7 +1812,16 @@ async fn resolve_and_deduct_items(
     config: &PosConfig,
 ) -> Result<(Vec<ResolvedLine>, Decimal), PosRepoError> {
     let (resolved, subtotal) = resolve_order_items_conn(tx, branch_id, items).await?;
-    for line in &resolved {
+    // Lock inventory/material rows in canonical order to prevent AB/BA deadlocks.
+    let mut lock_order: Vec<usize> = (0..resolved.len()).collect();
+    lock_order.sort_by_key(|&idx| {
+        (
+            resolved[idx].variant_id.unwrap_or(i64::MAX),
+            resolved[idx].product_id,
+        )
+    });
+    for idx in lock_order {
+        let line = &resolved[idx];
         if let Some(vid) = line.variant_id {
             apply_variant_stock_delta_conn(
                 tx,
@@ -3233,6 +3259,36 @@ pub async fn cancel_invoice(
 ) -> Result<(InvoiceReceipt, Option<i64>, Option<i64>), PosRepoError> {
     let mut tx = pool.begin().await?;
 
+    // Peek order_id and lock orders -> invoices in the same canonical order as cancel_order.
+    let peek_order_id: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT order_id FROM invoices
+         WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(invoice_id)
+    .bind(branch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(peeked_oid_opt) = peek_order_id else {
+        return Err(PosRepoError::NotFound(
+            "الفاتورة غير موجودة في هذا الفرع".to_string(),
+        ));
+    };
+
+    let prelocked_order: Option<(i64, Option<i64>, String)> = if let Some(oid) = peeked_oid_opt {
+        sqlx::query_as(
+            "SELECT id, table_id, status FROM orders
+             WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+             FOR UPDATE",
+        )
+        .bind(oid)
+        .bind(branch_id)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        None
+    };
+
     let inv_row: Option<(String, Option<i64>)> = sqlx::query_as(
         "SELECT status, order_id FROM invoices
          WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
@@ -3280,20 +3336,28 @@ pub async fn cancel_invoice(
     let mut released_table_id: Option<i64> = None;
 
     if let Some(oid) = linked_order_id {
-        let ord_row: Option<(i64, Option<i64>, String)> = sqlx::query_as(
-            "SELECT id, table_id, status FROM orders
-             WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
-             FOR UPDATE",
-        )
-        .bind(oid)
-        .bind(branch_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let ord_row: Option<(i64, Option<i64>, String)> = match prelocked_order {
+            Some(row) if row.0 == oid => Some(row),
+            _ => {
+                sqlx::query_as(
+                    "SELECT id, table_id, status FROM orders
+                     WHERE id = $1 AND branch_id = $2 AND deleted_at IS NULL
+                     FOR UPDATE",
+                )
+                .bind(oid)
+                .bind(branch_id)
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+        };
 
         if let Some((locked_oid, table_id_opt, ord_status)) = ord_row {
             if ord_status != OrderStatus::Cancelled.as_str() {
                 let order_items: Vec<(i64, Option<i64>, Decimal)> = sqlx::query_as(
-                    "SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1",
+                    "SELECT id, product_variant_id, quantity
+                     FROM order_items
+                     WHERE order_id = $1
+                     ORDER BY product_variant_id ASC NULLS LAST, id ASC",
                 )
                 .bind(locked_oid)
                 .fetch_all(&mut *tx)
@@ -3517,6 +3581,14 @@ pub async fn direct_checkout(
         insert_order_item_with_modifiers_conn(&mut tx, order_id, line, initial_status).await?;
     }
 
+    if let Some(ap) = input.amount_paid {
+        if ap < Decimal::ZERO || ap > Decimal::from(MAX_AMOUNT_PAID) {
+            return Err(PosRepoError::Validation(
+                "المبلغ المدفوع غير صالح (يجب أن يكون صفراً أو أكبر ضمن الحد المسموح)".to_string(),
+            ));
+        }
+    }
+
     let resolved_paid = input
         .amount_paid
         .filter(|v| *v >= Decimal::ZERO)
@@ -3703,6 +3775,14 @@ pub async fn pay_existing_order(
         svc_type,
         svc_rate_or_val,
     )?;
+
+    if let Some(ap) = input.amount_paid {
+        if ap < Decimal::ZERO || ap > Decimal::from(MAX_AMOUNT_PAID) {
+            return Err(PosRepoError::Validation(
+                "المبلغ المدفوع غير صالح (يجب أن يكون صفراً أو أكبر ضمن الحد المسموح)".to_string(),
+            ));
+        }
+    }
 
     let resolved_paid = input
         .amount_paid
@@ -4045,7 +4125,10 @@ pub async fn cancel_order(
     }
 
     let order_items: Vec<(i64, Option<i64>, Decimal)> = sqlx::query_as(
-        "SELECT id, product_variant_id, quantity FROM order_items WHERE order_id = $1",
+        "SELECT id, product_variant_id, quantity
+         FROM order_items
+         WHERE order_id = $1
+         ORDER BY product_variant_id ASC NULLS LAST, id ASC",
     )
     .bind(order.id)
     .fetch_all(&mut *tx)
@@ -4581,6 +4664,14 @@ pub async fn open_cashier_shift(
     }
 
     let mut tx = pool.begin().await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtext('injezly_shift_open:' || $1::TEXT || ':' || $2::TEXT))",
+    )
+    .bind(branch_id)
+    .bind(cashier_id)
+    .execute(&mut *tx)
+    .await?;
+
     if find_open_shift_id_conn(&mut tx, branch_id, cashier_id)
         .await?
         .is_some()
@@ -4606,7 +4697,16 @@ pub async fn open_cashier_shift(
     .bind(opening_cash)
     .bind(clean_notes.as_deref())
     .fetch_one(&mut *tx)
-    .await?;
+    .await
+    .map_err(|err| match &err {
+        sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505") => {
+            PosRepoError::Conflict(
+                "لديك وردية مفتوحة بالفعل في هذا الفرع؛ أغلقها أولاً قبل فتح وردية جديدة"
+                    .to_string(),
+            )
+        }
+        _ => PosRepoError::Database(err),
+    })?;
 
     sqlx::query(
         "INSERT INTO activity_log (user_id, action, details)

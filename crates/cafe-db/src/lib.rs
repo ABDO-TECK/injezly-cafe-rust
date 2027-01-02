@@ -16,9 +16,16 @@ use sqlx::PgPool;
 use std::time::Duration;
 
 pub async fn create_pool(database_url: &str) -> Result<PgPool, sqlx::Error> {
+    let max_conns: u32 = std::env::var("CAFE_DB_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(8, 64))
+        .unwrap_or(32);
+
     PgPoolOptions::new()
-        .max_connections(16)
-        .acquire_timeout(Duration::from_secs(5))
+        .max_connections(max_conns)
+        .min_connections(2)
+        .acquire_timeout(Duration::from_secs(8))
         .connect(database_url)
         .await
 }

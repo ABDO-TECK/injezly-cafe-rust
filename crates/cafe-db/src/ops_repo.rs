@@ -803,6 +803,9 @@ pub async fn create_merged_reservations(
             unique_tables.push(tid);
         }
     }
+    // Canonical ascending table_id order prevents AB/BA deadlocks on overlapping merges.
+    unique_tables.sort_unstable();
+    unique_tables.dedup();
     if unique_tables.len() < 2 {
         return Err(PosRepoError::Validation(
             "يرجى اختيار طاولتين على الأقل للحجز المجمع".to_string(),
