@@ -4,7 +4,8 @@ use axum::http::{
     Request, StatusCode,
 };
 use cafe_api::{build_router, AppState};
-use cafe_db::{run_migrations, seed::seed_defaults};
+use cafe_db::{run_migrations, seed::seed_defaults, system_repo};
+use cafe_security::activation::{generate_serial, read_hardware_fingerprint};
 use cafe_security::password::hash_password;
 use cafe_updater::patch::PATCH_FORMAT_TAG;
 use http_body_util::BodyExt;
@@ -131,23 +132,49 @@ fn build_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
 
 #[tokio::test]
 async fn stage35_print_backup_updater_ai_and_tamper_hardening() {
-    let db_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://postgres:postgres@127.0.0.1:5432/injezly_cafe".to_string());
-    let pool = match sqlx::postgres::PgPoolOptions::new()
-        .max_connections(8)
-        .connect(&db_url)
-        .await
-    {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("Skipping stage35 integration test (DB unavailable): {e}");
-            return;
-        }
+    let Ok(db_url) = std::env::var("DATABASE_URL") else {
+        eprintln!("DATABASE_URL not set; skipping Stage 35 integration test");
+        return;
     };
+    let pool = cafe_db::create_pool(&db_url)
+        .await
+        .expect("connect to PostgreSQL");
+    let mut _lock_conn = pool.acquire().await.expect("acquire lock connection");
+    sqlx::query("SELECT pg_advisory_lock(9001001)")
+        .execute(&mut *_lock_conn)
+        .await
+        .expect("acquire global integration lock");
 
     run_migrations(&pool).await.expect("migrations");
     let admin_hash = hash_password("admin123").expect("hash");
     seed_defaults(&pool, &admin_hash).await.expect("seed");
+
+    let fp = read_hardware_fingerprint();
+    let expected_serial = generate_serial(&fp.processor_id, &fp.hdd_id, "INJEZLY_CAFE_2024");
+    system_repo::activate_system(&pool, &expected_serial, &fp.processor_id, &fp.hdd_id)
+        .await
+        .expect("activate system");
+
+    sqlx::query(
+        "DELETE FROM system_settings
+         WHERE setting_key IN (
+             'last_valid_time',
+             'update_github_token',
+             'update_custom_feed_url',
+             'update_github_repo',
+             'ai_menu_import_config'
+         )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE users SET deleted_at = NOW()
+         WHERE username LIKE 'stage35_%' AND deleted_at IS NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let tmp_root = std::env::temp_dir().join(format!(
         "injezly_stage35_{}_{}",
@@ -164,7 +191,7 @@ async fn stage35_print_backup_updater_ai_and_tamper_hardening() {
     let state = AppState::new(
         Some(pool.clone()),
         "0.2.0-beta.40",
-        "INJEZLY_STAGE35_SALT".to_string(),
+        "INJEZLY_CAFE_2024".to_string(),
         false,
     )
     .with_backup_dir(backup_dir.clone())
