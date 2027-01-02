@@ -5,7 +5,9 @@ use axum::http::{
 };
 use cafe_api::realtime::{execute_ws_rpc, execute_ws_rpc_with_ip, WsRpcRequest};
 use cafe_api::{build_api_router, build_router, AppState};
-use cafe_db::{auth_repo::is_session_token_valid, run_migrations, seed::seed_defaults, system_repo};
+use cafe_db::{
+    auth_repo::is_session_token_valid, run_migrations, seed::seed_defaults, system_repo,
+};
 use cafe_security::activation::{generate_serial, read_hardware_fingerprint};
 use cafe_security::license::{
     generate_ed25519_keypair, sign_license_payload, unix_to_utc, utc_to_day_index, LicensePlan,
@@ -649,14 +651,9 @@ async fn stage33_deep_security_rbac_ws_and_auth_audit() {
         let real_fp = read_hardware_fingerprint();
         let real_serial =
             generate_serial(&real_fp.processor_id, &real_fp.hdd_id, "INJEZLY_CAFE_2024");
-        system_repo::activate_system(
-            &pool,
-            &real_serial,
-            &real_fp.processor_id,
-            &real_fp.hdd_id,
-        )
-        .await
-        .unwrap();
+        system_repo::activate_system(&pool, &real_serial, &real_fp.processor_id, &real_fp.hdd_id)
+            .await
+            .unwrap();
         *state.hw_cache.write().await = None;
     }
 
@@ -1003,7 +1000,9 @@ async fn stage33_deep_security_rbac_ws_and_auth_audit() {
             .await;
             let status = resp.status();
             let token = if status == StatusCode::OK {
-                body_json(resp).await["token"].as_str().map(ToString::to_string)
+                body_json(resp).await["token"]
+                    .as_str()
+                    .map(ToString::to_string)
             } else {
                 None
             };

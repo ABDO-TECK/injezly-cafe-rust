@@ -684,9 +684,7 @@ pub async fn get_node_info(
         .unwrap_or("none");
     let html_print_available = state.html_printer.is_some();
     let backup_dir = match auth.0.role {
-        UserRole::Owner | UserRole::BranchManager => {
-            state.backup_dir.to_string_lossy().to_string()
-        }
+        UserRole::Owner | UserRole::BranchManager => state.backup_dir.to_string_lossy().to_string(),
         _ => String::new(),
     };
     Ok(Json(NodeInfoResponse {
